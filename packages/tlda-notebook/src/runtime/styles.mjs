@@ -37,6 +37,11 @@ export const NOTEBOOK_STYLES = `
 .nb-dialog ul { padding-inline-start: 1.25rem; }
 .nb-dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
 .nb-dialog .nb-button { font-size: 14px; opacity: 1; }
+/* A posted homework that is done on the class server. */
+.nb-place { margin: .6rem 0 1.4rem; font-size: 15px; }
+.nb-place .nb-hand-in { margin: 0; height: 34px; padding: 0 16px; font-size: 15px; opacity: 1; }
+.nb-place p { margin: .8rem 0 0; }
+.callout-answer[hidden] { display: none !important; }
 .nb-danger { color: var(--nb-red); opacity: .9; }
 @media (pointer: coarse) { .nb-button { min-width: 36px; height: 36px; } .nb-icon svg { width: 18px; height: 18px; } }
 
@@ -45,7 +50,7 @@ export const NOTEBOOK_STYLES = `
 .nb-status { color: var(--nb-muted); }
 .nb-receipt, .nb-drawing { flex-basis: 100%; }
 .nb-receipt:empty { display: none; }
-@media (max-width: 600px) { .nb-bar { flex-wrap: wrap; } .nb-bar > output.nb-status { flex: 1 1 0; min-width: 0; } .nb-bar-tools { flex: none; } }
+@media (max-width: 600px) { .nb-bar { flex-wrap: wrap; } .nb-bar > output.nb-status { flex: 1 1 0; min-width: 0; } .nb-bar > output.nb-failed { flex-basis: 100%; } .nb-bar-tools { flex: none; } }
 .nb-working::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--nb-accent); vertical-align: 1px; }
 .nb-bar-tools { display: flex; align-items: center; gap: 1px; margin-left: auto; }
 .nb-menu { position: relative; margin: 0; }

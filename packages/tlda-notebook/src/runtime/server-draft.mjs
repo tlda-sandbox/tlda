@@ -22,6 +22,15 @@ function localNotebooks() {
   return local
 }
 
+/** A request to the class server. When nothing answers, or only a gateway does, the error says so in `unreachable`. */
+export async function askServer(address, options) {
+  const response = await fetch(address, options).catch(error => error)
+  if (response instanceof Error || [502, 503, 504].includes(response.status)) {
+    throw Object.assign(new Error('The class server isn’t answering.'), { unreachable: true })
+  }
+  return response
+}
+
 const serverSaved = 'Saved to server'
 const keptBoth = 'Saved to server. An answer was changed in two places, so it now holds both versions.'
 
@@ -45,23 +54,34 @@ function holdKey(key) {
   })
 }
 
-export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {} } = {}) {
-  const tabKey = `tlda-classroom-notebook-tab:${endpoint.pathname}`
+export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {}, reader = '', onSignedOut = null } = {}) {
+  // What this browser keeps is one student's: another who signs in here finds
+  // none of it, and it is still there when the first comes back.
+  const place = `${endpoint.pathname}:${reader}`
+  const tabKey = `tlda-classroom-notebook-tab:${place}`
   let tab = sessionStorage.getItem(tabKey)
   // A duplicated tab starts with the first one's name; it needs its own.
-  if (!tab || !await holdKey(`${endpoint.pathname}:${tab}`)) {
+  if (!tab || !await holdKey(`${place}:${tab}`)) {
     tab = crypto.randomUUID()
     sessionStorage.setItem(tabKey, tab)
-    await holdKey(`${endpoint.pathname}:${tab}`)
+    await holdKey(`${place}:${tab}`)
   }
-  const key = `${endpoint.pathname}:${tab}`
+  const key = `${place}:${tab}`
+  let keep = null
+  // Signed out, or somebody else signed in: what is typed here stays on this
+  // device for its student, and the page stops showing it.
+  async function leaveIfSignedOut(response) {
+    if (!keep || !onSignedOut || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
+    if (await keep().then(() => true, () => false)) onSignedOut()
+  }
   const local = localNotebooks()
 
   async function read(since = null) {
     const address = new URL(endpoint)
     if (since) address.searchParams.set('since', since)
-    const response = await fetch(address, { credentials: 'same-origin', ...fetchOptions })
+    const response = await askServer(address, { credentials: 'same-origin', ...fetchOptions })
     if (!response.ok) {
+      await leaveIfSignedOut(response)
       const details = await response.json().catch(() => null)
       throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
     }
@@ -69,7 +89,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   }
 
   async function send({ document, revision, changeId }) {
-    const response = await fetch(endpoint, {
+    const response = await askServer(endpoint, {
       credentials: 'same-origin',
       ...fetchOptions,
       method: 'PUT',
@@ -77,8 +97,9 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       body: JSON.stringify({ document, revision, changeId }),
     })
     if (!response.ok) {
+      await leaveIfSignedOut(response)
       const details = await response.json().catch(() => null)
-      throw new Error(details?.error || `Draft save returned HTTP ${response.status}.`)
+      throw Object.assign(new Error(details?.error || `Draft save returned HTTP ${response.status}.`), { refused: response.status < 500 })
     }
     return response.json()
   }
@@ -87,7 +108,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   // it if it belongs to somebody else who used this browser.
   async function sendLeftBehind() {
     if (!navigator.locks) return
-    const prefix = `${endpoint.pathname}:`
+    const prefix = `${place}:`
     for (const other of await local.keys()) {
       if (typeof other !== 'string' || !other.startsWith(prefix) || other === key || other.startsWith(`${prefix}run:`)) continue
       const left = await local(other)
@@ -120,6 +141,8 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   state = { ...state, document: prepare(state.document) }
   let diskWrites = Promise.resolve()
   let sending = false
+  let down = false
+  let refusal = null
   let timer
   const localOnly = 'Saved on this device. Server save pending.'
   const unconfirmed = 'This browser could not save a recovery copy. Server save pending.'
@@ -134,12 +157,14 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     }
     return waiting
   }
+  if (reader) keep = persist
 
   async function save() {
     if (sending || !state.pending) return
     clearTimeout(timer)
     sending = true
-    updateStatus('Saving to server…')
+    // Tried again every few seconds while the server is down, without saying so each time.
+    if (!down) updateStatus('Saving to server…')
     if (!state.sending) {
       const { document, revision, pending: changeId } = state
       state = { ...state, sending: { document, revision, changeId } }
@@ -149,6 +174,8 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     try {
       savedLocally = await persist().then(() => true, () => false)
       const saved = await send(snapshot)
+      down = false
+      refusal = null
       const pending = state.pending === saved.changeId ? null : state.pending
       const merged = saved.document !== undefined
       // What is typed by now continues from this tab's own text, not from a merge it has not shown.
@@ -158,7 +185,10 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       updateStatus(pending ? 'Saving to server…' : saved.keptBoth?.length ? keptBoth : serverSaved)
       if (pending) timer = setTimeout(save, 0)
     } catch (error) {
-      updateStatus(`${savedLocally ? localOnly : unconfirmed} ${error.message}`, true)
+      down = Boolean(error.unreachable)
+      refusal = error.refused ? error : null
+      updateStatus(down && savedLocally ? 'The class server isn’t answering. Your work is saved on this device and will be sent when it’s back.'
+        : `${savedLocally ? localOnly : unconfirmed} ${error.message}`, true)
     } finally {
       sending = false
     }
@@ -197,9 +227,9 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     update(document) {
       const pending = crypto.randomUUID()
       state = { ...state, document, pending }
-      updateStatus('Saving…')
+      if (!down) updateStatus('Saving…')
       void persist().then(
-        () => { if (!sending && state.pending === pending) updateStatus(localOnly) },
+        () => { if (!sending && !down && state.pending === pending) updateStatus(localOnly) },
         () => { if (!sending && state.pending === pending) updateStatus(unconfirmed) },
       )
       clearTimeout(timer)
@@ -213,6 +243,9 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       while (state.pending) {
         if (Date.now() > deadline) throw new Error('Your latest typing is not on the server yet. It is saved on this device; try again when you are online.')
         await save()
+        // Waiting does not change what the server refused.
+        if (refusal) throw refusal
+        if (down) throw Object.assign(new Error('The class server isn’t answering.'), { unreachable: true })
         await new Promise(resolve => setTimeout(resolve, 100))
       }
     },

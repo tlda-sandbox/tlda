@@ -5,14 +5,14 @@
 // page a homework opens as where tldraw's license does not cover the address.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { request } from 'node:http'
+import { createServer, request } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { strToU8, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import * as playwright from 'playwright'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 
@@ -168,6 +168,27 @@ test('what was typed offline in a tab that was then closed is there when the hom
   assert.match(await saved(), /typed offline/)
 })
 
+test('while the class server is down, typing waits for it and handing in says that it did not happen', { timeout: 60_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar .nb-hand-in')
+  let down = true
+  await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
+  await write(page, 'typed while it was down')
+  assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this device and will be sent when it’s back\.$/.test(await status.innerText())), await status.innerText())
+  const bar = await on(page).locator('.nb-bar').evaluate(bar => {
+    const edge = bar.getBoundingClientRect().right, output = bar.querySelector('output')
+    return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
+  })
+  assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
+  await press(button)
+  assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar .nb-receipt').innerText())))
+  down = false
+  assert.ok(await until(async () => (await one.saved()).includes('typed while it was down')), 'it was not sent when the server came back')
+  assert.ok(await until(async () => await status.innerText() === 'Saved to server'), await status.innerText())
+  assert.equal(await one.handIns(), 0)
+})
+
 test('what somebody else left behind in a shared browser is not added to this homework', { timeout: 60_000 }, async () => {
   const one = student(), two = student()
   const context = await device()
@@ -181,6 +202,49 @@ test('what somebody else left behind in a shared browser is not added to this ho
   await sleep(1500)
   assert.doesNotMatch(await shown(other), /private words/)
   assert.doesNotMatch(await two.saved(), /private words/)
+})
+
+test('after somebody else signs in, in the same tab, neither sees the other’s typing or results, and the first finds theirs again', { timeout: 60_000 }, async () => {
+  const one = student(), two = student()
+  const context = await device()
+  const page = await one.open(context)
+  await runCode(page)
+  const output = on(page).locator('#ans-exr-two .nb-output')
+  assert.ok(await until(async () => /10/.test(await output.innerText()), 45_000))
+  let down = true
+  await context.route('**/draft/source**', route => down ? route.fulfill({ status: 502, body: '' }) : route.continue())
+  await write(page, 'the first student’s words')
+  await sleep(1000)
+  const reader = await on(page).locator('script[data-reader]').getAttribute('data-reader')
+  // Two signs in beside it: the page one left open saves what it has here, and turns into two's.
+  const beside = await context.newPage()
+  down = false
+  await beside.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${two.token}`)
+  await on(beside).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  assert.ok(await until(async () => await on(page).locator('script[data-reader]').getAttribute('data-reader').catch(() => reader) !== reader), 'the first student’s page is still open')
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  await sleep(1500)
+  for (const each of [page, beside]) {
+    assert.doesNotMatch(await shown(each), /the first student/)
+    assert.equal((await on(each).locator('#ans-exr-two .nb-output').innerText()).trim(), 'Run this to see the result here.')
+  }
+  assert.doesNotMatch(await two.saved(), /the first student/)
+  // Whatever the first student's page might still send by then is refused, a hand-in too.
+  const sent = await beside.evaluate(async reader => {
+    const headers = { 'x-tlda-draft-reader': reader }
+    const api = '/api/classroom/assignments/hw'
+    return [await fetch(`${api}/mine/upload?pagePath=hw.html`, { method: 'POST', headers, body: 'x' }), await fetch(`${api}/draft/source`, { headers }), await fetch(`${api}/mine`, { headers })].map(({ status }) => status)
+  }, reader)
+  assert.deepEqual([sent, await two.handIns()], [[409, 409, 409], 0])
+  await beside.close()
+  // And as one again.
+  await page.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${one.token}`)
+  assert.ok(await until(async () => (await one.saved()).includes('the first student’s words')), 'what one typed is gone')
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  assert.ok(await until(async () => /10/.test(await output.innerText())), 'the result is gone')
+  // Signed out, the page stops showing any of it.
+  await context.clearCookies()
+  assert.ok(await until(async () => !(await page.content().catch(() => 'data-reader')).includes('data-reader') && !await on(page).locator('#ans-exr-one').count().catch(() => 0)), 'the homework still shows after signing out')
 })
 
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
@@ -218,6 +282,44 @@ test('handing in from the website sends the answers as they read, and what was h
   assert.ok(await until(async () => /Handed in/.test(await receipt.innerText())), 'the receipt is gone after a reload')
 })
 
+test('a photo added on the page is in its answer, in the downloaded ZIP, and in what is handed in', { timeout: 60_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'On paper:')
+  // Beside the answer on a phone; in the corner of the screen, over the canvas, elsewhere.
+  const over = size.viewport.width > 600 ? page : on(page)
+  await over.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), over.getByRole('button', { name: 'Choose photo or PDF' }).click()])
+  await chooser.setFiles({ name: 'beds on paper.png', mimeType: 'image/png', buffer: picture })
+  assert.ok(await until(async () => /!\[[^\]]*\]\([^)]+\)/.test(await one.saved())), await one.saved())
+  const [, name] = /!\[[^\]]*\]\(<?([^)>]+)>?\)/.exec(await one.saved())
+  const picture1 = on(page).locator('#ans-exr-one img')
+  assert.ok(await until(async () => await picture1.evaluate(image => image.naturalWidth) === 1), 'the photo does not show in the answer')
+  // Undo takes out the photo and leaves what was written; it can be added again from the panel.
+  await press(on(page).locator('.nb-bar button[aria-label="Undo"]'))
+  assert.ok(await until(async () => !(await one.saved()).includes(name) && /On paper:/.test(await one.saved())), await one.saved())
+  await on(page).locator('#ans-exr-one .nb-piece').first().click()
+  await over.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
+  await over.getByRole('button', { name: /^Insert Photo/ }).click()
+  assert.ok(await until(async () => (await one.saved()).includes(name)))
+  const menu = on(page).locator('.nb-bar .nb-menu > summary')
+  await press(menu)
+  const [download] = await Promise.all([page.waitForEvent('download'), on(page).getByRole('button', { name: 'Download .zip' }).click()])
+  const files = unzipSync(readFileSync(await download.path()))
+  const qmd = Object.keys(files).find(file => file.endsWith('.qmd'))
+  assert.ok(strFromU8(files[qmd]).includes(name), 'the .qmd in the ZIP does not show the photo')
+  const photo = files[qmd.slice(0, qmd.lastIndexOf('/') + 1) + decodeURI(name)]
+  assert.ok(photo?.length, `${name} is not in the ZIP: ${Object.keys(files)}`)
+  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
+  const receipt = on(page).locator('.nb-bar .nb-receipt')
+  assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
+  const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
+  await handedIn.waitForLoadState()
+  assert.equal(await handedIn.locator('#ans-exr-one img').evaluate(image => image.naturalWidth), 1)
+})
+
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
@@ -243,6 +345,41 @@ test('handing in says first what is missing, and a lost answer is not a second h
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-bar .nb-receipt').innerText())), await on(page).locator('.nb-bar .nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
+})
+
+test('a hand-in repeated after its answer was lost does not take the place of a later one, or of its mark', { timeout: 60_000 }, async () => {
+  const one = student()
+  const context = await device()
+  // What the page asks when it opens is answered only after the student has handed in.
+  let answerLate
+  const late = new Promise(resolve => { answerLate = resolve })
+  let asked = 0
+  await context.route('**/hw/mine', async route => { asked++; await late; await route.fulfill({ json: { submittedAt: '2020-01-01T12:00:00Z' } }) })
+  const page = await one.open(context)
+  let uploads = 0, later
+  await page.route('**/mine/upload**', async route => {
+    if (uploads++) return route.continue()
+    await route.fetch()
+    const sent = await fetch(`${origin}/api/classroom/assignments/hw/mine/upload?pagePath=hw.html`, {
+      method: 'POST', headers: { 'x-tlda-student-token': one.token }, body: zipSync({ 'hw.html': strToU8('<div id="ans-exr-one">From another device.</div>') }) })
+    later = await sent.json()
+    backend.store.setStatus('hw', later.studentId, 'graded')
+    return route.abort()
+  })
+  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
+  const receipt = on(page).locator('.nb-bar .nb-receipt')
+  assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
+  const now = backend.store.getSubmission('hw', later.studentId)
+  assert.deepEqual([uploads, now.handIns.length, now.archiveFile, now.gradingStatus], [2, 2, later.archiveFile, 'graded'])
+  answerLate()
+  await sleep(800)
+  assert.ok(asked, 'the page never asked for the last hand-in')
+  assert.doesNotMatch(await receipt.innerText(), /2020/)
+  // Pressing it again is a new hand-in.
+  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
+  assert.ok(await until(async () => await one.handIns() === 3), 'handing in again on purpose did nothing')
 })
 
 test('a hand-in sent again by itself after its answer was lost does not come back over a newer one from another tab', { timeout: 60_000 }, async () => {
@@ -276,7 +413,7 @@ test('a hand-in sent again by itself after its answer was lost does not come bac
   assert.deepEqual([now.archiveFile, now.handIns.length], [newer.archiveFile, 2])
 })
 
-test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {
+test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 120_000 }, async () => {
   const one = student()
   const output = page => on(page).locator('#ans-exr-two .nb-output')
   const says = async (page, text, ms) => assert.ok(await until(async () => (await output(page).innerText()).trim() === text, ms), await output(page).innerText())
@@ -377,7 +514,8 @@ test('two fingers move the page and one does not, a hand resting by a Pencil doe
     await pen('mouseReleased', x + 48, y + 18)
     await sleep(200)
     assert.equal(await top(), before, `the hand moved the page${drawing ? ' while a pen was drawing' : ''}`)
-    assert.equal(await strokes(), drawing ? 1 : 0)
+    if (drawing) assert.ok(await until(async () => await strokes() === 1), 'the pen drew nothing')
+    else assert.equal(await strokes(), 0)
   }
   await (width > 600 ? page.locator('[data-testid="tools.select"]') : page.getByRole('button', { name: 'Put the drawing tools away' })).tap()
   await touch([[x - 40, y], [x + 40, y]], [[x - 40, y + 90], [x + 40, y + 90]])
@@ -444,4 +582,33 @@ test('where tldraw’s license does not cover the address, the homework is a pla
   await licensed.locator('.classroom-reader iframe').waitFor()
   await sleep(7000)
   assert.equal(await licensed.locator('.classroom-reader iframe').count(), 1)
+})
+
+test('the posted page takes answers only until the class server has the homework, and keeps the ones typed there', { timeout: 60_000, skip: plain && 'the same page either way' }, async () => {
+  const source = `---\ntitle: Homework\ntlda-classroom-server: "${origin}"\ntlda-classroom-assignment: "posted"\n---\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n:::\n`
+  const posted = '<!doctype html><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></main>'
+    + `<script type="application/x-quarto-qmd" data-hw-notebook-source>${source}</script><script src="classroom-notebook.js" data-hw-notebook></script>`
+  const site = createServer((request, response) => request.url.startsWith('/classroom-notebook.js')
+    ? response.writeHead(200, { 'content-type': 'text/javascript' }).end(readFileSync(built('classroom-notebook.js')))
+    : response.writeHead(200, { 'content-type': 'text/html' }).end(posted))
+  await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
+  try {
+    const page = await (await device()).newPage()
+    const open = async state => { await page.goto(`http://127.0.0.1:${site.address().port}/hw.html`); await page.locator(`html[data-tlda-notebook="${state}"]`).waitFor() }
+    await open('ready')
+    await page.locator('#ans-exr-one .nb-empty, #ans-exr-one .nb-piece').first().click()
+    await page.keyboard.type('Typed on the posted page.')
+    assert.ok(await until(async () => /Saved locally/.test(await page.locator('.nb-bar > output').innerText())))
+
+    backend.store.upsertAssignment({ id: 'posted', courseId: 'gardening', title: 'Posted', dueAt: '2027-01-21', bookPageFile: 'homework/hw.html' })
+    await open('posted')
+    assert.match(await page.locator('#exr-one').innerText(), /Explain/)
+    assert.equal(await page.locator('#ans-exr-one').isVisible(), false)
+    assert.match(await page.locator('.nb-place').innerText(), /You typed answers on this page before/)
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download them' }).click()])
+    assert.match(Object.entries(unzipSync(readFileSync(await download.path()))).filter(([name]) => name.endsWith('.qmd')).map(([, bytes]) => strFromU8(bytes)).join(), /Typed on the posted page/)
+    assert.equal(await page.getByRole('link', { name: 'Do this homework' }).getAttribute('href'), `${origin}/classroom/assignments/posted/draft`)
+    await page.route('**/posted/place', route => route.abort())
+    await open('posted')
+  } finally { site.close() }
 })

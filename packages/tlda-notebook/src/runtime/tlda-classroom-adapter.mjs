@@ -1,4 +1,4 @@
-import { openClassroomNotebookDraft } from './server-draft.mjs'
+import { askServer, openClassroomNotebookDraft } from './server-draft.mjs'
 
 /**
  * Storage adapter connecting `notebook-core` to tlda's Classroom server API
@@ -7,14 +7,17 @@ import { openClassroomNotebookDraft } from './server-draft.mjs'
 export function createTldaClassroomAdapter({
   apiBase,
   assignmentId = '',
+  reader = '',
 }) {
+  // Says whose page this is, so that it is refused once somebody else has signed in.
+  const ask = (address, options = {}) => askServer(address, { ...options, headers: { ...options.headers, ...(reader && { 'x-tlda-draft-reader': reader }) } })
   const cleanApiBase = String(apiBase || '').replace(/\/+$/, '')
   const apiUrl = path => new URL(`${cleanApiBase}/${String(path).replace(/^\/+/, '')}`, location.origin)
 
   const assignmentUrl = path => new URL(`/api/classroom/assignments/${encodeURIComponent(assignmentId)}/${path}`, location.origin)
 
   async function request(path, options = {}) {
-    const response = await fetch(apiUrl(path), { credentials: 'same-origin', ...options })
+    const response = await ask(apiUrl(path), { credentials: 'same-origin', ...options })
     if (!response.ok) {
       const message = await response.json().catch(() => null)
       throw new Error(message?.error || `Draft request failed (HTTP ${response.status}).`)
@@ -24,7 +27,7 @@ export function createTldaClassroomAdapter({
 
   return {
     name: 'tlda-classroom',
-    cacheKey: apiUrl('source').pathname,
+    cacheKey: `${apiUrl('source').pathname}:${reader}`,
     capabilities: {
       tableLibrary: true,
       libraryRemoval: true,
@@ -36,7 +39,7 @@ export function createTldaClassroomAdapter({
     ],
 
     openDraft(updateStatus, { prepare, onRemote }) {
-      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote })
+      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, reader, onSignedOut: () => window.top.location.reload(), fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
     },
 
     /** Where a file of this homework is, for code that reads it. */
@@ -64,7 +67,7 @@ export function createTldaClassroomAdapter({
 
     // The server makes the ZIP, from what it has saved: the same files the student's editor gets.
     async downloadZip() {
-      const response = await fetch(apiUrl('homework.zip'), { credentials: 'same-origin' })
+      const response = await ask(apiUrl('homework.zip'), { credentials: 'same-origin' })
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
       const link = document.createElement('a')
       link.href = URL.createObjectURL(await response.blob())
@@ -82,7 +85,7 @@ export function createTldaClassroomAdapter({
       return request('runs')
     },
     async saveRun(question, cell, run) {
-      const response = await fetch(apiUrl(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`), {
+      const response = await ask(apiUrl(`runs/${encodeURIComponent(question)}/${encodeURIComponent(cell)}`), {
         method: 'PUT', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(run),
       })
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
@@ -90,7 +93,7 @@ export function createTldaClassroomAdapter({
 
     /** What the student wrote, as of `revision`, as a ZIP. */
     async ownFiles(revision) {
-      const response = await fetch(apiUrl(`homework.zip?own=${encodeURIComponent(revision)}`), { credentials: 'same-origin' })
+      const response = await ask(apiUrl(`homework.zip?own=${encodeURIComponent(revision)}`), { credentials: 'same-origin' })
       if (!response.ok) throw new Error((await response.json().catch(() => null))?.error || `The server answered HTTP ${response.status}.`)
       return new Uint8Array(await response.arrayBuffer())
     },
@@ -102,7 +105,7 @@ export function createTldaClassroomAdapter({
 
     /** The newest hand-in, or null. */
     async lastHandIn() {
-      const response = await fetch(assignmentUrl('mine'), { credentials: 'same-origin' })
+      const response = await ask(assignmentUrl('mine'), { credentials: 'same-origin' })
       if (response.status === 404) return null
       if (!response.ok) throw new Error(`The server answered HTTP ${response.status}.`)
       return response.json()
@@ -113,7 +116,7 @@ export function createTldaClassroomAdapter({
       const address = assignmentUrl('mine/upload')
       address.searchParams.set('pagePath', pagePath)
       address.searchParams.set('press', press)
-      const response = await fetch(address, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/zip' }, body: bytes })
+      const response = await ask(address, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/zip' }, body: bytes })
       const result = await response.json().catch(() => null)
       if (!response.ok) throw Object.assign(new Error([result?.error || `The server answered HTTP ${response.status}.`, ...(result?.problems || [])].join(' ')), { refused: true })
       if (!result?.submittedAt) throw new Error('The server sent no receipt.')

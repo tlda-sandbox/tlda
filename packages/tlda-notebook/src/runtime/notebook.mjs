@@ -39,7 +39,7 @@ function overlayHost() {
   return document.body
 }
 
-function addStyles(doc) {
+export function addStyles(doc) {
   if (doc.getElementById('tlda-notebook-styles')) return
   doc.head.append(element('style', { doc, id: 'tlda-notebook-styles', textContent: NOTEBOOK_STYLES }))
 }
@@ -60,6 +60,7 @@ function createNotices(host) {
   }
   return {
     say(message) { said.textContent = ''; said.textContent = message },
+    tell: message => show(message),
     error: (message, { retry = null } = {}) => show(message, retry && { label: 'Retry', run: retry }),
     destroy: () => area.remove(),
   }
@@ -91,6 +92,7 @@ export async function mountNotebook({
   const draft = await adapter.openDraft((message, failed) => {
     status.value = message
     retry.hidden = !failed
+    status.classList.toggle('nb-failed', Boolean(failed))
   }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text) })
   retry.addEventListener('click', () => void draft.save())
 
@@ -898,7 +900,7 @@ export async function mountNotebook({
     busy(true)
     const before = receipts.map(receipt => [...receipt.childNodes])
     const say = text => receipts.forEach(receipt => { receipt.textContent = text })
-    let built = null
+    let built = null, lost = false
     try {
       close()
       say('Saving…')
@@ -915,13 +917,15 @@ export async function mountNotebook({
       catch (error) {
         // An answer that got lost is not a refusal. The same hand-in again is the same hand-in.
         if (error.refused) throw error
+        lost = true
         sent = await adapter.handIn(built)
       }
       showReceipt(receipts, sent)
     } catch (error) {
-      say(built && !error.refused
+      say(built && (lost || !error.refused)
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
-        : `Not handed in. ${error.message}`)
+        : error.unreachable ? 'Not handed in. The class server isn’t answering. Your work is saved; press Hand in again when it’s back.'
+          : `Not handed in. ${error.message}`)
     } finally { busy(false) }
   }
 
@@ -1237,9 +1241,26 @@ export async function mountNotebook({
     if (added) last = pieces.get(added)
   }
 
+  // A photo goes in after what was being written, as a picture and a step of its own to undo.
+  function addToAnswer(scope, text, name) {
+    const there = Boolean(active || (last && pieces.get(last.block) === last)) && insertScope() === scope
+    close()
+    const answer = [...containers].find(([, entry]) => entry.answer === scope)
+    const at = last && pieces.get(last.block) === last && !last.locked && scopeOf(last.block) === scope ? last.block.end
+      : answer ? answer[0].end - 1 : insertionPoint().at
+    apply(doc.splice(at, at, text))
+    const added = doc.all().find(other => pieces.has(other) && other.start >= at)
+    if (added) last = pieces.get(added)
+    const index = questions.findIndex(({ id }) => id === scope)
+    const title = questions[index]?.question?.querySelector('.callout-title-container')?.textContent.trim()
+    const where = index < 0 ? `${name} is on the page.` : `${name} is in your answer to ${title || `question ${index + 1}`}.`
+    if (there) notices.say(where)
+    else notices.tell(where)
+  }
+
   library = createLibrary({
     adapter, host, renderer, notices, pdfjsBase, camera: phone || coarse,
-    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown,
+    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown, addToAnswer,
     onChange: redrawImages,
     onOpen(open) {
       body.querySelector('.nb-insert-here')?.classList.remove('nb-insert-here')

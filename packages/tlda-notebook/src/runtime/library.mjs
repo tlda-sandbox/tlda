@@ -23,7 +23,7 @@ function readDataUrl(file) {
 
 const markdownFor = item => item.kind === 'pdf' ? classroomPdfMarkdown(item) : classroomImageMarkdown(item)
 
-export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, getScope, getSource, insertChunk, insertMarkdown, onChange, onOpen }) {
+export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, getScope, getSource, insertChunk, insertMarkdown, addToAnswer, onChange, onOpen }) {
   const doc = host.ownerDocument
   const make = (tag, properties, ...children) => element(tag, { doc, ...properties }, ...children)
   const button = (name, label, onClick, options) => iconButton(name, label, onClick, { doc, ...options })
@@ -125,8 +125,12 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
       notices.error(pdf ? 'Choose a PDF under 16 MB.' : 'Choose a photo under 8 MB.')
       return null
     }
+    // The answer being written when it was chosen, however long it takes to send.
+    const scope = getScope()
     try {
-      return await add(getScope(), { id: crypto.randomUUID(), kind: pdf ? 'pdf' : 'photo', name: file.name || null, data: await readDataUrl(file) })
+      const saved = await add(scope, { id: crypto.randomUUID(), kind: pdf ? 'pdf' : 'photo', name: file.name || null, data: await readDataUrl(file) })
+      if (saved) { close(); addToAnswer(scope, markdownFor(saved), saved.name) }
+      return saved
     } catch (error) { notices.error(error.message); return null }
   }
 

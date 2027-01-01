@@ -17,7 +17,7 @@ import crypto from 'node:crypto'
 import { createRequire } from 'node:module'
 import { copyFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
-import { attachClassroomDraftApiRoutes } from '../lib/classroom-notebook-route.mjs'
+import { attachClassroomDraftApiRoutes, refuseOtherReader } from '../lib/classroom-notebook-route.mjs'
 import { ALREADY_JOINED, installClassroomPasskeyRoutes, joinRefusal } from '../lib/classroom-passkey-routes.mjs'
 
 /** A recording id that names a file in a recordings directory and nothing else. */
@@ -668,6 +668,11 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     const solutionsVersion = req.body?.solutionsVersion ? String(req.body.solutionsVersion) : row.solutionsVersion
     res.json(store.upsertAssignment({ ...row, solutionsDocKey, solutionsVersion, bookPageFile }))
   })
+  // Asked by the homework's posted page, which anybody can read.
+  router.get('/assignments/:assignmentId/place', (req, res) => {
+    res.set('Cache-Control', 'no-store').sendStatus(store.getAssignment(req.params.assignmentId) ? 204 : 404)
+  })
+
   router.use((req, res, next) => {
     const principal = resolvePrincipal(req, store)
     if (!principal) return res.status(401).json({ error: 'Unauthorized' })
@@ -1207,6 +1212,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.get('/assignments/:assignmentId/mine', (req, res) => {
     const p = req.classroomPrincipal
     if (p.role !== 'student') return res.status(400).json({ error: 'Only a student has a submission of their own' })
+    if (refuseOtherReader(req, res)) return
     const row = store.getSubmission(req.params.assignmentId, p.studentId)
     if (!row) {
       const [waiting] = store.receipts(req.params.assignmentId, [p.studentId]).filter(receipt => receipt.problem)
@@ -1411,6 +1417,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.post('/assignments/:assignmentId/mine/upload', (req, res) => {
     const p = req.classroomPrincipal
     if (p.role !== 'student') return res.status(400).json({ error: 'Only a student can upload work of their own' })
+    if (refuseOtherReader(req, res)) return
     return receiveHandIn(req, res, req.params.assignmentId, store.getStudent(p.studentId))
   })
 
