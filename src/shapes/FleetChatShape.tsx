@@ -229,7 +229,7 @@ import {
   toFleetAgentDirectoryRow,
   fleetAgentLabelColor,
 } from './FleetAgentDirectoryRow'
-import { AgentMoveLine, AgentMoveProjects, AgentMoveReview, moveProjectRows, useAgentProjectMove } from './AgentProjectMove'
+import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, AgentMoveReview, moveProjectRows, useAgentProjectMove } from './AgentProjectMove'
 import {
   clearChatDisplayedUnreadSenders,
   finishUnreadRailDrag,
@@ -10311,6 +10311,7 @@ export function FleetUnreadAgentRailView({
             </button>
           ))}
         </span>}
+        {choosing && <AgentMoveHeading move={move} />}
         {enlarged && (
           <input
             ref={findRef}
