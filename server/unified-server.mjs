@@ -915,7 +915,7 @@ async function syncCourseLock(daemonKey) {
   const { collections } = courseProject ? await deriveBookCollections() : { collections: [] }
   const rows = courseLockRows({
     daemonKey, courseProject, knownProjects, collections,
-    agents: await fleetStore.getAliveAgents(),
+    agents: await fleetStore.getAliveAgents('syncCourseLock'),
     parents: app.locals.projectPickerParents?.() || {},
   })
   await sendDaemonEphemeral(daemonKey, 'sync-course-lock', { courseProject, rows }, { timeoutMs: 10_000 })
@@ -2532,7 +2532,7 @@ const _lastDaemonCapabilities = new Map()
 let _daemonCapabilitiesChanged = false
 // The daemons that route at least one live agent: every socket that receives
 // rows sees every live agent, so these are the daemons the map may name.
-const _routedDaemonKeys = createRoutedDaemonKeys(async () => await fleetStore?.getAliveAgents?.() || [])
+const _routedDaemonKeys = createRoutedDaemonKeys(async () => await fleetStore?.getAliveAgents?.('routedDaemonKeys') || [])
 // `routes` when the set of daemons routing a live agent may have changed: a
 // route set, a death or a revival, a daemon transition.
 function noteDaemonCapabilitiesChanged({ routes = false } = {}) {
@@ -2564,7 +2564,7 @@ async function daemonCapabilitiesSnapshot() {
 let _agentKeysSeeded = null
 function seedAgentBroadcastKeys(pendingIds) {
   _agentKeysSeeded ??= (async () => {
-    const agents = await fleetStore.getAliveAgents() || []
+    const agents = await fleetStore.getAliveAgents('seedAgentBroadcastKeys') || []
     const subscriptionsByOwner = await fleetStore.getSubscriptionsByOwners?.(agents.map(agent => agent.id)) || {}
     // Never seed an agent with a change waiting, whether it was pending when
     // this broadcast began or was queued while the store read was out.
@@ -4340,7 +4340,7 @@ function agentDaemonAddress(agent) {
 async function usageLimitMoveFor(agent, choices, daemonKey) {
   if (!agent?.usage_limit || !choices?.current) return { usage_limit_moves: [], usage_limit_move: null }
   const evidence = choices.accounts?.some(row => !('limited' in row))
-    ? limitEvidenceAgents(await fleetStore.getAliveAgents(), agent.id)
+    ? limitEvidenceAgents(await fleetStore.getAliveAgents('usageLimitMoveFor'), agent.id)
     : []
   const limited = await limitedAccounts(evidence, async other => {
     const { seat } = await agentRouteOrError(other)
@@ -9767,7 +9767,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (type === 'fleet-roster-truth') {
-    const agents = await fleetStore.getAliveAgents?.() || []
+    const agents = await fleetStore.getAliveAgents?.('wsRosterTruth') || []
     const totals = await fleetStore.getAgentSummary?.() || { total: agents.length }
     reply({
       totals,
@@ -10987,7 +10987,7 @@ async function dispatchFleetWsMessage(ws, msg) {
           : null
         const narrowed = searchAgent || resolvedAgentIds.length ? filtered : null
         const ids = named === null && narrowed === null
-          ? (await fleetStore.getAliveAgents()).slice(0, msg.limit || 50).map(agent => agent.id)
+          ? (await fleetStore.getAliveAgents('agentSearch')).slice(0, msg.limit || 50).map(agent => agent.id)
           : named && narrowed ? named.filter(id => narrowed.includes(id)) : named || narrowed || []
         const results = await stampNames(await agentIdentityRows(ids.slice(0, msg.limit || 50)))
         reply({ results, context: {}, unresolvedNames: [...unresolvedNames] })

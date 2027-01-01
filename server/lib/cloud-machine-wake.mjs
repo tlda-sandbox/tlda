@@ -110,7 +110,7 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
   // Following is in memory. After a restart, take up mail first tried recently.
   async function resumeFollowing() {
     if (!follow) return
-    for (const agent of await fleetStore.getAliveAgents()) {
+    for (const agent of await fleetStore.getAliveAgents('resumeFollowing')) {
       if (!agent.metadata?.agy_launch?.conversationId) continue
       const [pending] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
       const tried = pending && (await fleetStore.getEventById(pending.id))?.metadata?.hosted_dispatch?.[agent.id]
