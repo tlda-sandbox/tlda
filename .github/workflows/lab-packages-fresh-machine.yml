@@ -1,0 +1,78 @@
+name: A lab's packages on a fresh machine
+
+# A lab's own first chunk, run in a freshly installed Positron: once with no
+# packages at all, and once with the older CVXR somebody may already have.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/admiring-planck-4l24rz']
+    paths: ['.github/workflows/lab-packages-fresh-machine.yml', 'tests/classroom-fresh-machine/lab-install-test/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lab-packages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+        cvxr: [none, older]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    env: { EVERY_CHUNK: 1, CONSOLE_SHOWS: the answer is 1 2 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Driver
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          node -p "JSON.stringify({ private: true, dependencies: { fflate: require('./package-lock.json').packages['node_modules/fflate'].version, playwright: '1.62.0' } })" > "$RUNNER_TEMP/packages/package.json"
+          (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
+          mv "$RUNNER_TEMP/packages/node_modules" node_modules
+          node -e "const f = require('fflate'), fs = require('fs'), n = 'lab-install-test/lab-install-test.qmd'; fs.writeFileSync('lab.zip', f.zipSync({ [n]: fs.readFileSync('tests/classroom-fresh-machine/' + n) }))"
+      - name: Positron
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = macOS ]; then
+            curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+            hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
+            cp -R dmg/Positron.app /Applications/
+            APP=/Applications/Positron.app
+          else
+            curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
+            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+            DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"
+          fi
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+      # Wherever Positron is started from, R reads its own package folder from here.
+      - name: An empty package folder
+        run: |
+          LIBRARY="$RUNNER_TEMP/r-library"; [ "$RUNNER_OS" = Windows ] && LIBRARY=$(cygpath -m "$LIBRARY")
+          mkdir -p "$LIBRARY"
+          RENVIRON=$(Rscript -e 'cat(path.expand("~/.Renviron"))')
+          echo "R_LIBS_USER=$LIBRARY" > "$RENVIRON"
+          echo "R_LIBS_USER=$LIBRARY" >> "$GITHUB_ENV"
+      - name: The older CVXR
+        if: ${{ matrix.cvxr == 'older' }}
+        run: |
+          Rscript -e 'options(repos = "https://cloud.r-project.org"); install.packages("remotes"); remotes::install_version("CVXR", "1.0-15", upgrade = "never"); cat("CVXR", format(packageVersion("CVXR")), "\n")'
+      - name: The lab's first two chunks
+        run: |
+          Rscript -e '.libPaths(); for (p in c("tidyverse", "CVXR", "knitr", "rmarkdown")) cat(p, if (nzchar(system.file(package = p))) format(packageVersion(p)) else "not installed", "\n")'
+          node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" lab.zip "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lab-${{ matrix.os }}-${{ matrix.cvxr }}
+          path: ${{ runner.temp }}/evidence
