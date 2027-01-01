@@ -63,7 +63,7 @@ equal(fleetAgentMachineIconKind('davids-macbook-air-2'), 'laptop', 'an Air earns
 equal(fleetAgentMachineIconKind('imac'), 'desktop', 'an iMac earns the monitor')
 equal(fleetAgentMachineIconKind('cloud'), 'cloud', 'cloud earns the cloud')
 equal(fleetAgentMachineIconKind('dsci8q01'), 'server', 'QTM earns the server stack')
-equal(fleetAgentMachineIconKind('workstation-9'), 'box', 'an unlisted box keeps a generic glyph')
+equal(fleetAgentMachineIconKind('workstation-9'), '', 'an unlisted box shows no glyph')
 equal(fleetAgentMachineIconKind(''), '', 'no machine, no glyph')
 
 const {

@@ -651,9 +651,9 @@ export function fleetAgentSubscriptions(agent: any): FleetAgentSubscription[] {
     })
 }
 
-export type FleetAgentMachineIconKind = 'mini' | 'laptop' | 'desktop' | 'cloud' | 'server' | 'box' | ''
+export type FleetAgentMachineIconKind = 'mini' | 'laptop' | 'desktop' | 'cloud' | 'server' | ''
 
-/** Which small machine glyph a daemon's box name earns beside the model. */
+/** Which small machine glyph a daemon's box name earns beside the model. An unrecognised box earns none. */
 export function fleetAgentMachineIconKind(machine: string): FleetAgentMachineIconKind {
   const name = String(machine || '').trim().toLowerCase()
   if (!name) return ''
@@ -662,7 +662,7 @@ export function fleetAgentMachineIconKind(machine: string): FleetAgentMachineIco
   if (name.includes('imac')) return 'desktop'
   if (name.includes('air') || name.includes('book') || name.includes('laptop')) return 'laptop'
   if (name.includes('qtm') || name.includes('dsci') || name.includes('cluster') || name.includes('slurm') || name.includes('server')) return 'server'
-  return 'box'
+  return ''
 }
 
 export function toFleetAgentDirectoryRow(agent: any, options: FleetAgentDirectoryFormatOptions = {}): FleetAgentDirectoryRowModel {

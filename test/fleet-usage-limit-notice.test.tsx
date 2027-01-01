@@ -252,9 +252,8 @@ test('repeat refusals and incoming messages preserve the move until the agent ac
     })
     try {
       assert.equal(view.host.querySelector('select'), null, 'accounts are quiet inline choices, not a native dropdown')
-      assert.match(view.host.textContent!, /Move to alternate — appears full/)
-      assert.match(view.host.textContent!, /offline — unavailable/)
-      assert.match(view.host.textContent!, /personal \(Reader\)/)
+      assert.match(view.host.textContent!, /Move to personal \(Reader\) · alternate \(full\)\./, 'one with room first, full for short')
+      assert.doesNotMatch(view.host.textContent!, /offline/, 'seats that cannot be used are left out')
       assert.equal(view.host.querySelector('[aria-label="Move to offline"]'), null, 'an unavailable account is not a button')
       assert.deepEqual(moves, [])
       await click(view.host.querySelector('[aria-label="Move to alternate"]')!)
