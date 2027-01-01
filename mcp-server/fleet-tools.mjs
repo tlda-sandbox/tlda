@@ -8053,6 +8053,7 @@ export function formatDroppedUnionWarning(dropped = [], reachedIds = []) {
 // would be replacing honesty with paraphrase).
 export function spawnMailboxIsError(data) {
   if (!data || typeof data !== 'object') return true;
+  if (data.status === 'failed' && data.expired) return false;
   if (data.status === 'failed' || data.status === 'indeterminate' || data.status === 'unknown') return true;
   return data.status === 'completed' && !!data.live && data.live.state !== 'live';
 }
@@ -8096,8 +8097,13 @@ export function formatSpawnMailboxStatus(data) {
     if (data.status === 'failed') return `AGY could not start ${label}. ${data.error || data.reason}`;
     if (data.status === 'indeterminate') return `AGY startup for ${label} is indeterminate. ${data.error || data.reason} Fleet kept the reservation when the launch went unconfirmed.`;
   }
+  if (data.status === 'expired' || data.expired) {
+    const last = data.launch_hold ? ` ${data.launch_hold}` : '';
+    return `⏳ ${label} has no launch verdict yet.${last} The mailbox deadline did not cancel the request. Poll mint-mailbox ${data.mailbox_id} for the outcome.`;
+  }
   switch (data.status) {
     case 'pending': {
+      if (data.launch_hold) return `⏳ ${label} is waiting. ${data.launch_hold} Poll mint-mailbox ${data.mailbox_id} for the outcome.`;
       const waited = data.waited_ms != null ? `${Math.round(data.waited_ms / 1000)}s in` : 'launching';
       const bound = data.remaining_ms != null
         ? `verdict due within ~${Math.round(data.remaining_ms / 1000)}s (bounded: this id stops being pending at ${data.deadline_at || 'its deadline'})`
@@ -8113,10 +8119,6 @@ export function formatSpawnMailboxStatus(data) {
       return `✅ ${label} joined.${task}${renamed} Addressable now — chat or delegate to ${data.agent_id}.`;
     }
     case 'failed': {
-      if (data.expired) {
-        const waited = data.waited_ms != null ? ` in ${Math.round(data.waited_ms / 1000)}s` : '';
-        return `❌ No launch verdict for ${label}${waited}: stuck, not slow — the mailbox deadline passed with no answer from the launch. Check the daemon/box; re-mint rather than wait.`;
-      }
       return `❌ Launch of ${label} failed: ${data.error || data.reason || 'no reason recorded'}. This will not resolve — re-mint rather than wait. The minted task is retracted; verify in tasks().`;
     }
     case 'indeterminate':

@@ -20,6 +20,8 @@ export async function buildSpawnMailboxStatus(entry, { findAgent = null, nowMs =
     mailbox_id: entry.id,
     status: entry.status,
     kind: entry.kind || null,
+    ...(meta.launchHold !== undefined && (entry.status === 'pending' || entry.status === 'expired') &&
+      { launch_hold: meta.launchHold }),
     ...(meta.cloudProvider && { cloud_provider: meta.cloudProvider }),
     ...(meta.cloudProvider === 'agy' && meta.account && { account: meta.account }),
     agent_id: result.agentId || result.agent_id || meta.agentId || null,

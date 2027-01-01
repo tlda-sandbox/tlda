@@ -16,6 +16,7 @@ import Database from 'better-sqlite3'
 import { ResilientWS, rejectWsRequests, startWsRequest } from '../../shared/fleet-transport.mjs'
 import { FleetStore } from './fleet-store.mjs'
 import { openBrokerDaemon } from './test-support/broker-daemon.mjs'
+import { createLaunchPressureThrottle, mintPressureReporter, parseHostMemoryPressure } from '../../daemon/launch-pressure-throttle.mjs'
 
 const NATS_SERVER = process.env.NATS_SERVER || 'nats-server'
 const HAVE_NATS = spawnSync(NATS_SERVER, ['--version']).status === 0
@@ -34,7 +35,7 @@ async function unusedPort() {
   return port
 }
 
-async function startServer(t) {
+async function startServer(t, env = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-mint-machine-'))
   const dbPath = join(dir, 'fleet.db')
   const store = new FleetStore(dbPath, { taskDoc: false })
@@ -68,6 +69,7 @@ async function startServer(t) {
       ...process.env, HOST: '127.0.0.1', PORT: String(port), PROJECTS_DIR: join(dir, 'projects'), TLDA_FLEET_DB: dbPath,
       TLDA_CONFIG_DIR: configDir, TLDA_ENV: ENV_NAME, TLDA_TOKEN_RW: TOKEN, TLDA_BROKER_PASSWORD: BROKER_PASSWORD,
       TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1',
+      ...env,
       // Plain HTTP, whatever certificate this machine has.
       TLDA_TLS_CERT: join(dir, 'no-cert.pem'), TLDA_TLS_KEY: join(dir, 'no-key.pem'),
     },
@@ -145,7 +147,7 @@ const mintsOn = daemon => daemon.rpcs.filter(rpc => rpc.op === 'mint')
 async function until(check, label) {
   const deadline = Date.now() + 30_000
   for (;;) {
-    if (check()) return
+    if (await check()) return
     if (Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`)
     await new Promise(resolve => setTimeout(resolve, 100))
   }
@@ -169,4 +171,48 @@ test('a named machine mints there; an unconnected one is refused with the list; 
   assert.equal(usual.error, undefined, JSON.stringify(usual))
   await until(() => mintsOn(mini).length === 1, 'the mint on mini')
   assert.equal(mintsOn(air).length, 1, 'an omitted machine does not go to air')
+})
+
+test('a held mint reports to its requester once and the original mailbox completes after expiry', { skip: SKIP, timeout: 120_000 }, async t => {
+  const { request, openDaemon, read } = await startServer(t, {
+    TLDA_SPAWN_LOGIN_DEADLINE_MS: '1800', TLDA_SPAWN_MAILBOX_DEADLINE_MS: '2100',
+  })
+  const air = await openDaemon('air')
+  const mini = await openDaemon('mini')
+  const { result } = await mint(request, { machine: 'air:testing' })
+  await until(() => mintsOn(air).length === 1, 'mint RPC')
+  const { params } = mintsOn(air)[0]
+  assert.equal(params.mailbox_id, result.mailbox_id)
+  const poll = async () => (await request({ type: 'mint-mailbox', mailbox_id: result.mailbox_id })).result
+  const notices = () => read(db => db.prepare(`
+    SELECT e.text, r.agent_id FROM events e JOIN recipients r ON e.id = r.event_id
+    WHERE e.type = 'chat' AND json_extract(e.metadata, '$.mailbox_id') = ?
+  `).all(result.mailbox_id))
+  const release = Promise.withResolvers()
+  const levels = ['2', '2', '4', '1']
+  const throttle = createLaunchPressureThrottle({
+    probePressure: async () => parseHostMemoryPressure(levels.shift()),
+    sleep: async () => { if (levels.length === 1) await release.promise },
+  })
+  const admitted = throttle.admit('mint', { name: params.name,
+    onLifecycleEvent: mintPressureReporter(params, msg => air.socket.send({ ...msg, operation_id: randomUUID() })) })
+  await until(async () => (await poll()).launch_hold?.includes('level 4'), 'the latest hold')
+  await until(() => notices().length > 0, 'the requester notice')
+  assert.match(notices()[0].text, /memory pressure on air .*level 2/)
+  assert.equal(notices()[0].agent_id, MINTER)
+  const resume = { type: 'mint-pressure', agent_id: params.agent_id, mailbox_id: params.mailbox_id, level: null }
+  mini.socket.send({ ...resume, operation_id: randomUUID() })
+  air.socket.send({ ...resume, agent_id: MINTER, operation_id: randomUUID() })
+  await until(async () => (await poll()).status === 'expired', 'the mailbox deadline')
+  assert.match((await poll()).launch_hold, /level 4/)
+  assert.equal(notices().length, 1)
+  assert.ok(!air.rpcs.some(r => r.op === 'capture-pane'))
+  release.resolve()
+  await admitted
+  await until(async () => (await poll()).launch_hold === null, 'resumed, still awaiting login')
+  const login = await request({ type: 'login', agent_id: params.agent_id, daemon_key: 'air:testing' })
+  assert.equal(login.error, undefined)
+  await until(async () => (await poll()).status === 'completed', 'the matching late login')
+  assert.equal((await poll()).launch_hold, undefined)
+  assert.equal(mintsOn(air).length, 1)
 })

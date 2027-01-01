@@ -243,7 +243,7 @@ import { previewWatchFailure } from './lib/preview-integration.mjs'
 import { createAgentRuntimeStatusStore, RUNTIME_KIND, RUNTIME_STATUS } from './lib/agent-runtime-status.mjs'
 import { createHumanPresenceTracker } from './lib/human-presence.mjs'
 import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs'
-import { createMintProgressNotice } from './lib/mint-owner-notice.mjs'
+import { createMintProgressNotice, recordMintPressure } from './lib/mint-owner-notice.mjs'
 import { startupProblemText, whoStarted } from './lib/agent-startup-problem.mjs'
 import { createViewingPresence } from './lib/viewing-presence.mjs'
 import { createPresenceContext } from './lib/presence-context.mjs'
@@ -2878,7 +2878,7 @@ function deliverSpawnOutcomeFailure(entry, detail, pendingAgentId) {
 // delivers, saying it could not look, because a missing pane must never turn
 // into a missing notice.
 function deliverSpawnNoAnswer(entry, detail) {
-  if (entry.kind !== 'spawn' || !entry.ownerId) return
+  if (entry.kind !== 'spawn' || !entry.ownerId || entry.meta.launchHold) return
   const label = detail.label || entry.meta?.name || entry.meta?.agentId || 'mint'
   const agentId = detail.agentId || entry.meta?.agentId || null
   const observed = async () => {
@@ -2903,7 +2903,7 @@ function deliverSpawnNoAnswer(entry, detail) {
   // Not optional-chained, for the same reason the launch-failure delivery is not:
   // a delivery that silently no-ops when the method is missing reproduces the
   // exact defect it exists to close.
-  Promise.resolve(observed()).then(terminal => chatMintProgress(
+  Promise.resolve(observed()).then(terminal => !entry.meta.launchHold && chatMintProgress(
     entry,
     // Worded as what it is: a launch still in progress. Ending this with the
     // label `login-timeout` read as a failure, and on 2026-11-11 a caller killed
@@ -3438,6 +3438,7 @@ async function performSpawnRelay(caller, msg) {
       name: spawnName,
       agentId: targetAgentId,
       machineId,
+      ...(pendingAgentId && { daemonKey: `${machineId}:${route.env_name}` }),
       fresh: !!fresh,
       respawn: refresh ? false : resolved.respawn,
       refresh: !!refresh,
@@ -3603,6 +3604,7 @@ async function performSpawnRelay(caller, msg) {
   }
   const spawnRequest = {
     agent_id: targetAgentId,
+    ...(pendingAgentId && { mailbox_id: mailbox.id }),
     friendly_name: reservedFriendlyName || undefined,
     pretty_name: pendingAgentId ? (requestedPrettyName ?? undefined) : undefined,
     name: resolved.name || undefined,
@@ -14568,6 +14570,14 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     } catch (e) {
       console.error(`[fleet-daemon] plan-mode-prompt write: ${e.message}`)
     }
+    return
+  }
+
+  if (type === 'mint-pressure') {
+    const entry = mailboxLibrarian.get(msg.mailbox_id)
+    const hold = recordMintPressure(entry, ws._daemonKey, msg, spawnLibrarian)
+    if (hold) await chatMintProgress(entry, `**\`${entry.meta.name}\` is waiting.** ${hold}`,
+      { type: 'mint_pressure', mailbox_id: entry.id, agent_id: entry.meta.agentId })
     return
   }
 
