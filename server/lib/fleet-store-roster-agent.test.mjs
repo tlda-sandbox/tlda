@@ -5,6 +5,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { FleetStore } from './fleet-store.mjs'
+import { FleetStoreClient } from './fleet-store-client.mjs'
+import { courseLockRows } from './course-lock-rows.mjs'
 import { FLEET_STORE_METHODS } from './fleet-store-methods.mjs'
 
 function insertAgent(store, row) {
@@ -21,6 +23,57 @@ function insertAgent(store, row) {
     metadata: JSON.stringify(row.metadata || {}),
   })
 }
+
+test('the worker returns the same course rows, daemon keys and roster prefix without sending the roster', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-roster-reads-'))
+  const dbPath = join(dir, 'fleet.db')
+  let client
+  t.after(async () => { await client?.close(); rmSync(dir, { recursive: true, force: true }) })
+  const store = new FleetStore(dbPath, { taskDoc: false })
+  const daemonKey = 'machine:testing'
+  try {
+    const at = '2026-07-27T10:00:00.000Z'
+    for (const name of ['student', 'teacher', 'moved', 'reserved', 'gone', 'starting', 'other']) {
+      insertAgent(store, {
+        id: 'fleet:' + name, friendlyName: name, registeredAt: at, lastSeen: at,
+        metadata: { project: name === 'other' ? 'other' : 'chapter', spawn_daemon_key: daemonKey, shell: name === 'reserved' },
+      })
+      if (name !== 'starting') store.db.prepare('INSERT INTO agent_daemon_routes (agent_id,daemon_key) VALUES (?,?)')
+        .run('fleet:' + name, name === 'moved' ? 'second:testing' : name === 'gone' || name === 'reserved' ? 'absent:testing' : daemonKey)
+    }
+    store.db.prepare("UPDATE agents SET human=1 WHERE id='fleet:teacher'").run()
+    store.db.prepare("UPDATE agents SET dead=1 WHERE id='fleet:gone'").run()
+  } finally { store.close() }
+
+  client = new FleetStoreClient(dbPath, { taskDoc: false })
+  await client.ready()
+  const roster = await client.getAliveAgents('control')
+  const inputs = { daemonKey, knownProjects: ['chapter', 'book'], courseProject: 'book', parents: { chapter: 'book' } }
+  const rows = await client.getCourseLockRows(inputs)
+  assert.deepEqual(rows, courseLockRows({ ...inputs, agents: roster }))
+  assert.deepEqual(rows.map(r => [r.fleetId, r.course]), [['fleet:student', true], ['fleet:starting', true], ['fleet:other', false]])
+  assert.deepEqual(await client.getRoutedDaemonKeys(), new Set(roster.map(agent => agent.route_daemon_key).filter(Boolean)))
+  assert.deepEqual(await client.getRoutedDaemonKeys(), new Set([daemonKey, 'second:testing']))
+  const projected = []
+  client.setRuntimeProjector(agent => { projected.push(agent.id); return { status: 'awake' } })
+  const ids = roster.slice(0, 2).map(agent => agent.id)
+  assert.deepEqual(await client.getRosterHeadIds(2), ids)
+  assert.deepEqual(projected, [])
+  const { agents, matched } = await client.getRosterHead(2)
+  assert.equal(matched, roster.length)
+  assert.deepEqual(agents.map(agent => agent.id), ids)
+  assert.deepEqual(projected, ids)
+  assert.ok(agents.every(agent => agent.runtime_status.status === 'awake'))
+  await client.setAgentDaemonRoute('fleet:moved', 'third:testing')
+  assert.deepEqual(await client.getRoutedDaemonKeys(), new Set([daemonKey, 'third:testing']))
+  await client.markDead('fleet:moved')
+  assert.deepEqual(await client.getRoutedDaemonKeys(), new Set([daemonKey]))
+  await client.markAlive('fleet:moved')
+  assert.deepEqual(await client.getRoutedDaemonKeys(), new Set([daemonKey, 'third:testing']))
+  const stats = client.queueStats().byMethod.getAliveAgents
+  assert.equal(stats.calls, 1)
+  assert.deepEqual(stats.byCaller, { control: 1 })
+})
 
 test('shell reservations are not roster agents', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-fleet-roster-agent-'))

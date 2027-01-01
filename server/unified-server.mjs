@@ -148,7 +148,6 @@ import { sendDaemonHelloProjectHeads } from './lib/daemon-hello-project-heads.mj
 import { bookNeighboursForMember, configuredPrimaryBook, deriveBookCollections, mayBeLinkedBookMember, servedMemberTitle } from './lib/book-collections.mjs'
 import { unpostedDecks, withUnpostedDecks } from './lib/unposted-decks.mjs'
 import { courseLocationWarnings } from './lib/course-location-warning.mjs'
-import { courseLockRows } from './lib/course-lock-rows.mjs'
 import { clearSourceSyncConflicts, clearSourceSyncRefusal, describeStuckEntry, recordSourceSyncConflicts, recordSourceSyncRefusal, sourceConflictOwner, staleSourceSyncEntries } from './lib/source-sync-conflicts.mjs'
 import { createSourceRoomDaemon, sourceRoomDaemonKey } from './lib/source-room-daemon.mjs'
 import { sourcePartsIndex } from './lib/source-parts-index.mjs'
@@ -913,9 +912,8 @@ async function syncCourseLock(daemonKey) {
   const courseProject = configuredPrimaryBook()
   const knownProjects = (await listProjects()).map(project => project.name)
   const { collections } = courseProject ? await deriveBookCollections() : { collections: [] }
-  const rows = courseLockRows({
+  const rows = await fleetStore.getCourseLockRows({
     daemonKey, courseProject, knownProjects, collections,
-    agents: await fleetStore.getAliveAgents('syncCourseLock'),
     parents: app.locals.projectPickerParents?.() || {},
   })
   await sendDaemonEphemeral(daemonKey, 'sync-course-lock', { courseProject, rows }, { timeoutMs: 10_000 })
@@ -2532,7 +2530,7 @@ const _lastDaemonCapabilities = new Map()
 let _daemonCapabilitiesChanged = false
 // The daemons that route at least one live agent: every socket that receives
 // rows sees every live agent, so these are the daemons the map may name.
-const _routedDaemonKeys = createRoutedDaemonKeys(async () => await fleetStore?.getAliveAgents?.('routedDaemonKeys') || [])
+const _routedDaemonKeys = createRoutedDaemonKeys(() => fleetStore.getRoutedDaemonKeys())
 // `routes` when the set of daemons routing a live agent may have changed: a
 // route set, a death or a revival, a daemon transition.
 function noteDaemonCapabilitiesChanged({ routes = false } = {}) {
@@ -9767,13 +9765,14 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (type === 'fleet-roster-truth') {
-    const agents = await fleetStore.getAliveAgents?.('wsRosterTruth') || []
-    const totals = await fleetStore.getAgentSummary?.() || { total: agents.length }
+    const limit = Math.max(1, Math.min(Number(msg.limit) || 50, 500))
+    const { agents, matched } = await fleetStore.getRosterHead(limit)
+    const totals = await fleetStore.getAgentSummary?.() || { total: matched }
     reply({
       totals,
-      agents: agents.slice(0, Math.max(1, Math.min(Number(msg.limit) || 50, 500))).map(agentWithDaemonCapabilities),
-      shown: Math.min(agents.length, Math.max(1, Math.min(Number(msg.limit) || 50, 500))),
-      matched: agents.length,
+      agents: agents.map(agentWithDaemonCapabilities),
+      shown: Math.min(matched, limit),
+      matched,
       wholeFleet: totals,
     })
     return
@@ -10987,7 +10986,7 @@ async function dispatchFleetWsMessage(ws, msg) {
           : null
         const narrowed = searchAgent || resolvedAgentIds.length ? filtered : null
         const ids = named === null && narrowed === null
-          ? (await fleetStore.getAliveAgents('agentSearch')).slice(0, msg.limit || 50).map(agent => agent.id)
+          ? await fleetStore.getRosterHeadIds(msg.limit || 50)
           : named && narrowed ? named.filter(id => narrowed.includes(id)) : named || narrowed || []
         const results = await stampNames(await agentIdentityRows(ids.slice(0, msg.limit || 50)))
         reply({ results, context: {}, unresolvedNames: [...unresolvedNames] })

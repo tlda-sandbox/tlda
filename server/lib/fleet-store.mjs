@@ -57,6 +57,7 @@ import { createTaskDocMaterializer } from './task-doc-materializer.mjs';
 import { CHAT_HISTORY_EVENT_TYPES, agentSpansCover, earlierBound, laterBound, resolveNameAt } from './fleet-history.mjs';
 import { appendSlowQueryLine } from './slowquery-log.mjs';
 import { fleetTableRow } from './fleet-roster-page.mjs';
+import { courseLockRows } from './course-lock-rows.mjs';
 
 export { CHAT_HISTORY_EVENT_TYPES } from './fleet-history.mjs';
 
@@ -2979,6 +2980,7 @@ export class FleetStore {
     this._aliveAgentById = this._aliveAgentRegistry.index('byId', a => a.id);
     this._aliveAgentByName = this._aliveAgentRegistry.index('byName', a => a.friendly_name || []);
     this._aliveAgentByLabel = this._aliveAgentRegistry.index('byLabel', a => labelsForAgent(a));
+    this._aliveAgentByDaemon = this._aliveAgentRegistry.index('byDaemon', a => a.route_daemon_key || []);
     this._aliveAgentRosterView = this._aliveAgentRegistry.view(
       () => true,
       { key: 'fleet-roster:alive', compare: compareAgentsForRoster }
@@ -5300,6 +5302,26 @@ export class FleetStore {
       if (!unavailable.has(candidate.toLowerCase())) return candidate;
     }
     throw new Error(`No available friendly-name variant for "${requested}"`);
+  }
+
+  // These reads use the maintained roster's membership and order. Only the
+  // answer crosses the worker boundary, so no unused agent is runtime-stamped.
+  getCourseLockRows(inputs) {
+    return courseLockRows({ ...inputs, agents: this.getAliveAgents() });
+  }
+
+  getRoutedDaemonKeys() {
+    this._ensureAgentRegistryLoaded();
+    return new Set(this._aliveAgentByDaemon.keys());
+  }
+
+  getRosterHead(limit) {
+    const roster = this.getAliveAgents();
+    return { agents: roster.slice(0, limit), matched: roster.length };
+  }
+
+  getRosterHeadIds(limit) {
+    return this.getAliveAgents().slice(0, limit).map(agent => agent.id);
   }
 
   getAliveAgents() {
