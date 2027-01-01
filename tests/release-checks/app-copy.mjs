@@ -3,9 +3,9 @@
 // init` and self-host setup. Everything listens on this machine only, and
 // stop() ends every process it started.
 import { execFile, execFileSync, spawn } from 'node:child_process'
-import { appendFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { connect, createServer } from 'node:net'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { promisify } from 'node:util'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -32,6 +32,46 @@ function listeners(groups) {
 
 const isLocal = address => address.startsWith('127.') || address.startsWith('[::1]')
 
+function requireOutsideGit(dir) {
+  let existing = resolve(dir)
+  while (!existsSync(existing)) existing = dirname(existing)
+  const cwd = realpathSync(existing)
+  let repository
+  try {
+    repository = execFileSync('git', ['rev-parse', '--absolute-git-dir'], {
+      cwd, env: { PATH: process.env.PATH, GIT_DISCOVERY_ACROSS_FILESYSTEM: '1', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', LC_ALL: 'C' },
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+    }).trim()
+  } catch (error) {
+    if (error.status === 128 && error.stderr?.startsWith('fatal: not a git repository')) return
+    throw new Error(`Could not verify the release check folder ${dir}: ${error.message}`, { cause: error })
+  }
+  throw new Error(`The release check folder ${dir} is inside the Git repository ${repository}. The app copy did not start.`)
+}
+
+// Source edits need Git proposals to this copy's own server. Disable every
+// other push, including a sandbox hook or an accidentally inherited remote.
+export function privateCopyGitEnv(dir, ...origins) {
+  const hooks = resolve(dir, 'git-hooks')
+  mkdirSync(hooks, { recursive: true })
+  writeFileSync(join(hooks, 'pre-push'), `#!/usr/bin/env node
+const target = process.argv[3]
+const origin = URL.canParse(target) ? new URL(target).origin : null
+if (!${JSON.stringify(origins)}.includes(origin)) {
+  console.error('Release check Git pushes are allowed only to its own loopback server.')
+  process.exitCode = 1
+}
+`, { mode: 0o700 })
+  return {
+    GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
+    GIT_ALLOW_PROTOCOL: 'http', NO_PROXY: '127.0.0.1',
+    GIT_CONFIG_COUNT: '3',
+    GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
+    GIT_CONFIG_KEY_1: 'http.proxy', GIT_CONFIG_VALUE_1: 'http://127.0.0.1:1',
+    GIT_CONFIG_KEY_2: 'http.followRedirects', GIT_CONFIG_VALUE_2: 'false',
+  }
+}
+
 /**
  * The browser's way to the copy, which a check can cut and restore like a lost
  * connection: every open connection drops and new ones are refused.
@@ -55,6 +95,10 @@ async function openNetwork(port, target) {
 }
 
 export async function startCopy({ appDir, dir, natsServer = 'nats-server', withDaemon = false, services = {} }) {
+  requireOutsideGit(appDir)
+  requireOutsideGit(dir)
+  const tempRoot = process.env.TMPDIR || '/tmp'
+  requireOutsideGit(tempRoot)
   const configDir = join(dir, 'config')
   for (const sub of ['config', 'projects', 'uploads', 'home']) mkdirSync(join(dir, sub), { recursive: true })
   const [port, brokerPort, brokerWsPort, browserPort] = await unusedPorts(4)
@@ -64,7 +108,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   // project and the millisecond, so copies sharing one could share a build. The
   // name is short because the daemon keeps a socket there, and a socket's whole
   // path can be no longer than about a hundred characters.
-  const temporary = mkdtempSync(join(process.env.TMPDIR || '/tmp', 'c-'))
+  const temporary = mkdtempSync(join(tempRoot, 'c-'))
   // Built from nothing, so no setting or credential of the caller reaches it.
   const env = {
     PATH: process.env.PATH, ...(process.env.TEXMFHOME ? { TEXMFHOME: process.env.TEXMFHOME } : {}), LANG: 'C.UTF-8', HOME: join(dir, 'home'), TMPDIR: temporary,
@@ -74,6 +118,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
     GIT_AUTHOR_NAME: 'release-checks', GIT_AUTHOR_EMAIL: 'checks@example.test',
     GIT_COMMITTER_NAME: 'release-checks', GIT_COMMITTER_EMAIL: 'checks@example.test',
     ...services.env,
+    ...privateCopyGitEnv(dir, origin, browserOrigin),
   }
   const setup = args => execFileSync(process.execPath, args, {
     cwd: appDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
