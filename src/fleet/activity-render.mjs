@@ -2580,7 +2580,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
     : '')
   const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
   const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' + (roomyWork ? ' roomy-work' : '') : ''
-  const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">
+  const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false"${roomyWork ? ' data-follow-on-collapse' : ''}>
       <span class="activity-expand" aria-hidden="true"></span>
       ${roomyWork ? '' : '<span class="activity-expand-label">Expand activity</span>'}
       <span class="activity-latest-prose${liveWork ? ' roomy-live' : ''}">${esc(foldSummary)}</span>
