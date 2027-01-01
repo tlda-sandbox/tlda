@@ -14,6 +14,7 @@ const dated = /^\d{4}-\d\d-\d\d$/
 const fail = message => { throw new Error(message) }
 const readJSON = path => JSON.parse(fs.readFileSync(path, 'utf8'))
 const mkdir = path => fs.mkdirSync(path, { mode: 0o700 })
+const entriesOf = path => fs.readdirSync(path).filter(name => name !== '.DS_Store')
 
 function directory(path) {
   if (!isAbsolute(path) || resolve(path) !== path || path === sep || fs.realpathSync(path) !== path ||
@@ -35,7 +36,7 @@ function checkTree(root, device = fs.lstatSync(root).dev) {
 }
 
 function layout(root, expected, optional = []) {
-  const entries = fs.readdirSync(root)
+  const entries = entriesOf(root)
   for (const name of expected) if (!entries.includes(name)) fail(`Missing ${join(root, name)}`)
   for (const name of entries) {
     if (![...expected, ...optional].includes(name)) fail(`Unexpected entry: ${join(root, name)}`)
@@ -74,7 +75,7 @@ function termRoots(root) {
 
 // Inspect a stopped database without creating a WAL or shared memory file.
 // Stored artifact names are relative to classroom storage, never external paths.
-function databaseCounts(root) {
+function databaseCounts(root, requireArchives = false) {
   const file = join(root, 'classroom.db')
   const db = new DatabaseSync(pathToFileURL(file).href + '?immutable=1', { readOnly: true })
   try {
@@ -96,6 +97,10 @@ function databaseCounts(root) {
             fail(`Unsafe path in ${file} ${table}.${column}: ${value}`)
           }
         }
+        if (requireArchives && row.archive_file) {
+          const archive = join(root, 'files', row.content_ref, 'received', row.archive_file)
+          if (!fs.statSync(archive).isFile()) fail(`Missing hand-in: ${archive}`)
+        }
       }
     }
     const count = table => db.prepare(`SELECT count(*) AS n FROM ${table}`).get().n
@@ -110,17 +115,17 @@ function databaseCounts(root) {
   } finally { db.close() }
 }
 
-function inspect(root, hashes = false, live = root) {
-  const counts = { ...databaseCounts(root), drafts: 0, inkSnapshots: 0, histories: 0, recordings: 0, files: 0, bytes: 0 }
+function inspect(root, hashes = false) {
+  const counts = { ...databaseCounts(root, hashes), drafts: 0, inkSnapshots: 0, histories: 0, recordings: 0, files: 0, bytes: 0 }
   const checksums = Object.create(null)
   const buffer = Buffer.alloc(256 * 1024)
   const device = fs.statSync(root).dev
   function visit(name) {
-    const path = join(name === 'classroom.db' ? root : live, name)
+    const path = join(root, name)
     const stat = checkEntry(path, device)
     if (stat.isDirectory()) {
       if (name.endsWith('/draft.git')) counts.drafts++
-      for (const child of fs.readdirSync(path)) visit(join(name, child))
+      for (const child of entriesOf(path)) visit(join(name, child))
       return
     }
     counts.files++
@@ -145,7 +150,7 @@ function inspect(root, hashes = false, live = root) {
 function copyTree(source, target, device = fs.statSync(source).dev) {
   if (checkEntry(source, device).isDirectory()) {
     mkdir(target)
-    for (const name of fs.readdirSync(source)) copyTree(join(source, name), join(target, name), device)
+    for (const name of entriesOf(source)) copyTree(join(source, name), join(target, name), device)
   } else {
     // Copy on write where available. Every copy has its own inode.
     fs.copyFileSync(source, target, fs.constants.COPYFILE_EXCL | fs.constants.COPYFILE_FICLONE)
@@ -167,14 +172,57 @@ function writeStatus(file, status) {
   } finally { fs.closeSync(fd) }
 }
 
+function removeUnfinished(parent) {
+  for (const name of entriesOf(parent)) {
+    const match = /^\.night-(?:(\d+)-)?[A-Za-z0-9]{6}$/.exec(name)
+    if (!match) continue
+    if (match[1]) {
+      try {
+        process.kill(Number(match[1]), 0)
+        fail(`Another backup is running under ${parent}`)
+      } catch (error) { if (error.code !== 'ESRCH') throw error }
+    }
+    const path = join(parent, name)
+    directory(path)
+    checkTree(path, fs.statSync(parent).dev)
+    layout(path, [], [...payload, 'checksums.json', 'classroom.db-journal', 'classroom.db-shm', 'classroom.db-wal'])
+    fs.rmSync(path, { recursive: true })
+  }
+}
+
 function backupPaths(parent) {
-  return fs.readdirSync(parent).sort().map(name => {
+  return entriesOf(parent).sort().map(name => {
     const path = join(parent, name)
     if (!dated.test(name)) fail(`Unexpected backup entry: ${path}`)
     directory(path)
     layout(path, [...payload, 'checksums.json'])
     return path
   })
+}
+
+async function saveNight(root, parent, day, first) {
+  const target = join(parent, day)
+  for (let attempt = 1; ; attempt++) {
+    if (fs.existsSync(target)) fail(`Backup already exists at ${target}`)
+    const temp = fs.mkdtempSync(join(parent, `.night-${process.pid}-`))
+    try {
+      if (!first) {
+        const db = new DatabaseSync(join(root, 'classroom.db'), { readOnly: true })
+        try { await backup(db, join(temp, 'classroom.db')) } finally { db.close() }
+        for (const name of ['files', 'rooms']) copyTree(join(root, name), join(temp, name))
+        fs.writeFileSync(join(temp, 'checksums.json'), JSON.stringify(inspect(temp, true)), { mode: 0o600 })
+      } else {
+        for (const name of [...payload, 'checksums.json']) copyTree(join(first, name), join(temp, name))
+      }
+      const report = readJSON(join(temp, 'checksums.json'))
+      verify(temp, report)
+      fs.renameSync(temp, target)
+      return { target, counts: report.counts }
+    } catch (error) {
+      fs.rmSync(temp, { recursive: true, force: true })
+      if (attempt === 3) throw error
+    }
+  }
 }
 
 async function nightly(root) {
@@ -187,6 +235,7 @@ async function nightly(root) {
     fs.chmodSync(root, 0o700)
     const expired = []
     for (const parent of roots) {
+      removeUnfinished(parent)
       const previous = backupPaths(parent)
       if (previous.some(path => basename(path) >= day)) fail(`A backup dated ${day} or later already exists under ${parent}`)
       for (const path of previous.slice(0, -29)) {
@@ -197,29 +246,11 @@ async function nightly(root) {
     }
     let first
     for (const parent of roots) {
-      const target = join(parent, day)
-      if (fs.existsSync(target)) fail(`Backup already exists at ${target}`)
-      const temp = fs.mkdtempSync(join(parent, '.night-'))
-      try {
-        if (!first) {
-          const db = new DatabaseSync(join(root, 'classroom.db'), { readOnly: true })
-          try { await backup(db, join(temp, 'classroom.db')) } finally { db.close() }
-          for (const name of ['files', 'rooms']) copyTree(join(root, name), join(temp, name))
-          const report = inspect(temp, true, root)
-          status.counts = report.counts
-          fs.writeFileSync(join(temp, 'checksums.json'), JSON.stringify(report), { mode: 0o600 })
-        } else {
-          for (const name of [...payload, 'checksums.json']) copyTree(join(first, name), join(temp, name))
-        }
-        verify(temp, readJSON(join(temp, 'checksums.json')))
-        fs.renameSync(temp, target)
-        first = target
-        status.copies++
-        status.bytesCopied += status.counts.bytes
-      } catch (error) {
-        fs.rmSync(temp, { recursive: true, force: true })
-        throw error
-      }
+      const { target, counts } = await saveNight(root, parent, day, first)
+      first ||= target
+      status.counts = counts
+      status.copies++
+      status.bytesCopied += counts.bytes
     }
     // No pruning until every configured destination has a verified new night.
     for (const path of expired) fs.rmSync(path, { recursive: true })
@@ -234,7 +265,7 @@ function restore(source, destination) {
   directory(source)
   directory(destination)
   if (!dated.test(basename(source))) fail(`Expected a dated backup: ${source}`)
-  if (fs.readdirSync(destination).length || destination.startsWith(source + sep)) fail(`Expected a separate empty directory: ${destination}`)
+  if (entriesOf(destination).length || destination.startsWith(source + sep)) fail(`Expected a separate empty directory: ${destination}`)
   layout(source, [...payload, 'checksums.json'])
   checkTree(source)
   const report = readJSON(join(source, 'checksums.json'))

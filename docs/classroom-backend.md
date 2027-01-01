@@ -85,8 +85,10 @@ Schedule backup once a night at a quiet time. It takes an online SQLite
 backup and copies files and rooms with copy-on-write clones where available.
 Logs stay out of backups. Each destination holds the last 30 successful
 nights dated in UTC. Pruning starts only after all new copies pass checks.
-A concurrent file change can fail verification. Database and filesystem
-copies are not one atomic snapshot. A second run on the same UTC date
+Files are copied after the database, with up to three attempts. The job
+checks the copied bytes, skips Finder metadata and clears interrupted
+staging directories. Database and filesystem copies are not one atomic
+snapshot. A second run on the same UTC date
 refuses to replace a completed copy. The job sets the term to 0700 and
 appends one aggregate result to `backup-status.jsonl` in its parent (0644).
 

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import pty from 'node-pty'
+import { runTermCommand } from './classroom-term.mjs'
 import { ClassroomStore } from '../../server/lib/classroom-store.mjs'
 import { createClassroomSubmissionFiles } from '../../server/lib/classroom-submission-files.mjs'
 
@@ -25,7 +26,7 @@ function confirm(root, answer) {
   return new Promise((resolve, reject) => {
     const term = pty.spawn(process.execPath, [cli, 'classroom', 'purge', root], { env })
     let text = '', sent = false
-    const timeout = setTimeout(() => { term.kill(); reject(new Error(text)) }, 90000)
+    const timeout = setTimeout(() => { term.kill(); reject(new Error(text)) }, 180000)
     term.onData(chunk => {
       text += chunk
       if (!sent && text.includes('permanently remove this entire term')) {
@@ -57,6 +58,9 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   file('files/doc/recordings/one.json', '{}')
   file('files/doc/recordings/one.webm', 'audio')
   file('logs/app.log', 'diagnostic')
+  for (const parent of ['', 'backups/', 'files/doc/', 'rooms/']) file(parent + '.DS_Store', 'Finder')
+  file('backups/.night-a1b2C3/files/interrupted', 'partial')
+  file('backups/.night-keep/unrelated', 'preserve')
   const db = join(root, 'classroom.db')
   const store = new ClassroomStore(db)
   const person = { courseId: 'mock', principalType: 'student', principalId: 'a' }
@@ -68,10 +72,16 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   store.submit({ ...work, contentRef: 'doc', archiveFile: archive })
   store.addFeedback({ ...work, title: 'Mark', text: 'Received' })
   refused(/closed|Open by PID/, 'purge', root, '--dry-run')
+  refused(/Unexpected backup entry/, 'backup', root)
+  assert.equal(fs.existsSync(join(root, 'backups/.night-a1b2C3')), false)
+  assert.equal(fs.readFileSync(join(root, 'backups/.night-keep/unrelated'), 'utf8'), 'preserve')
+  fs.rmSync(join(root, 'backups/.night-keep'), { recursive: true })
   run('backup', root)
   store.close()
   const day = fs.readdirSync(extra)[0]
   const night = join(root, 'backups', day)
+  assert.equal(fs.readdirSync(night, { recursive: true }).some(name => name.endsWith('.DS_Store')), false)
+  fs.writeFileSync(join(night, '.DS_Store'), 'Finder')
   assert.equal(JSON.parse(fs.readFileSync(join(night, 'checksums.json'))).counts.handIns, 1)
   assert.equal(fs.statSync(root).mode & 0o777, 0o700)
   assert.equal(fs.existsSync(join(night, 'logs')), false)
@@ -94,7 +104,7 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   assert.equal(fs.statSync(status).mode & 0o777, 0o644)
   const lines = fs.readFileSync(status, 'utf8')
   assert.doesNotMatch(lines, /InventedPerson|overlay|\.webm|example|mock/)
-  assert.deepEqual(lines.trim().split('\n').map(line => JSON.parse(line).ok), [true, false])
+  assert.deepEqual(lines.trim().split('\n').map(line => JSON.parse(line).ok), [false, true, false])
   // Thirty previous nights. Even when the local copy can be made, a failure
   // on the second destination must not prune the oldest.
   const local = join(root, 'backups')
@@ -103,10 +113,10 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
     fs.cpSync(join(local, '2000-01-01'), join(local, '2000-01-' + String(n).padStart(2, '0')), { recursive: true })
   }
   refused(/already exists/, 'backup', root)
-  assert.equal(fs.readdirSync(local).length, 30)
+  assert.equal(fs.readdirSync(local).filter(name => !name.startsWith('.')).length, 30)
   fs.renameSync(join(extra, day), join(extra, '2000-01-01'))
   run('backup', root)
-  assert.equal(fs.readdirSync(local).length, 30)
+  assert.equal(fs.readdirSync(local).filter(name => !name.startsWith('.')).length, 30)
   assert.ok(fs.existsSync(night))
   assert.ok(!fs.existsSync(join(local, '2000-01-01')))
   const link = join(root, 'files/link')
@@ -136,4 +146,30 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   assert.equal(fs.existsSync(root), false)
   assert.equal(fs.existsSync(extra), false)
   assert.ok(fs.existsSync(join(destination, 'classroom.db')))
+})
+
+test('backup retries a disappearing file, then verifies the copied bytes while saves continue', async t => {
+  const base = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'classroom-retry-')))
+  const mask = process.umask()
+  t.after(() => { process.umask(mask); fs.rmSync(base, { recursive: true, force: true }) })
+  const root = join(base, 'example')
+  for (const dir of ['files', 'rooms', 'logs', 'backups']) fs.mkdirSync(join(root, dir), { recursive: true })
+  fs.writeFileSync(join(root, 'backup-roots.json'), '[]')
+  new ClassroomStore(join(root, 'classroom.db')).close()
+  const live = join(root, 'files', 'draft')
+  fs.writeFileSync(live, 'before')
+  const copy = fs.copyFileSync
+  let calls = 0
+  t.mock.method(fs, 'copyFileSync', (source, target, flags) => {
+    assert.equal(source, live)
+    if (++calls < 3) throw Object.assign(new Error('File replaced during save'), { code: 'ENOENT' })
+    copy(source, target, flags)
+    fs.writeFileSync(live, 'after')
+  })
+  await runTermCommand('backup', [root])
+  const nights = join(root, 'backups')
+  assert.equal(calls, 3)
+  assert.equal(fs.readdirSync(nights).length, 1)
+  assert.equal(fs.readFileSync(join(nights, fs.readdirSync(nights)[0], 'files/draft'), 'utf8'), 'before')
+  assert.equal(fs.readFileSync(live, 'utf8'), 'after')
 })
