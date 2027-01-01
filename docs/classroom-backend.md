@@ -106,6 +106,22 @@ A missing configured drive, link or external storage path prevents deletion.
 There is no server endpoint. Removal across disks is irreversible and cannot
 be rolled back if a device fails partway through.
 
+## Student profiles
+
+Registration requires a university login and the name the student goes by.
+Pronouns and a picture are optional. Students can use **Edit profile** in
+their account menu to change their name or add, change or remove either
+optional field. The account exists before any picture upload begins.
+Active course instructors can open **Class list** from their account menu.
+The registration form names the instructors who can see the optional fields.
+
+The reader sends only the chosen square. The standalone Classroom server
+decodes the upload in memory and writes a fresh 384-pixel JPEG under
+`files/.pictures/`. Keep this directory private. The profile routes check
+course membership on each request and send pictures with `private, no-store`.
+Removing a picture deletes the current file. A nightly copy made before
+removal retains it until that copy expires or the term is purged.
+
 ## Notebook rooms
 
 A published paper keeps personal marks in the reader’s browser. Build the

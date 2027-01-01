@@ -6,6 +6,7 @@ import { classroomCourseId, positronConnectUrl, readClassroomToken, rememberClas
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
 import { ClassroomPasskeysSection } from './ClassroomPasskeysSection'
+import { ClassroomProfile } from './ClassroomProfile'
 import './ClassroomWorkspace.css'
 
 /**
@@ -99,6 +100,7 @@ export function ClassroomAccountMenu({ identity: knownIdentity, registerHref, on
 
   return <div className="classroom-account">
     <span className="classroom-account-identity">Signed in as {displayName || 'Instructor'}</span>
+    <ClassroomProfile identity={identity} key={signedInId} />
     {passkeysSupported() && <section className="classroom-account-section">
       <h3>Passkeys</h3>
       <ClassroomPasskeysSection courseId={courseId} activeId={signedInId} />
