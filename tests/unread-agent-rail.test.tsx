@@ -231,7 +231,7 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   const render = (nextRows = rows, grabbing = false, roomy = false) => root.render(
     createElement('div', { className: 'fleet-chat-shape' },
       createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name), loadPeople, findPeople,
-        roomy: roomy ? { agentId: 'fleet:elsewhere', hasOtherUnread: !!nextRows.length, focus: 'discussion',
+        roomy: roomy ? { agentId: 'fleet:elsewhere', recipients: ['elsewhere', 'name-2', 'name-3'], hasOtherUnread: !!nextRows.length, focus: 'discussion',
           agents: [{ id: 'fleet:num2', friendly_name: 'name-2' }, { id: 'fleet:past', friendly_name: 'gone', dead: true }] } : undefined }),
     ),
   )
@@ -426,7 +426,11 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   // Roomy offers the same unread-first list, with no cut at 20 names.
   await act(async () => render(rows, false, true))
   assert.ok(document.querySelector('.conv-unread-dot'))
-  await act(async () => { document.querySelector<HTMLButtonElement>('.conv-picker-trigger')!.click() })
+  const trigger = document.querySelector<HTMLButtonElement>('.conv-picker-trigger')!
+  assert.equal(trigger.querySelector('.conv-recipient-name')?.textContent, 'elsewhere')
+  assert.equal(trigger.querySelector('.conv-recipients')?.lastElementChild?.textContent, '+2')
+  assert.equal(trigger.getAttribute('aria-label'), 'Conversations — elsewhere, name-2, name-3')
+  await act(async () => { trigger.querySelector<HTMLElement>('.conv-recipient-name')!.click() })
   const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.conv-agent-list button'))
   const opening = choices().map(row => row.textContent)
   assert.ok(opening.includes('name-2') && !opening.includes('gone'))

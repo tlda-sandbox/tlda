@@ -7544,12 +7544,12 @@ function FleetChatInner({
   }, [])
 
   // --- Conversational actions: New Chat, Switch Presentation ---
-  const primaryAgentLabel = (
-    primaryAgent?.friendly_name
-    || primaryAgent?.name
-    || composerAgentLabel
-    || (primaryTargetRaw ? formatReadableAgentTitle(primaryTargetRaw, primaryAgentId) : '')
-  ).trim()
+  // The reading filter can name somebody else. Show the same addresses
+  // beside the bubble and in the empty field that Send gets this render.
+  const roomyRecipients = roomy ? sendTargets.map(target => {
+    const agent = agentById.get(target)
+    return agent?.friendly_name || agent?.name || formatReadableAgentTitle(target)
+  }) : []
   // Unread senders for David in OTHER threads (excludes currently open thread
   // and routine agent activity — drives at most one static dot on top-left icon).
   const otherUnreadSenderIds = useMemo(() => {
@@ -8991,6 +8991,7 @@ function FleetChatInner({
               grabbing={unreadRailGrabbing}
               roomy={roomyFocus ? {
                 agentId: primaryAgentId,
+                recipients: roomyRecipients,
                 agents,
                 focus: roomyFocus,
                 onFocusChange: value => {
@@ -9346,7 +9347,7 @@ function FleetChatInner({
                     onDragOver={composerDragOver}
                     onPaste={composerPaste}
                     inputRef={inputRef}
-                    placeholder={`Message ${sendTargets.length > 1 ? sendTargets.map(target => agentNames[target] || target).join(', ') : primaryAgentLabel}`.trim()}
+                    placeholder={`Message ${roomyRecipients.join(', ')}`.trim()}
                     isTouchDevice={_isTouchDevice}
                     draftKey={composerDraftKey}
                 draftFollows={composerDraftFollows}
@@ -9842,9 +9843,11 @@ export function FleetChatMounted({
   )
 }
 
+// Changing just the Send address leaves the read filter and every other prop intact.
 export const FleetChatComponent = memo(function FleetChatComponent({ shape }: { shape: any }) {
   return <FleetChatMounted shape={shape} surface="canvas" />
-}, (prev, next) => prev.shape.props === next.shape.props)
+}, (prev, next) => prev.shape.props === next.shape.props
+  && prev.shape.meta?.sendTargets === next.shape.meta?.sendTargets)
 
 
 const INTERRUPT_TIER_LABEL = ['', '⏸ soft interrupt', '⏹ interrupt', '💀 kill'] as const

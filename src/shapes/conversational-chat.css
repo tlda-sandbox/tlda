@@ -85,6 +85,7 @@
 .conv-top-overlay,
 .conv-top-left {
   display: contents;
+  --picker-top: max(var(--conv-picker-top), var(--picker-inset, 0px) + 4px);
 }
 
 .conv-circle-btn {
@@ -126,29 +127,37 @@
 
 .conv-picker-trigger {
   position: absolute;
-  top: var(--conv-picker-top);
+  top: var(--picker-top);
   left: 16px;
   z-index: 30;
   box-sizing: border-box;
+  width: max-content;
+  /* Stay under the open menu and leave the other corner clear. */
+  max-width: min(220px, 100% - 96px);
   padding: 5px;
-  border-radius: 50%;
+  border-radius: 999px;
   background: var(--tlda-canvas-background) content-box;
+  font: inherit;
 }
 
-/* Over a paper use the same translucent backing as Compact's names. */
-.tl-shape .conv-picker-trigger {
-  background: transparent;
+.conv-picker-trigger > svg {
+  flex: none;
+  margin: 0 6px;
 }
 
-.tl-shape .conv-picker-trigger::before {
-  content: '';
-  position: absolute;
-  inset: 5px;
-  z-index: -1;
-  border-radius: 50%;
-  background: color-mix(in srgb, var(--bg, var(--surface)) 30%, transparent);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
+.conv-recipients {
+  display: flex;
+  min-width: 0;
+  gap: 4px;
+  padding: 0 12px 0 3px;
+  color: var(--conv-text-muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.conv-recipient-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -156,7 +165,7 @@
 .conv-unread-dot {
   position: absolute;
   top: 1px;
-  right: 1px;
+  left: 29px;
   width: 8px;
   height: 8px;
   border-radius: 999px;
@@ -181,7 +190,6 @@
 }
 
 .conv-agent-popover {
-  --picker-top: max(var(--conv-picker-top), var(--picker-inset, 0px) + 4px);
   top: var(--picker-top);
   left: 16px;
   display: flex;
