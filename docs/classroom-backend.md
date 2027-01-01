@@ -65,6 +65,45 @@ or the final deployment cutover. Verify the actual process entry, served
 revision, health, real hand-in and retained returned feedback on that deployment
 before reporting it delivered.
 
+## Local term storage
+
+Use one private directory per term, shared by all its courses. Set the four
+storage paths above to its `classroom.db`, `files/`, `rooms/` and a file under
+`logs/`. Keep server and job output in `logs/` too. Create empty `backups/` and
+a `backup-roots.json` containing `[]`. For another disk, list its existing
+absolute, dedicated backup directory ending in the same term name, e.g.
+`["/mnt/secondary/example27"]`. Use real paths throughout, without links.
+Keep the class root traversable by the status reader and the term private.
+These commands run locally under the account that owns the data.
+
+    tlda classroom backup /srv/class/example27
+    tlda classroom restore /srv/class/example27/backups/2027-02-01 /srv/drill/example27
+    tlda classroom purge /srv/class/example27 --dry-run
+    tlda classroom purge /srv/class/example27
+
+Schedule backup once a night at a quiet time. It takes an online SQLite
+backup and copies files and rooms with copy-on-write clones where available.
+Logs stay out of backups. Each destination holds the last 30 successful
+nights dated in UTC. Pruning starts only after all new copies pass checks.
+A concurrent file change can fail verification. Database and filesystem
+copies are not one atomic snapshot. A second run on the same UTC date
+refuses to replace a completed copy. The job sets the term to 0700 and
+appends one aggregate result to `backup-status.jsonl` in its parent (0644).
+
+Restore requires an existing empty directory. It checks row and file counts
+and SHA-256 digests against the saved inventory before and after copying.
+It starts with empty logs, backups and extra backup settings. Configure those
+settings again before use. A restore drill creates a separate term directory
+that must also be cleared when the drill ends.
+
+Stop the server, its supervisor and the backup job before purging. The command
+checks for an open database with `lsof`, lists counts and locations, and
+requires typing the exact term name at a terminal. It removes all courses,
+accounts, credentials, work, logs and nightly copies in the listed directories.
+A missing configured drive, link or external storage path prevents deletion.
+There is no server endpoint. Removal across disks is irreversible and cannot
+be rolled back if a device fails partway through.
+
 ## Notebook rooms
 
 A published paper keeps personal marks in the reader’s browser. Build the

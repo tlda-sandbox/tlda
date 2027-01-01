@@ -171,6 +171,9 @@ const PROJECT_COMMANDS = [
   ['clear-cache', 'Delete a project\'s carried compiler caches'],
 ]
 const CLASSROOM_COMMANDS = [
+  ['backup', 'Back up a local term and verify the nightly copies'],
+  ['restore', 'Restore a nightly copy into an empty directory and verify it'],
+  ['purge', 'Count a stopped local term and ask before deleting it and its backups'],
   ['setup', 'Create/update a course and assignment, then freeze the handout'],
   ['login', 'Print a fresh instructor login link for an existing course'],
   ['repair', 'Print a 7-day link that gets a locked-out student back in'],
@@ -5366,6 +5369,11 @@ ${formatCommandRows(CLASSROOM_COMMANDS)}`)
     return
   }
   switch (sub) {
+    case 'backup':
+    case 'restore':
+    case 'purge':
+      await (await import('./lib/classroom-term.mjs')).runTermCommand(sub, args.slice(2))
+      break
     case 'setup': await cmdClassroomSetup(); break
     case 'login': await cmdClassroomLogin(); break
     case 'repair': await cmdClassroomRepair(); break
