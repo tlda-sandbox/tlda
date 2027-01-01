@@ -55,7 +55,7 @@
 import { monitorEventLoopDelay } from 'node:perf_hooks'
 import { retiredRefusal } from '../daemon/retired-refusal.mjs'
 import { chooseClaudeAccount, claudeWaitWarning, personClaudeAccount, personDefaultModel } from '../agent-launch/claude-account-choice.mjs'
-import { claudeAccountApplies, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
+import { claudeAccountApplies, claudeAccountLaneDir, claudeLaneAccount, resolveMintClaudeCenter } from '../agent-launch/claude-center.mjs'
 import { mintLaneWarning } from '../agent-launch/paper-lane.mjs'
 import { agentAccountChoices, automaticWakeAccount, mintForPerson, recordWakeClaudeCenter, resolveWakeClaudeCenter, wakeLaunchConfig } from '../daemon/wake-center.mjs'
 import { createRestart } from '../daemon/restart-core.mjs'
@@ -117,6 +117,8 @@ import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
 import { requireServerQuietWindowClear } from '../shared/teaching-guard.mjs'
 import { resolveMintCwd } from '../daemon/mint-cwd.mjs'
 import { prepareProjectAgentDirectoryMove } from '../daemon/project-agent-directory-move.mjs'
+import { createAgentProjectMove } from '../daemon/agent-project-move.mjs'
+import { createAgentMoveRpc } from '../daemon/agent-move-rpc.mjs'
 import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
 import { actionForSymptom, notificationIsStale, performNotificationSymptomAction, suggestRestartDue } from '../daemon/notification-symptom-action.mjs'
 import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/deferred-notification-wakes.mjs'
@@ -160,7 +162,7 @@ import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeFor
 import { createCourseLockMirror, removeCourseLockFiles } from '../agent-launch/course-lock-file.mjs'
 import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { isEnforcedHarness } from '../shared/agent-mode.mjs'
-import { exitedPaneOutput, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
+import { exitedPaneOutput, findLiveSessionProcess, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, processWorkingDirectory, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
 import { mintSessionName, repoRoot, sanitizeSessionName } from '../agent-launch/identity.mjs'
 import { resolvePartialMintRuntime } from '../daemon/partial-mint-runtime-recovery.mjs'
 import { resolvePartialMintPermissionAuthority } from '../daemon/partial-mint-permission-authority.mjs'
@@ -170,7 +172,7 @@ import { compilePermissionGrant, normalizePermissionGrant, permissionClampLine, 
 import { bindAgentRoute } from '../agent-launch/route-binding.mjs'
 import { liveIdentityResolverMap } from '../agent-launch/live-identity-resolvers.mjs'
 import { resolveIdentityUntil } from '../agent-launch/resolve-identity-until.mjs'
-import { claudeProjectsBaseForConfig } from '../agent-launch/resume.mjs'
+import { claudeProjectFolder, claudeProjectsBaseForConfig, relocateClaudeSession } from '../agent-launch/resume.mjs'
 import {
   applyDaemonGrants,
   createPermissionLedger,
@@ -2345,7 +2347,7 @@ daemonMintCore = createDaemonMintCore({
   },
 })
 
-const wakeMint = createDaemonWakeCore({
+const startAgent = createDaemonWakeCore({
   store: mintStore,
   targetDaemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
   recoverExistingRuntime: recoverPartialMintRuntime,
@@ -2434,7 +2436,7 @@ const wakeMint = createDaemonWakeCore({
         if (wakeParams.notice) trackPane = await notificationStarts.begin(facts.fleetId, wakeParams.notice)
         slot?.markStarting(tmuxSession)
       },
-      onProcessCreated: pane => { slot?.setPane(pane.paneId); trackPane?.(pane) },
+      onProcessCreated: pane => { slot?.setPane(pane.paneId); trackPane?.(pane); wakeParams.onMovePane?.(pane) },
       onProcessNotStarted: () => slot?.markNotStarted(),
       onStartupProblem: problem => facts.fleetId && sendStartupProblem(facts.fleetId, problem),
     })
@@ -2450,6 +2452,56 @@ const wakeMint = createDaemonWakeCore({
     return processFact
   }),
 })
+
+// The folder an agent's conversation has to be in for it to resume in `to`:
+// the lane that project gives an agent on its account.
+function claudeSessionHome(facts, to) {
+  if (facts.launchRecipe.kind !== 'claude') return null
+  const config = withDaemonModelAliases(loadDaemonLaunchConfig(), readDaemonConfigForCwd(to))
+  const lane = claudeAccountLaneDir(config.agentConfigDir, { center: facts.launchRecipe.claudeCenter, accounts: config.accounts }) || config.agentConfigDir
+  return path.join(claudeProjectsBaseForConfig({ agentConfigDir: lane }), claudeProjectFolder(to), `${facts.sessionId}.jsonl`)
+}
+
+const agentMoves = createAgentProjectMove({
+  store: mintStore,
+  ledger: permissionLedger,
+  wake: startAgent,
+  alive: async facts => {
+    const session = facts.processState?.tmux_session
+    if (!session || sessionBoundOnlyToOthers(session, facts.fleetId)) return null
+    const sessions = await listRuntimeSessionNames({ tmuxSocket: TMUX_SOCKET })
+    if (!sessions.probed) return null
+    if (sessions.names.includes(session)) return true
+    // tmux can be gone while the harness is still exiting. It has to be
+    // absent from the process table too, including after a daemon restart.
+    try {
+      const survivor = await findLiveSessionProcess({
+        harness: facts.launchRecipe.kind, sessionId: facts.sessionId, mintId: facts.mintId,
+        fleetId: facts.fleetId, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
+      })
+      return survivor ? null : false
+    } catch { return null }
+  },
+  // The check that lets an idle agent sleep: its turn is over, nothing it
+  // started is still running, and nobody has typed into it.
+  stopWhenIdle: facts => terminalRpc.handlers['kill-session']({
+    agent_id: facts.fleetId, mint_id: facts.mintId,
+    automatic_hibernation: { idle_seconds: 5, requested_at_ms: Date.now() },
+  }),
+  stop: ({ tmuxSession: session, paneId }) => terminateOwnedTmuxPane({ session, paneId }, { tmuxSocket: TMUX_SOCKET }),
+  sessionHome: claudeSessionHome,
+  moveSession: relocateClaudeSession,
+  runningIn: async facts => {
+    const state = await sessionRuntimeState(facts.processState?.tmux_session, { tmuxSocket: TMUX_SOCKET })
+    if (!state.probed || !state.runtime || (state.fleetId && state.fleetId !== facts.fleetId)) return null
+    return processWorkingDirectory(state.runtimePid)
+  },
+  follow: facts => void jsonlIngestor.sync({ agentList: currentJsonlBindingAgents(), paths: [facts.sessionPath] })
+    .catch(error => log.error(`following ${facts.friendlyName} after a move failed: ${error.message}`)),
+  log,
+})
+// Every wake of an agent on this daemon.
+const wakeMint = agentMoves.wake
 
 // What a mint resolves before anything else: where it runs, which model, whose
 // agent it is, and so which seat it lands on. rpcMint takes its launch from this,
@@ -2537,14 +2589,7 @@ function mintLaneWarningFor(plan, params = {}) {
   })
 }
 
-async function rpcMint(params = {}) {
-  const plan = resolveMintPlan(params)
-  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
-  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
-  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
-  if (refusal) return refusal
-  const laneWarning = mintLaneWarningFor(plan, params)
-  if (laneWarning) log.warn(laneWarning)
+function resolveMintGrant({ cwd, daemonConfig, spawnConfig, requester, modelSpec }, permissionRequest) {
   const spawnerGrant = resolveSpawnerGrant({
     permissionLedger,
     requester,
@@ -2556,8 +2601,8 @@ async function rpcMint(params = {}) {
   const grantConfig = defaultProfile
     ? { ...spawnConfig, projectPermissionProfiles: { ...(spawnConfig.projectPermissionProfiles || {}), [cwd]: defaultProfile } }
     : spawnConfig
-  const grant = resolveSpawnGrant({
-    permissionRequest: params.permissionRequest,
+  return resolveSpawnGrant({
+    permissionRequest,
     requester,
     spawnerPermissionSet: compilePermissionGrant(grantConfig, spawnerGrant.permissionGrant, { cwd }),
     spawnerPermissionProfile: permissionGrantProfileName(spawnerGrant.permissionGrant),
@@ -2568,6 +2613,17 @@ async function rpcMint(params = {}) {
     config: grantConfig,
     cwd,
   })
+}
+
+async function rpcMint(params = {}) {
+  const plan = resolveMintPlan(params)
+  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
+  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
+  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
+  if (refusal) return refusal
+  const laneWarning = mintLaneWarningFor(plan, params)
+  if (laneWarning) log.warn(laneWarning)
+  const grant = resolveMintGrant(plan, params.permissionRequest)
   const mintClampLine = permissionClampLine(grant.permissionClamp)
   if (mintClampLine) {
     log.warn(`mint ${params.friendly_name || params.name || '(unnamed)'}: ${mintClampLine}`)
@@ -3087,6 +3143,19 @@ const rpcRestart = createRestart({
   announceWake: woke => announceWakeBaseResolution(woke),
 })
 
+const agentMoveRpc = createAgentMoveRpc({
+  store: mintStore,
+  projectsHere: () => sourceSync.bindingRecords().map(({ project, sourceDir }) => ({ project, sourceDir })),
+  planFor: ({ facts, to, requester }) => {
+    const plan = resolveMintPlan({ cwd: to, model: facts.launchRecipe.model, kind: facts.launchRecipe.kind, claudeCenter: facts.launchRecipe.claudeCenter, requester })
+    const refusal = agentLauncher.mintGuidanceRefusal({ cwd: to, config: plan.daemonConfig, kind: facts.launchRecipe.kind, claudeCenter: facts.launchRecipe.claudeCenter })
+    if (refusal) throw new Error(refusal.error || 'an agent cannot start there')
+    claudeSessionHome(facts, to)
+    return resolveMintGrant(plan)
+  },
+  move: agentMoves.move,
+})
+
 const machineRpc = createMachineRpc({
   sendMsg,
   log,
@@ -3109,6 +3178,7 @@ machineRpc.register({
   'native-subagent-route-for-tool-use': ({ parent_agent_id, tool_use_id }) =>
     jsonlIngestor.nativeSubagentRouteForToolUse(parent_agent_id, tool_use_id),
   ...terminalRpc.handlers,
+  ...agentMoveRpc,
   'launch-failed-server-side': rpcLaunchFailedServerSide,
   'agent-retired': rpcAgentRetired,
   'set-agent-interaction-mode': rpcSetAgentInteractionMode,

@@ -2359,6 +2359,20 @@ export function getFleetTools() {
       },
     },
     // ---- Messaging ----
+    ...(process.env.FLEET_HARNESS === 'claude' ? [{
+      name: 'request_project_move',
+      mutates: 'yes',
+      description: 'Ask one person in chat to confirm moving this Claude agent into another linked project on its machine. The move waits for the current turn to finish and resumes the same conversation. Sending the request does not authorize a move.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', description: 'The person asking you to move.' },
+          project: { type: 'string', description: 'Destination project name.' },
+        },
+        required: ['to', 'project'],
+        additionalProperties: false,
+      },
+    }] : []),
     {
       name: 'chat',
       mutates: 'yes',
@@ -4464,6 +4478,23 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   }
 
   // ==== Messaging ====
+
+  if (name === 'request_project_move') {
+    if (!claudeHarness()) return { isError: true, content: [{ type: 'text', text: 'Only Claude conversations can move between projects.' }] };
+    const from = activeAgentId();
+    const project = args.project?.trim();
+    if (!from || !project || !args.to) return { isError: true, content: [{ type: 'text', text: 'A logged-in agent, one person and a destination project are required.' }] };
+    try {
+      const result = await mcpFleetTransport.durable('chat', {
+        from, to: args.to, max_recipients: 1,
+        message: `Move me to ${project}?`, metadata: { requested_project: project },
+      });
+      if (!result?.event_ids?.length && !result?.queued) throw new Error(result?.error || 'The server did not confirm the request.');
+      return { content: [{ type: 'text', text: `Move request ${result.queued ? 'queued' : 'sent'} to ${args.to}. The move needs their confirmation.` }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: `Could not request the move to ${project}. ${error.message}` }] };
+    }
+  }
 
   if (name === 'chat_mark') {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Cannot mark: not logged in. Call login() first.' }], isError: true };
