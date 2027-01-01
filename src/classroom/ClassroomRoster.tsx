@@ -70,6 +70,7 @@ export function ClassroomRoster({ courseId, status, onChange }: { courseId: stri
     }).catch(failure => setNotice((failure as Error).message)).finally(() => setBusy(false))
   }
   return <>
+    {status.withoutPlace?.map(item => <p key={item.id} role="alert" className="classroomError">{item.title} is on the schedule and has no place on the class server yet. It goes out {when(item.outAt)} and is due {when(item.dueAt)}.</p>)}
     {(status.needsSorting?.length ?? 0) > 0 && <>
       <h2>These need sorting</h2>
       <table><tbody>{status.needsSorting!.map(row => <Waiting key={row.archiveFile} courseId={courseId} status={status} row={row} onChange={onChange} />)}</tbody></table>

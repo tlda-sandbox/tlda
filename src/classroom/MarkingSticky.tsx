@@ -30,8 +30,8 @@ import './MarkingSticky.css'
 /** Space between the solution and the answer, in the chapter's CSS pixels. */
 const GAP_CSS = 24
 
-function marksOf(pick: { assignmentId: string; studentId: string; exerciseId: string; displayName: string }): StickyMarks {
-  return { assignmentId: pick.assignmentId, studentId: pick.studentId, problemId: `ans-${pick.exerciseId}`, studentName: pick.displayName }
+function marksOf(pick: { assignmentId: string; studentId: string; exerciseId: string; displayName: string; handIn?: string | null }): StickyMarks {
+  return { assignmentId: pick.assignmentId, studentId: pick.studentId, problemId: `ans-${pick.exerciseId}`, studentName: pick.displayName, ...(pick.handIn ? { handIn: pick.handIn } : {}) }
 }
 
 /** The solution callout a pair wraps, as rendered in the chapter. */

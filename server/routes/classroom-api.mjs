@@ -89,6 +89,9 @@ const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
 // student, which is what bounds it — the expiry is not the thing keeping it safe.
 const REPAIR_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
+/** A time that is one moment everywhere, not a day that starts at a different time in every zone. */
+const isMoment = time => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(String(time)) && !Number.isNaN(Date.parse(time))
+
 export function classroomTransferQrSvg(value) {
   const qr = new QRCode(-1, QRErrorCorrectLevel.M)
   qr.addData(value)
@@ -942,6 +945,16 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   })
   router.get('/courses/:courseId/class-list', instructor, (req, res) => res.json({ people: store.classList(req.params.courseId) }))
 
+  router.put('/courses/:courseId/schedule', instructor, (req, res) => {
+    const homeworks = req.body?.homeworks
+    const wrong = !Array.isArray(homeworks) ? 'homeworks must be a list'
+      : homeworks.map(item => !item?.id || !item.title ? 'Every homework needs an id and a title.'
+        : [item.outAt, item.dueAt].some(time => !isMoment(time)) ? `${item.id} needs outAt and dueAt, each with a time and a time zone, such as 2027-01-21T23:59:00-05:00.` : null).find(Boolean)
+        || (new Set(homeworks.map(item => item.id)).size < homeworks.length ? 'Two homeworks have the same id.' : null)
+    if (wrong) return res.status(400).json({ error: wrong })
+    res.json({ withoutPlace: store.setSchedule(req.params.courseId, homeworks) })
+  })
+
   router.post('/courses/:courseId/students', instructor, (req, res) => {
     const { id, displayName, preferredName, pronouns, enrollmentToken, active, layerScope } = req.body || {}
     if (!id || !(preferredName || displayName) || !enrollmentToken) return res.status(400).json({ error: 'id, preferredName, and enrollmentToken are required' })
@@ -958,7 +971,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (!id || !title || !dueAt) return res.status(400).json({ error: 'id, title, and dueAt are required' })
     // The due date says what is late and when solutions open, so it has to be
     // one moment, not a day that starts at a different time in every zone.
-    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(String(dueAt)) || Number.isNaN(Date.parse(dueAt))) {
+    if (!isMoment(dueAt)) {
       return res.status(400).json({ error: `The due date ${JSON.stringify(dueAt)} needs a time and a time zone, such as 2027-01-21T23:59:00-05:00.` })
     }
     // A homework's name is its key for every class on this server: taking one

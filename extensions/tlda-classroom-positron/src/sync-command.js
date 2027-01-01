@@ -2,7 +2,7 @@
 const vscode = require('vscode')
 const fs = require('node:fs')
 const { classroomSubmissionMetadata } = require('./classroom-upload')
-const { connect, forgetSignIn } = require('./connect')
+const { connect } = require('./connect')
 const { inRightClass } = require('./right-class')
 const { syncDraft } = require('./sync-draft')
 
@@ -16,8 +16,8 @@ async function syncHomework(activeQmd) {
   try {
     const metadata = classroomSubmissionMetadata(fs.readFileSync(file, 'utf8'))
     if (!metadata) throw new Error('This .qmd does not say which class server and assignment it belongs to. Download the homework again from the class website.')
-    const attempt = async () => {
-      const classroomToken = await connect(metadata)
+    const attempt = async again => {
+      const classroomToken = await connect({ ...metadata, again })
       if (!classroomToken) return {}
       return vscode.window.withProgress(
         { location: vscode.ProgressLocation.Notification, title: 'Syncing your homework…' },
@@ -26,9 +26,8 @@ async function syncHomework(activeQmd) {
     }
     const { keptBoth, changedHere } = await attempt().catch(async error => {
       if (error.code !== 'signed-out' && error.status !== 401) throw error
-      // The sign-in this editor held has ended. Ask for a new one, once.
-      await forgetSignIn(metadata.server)
-      return attempt()
+      // The class server doesn't know this sign-in. Ask for a new one, once.
+      return attempt(true)
     })
     if (!keptBoth) return
     if (keptBoth.length) {

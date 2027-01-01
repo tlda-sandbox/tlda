@@ -59,7 +59,7 @@ async function editor(t) {
     return { server, assignmentId: 'beds', file, pressedAt: new Date(Date.now() - 20 * 60_000).toISOString(), pagePath: 'beds.html', notSent: [], source: text,
       archiveBytes: Buffer.from(zipSync({ 'beds.html': strToU8(`<div id="ans-beds">${text}</div>`) })) }
   }
-  return { store, vscode, commands, waiting: storage.waitingHandIns(path.join(dir, 'waiting')), work, file, asked, answers, signIn: name => name ? kept.set(key, name) : kept.delete(key) }
+  return { backend, server, signedInAs: () => kept.get(key), store, vscode, commands, waiting: storage.waitingHandIns(path.join(dir, 'waiting')), work, file, asked, answers, signIn: name => name ? kept.set(key, name) : kept.delete(key) }
 }
 
 test('submitted before connecting: it says so, survives a restart, and goes in afterwards with both times', async t => {
@@ -125,4 +125,35 @@ test('homework for another class, or under an old name, goes in when the student
   }
   assert.deepEqual(asked, [], 'a file with no name asks nothing')
   assert.deepEqual(store.needsSorting('garden').map(row => row.assignmentId), ['reeds', 'week1', 'unnamed'])
+})
+
+test('a class server that is down, restarting or wrong for a while never costs a sign-in', async t => {
+  const { backend, store, commands, waiting, work, asked, signIn, signedInAs } = await editor(t)
+  const listeners = backend.server.listeners('request')
+  const answer = instead => { backend.server.removeAllListeners('request'); for (const listener of instead ? [instead] : listeners) backend.server.on('request', listener) }
+  const says = (status, type, body) => (request, response) => { request.resume(); response.writeHead(status, { 'content-type': type }).end(body) }
+  const mine = work('Seven.')
+  signIn('Ada')
+  for (const [what, instead] of [
+    ['no answer at all', (request, response) => response.destroy()],
+    ['restarting', says(503, 'text/html', '<h1>Service Unavailable</h1>')],
+    ['a server error', says(500, 'application/json', '{"error":"database is locked"}')],
+    ['refused by something in front of it', says(401, 'text/html', '<h1>Sign in to the Wi-Fi</h1>')],
+    ['refused by the class server', says(401, 'application/json', '{"error":"Unauthorized"}')],
+  ]) {
+    waiting.keep(mine)
+    answer(instead)
+    asked.length = 0
+    await commands.sendKept(mine, waiting)
+    assert.equal(signedInAs(), 'Ada', what)
+    assert.equal(waiting.all().length, 1, what)
+    assert.equal(asked.some(line => /connect to your class/.test(line)), what === 'refused by the class server', what)
+  }
+  answer(null)
+  asked.length = 0
+  // And the same sign-in still works, however long afterwards.
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() + 120 * 86_400_000 })
+  await commands.sendKept(mine, waiting)
+  assert.deepEqual(asked, [])
+  assert.ok(store.getSubmission('beds', 'garden:ada'))
 })

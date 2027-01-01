@@ -127,6 +127,10 @@ async function submitSubmissionArchive({ server, assignmentId, classroomToken, a
   } catch {
     result = null
   }
+  // Only the class server's own words say anything about a sign-in or a hand-in.
+  // A refusal from something in front of it, while it restarts or on a hotel's
+  // Wi-Fi, is the server being out of reach.
+  if (response.status >= 400 && response.status < 500 && !result?.error) throw new Error(`Something other than the class server answered (${response.status}).`)
   if (!response.ok) {
     const problems = Array.isArray(result?.problems) ? ` ${result.problems.join(' ')}` : ''
     throw new ClassroomUploadError(`${result?.error || `The server refused the submission (${response.status}).`}${problems}`, response.status, otherClassFrom(response.status, result))

@@ -17,7 +17,7 @@ export interface StatusRow { id: string; displayName: string; universityLogin?: 
 // One shape for both sides of the asymmetry: an instructor's `rows` are the
 // whole class, a student's are their own single row. The server narrows it —
 // the page does not filter, and there is nothing here it could filter with.
-export interface CourseStatus { course: { id: string; title: string }; assignments: Assignment[]; rows: StatusRow[]; counts: Record<string, number>; notJoined?: { name: string; email: string }[]; needsSorting?: WaitingHandIn[]; viewer?: { role: 'instructor' | 'student' } }
+export interface CourseStatus { course: { id: string; title: string }; assignments: Assignment[]; rows: StatusRow[]; counts: Record<string, number>; notJoined?: { name: string; email: string }[]; withoutPlace?: { id: string; title: string; outAt: string; dueAt: string }[]; needsSorting?: WaitingHandIn[]; viewer?: { role: 'instructor' | 'student' } }
 export interface FeedbackMark { id: string; title: string; text: string; attached: boolean; visibility: 'instructor-draft' | 'returned' }
 export interface ProblemAnswer { studentId: string; displayName: string; layerScope: StudentLayerScope; contentRef: string; gradingStatus: GradingStatus; anchor: string | null; pagePath: string | null }
 export interface ProblemsView { assignment: Assignment; problems: { problemId: string; answers: ProblemAnswer[] }[] }
@@ -91,6 +91,24 @@ async function requestAt<T>(url: string, init?: RequestInit): Promise<T> {
     throw Object.assign(new Error([body.error || `HTTP ${response.status}`, ...problems].join(' ')), { status: response.status })
   }
   return response.json()
+}
+
+/** Wait until the server holds this shape in this room, for up to `ms`. */
+export async function shapeArrived(roomId: string, shapeId: string, ms = 20_000): Promise<void> {
+  const url = `${DATABASE_HTTP}/api/rooms/${encodeURIComponent(roomId)}/shapes/${encodeURIComponent(shapeId)}`
+  let problem = 'it has not arrived'
+  for (const end = Date.now() + ms; ;) {
+    try {
+      if ((await requestAt<{ held: boolean }>(url)).held) return
+      problem = 'it has not arrived'
+    } catch (error) {
+      // A class server from before it could be asked.
+      if ((error as { status?: number }).status === 404) return
+      problem = (error as Error).message
+    }
+    if (Date.now() > end) throw new Error(`the class server doesn’t have it yet (${problem}). Keep this page open and save again.`)
+    await new Promise(resolve => setTimeout(resolve, 300))
+  }
 }
 
 export type ClassroomIdentity =

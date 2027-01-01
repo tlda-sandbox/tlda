@@ -220,7 +220,7 @@ export function handedInTextPage(entries) {
   }
   const pictures = names.filter(name => /\.(png|jpe?g|gif|webp|svg)$/i.test(name))
     .map(name => `<figure><img src="${name.split('/').map(encodeURIComponent).join('/')}" alt=""><figcaption>${escapeHtml(name)}</figcaption></figure>`)
-  return `<!doctype html><html><head><meta charset="utf-8"><title>As handed in</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:2em}pre{white-space:pre-wrap}img{max-width:100%}</style></head><body>
+  return `<!doctype html><html><head><meta charset="utf-8"><title>As handed in</title><style>body{font:16px/1.5 system-ui,sans-serif;margin:2em}pre{white-space:pre-wrap}.callout-answer{border:1px solid #999;padding:0 1em}img{max-width:100%}</style></head><body>
 <p role="note"><strong>This was handed in without a built page.</strong> This is its own text${pictures.length ? ', with its pictures below' : ''}.</p>
 ${out.join('\n')}
 ${pictures.join('\n')}

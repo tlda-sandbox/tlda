@@ -2,7 +2,7 @@
 const vscode = require('vscode')
 const { ClassroomUploadError, whoIsSignedIn } = require('./classroom-upload')
 const { explainFailure } = require('./build-homework')
-const { connect, forgetSignIn, savedSignIn } = require('./connect')
+const { connect, savedSignIn } = require('./connect')
 const { handIn, askWhetherHandedIn } = require('./hand-in')
 const { inRightClass } = require('./right-class')
 
@@ -19,9 +19,10 @@ async function sendKept(work, waiting) {
   const name = `${server} ${assignmentId}`
   if (sending.has(name)) return
   sending.add(name)
+  let again = false
   try {
     for (;;) {
-      const classroomToken = await connect({ server, assignmentId })
+      const classroomToken = await connect({ server, assignmentId, again })
       if (!classroomToken) {
         const choice = await vscode.window.showWarningMessage('Not handed in yet.', {
           modal: true,
@@ -30,6 +31,7 @@ async function sendKept(work, waiting) {
         if (choice === 'Connect') continue
         return
       }
+      again = false
       const homework = { server, assignmentId, classroomToken }
       if (assignmentId !== 'unnamed' && !await inRightClass({ ...homework, anyway: 'Submit anyway' })) return waiting.forget(work)
       let result
@@ -41,8 +43,8 @@ async function sendKept(work, waiting) {
         )
       } catch (error) {
         if (!(error instanceof ClassroomUploadError) || error.status !== 401) throw error
-        // The sign-in this editor held has ended: ask for a new one, and go on.
-        await forgetSignIn(server)
+        // The class server doesn't know this sign-in: ask for a new one, and go on.
+        again = true
         continue
       }
       while (result.state === 'unknown') {

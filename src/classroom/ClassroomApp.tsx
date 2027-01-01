@@ -6,7 +6,7 @@ import { unzipSync, strFromU8 } from 'fflate'
 import { STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
 import { INLINE_ASSETS } from '../inlineAssets'
 import { appendToken } from '../authToken'
-import { classroomApi, classroomDraftHref, fetchRoomCapabilities, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
+import { classroomApi, classroomDraftHref, fetchRoomCapabilities, shapeArrived, type Assignment, type ClassroomIdentity, type CourseStatus, type RoomCapability, type Submission } from './api'
 import { classroomCourseId, forgetClassroomToken, readClassroomToken, rememberClassroomToken, rememberedClassroomReader } from './classroomToken'
 import { activateClassroomCredential, ClassroomAccountChip } from './ClassroomAccountMenu'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
@@ -19,6 +19,7 @@ import { createRestingHand } from './restingHand'
 import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
+import { canvasIsLicensed } from './homeworkNotebook'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -381,6 +382,7 @@ export function ClassroomApp() {
   // homework controls only when the page belongs to a homework. The course view
   // (no page) keeps every control.
   const homeworkInView = !page || !!assignment
+  const licensed = useCanvasIsLicensed()
   if (params().get('workspace') === 'classroom-register') return <ClassroomRegistration />
   if (params().get('workspace') === 'classroom-connect') return <ClassroomConnectEditor />
   return <ClassroomReaderConnection><main className="classroom-app">
@@ -423,11 +425,32 @@ export function ClassroomApp() {
       })}{identity?.role === 'instructor' && <td><SignInLink courseId={courseId} studentId={row.id} name={row.displayName} /></td>}</tr>)}</tbody></table>
       {identity?.role === 'student' && status.needsSorting?.map(row => <p key={row.archiveFile}>Handed in {new Date(row.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Your instructor will put it with the right homework. You don’t need to do anything.</p>)}
       {identity?.role === 'instructor' && <ClassroomRoster courseId={courseId} status={status} onChange={reload} />}</section>}
-    {page && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
+    {page && licensed === false && <PlainPage page={page} role={identity?.role} returned={submission?.contentRef === page.documentKey && submission.gradingStatus === 'returned'} />}
+    {page && licensed && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
       submission={submission} status={status} onStudent={setStudentId} onPage={navigatePage}
       onOpenSolution={() => assignment ? openSolutions(assignment) : Promise.resolve()} />}
     <div id="classroom-notebook-overlay-host" ref={notebookOverlayHostRef} className="classroom-notebook-overlay-host" />
   </main></ClassroomReaderConnection>
+}
+
+/** Whether tldraw will keep its canvas at this address; null until it has said. */
+function useCanvasIsLicensed(): boolean | null {
+  const [licensed, setLicensed] = useState<boolean | null>(null)
+  useEffect(() => {
+    let cancelled = false
+    void canvasIsLicensed().then(answer => { if (!cancelled) setLicensed(answer) })
+    return () => { cancelled = true }
+  }, [])
+  return licensed
+}
+
+/** The page itself, where tldraw would take the canvas away: handed-in work can always be read. */
+function PlainPage({ page, role, returned }: { page: ClassroomPage; role?: ClassroomIdentity['role']; returned: boolean }) {
+  return <div className="classroom-plain-page">
+    {role === 'instructor' ? <p role="status">Marking can’t be done here right now, because the drawing layer has no license for this address. This is the page as it was handed in.</p>
+      : returned && <p role="status">Your instructor has given this back with marks. They can’t be shown right now. They’re safe, and will be here when that’s fixed.</p>}
+    <iframe title="Page" src={appendToken(documentUrl(page))} />
+  </div>
 }
 
 export function SyncedLayer({ roomId, documentEditor, target, onEditor, visible = true, roomUri }: { roomId: string; roomUri?: string; documentEditor: Editor | null;
@@ -698,6 +721,6 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       <ClassroomStickyInbox key={mineRoom} book={editor} mine={mine} roomId={roomId} reader={identity} targetMine={targetMine} />
     )}
     <StickyBar roomId={roomId} documentEditor={editor} targetEditor={writeTarget === 'mine' ? mine : common}
-      targetRoomId={writeTarget === 'mine' ? mineRoom : layerRoomId} mineEditor={mine} mineRoomId={mineRoom} targetMine={targetMine} readerRole={identity?.role || null} />
+      targetRoomId={writeTarget === 'mine' ? mineRoom : layerRoomId} mineEditor={mine} mineRoomId={mineRoom} targetMine={targetMine} readerRole={identity?.role || null} arrived={shapeArrived} />
   </section></ClassroomNavigation.Provider>
 }

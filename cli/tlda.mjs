@@ -177,6 +177,7 @@ const CLASSROOM_COMMANDS = [
   ['open', 'Open a class for a new term and print its instructor\'s sign-in link'],
   ['homework', 'Set a homework\'s title and due date in a class'],
   ['try', 'Take a homework\'s ZIP through everything a student does with it, and say if it is ready'],
+  ['schedule', 'List a term\'s homeworks, so the graders\u2019 page says which have no place yet'],
   ['end', 'Sign a finished class\'s students out for good, keeping their work'],
   ['assignments', 'List a course\'s assignments and whether each can be marked'],
   ['attach', 'Point an assignment at an already-built solutions project, so it can be marked'],
@@ -5356,6 +5357,17 @@ async function cmdClassroomHomework() {
   console.log(`${row.id}: ${row.title}, due ${new Date(row.dueAt).toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long' })}`)
 }
 
+async function cmdClassroomSchedule() {
+  const usage = 'Usage: tlda classroom schedule --course <id> --file <homeworks.json> --instructor-token-file <path>\n\n  The file lists every homework of the term, by the name its .qmd carries:\n  [{ "id": "spring27-conditioning", "title": "Homework 1", "outAt": "2027-01-14T10:00:00-05:00", "dueAt": "2027-01-21T23:59:00-05:00" }]\n  From a week before one goes out, the graders\u2019 page says if it still has no place on the class server.'
+  if (hasFlag('help')) { console.log(usage); return }
+  const [courseId, file, tokenFile] = ['course', 'file', 'instructor-token-file'].map(name => getFlag(name))
+  if (!courseId || !file || !tokenFile) { console.error(usage); process.exit(1) }
+  const homeworks = JSON.parse(readFileSync(resolve(file), 'utf8'))
+  const { withoutPlace } = await api('PUT', `/api/classroom/courses/${encodeURIComponent(courseId)}/schedule`, { homeworks }, { headers: { 'x-tlda-student-token': readFileSync(resolve(tokenFile), 'utf8').trim() } })
+  console.log(`${homeworks.length} homeworks on the schedule of ${courseId}.`)
+  for (const item of withoutPlace) console.log(`No place yet: ${item.id} (${item.title}), out ${new Date(item.outAt).toLocaleString()}`)
+}
+
 async function cmdClassroomEnd() {
   const usage = 'Usage: tlda classroom end --course <id> --confirm\n\n  Signs every student of a finished class out for good and closes it to new ones.\n  Students, hand-ins and marks stay, and instructors stay signed in.'
   if (hasFlag('help')) { console.log(usage); return }
@@ -5416,6 +5428,7 @@ ${formatCommandRows(CLASSROOM_COMMANDS)}`)
     case 'repair': await cmdClassroomRepair(); break
     case 'open': await cmdClassroomOpen(); break
     case 'homework': await cmdClassroomHomework(); break
+    case 'schedule': await cmdClassroomSchedule(); break
     case 'end': await cmdClassroomEnd(); break
     case 'try': process.exitCode = await (await import('./lib/classroom-try.mjs')).runTry(args.slice(args.indexOf('try') + 1)); break
     case 'assignments': await cmdClassroomAssignments(); break

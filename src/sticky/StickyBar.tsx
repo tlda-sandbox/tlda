@@ -58,6 +58,8 @@ interface StickyBarProps {
   targetMine: () => void
   /** Which side of a marking conversation the reader is on, if any. */
   readerRole: 'student' | 'instructor' | null
+  /** Resolves once the server holds this shape in this room, and throws when it does not. */
+  arrived?: (roomId: string, shapeId: string) => Promise<void>
 }
 
 export function StickyBar({ documentEditor, ...props }: StickyBarProps) {
@@ -156,6 +158,7 @@ function OpenSticky({
   mineRoomId,
   targetMine,
   readerRole,
+  arrived,
 }: Omit<StickyBarProps, 'documentEditor'> & { doc: string; documentEditor: Editor | null }) {
   const session = useSyncExternalStore(subscribeStickySession, getStickySession)
   const { token, status, seed, inMine, marks, thread, seedFrom, replaces, anchorFrom, interruption } = session
@@ -308,6 +311,8 @@ function OpenSticky({
   const wrapStartedRef = useRef(false)
   const lastAttemptRef = useRef(saveAttempt)
   const deliveryAttempted = useRef(false)
+  /** The sticky already on the layer, when only its arrival at the server is still in doubt. */
+  const placedRef = useRef<TLShapeId | null>(null)
   useEffect(() => {
     if (lastAttemptRef.current !== saveAttempt) {
       lastAttemptRef.current = saveAttempt
@@ -400,7 +405,7 @@ function OpenSticky({
           : null
         // Programmatic placement is synchronous; pointer input stays frozen while
         // the save is pending. Verify the new shape before removing the take.
-        writeTake(editor, () => {
+        if (!placedRef.current) writeTake(editor, () => {
           const stickyId = createShapeId()
           editor.createShape({
             id: stickyId,
@@ -418,15 +423,20 @@ function OpenSticky({
           // An unwrapped sticky is replaced by the one that continues it.
           if (replaces && editor.getShape(replaces as TLShapeId)) editor.deleteShape(replaces as TLShapeId)
           if (thread) editor.select(stickyId)
+          placedRef.current = stickyId
         })
+        // The layer sends what is on it a moment later, and stops when the page
+        // moves on. Saved means the server has it.
+        if (arrived && room && placedRef.current) await arrived(room, placedRef.current)
         if (ownsTake()) endStickySession(interruption?.reason ?? null, true)
       } catch (error) {
         if (!ownsTake()) return
-        stickySaveFailed(`The recording ${recordingId} was saved, but its feedback could not be placed: ${(error as Error).message}`)
+        stickySaveFailed(placedRef.current ? `Not saved yet: ${(error as Error).message}`
+          : `The recording ${recordingId} was saved, but its feedback could not be placed: ${(error as Error).message}`)
         setSaveFailure('placement')
       }
     })()
-  }, [status, token, editor, doc, marks, thread, readerRole, roomId, replaces, anchorFrom, interruption, saveAttempt, seed, room, session.prelude, session.destination])
+  }, [status, token, editor, doc, marks, thread, readerRole, roomId, replaces, anchorFrom, interruption, saveAttempt, seed, room, session.prelude, session.destination, arrived])
 
   if (marks) return null // The context-dependent marking panel owns these controls.
   return (

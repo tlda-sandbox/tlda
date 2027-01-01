@@ -12,7 +12,7 @@ import { packagingProblems, placesOnlyHere, tryHomework } from '../cli/lib/class
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 let quarto = true
-try { execFileSync('quarto', ['--version'], { stdio: 'pipe' }); execFileSync('Rscript', ['-e', 'library(knitr); library(rmarkdown)'], { stdio: 'pipe' }) } catch { quarto = false }
+try { execFileSync('quarto', ['--version'], { stdio: 'pipe' }); execFileSync('Rscript', ['-e', 'library(knitr); library(rmarkdown); library(rstudioapi)'], { stdio: 'pipe' }) } catch { quarto = false }
 
 test('names that unpack wrongly are named', () => {
   assert.deepEqual(packagingProblems(['hw/hw.qmd', 'hw/data/x.csv']), [])
@@ -30,7 +30,7 @@ test('a good homework is ready, and each broken one is not, with the reason', { 
   store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
   store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: 'fern' })
   store.upsertAssignment({ id: 'beds', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00' })
-  const document = `---\ntitle: Beds\nformat: html\ntlda-classroom-server: "${server}"\ntlda-classroom-assignment: "beds"\n---\n\n{{< include shared/setup.qmd >}}\n\n\`\`\`{r}\nx <- read.csv("data/x.csv")\nmean(x$n)\n\`\`\`\n\n![](plan.svg)\n\n::: {#ans-beds .callout-answer}\n\n*(your answer here)*\n\n:::\n`
+  const document = `---\ntitle: Beds\nformat: html\ntlda-classroom-server: "${server}"\ntlda-classroom-assignment: "beds"\n---\n\n{{< include shared/setup.qmd >}}\n\n\`\`\`{r}\nhere <- if (dir.exists("shared")) "." else dirname(rstudioapi::documentPath())\nx <- read.csv(file.path(here, "data/x.csv"))\nmean(x$n)\n\`\`\`\n\n![](plan.svg)\n\n::: {#ans-beds .callout-answer}\n\n*(your answer here)*\n\n:::\n`
   const good = { 'hw/beds.qmd': document, 'hw/shared/setup.qmd': 'Shared.\n', 'hw/data/x.csv': 'n\n1\n2\n', 'hw/plan.svg': '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"/>' }
   const without = name => Object.fromEntries(Object.entries(good).filter(([key]) => key !== name))
   const attempt = async (what, files) => {
@@ -45,7 +45,10 @@ test('a good homework is ready, and each broken one is not, with the reason', { 
     attempt('data left out', without('hw/data/x.csv')),
     attempt('shared file left out', without('hw/shared/setup.qmd')),
     attempt('picture left out', without('hw/plan.svg')),
-    attempt('a path on our own machine', change('"data/x.csv"', '"/Users/fern/x.csv"')),
+    attempt('a path on our own machine', change('file.path(here, "data/x.csv")', '"/Users/fern/x.csv"')),
+    attempt('looks where R is, not beside the homework', change('file.path(here, "data/x.csv")', '"data/x.csv"')),
+    attempt('set up by a chunk in an included file', { ...change('mean(x$n)', 'average(x$n)'), 'hw/shared/setup.qmd': '```{r}\naverage <- mean\n```\n' }),
+    attempt('an included chapter reads data left out', { ...good, 'hw/shared/setup.qmd': '```{r}\ny <- read.csv("data/y.csv")\n```\n' }),
     attempt('no header', change(/tlda-classroom-.*\n/g, '')),
     attempt('a name nobody set up', change('"beds"', '"bed"')),
     attempt('no box to answer in', change(/::: \{#ans-beds[\s\S]*:::\n/, '')),
@@ -57,5 +60,12 @@ test('a good homework is ready, and each broken one is not, with the reason', { 
     assert.ok(said[what].failures > 0, what)
     assert.match(said[what].said, reason, what)
   }
+  // Preview is happy with these two; only a chunk's own Run button is not.
+  const [elsewhere, included] = [results.find(result => result.what.startsWith('looks where')), results.find(result => result.what.startsWith('set up by'))]
+  assert.equal(elsewhere.failures, 1, elsewhere.said)
+  assert.match(elsewhere.said, /FAILED  Every chunk runs with its own Run button, with only its file open[\s\S]*cannot open/)
+  assert.equal(included.failures, 2, included.said)
+  assert.match(included.said, /could not find function "average"/)
+  assert.match(said['an included chapter reads data left out'].said, /FAILED  Every chunk runs, untouched/)
   assert.equal(store.listStudents('garden').length, 0, 'the made-up students are not in the class')
 })
