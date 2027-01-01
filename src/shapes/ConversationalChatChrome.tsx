@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, type AgentProjectMoveState } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
 import type { FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel'
@@ -55,6 +55,35 @@ export function ConversationalHeader({
   onSelectAgent: (row: FleetAgentDirectoryRowModel) => void
 }) {
   const headerRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  // The keyboard can resize and pan the visual viewport without resizing
+  // the page. Limit the menu to the visible part of this particular panel.
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const body = menu?.offsetParent
+    const viewport = window.visualViewport
+    if (!menu || !viewport || !(body instanceof HTMLElement)) return
+    const fit = () => {
+      const box = body.getBoundingClientRect()
+      if (!box.height || !body.offsetHeight) return
+      const scale = box.height / body.offsetHeight
+      const inset = Math.max(0, (viewport.offsetTop - box.top) / scale)
+      const bottom = (viewport.offsetTop + viewport.height - box.top) / scale
+      menu.style.setProperty('--picker-inset', inset + 'px')
+      menu.style.setProperty('--picker-bottom', bottom + 'px')
+    }
+    fit()
+    viewport.addEventListener('resize', fit)
+    viewport.addEventListener('scroll', fit)
+    const observer = new ResizeObserver(fit)
+    observer.observe(body)
+    return () => {
+      observer.disconnect()
+      viewport.removeEventListener('resize', fit)
+      viewport.removeEventListener('scroll', fit)
+    }
+  }, [pickerOpen])
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -86,7 +115,7 @@ export function ConversationalHeader({
           )}
         </button>
         {pickerOpen && (
-          <div className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
+          <div ref={menuRef} className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
             {move.choosing ? <>
               <AgentMoveHeading move={move} />
               {find}

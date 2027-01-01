@@ -112,8 +112,8 @@ export async function openPeople({ origin, appDir, dir }) {
   return {
     passage, passagesOf, picture,
     /** One more agent. By default it talks to the gardener, outside the reader's inbox. */
-    addAgent: async name => {
-      const agent = { id: `fleet:0c4ed${String(++extras).padStart(3, '0')}`, name }
+    addAgent: async (name, id = `fleet:0c4ed${String(++extras).padStart(3, '0')}`) => {
+      const agent = { id, name }
       const line = await openLine({ origin, appDir })
       extraLines.push(line)
       await seatAgent(line, agent)

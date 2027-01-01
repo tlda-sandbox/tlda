@@ -169,7 +169,7 @@ export function installRecorder() {
 
 // The app lays out a new reader's own panels. Keep the chat it made, close the
 // rest, and put it where the whole panel is on screen and clear of the tools.
-async function placePanel(page, { panel, mode, mine }) {
+export async function placePanel(page, { panel, mode, mine }) {
   const { x, y, w, h } = panel
   await page.waitForFunction(owner => window.__tldraw_editor__.getCurrentPageShapes()
     .some(shape => shape.type === 'fleet-chat' && shape.props.deviceId === owner && document.querySelector(`[data-shape-id="${shape.id}"] .fleet-chat-log`)), mine, { timeout: 60_000 })

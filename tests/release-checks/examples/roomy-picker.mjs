@@ -1,7 +1,9 @@
 // node bin/release-checks.mjs HEAD --try tests/release-checks/examples/roomy-picker.mjs --together 1
 import assert from 'node:assert/strict'
-import { createDocument, drawChats, saveSettings } from './app-copy.mjs'
+import { readFileSync } from 'node:fs'
+import { createProject, drawChats, saveSettings } from './app-copy.mjs'
 import { READER } from './people.mjs'
+import { placePanel, SCREENS } from './reader.mjs'
 
 export default async function check({ page, screen, copy, origin, people, shot }) {
   const press = el => screen === 'laptop' ? el.click({ timeout: 5000 }) : el.tap({ timeout: 5000 })
@@ -10,6 +12,68 @@ export default async function check({ page, screen, copy, origin, people, shot }
   const pick = chat => press(chat.getByRole('button', { name: 'Conversations' }))
   const list = chat => chat.locator('.conv-agent-list')
   const selected = chat => chat.locator('[aria-label="Show in this chat"] [aria-checked="true"]')
+  const search = chat => chat.getByRole('searchbox', { name: 'Find by name' })
+  const fit = async (panel, label) => {
+    const dimensions = await panel.evaluate(root => {
+      const menu = root.querySelector('.conv-agent-popover')
+      const find = menu.querySelector('input')
+      const field = find.getBoundingClientRect()
+      const results = menu.querySelector('.conv-agent-list').getBoundingClientRect()
+      const choices = menu.querySelector('[role="group"]')
+      const group = choices.getBoundingClientRect()
+      const bounds = menu.getBoundingClientRect()
+      const composer = root.querySelector('.conv-composer-capsule').getBoundingClientRect()
+      const { offsetTop, height } = window.visualViewport
+      const hit = [field.top + 1, field.bottom - 1].every(y => document.elementFromPoint(field.left + field.width / 2, y) === find)
+      const reachable = button => {
+        const box = button.getBoundingClientRect()
+        const y = box.top + box.height / 2
+        return y >= offsetTop && y <= offsetTop + height && button.contains(document.elementFromPoint(box.left + box.width / 2, y))
+      }
+      return {
+        hit, height: field.height, list: results.height, scroll: menu.scrollHeight - menu.clientHeight,
+        result: reachable(menu.querySelector('.conv-agent-list button')),
+        choices: [...choices.querySelectorAll('button')].filter(reachable).length,
+        above: bounds.top - Math.max(offsetTop, root.getBoundingClientRect().top),
+        below: Math.min(offsetTop + height, composer.top) - bounds.bottom,
+        separate: field.bottom <= results.top && results.bottom <= group.top && group.bottom <= bounds.bottom,
+      }
+    })
+    console.log(screen, label, JSON.stringify(dimensions))
+    await shot(label)
+    assert.ok(dimensions.hit && dimensions.height >= (screen === 'laptop' ? 32 : 44))
+    assert.ok(dimensions.above >= -1 && dimensions.below >= -1)
+    assert.ok(dimensions.list >= 44 && dimensions.scroll <= 1 && dimensions.separate)
+    assert.ok(dimensions.result && dimensions.choices === 3)
+  }
+  // As in the maximized-chat check, simulate the keyboard's resize and
+  // pan. Headless WebKit has no system keyboard. Keep the layout unchanged.
+  const typeOnShortScreen = async (panel, label) => {
+    const field = search(panel)
+    await press(field)
+    assert.ok(await field.evaluate(el => el === document.activeElement))
+    const keyboard = open => page.evaluate(({ open, top }) => {
+      if (open) {
+        Object.defineProperty(visualViewport, 'height', { value: 390, configurable: true })
+        Object.defineProperty(visualViewport, 'offsetTop', { value: top, configurable: true })
+      } else {
+        delete visualViewport.height
+        delete visualViewport.offsetTop
+      }
+      visualViewport.dispatchEvent(new Event('resize'))
+      visualViewport.dispatchEvent(new Event('scroll'))
+    }, { open, top: screen === 'ipad' ? 130 : 74 })
+    try {
+      await keyboard(true)
+      await field.fill('Arbor')
+      await list(panel).getByText('arborist', { exact: true }).waitFor()
+      await fit(panel, label)
+      await field.fill('')
+    } finally {
+      await keyboard(false)
+    }
+    await list(panel).locator('button').nth(25).waitFor()
+  }
   const checkScope = async (chat, scope) => {
     const add = chat.locator('.conv-add-btn')
     await press(add)
@@ -22,12 +86,59 @@ export default async function check({ page, screen, copy, origin, people, shot }
     await page.goto(href)
     await chat.getByText('The beds are planted.', { exact: false }).first().waitFor({ timeout: 45000 })
   }
+  const startChat = async (label, scope) => {
+    const response = page.waitForResponse(r => r.url().endsWith('/api/agents/mint') && r.request().method() === 'POST')
+    await press(chat.getByRole('menuitem', { name: 'New Chat', exact: true }))
+    const mint = await response
+    assert.ok(mint.ok(), await mint.text())
+    const { agent_id } = await mint.json()
+    assert.ok(agent_id)
+    const { name } = mint.request().postDataJSON()
+    // The daemon on this private server answers the mint. Sign in the new
+    // participant on that same seat so the chat has a real reply to show.
+    const agent = await people.addAgent(name, agent_id)
+    const reply = await agent.says(READER.name)
+    await chat.locator('.conv-agent-popover').waitFor({ state: 'hidden' })
+    await chat.locator(`[data-chat-item-key="${reply}"] .chat-line`).waitFor()
+    await checkScope(chat, scope)
+    await pick(chat)
+    assert.ok((await selected(chat).innerText()).includes(label))
+    console.log(screen, 'New Chat', label, scope)
+  }
   // A server with just one project opens it directly, skipping the front page.
-  await createDocument(copy.origin, 'orchard-notes')
+  const project = await createProject(copy.origin, {
+    name: 'article', title: 'Article', files: [['paper.md', readFileSync(copy.appDir + '/paper/paper.md', 'utf8')]],
+  })
   await drawChats(copy.origin, READER.id, 'roomy')
   await saveSettings(copy.origin, READER.id, { 'conversational-tlda-trial': true })
   await people.otherWorks({ said: 'The bees are quiet.', wrote: 'I checked the frames.', ran: 'ls hives' })
+  for (let i = 1; i <= 24; i++) {
+    const contact = await people.addAgent('orchard-' + i)
+    await contact.says(READER.name)
+  }
+  // This person has never written to the reader. Only a server search can find them.
+  await people.addAgent('arborist')
   await people.helperSays('The beds are planted.')
+  if (screen === 'ipad') {
+    await page.addInitScript(appOrigin => {
+      if (location.origin !== appOrigin) return
+      localStorage.setItem('tlda-device-id', 'checks-one')
+      localStorage.setItem('fleet-hud-expanded', '1')
+    }, new URL(origin).origin)
+    await page.goto(href + '&project=' + project)
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60000 })
+    const panel = page.locator('.fleet-chat-shape--roomy:visible').first()
+    for (const h of [700, 460]) {
+      const size = { ...SCREENS.ipad.panel, x: 640, y: 60, h }
+      assert.ok(await placePanel(page, { panel: size, mode: 'quiet', mine: 'checks-one' }))
+      await pick(panel)
+      await list(panel).locator('button').nth(25).waitFor()
+      await fit(panel, 'paper-' + h)
+      await typeOnShortScreen(panel, 'typing-' + h)
+      await pick(panel)
+    }
+    await page.goto('about:blank')
+  }
   for (const [mode, label] of [['dm-chat', 'Just talk'], ['dm', 'Everything'], ['agent', 'Everything']]) {
     await open(mode)
     const scope = mode === 'agent' ? 'All' : 'Direct messages'
@@ -40,16 +151,11 @@ export default async function check({ page, screen, copy, origin, people, shot }
     await pick(chat)
     assert.ok((await selected(chat).innerText()).includes(label))
     console.log(screen, mode, label, scope, 'before and after switching')
+    await startChat(label, scope)
     await page.goto('about:blank')
+    await people.helperSays('The beds are planted.')
   }
 
-  for (let i = 1; i <= 24; i++) {
-    const contact = await people.addAgent('orchard-' + i)
-    await contact.says(READER.name)
-  }
-  // This person has never written to the reader. Only a server search can find them.
-  await people.addAgent('arborist')
-  await people.helperSays('The beds are planted.')
   await open('dm-quiet')
   await chat.locator('.conv-unread-dot').waitFor()
   await pick(chat)
@@ -57,10 +163,10 @@ export default async function check({ page, screen, copy, origin, people, shot }
   const names = list(chat)
   await names.locator('button').nth(25).waitFor()
   assert.ok(await names.locator('.conv-popover-unread-dot').count() > 0)
-  const find = chat.getByRole('searchbox', { name: 'Find by name' })
+  const find = search(chat)
   const positions = async () => [(await find.boundingBox()).y, (await selected(chat).boundingBox()).y]
   const before = await positions()
-  await shot('picker')
+  await fit(chat, 'picker')
   await names.locator('button').last().scrollIntoViewIfNeeded()
   assert.ok(await names.evaluate(el => el.scrollTop > 0))
   assert.deepEqual(await positions(), before)
@@ -70,6 +176,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
   assert.deepEqual(await positions(), before)
   await shot('find')
   await find.fill('')
+  if (screen === 'iphone') await typeOnShortScreen(chat, 'typing')
   await press(chat.getByRole('menuitemradio', { name: 'Just talk', exact: true }))
   await pick(chat)
   await find.fill('BEE')
@@ -83,4 +190,5 @@ export default async function check({ page, screen, copy, origin, people, shot }
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('Just talk'))
   console.log(screen, 'dm-quiet, 26 contacts, remote Find, fixed controls, explicit choice across retarget and reload', before)
+  await startChat('With work folded', 'Direct messages')
 }

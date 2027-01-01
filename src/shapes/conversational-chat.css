@@ -140,12 +140,16 @@
 }
 
 .conv-agent-popover {
-  top: 4px;
+  top: calc(4px + var(--picker-inset, 0px));
   left: 16px;
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 78px);
+  box-sizing: border-box;
+  /* The names scroll between Find and the three choices. Stop above
+     the composer or the keyboard, whichever is higher. */
+  max-height: calc(min(100% + var(--conv-arrow-space, 0px), var(--picker-bottom, 100dvh)) - var(--picker-inset, 0px) - 8px);
   overflow-y: auto;
+  touch-action: pan-y;
 }
 
 .conv-agent-popover > :not(.conv-agent-list) {
@@ -163,8 +167,10 @@
   min-width: 196px;
 }
 
-.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-find {
+.fleet-chat-shape .conv-agent-popover > input.fleet-unread-rail-find {
   box-sizing: border-box;
+  flex: none;
+  width: calc(100% - 8px);
   margin: 0 4px 4px;
   padding: 0 8px;
   height: 32px;
@@ -177,7 +183,7 @@
 
 .conv-agent-list {
   height: 260px;
-  min-height: 0;
+  min-height: 44px;
   overflow-y: auto;
   overscroll-behavior: contain;
   touch-action: pan-y;
@@ -814,6 +820,10 @@ body.conv-chat-active #voice-hud {
 }
 
 @media (pointer: coarse), (max-width: 520px) {
+  .fleet-chat-shape .conv-agent-popover > input.fleet-unread-rail-find {
+    height: 44px;
+  }
+
   /* Use the space around the line for the tap without moving its text. */
   .fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work > .activity-header {
     height: 44px;
@@ -831,13 +841,6 @@ body.conv-chat-active #voice-hud {
 
   .fleet-chat-shape--roomy .fleet-chat-body {
     margin-bottom: var(--conv-arrow-space);
-  }
-
-  /* Use the actual space above the composer, even with a multiline draft.
-     The names scroll between New Chat and the three fixed choices. */
-  .conv-agent-popover {
-    box-sizing: border-box;
-    max-height: calc(100% + var(--conv-arrow-space) - 8px);
   }
 
   .conv-agent-list {
