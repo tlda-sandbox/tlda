@@ -2877,6 +2877,7 @@ body.phone-mode.phone-bar-visible .tlui-layout__bottom {
 
 /* TOC toggle button — top right, small */
 .new-version-notice {
+  --new-version-rest-opacity: 0.52;
   position: fixed;
   top: calc(10px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
   right: calc(58px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
@@ -2891,7 +2892,7 @@ body.phone-mode.phone-bar-visible .tlui-layout__bottom {
   font: inherit;
   font-size: 12px;
   text-align: right;
-  opacity: 0.52;
+  opacity: var(--new-version-rest-opacity);
   cursor: pointer;
   pointer-events: auto;
   animation: new-version-in 650ms ease-out;
@@ -2904,9 +2905,21 @@ body.phone-mode.phone-bar-visible .tlui-layout__bottom {
 html[data-theme="dark"] .new-version-notice,
 .tl-theme__dark .new-version-notice { color: rgba(255, 255, 255, 0.85); }
 
+@media (pointer: fine) {
+  .new-version-notice--document {
+    --new-version-rest-opacity: 1;
+    font-size: var(--build-stamp-font-size);
+    font-family: var(--build-stamp-font-family);
+  }
+
+  .new-version-notice--document:not(:hover):not(:focus-visible) {
+    color: var(--build-stamp-color);
+  }
+}
+
 @keyframes new-version-in {
   from { opacity: 0; }
-  to { opacity: 0.52; }
+  to { opacity: var(--new-version-rest-opacity); }
 }
 
 @media (prefers-reduced-motion: reduce) {
