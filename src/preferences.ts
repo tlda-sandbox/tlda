@@ -17,7 +17,15 @@ import {
   clampTouchResizeBreakoutPx,
   clampTouchResizeRelockPx,
 } from './wm/gesture-policy.ts'
-import { DEFAULT_READABILITY_PROFILES, migrateReadabilityProfiles, type ReadabilityProfiles } from './readabilityDefaults.ts'
+import {
+  DEFAULT_READABILITY_PROFILES,
+  GLOBAL_READABILITY_PROFILE_KEY,
+  isChatLook,
+  migrateReadabilityProfiles,
+  type ChatLook,
+  type ReadabilityProfiles,
+} from './readabilityDefaults.ts'
+import { isPhoneScreen } from './phoneViewport.ts'
 import { fleetDurable, fleetEphemeral, getDeviceId } from './fleet/fleet-data.mjs'
 import { log } from './logger.ts'
 import { PREF_ENTRY_DEPTH, prefChanges } from '../shared/pref-changes.mjs'
@@ -154,8 +162,7 @@ const DEFAULTS = {
   // do; from then on it seeds the panel on every mount, so a cleared filter
   // stays cleared across reloads and document switches.
   'fleet-agents-filter': null as import('./shapes/agent-panel-filter').AgentPanelFilter | null,
-  // Default Traffic mode when opening or seeding a new chat panel.
-  // 'dm' shows DM messages + tools/terminal prose without cross-agent chatter.
+  // Compact starts with tools visible. Roomy folds work until a mode is chosen.
   'fleet-chat-default-mode': 'dm' as 'dm-chat' | 'dm-quiet' | 'dm' | 'agent',
   'compare-context-lines': 10,
   // Reversible opt-in Product design trial for Conversational TLDA (#12616411).
@@ -305,7 +312,17 @@ export function subscribePref(cb: () => void): () => void {
 
 export function getPrefsLoadError(): string | null { return _loadError }
 
+/** The same device choice governs the chat and its unset New chats default. */
+export function getChatLook(deviceId = getDeviceId() || 'this-device'): ChatLook {
+  const profiles = _cache['readability-profiles'] ?? DEFAULT_READABILITY_PROFILES
+  const look = profiles[deviceId]?.chatLook ?? profiles[GLOBAL_READABILITY_PROFILE_KEY]?.chatLook
+  return isChatLook(look) ? look : isPhoneScreen() ? 'roomy' : 'compact'
+}
+
 export function getPref<K extends PrefKey>(key: K): (typeof DEFAULTS)[K] {
+  if (key === 'fleet-chat-default-mode' && !(key in _cache) && getChatLook() === 'roomy') {
+    return 'dm-quiet' as (typeof DEFAULTS)[K]
+  }
   if (key === 'voice-backend') {
     if (hasLocalVoiceBackendStorage()) {
       const localVal = readLocalVoiceBackend()
@@ -352,7 +369,11 @@ function savePref(user: string, key: PrefKey, before: unknown, value: unknown) {
 }
 
 export function getAllPrefs(): typeof DEFAULTS {
-  return { ...DEFAULTS, ..._cache, 'voice-backend': getPref('voice-backend') }
+  return {
+    ...DEFAULTS, ..._cache,
+    'voice-backend': getPref('voice-backend'),
+    'fleet-chat-default-mode': getPref('fleet-chat-default-mode'),
+  }
 }
 
 /** Fetch all prefs for a user and populate the local cache. Call after login. */

@@ -10,12 +10,12 @@ import {
   focusSilencesTickers,
   isChatLook,
   isFocusSalience,
-  type ChatLook,
   type FocusSalience,
   type ReadabilityProfile,
   type ReadabilityProfiles,
 } from './readabilityDefaults'
-import { isPhoneScreen } from './phoneViewport'
+
+export { getChatLook } from './preferences'
 
 export {
   CHAT_LOOK_OPTIONS,
@@ -180,11 +180,6 @@ export function getReadabilityProfiles(): ReadabilityProfiles {
 
 export function getReadabilityProfile(deviceId: string = currentDeviceId()): ReadabilityProfile {
   return resolveReadabilityProfile(getReadabilityProfiles(), deviceId)
-}
-
-/** The look of every chat on this device: the one chosen here, or else what its screen starts on. */
-export function getChatLook(deviceId?: string): ChatLook {
-  return getReadabilityProfile(deviceId).chatLook ?? (isPhoneScreen() ? 'roomy' : 'compact')
 }
 
 export function setGlobalReadabilitySetting<K extends keyof ReadabilityProfile>(

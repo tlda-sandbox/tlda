@@ -82,7 +82,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     await press(add)
   }
   const open = async mode => {
-    await saveSettings(copy.origin, READER.id, { 'fleet-chat-default-mode': mode })
+    if (mode) await saveSettings(copy.origin, READER.id, { 'fleet-chat-default-mode': mode })
     await page.goto(href)
     await chat.getByText('The beds are planted.', { exact: false }).first().waitFor({ timeout: 45000 })
   }
@@ -139,8 +139,30 @@ export default async function check({ page, screen, copy, origin, people, shot }
     }
     await page.goto('about:blank')
   }
-  for (const [mode, label] of [['dm-chat', 'Just talk'], ['dm', 'Everything'], ['agent', 'Everything']]) {
-    await open(mode)
+  // An untouched setting and a saved choice of DM with tools must differ.
+  // Use the actual select so a fallback that already reads "with tools" fails.
+  await open()
+  await pick(chat)
+  assert.ok((await selected(chat).innerText()).includes('With work folded'))
+  await startChat('With work folded', 'Direct messages')
+  await pick(chat)
+  const opener = page.locator('.phone-toc-btn:visible').first()
+  if (await opener.count()) await press(opener)
+  await press(page.locator('.doc-panel-tab[aria-label="Settings"]'))
+  const section = page.locator('.prefs-section-toggle[aria-controls="prefs-section-chat-activity"]')
+  if (await section.getAttribute('aria-expanded') !== 'true') await press(section)
+  const setting = page.getByLabel('New chats default', { exact: true })
+  assert.equal(await setting.inputValue(), 'dm-quiet')
+  await setting.selectOption('dm')
+  await page.locator('.index-top-chat .fleet-chat-shape--roomy[data-focus="everything"]').waitFor()
+  await page.waitForFunction(async user => {
+    const response = await fetch('/api/fleet/prefs?user=' + encodeURIComponent(user))
+    return response.ok && (await response.json())['fleet-chat-default-mode'] === 'dm'
+  }, READER.id, { polling: 250, timeout: 10000 })
+  await page.goto('about:blank')
+  await people.helperSays('The beds are planted.')
+  for (const [mode, label] of [['dm', 'Everything'], ['dm-chat', 'Just talk'], ['agent', 'Everything']]) {
+    await open(mode === 'dm' ? undefined : mode)
     const scope = mode === 'agent' ? 'All' : 'Direct messages'
     await checkScope(chat, scope)
     await pick(chat)
