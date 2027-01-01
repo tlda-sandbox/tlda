@@ -62,9 +62,10 @@ import {
   getFleetAgentDirectoryRows,
   sortFleetAgentDirectoryRowsByRecency,
   type FleetAgentDirectoryRowModel,
+  type SpawnModelCatalogEntry,
 } from './shapes/FleetAgentDirectoryModel'
 import { PrettyName } from './shapes/PrettyName'
-import { FleetAgentHoverHost, useFleetAgentHoverActions } from './shapes/FleetAgentHoverCard'
+import { FleetAgentHoverHost, useFleetAgentHoverActions, useSharedSpawnModels } from './shapes/FleetAgentHoverCard'
 // @ts-ignore — vanilla JS module
 import {
   IndexChatPanel,
@@ -1221,10 +1222,12 @@ const AGENT_CELL_RENDER_CAP = 8
 
 export function ProjectAgentCell({
   rows,
+  spawnModels,
   selectedAgentId,
   onSelectAgent,
 }: {
   rows: FleetAgentDirectoryRowModel[]
+  spawnModels?: readonly SpawnModelCatalogEntry[]
   selectedAgentId: string | null
   onSelectAgent: (row: FleetAgentDirectoryRowModel) => void
 }) {
@@ -1243,6 +1246,7 @@ export function ProjectAgentCell({
               agentId: row.id || row.exactName,
               agentName: row.displayName || row.exactName,
               agent: row.agent,
+              spawnModels,
             })
           }}
           onMouseLeave={e => {
@@ -1287,7 +1291,8 @@ function DocumentPicker({
   const identity = useFleetIdentity()
   const agents = useFleetAgents()
   const fontSize = useSyncExternalStore(subscribePref, () => getReadabilityProfile().fontSize)
-  const agentRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(agents)), [agents])
+  const spawnModels = useSharedSpawnModels({ user: identity.id })
+  const agentRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(agents, { spawnModels })), [agents, spawnModels])
   const [meta, setMeta] = useState<ProjectMeta>({})
   const [tagState, setTagState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const projectChoices = useFleetProjectChoices()
@@ -2140,6 +2145,7 @@ function DocumentPicker({
         </div>
         <ProjectAgentCell
           rows={projectAgents[key] || []}
+          spawnModels={spawnModels}
           selectedAgentId={selectedAgentId}
           onSelectAgent={selectProjectAgent}
         />
@@ -2199,7 +2205,7 @@ function DocumentPicker({
           <span>{key}</span>
           <span className="picker-date">{count} projects</span>
         </div>
-        <ProjectAgentCell rows={projectAgents[key] || []} selectedAgentId={selectedAgentId}
+        <ProjectAgentCell rows={projectAgents[key] || []} spawnModels={spawnModels} selectedAgentId={selectedAgentId}
           onSelectAgent={selectProjectAgent} />
       </div>
     )

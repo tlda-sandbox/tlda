@@ -190,7 +190,7 @@ import type { Terminal } from 'xterm'
 import { useXterm } from './lazyXterm'
 // @ts-ignore — vanilla JS module
 import { effectiveTerminalInputAllowed } from '../fleet/daemon-capabilities.mjs'
-import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
+import { FleetAgentHoverHost, useFleetAgentHoverActions, useSharedSpawnModels } from './FleetAgentHoverCard'
 // @ts-ignore — vanilla JS module
 import {
   INTERACTION_MODE_OPTIONS,
@@ -5610,6 +5610,11 @@ function FleetChatInner({
   }, [chatLogEl, showAnnotationChip])
 
   const agentHover = useFleetAgentHoverActions()
+  const chatSpawnModels = useChatSpawnModels()
+  const chatSpawnModelsRef = useRef(chatSpawnModels)
+  useEffect(() => {
+    chatSpawnModelsRef.current = chatSpawnModels
+  }, [chatSpawnModels])
   const agentByIdRef = useRef(agentById)
   useEffect(() => {
     agentByIdRef.current = agentById
@@ -5637,6 +5642,7 @@ function FleetChatInner({
         nowName: nick.dataset.agentNow || null,
         agent: knownAgent || null,
         agentMetadata: knownAgent?.metadata || null,
+        spawnModels: chatSpawnModelsRef.current,
       })
     }
     function onNickOut(e: MouseEvent) {
@@ -10328,6 +10334,16 @@ type RoomyRailProps = RoomyPickerProps & { agents: any[] }
 const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
 const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
 
+// Model labels in a chat belong to this reader's own spawn-availability
+// context (their identity, this document's project, the usual machine): the
+// Agents panel publishes that context's list, and its remembered list covers
+// a chat with no panel open. Another context's list never labels these rows.
+function useChatSpawnModels() {
+  const identity = useFleetIdentity()
+  const doc = useContext(ProjectContext)
+  return useSharedSpawnModels({ user: identity.id, project: doc?.projectName, machine: null })
+}
+
 export function FleetUnreadAgentRailView({
   rows,
   roomy,
@@ -10352,9 +10368,18 @@ export function FleetUnreadAgentRailView({
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
   const [hovering, setHovering] = useState(false)
-  const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
+  // Model labels come from the shared catalog (last time's until the live one
+  // lands), so rows are derived from the agents rather than stored with the
+  // labels of whatever list happened to be loaded when they were fetched.
+  const spawnModels = useChatSpawnModels()
+  const [people, setPeople] = useState<{ agents: any[] | null; failed?: boolean }>({ agents: null })
+  const peopleRows = useMemo(() => getFleetAgentDirectoryRows(people.agents ?? [], { spawnModels }), [people.agents, spawnModels])
   const [findText, setFindText] = useState('')
-  const [found, setFound] = useState<{ text: string; rows: readonly UnreadRailRow[]; failed?: boolean }>({ text: '', rows: NO_RAIL_ROWS })
+  const [found, setFound] = useState<{ text: string; agents: any[]; failed?: boolean }>({ text: '', agents: [] })
+  const foundRows = useMemo(
+    () => found.agents.map((agent) => toFleetAgentDirectoryRow(agent, { spawnModels })),
+    [found.agents, spawnModels],
+  )
   const railRef = useRef<HTMLDivElement>(null)
   const findRef = useRef<HTMLInputElement>(null)
   const { mode } = railState
@@ -10391,7 +10416,7 @@ export function FleetUnreadAgentRailView({
     if (!enlarged) { setFindText(''); return }
     let open = true
     loadPeople().then(
-      agents => { if (open) setPeople({ rows: getFleetAgentDirectoryRows(agents) }) },
+      agents => { if (open) setPeople({ agents }) },
       () => { if (open) setPeople(last => ({ ...last, failed: true })) },
     )
     return () => { open = false }
@@ -10402,8 +10427,8 @@ export function FleetUnreadAgentRailView({
     let live = true
     const timer = setTimeout(() => {
       findPeople(finding).then(
-        agents => { if (live) setFound({ text: finding, rows: agents.map(agent => toFleetAgentDirectoryRow(agent)) }) },
-        () => { if (live) setFound({ text: finding, rows: NO_RAIL_ROWS, failed: true }) },
+        agents => { if (live) setFound({ text: finding, agents }) },
+        () => { if (live) setFound({ text: finding, agents: [], failed: true }) },
       )
     }, 150)
     return () => { live = false; clearTimeout(timer) }
@@ -10440,11 +10465,11 @@ export function FleetUnreadAgentRailView({
     const local = chatAgents && rows.length < 20
       ? getFleetAgentDirectoryRows(chatAgents.filter(a =>
         a?.id && !a.human && fleetAgentListed(a) && a.id !== 'fleet:tlda' && !ids.has(a.id),
-      ).slice(0, 20 - rows.length))
+      ).slice(0, 20 - rows.length), { spawnModels })
       : NO_RAIL_ROWS
     for (const row of local) ids.add(unreadRailRowId(row))
-    return [...rows, ...local, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
-  }, [enlarged, rows, chatAgents, people.rows])
+    return [...rows, ...local, ...peopleRows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, chatAgents, peopleRows, spawnModels])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
   const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
   // Names in the list match as you type; the rest follow from the server.
@@ -10452,8 +10477,8 @@ export function FleetUnreadAgentRailView({
     if (!finding) return heldRows
     const near = heldRows.filter(row => row.exactName.toLowerCase().includes(finding) || row.displayName.toLowerCase().includes(finding))
     const ids = new Set(near.map(unreadRailRowId))
-    return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
-  }, [finding, found, heldRows])
+    return [...near, ...(found.text === finding ? foundRows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
+  }, [finding, found.text, foundRows, heldRows])
   const shownRows = useHeldRows(matches, held, finding, unreadRailRowId)
   const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
   const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
@@ -10503,7 +10528,7 @@ export function FleetUnreadAgentRailView({
   if (roomy) {
     const emptyText = failed ? 'Couldn’t load' : finding
       ? found.text === finding ? 'No matches' : ''
-      : people.rows === NO_RAIL_ROWS ? '' : 'No conversations yet.'
+      : people.agents === null ? '' : 'No conversations yet.'
     return (
       <ConversationalHeader
         {...roomy}
@@ -10570,6 +10595,7 @@ export function FleetUnreadAgentRailView({
               {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
               <FleetAgentDirectoryNameColumn
                 row={row}
+                spawnModels={spawnModels}
                 onAgentPointerDown={(event, agentRow) => startDrag(
                   event,
                   'agent',
@@ -10612,9 +10638,10 @@ function FleetUnreadAgentRail({
     agents => agents.filter((agent: any) => (unreadCounts[agent.id] || 0) > 0 && !displayedUnreadSenderIds.has(agent.id)),
     [unreadCounts, displayedUnreadSenderIds],
   )
+  const spawnModels = useChatSpawnModels()
   const unreadRows = useMemo(
-    () => getUnreadAgentRailRows(unreadAgents, unreadCounts, displayedUnreadSenderIds),
-    [unreadAgents, unreadCounts, displayedUnreadSenderIds],
+    () => getUnreadAgentRailRows(unreadAgents, unreadCounts, displayedUnreadSenderIds, { spawnModels }),
+    [unreadAgents, unreadCounts, displayedUnreadSenderIds, spawnModels],
   )
 
   return (
@@ -10672,7 +10699,8 @@ export function FleetChatFilterMode({
   const holdOrder = () => setHeldView(view)
   // Use the panel's existing metadata without fetching projects or accounts on open.
   const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
-  const { projects, spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const { projects } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const spawnModels = useChatSpawnModels()
   const choices = useMemo(() => ({ agents: choiceAgents.filter(agent => fleetAgentListed(agent)) }), [choiceAgents])
   useEffect(() => {
     loadAwakeFleetAgents().catch((error: Error) => console.warn('[fleet] awake agents unavailable:', error.message))
@@ -11269,6 +11297,7 @@ export function FleetChatFilterMode({
               }}
             >
               <FleetAgentDirectoryList
+                spawnModels={spawnModels}
                 rows={visibleFilterRows}
                 families={families}
                 knownProjects={projects}
