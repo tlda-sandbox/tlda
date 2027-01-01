@@ -60,6 +60,9 @@ jobs:
       - name: Two devices at once, on iPads
         if: ${{ !cancelled() }}
         run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPad (gen 7)' node --import tsx --test tests/homework-in-two-places.browser.mjs
+      - name: Two students taking turns at one iPad
+        if: ${{ !cancelled() }}
+        run: TLDA_TEST_BROWSER=webkit node --import tsx tests/classroom-shared-laptop.browser.mjs --shots "$(mkdir -p shots/shared && echo shots/shared)"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
