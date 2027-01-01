@@ -3613,7 +3613,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    rather than as a value. The failure this column exists for is a blank that
    looked like nothing at all. */
 .fleet-agents-shape .fleet-agents-col-model {
-  width: 68px;
+  width: 80px;
   flex-shrink: 0;
   display: inline-flex;
   align-items: center;
