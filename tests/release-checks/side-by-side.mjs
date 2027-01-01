@@ -17,7 +17,18 @@ export const SETTINGS = { standard: { label: 'standard settings' } }
 
 const PLANTS = ['Beans', 'Peas', 'Leeks', 'Beets', 'Chard', 'Kale', 'Garlic', 'Sorrel']
 const paragraph = plant => `${plant} are sown in the long bed by the north wall once the ground has warmed. They are watered in the evening and thinned when they have four leaves. In a dry year they are covered with straw.`
-const paper = (change = text => text) => change(`\\documentclass{article}\n\\begin{document}\n${PLANTS.map(paragraph).join('\n\n')}\n\\end{document}\n`)
+const paper = (change = text => text) => change(String.raw`\documentclass{article}
+\begin{document}
+${PLANTS.map(paragraph).join('\n\n')}
+
+\raggedright
+The number of seeds we have in the two beds is
+\[
+N = a + b.
+\]
+We save half of them for spring.
+\end{document}
+`)
 
 export async function prepare({ copy, dir }) {
   const checkout = join(dir, 'paper')
@@ -163,6 +174,30 @@ export async function run({ browser, browserOrigin, project, write, built, scree
     await built(() => write(paper(text => text.replace('Beets are sown', 'Beets are not sown'))))
     await sleep(1500)
     return expect([0, 1, 2, 4, 5], [1, 4])
+  })
+  await step('erasing an equation leaves its words green and erasing the words leaves the equation green', async () => {
+    // With a ragged right margin, SyncTeX can tag the end of the words
+    // with the display's source line too. Check the green beside each line.
+    const first = 3 * PLANTS.length
+    const lines = rows.slice(first, first + 3).map(y => y - 4)
+    if (lines.length !== 3) return [`Expected words, an equation and more words, found baselines at ${lines.join(', ')}`]
+    const [words, equation, after] = lines
+    const problems = []
+    const check = async (action, expected) => {
+      const { own } = await sees(ada)
+      const seen = lines.map(y => own.some(([a, b]) => a <= y && y <= b) ? 'green' : 'plain').join(' ')
+      if (seen !== expected) problems.push(`${action} gave ${seen}, expected ${expected} beside words, equation, words`)
+    }
+    await stroke(ada, 'highlight', [-3, words], [-3, after])
+    await check('marking the passage', 'green green green')
+    await stroke(ada, 'eraser', [-3, equation - 1], [-3, equation + 1])
+    await check('erasing the equation', 'green plain green')
+    // Start the reverse check from a fully marked passage even if the first erasure failed.
+    await stroke(ada, 'highlight', [-3, words], [-3, after])
+    await check('marking the passage again', 'green green green')
+    await stroke(ada, 'eraser', [-3, words - 1], [-3, words + 1])
+    await check('erasing just the words', 'plain green green')
+    return problems
   })
   report.page(people.map(({ pageErrors }) => ({ pageErrors, notes: [] })))
   for (const { context } of people) await context.close()
