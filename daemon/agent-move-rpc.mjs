@@ -1,6 +1,10 @@
 import { execFile } from 'node:child_process'
-import { existsSync, realpathSync } from 'node:fs'
+import { existsSync, realpathSync, statSync } from 'node:fs'
+import path from 'node:path'
 import { promisify } from 'node:util'
+import { assertClaudeCenterModel, claudeAccountLaneDir, resolveClaudeCenterLaunch } from '../agent-launch/claude-center.mjs'
+import { mintGuidanceRefusal } from '../agent-launch/mint-guidance.mjs'
+import { claudeProjectFolder, claudeProjectsBaseForConfig } from '../agent-launch/resume.mjs'
 
 const exec = promisify(execFile)
 const same = (a, b) => { try { return realpathSync(a) === realpathSync(b) } catch { return a === b } }
@@ -20,6 +24,31 @@ async function uncommittedFiles(folder) {
     if (/not a git repository/i.test(error.stderr || '')) return []
     throw new Error(`could not check ${folder} for uncommitted work: ${(error.stderr || error.message).trim()}`)
   }
+}
+
+const unavailable = 'agents can’t start here yet'
+
+// Used for the list, the request, and again after sleep immediately before
+// the rename. Ask the wake launcher about the tree it would resume from.
+export function claudeSessionHome(facts, to, config) {
+  const { kind, claudeCenter: center, modelSpec } = facts.launchRecipe
+  if (kind !== 'claude') return null
+  const { accounts } = config
+  let agentConfigDir
+  try {
+    assertClaudeCenterModel({ center, kind, model: modelSpec?.id, harnessOptions: modelSpec?.harnessOptions, accounts })
+    agentConfigDir = claudeAccountLaneDir(config.agentConfigDir, { center, accounts }) || config.agentConfigDir
+    if (center !== undefined || agentConfigDir) {
+      resolveClaudeCenterLaunch({ agentConfigDir, center, accounts, resume: true })
+    }
+    // Creating the transcript's parents must not create a missing account configuration.
+    if (center !== undefined && !statSync(path.join(agentConfigDir, 'claude')).isDirectory()) throw new Error(unavailable)
+    const refusal = mintGuidanceRefusal({ cwd: to, config, kind, claudeCenter: center })
+    if (refusal) throw new Error(refusal.error)
+  } catch (cause) {
+    throw new Error(unavailable, { cause })
+  }
+  return path.join(claudeProjectsBaseForConfig({ agentConfigDir }), claudeProjectFolder(to), `${facts.sessionId}.jsonl`)
 }
 
 export async function validateMove({ project, to }, projectsHere) {
@@ -50,7 +79,7 @@ export function createAgentMoveRpc({ store, ledger, projectsHere, planFor, move,
           await planFor({ facts, to: sourceDir, requester })
           projects.push(project)
         } catch (error) {
-          cannot.push({ project, reason: /no configured project permission profile/.test(error.message) ? 'agents can’t start here yet' : error.message })
+          cannot.push({ project, reason: /no configured project permission profile/.test(error.message) ? unavailable : error.message })
         }
       }
       return { ok: true, projects, cannot, here, uncommitted: await uncommittedFiles(facts.launchRecipe.cwd) }

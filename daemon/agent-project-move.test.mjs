@@ -7,6 +7,7 @@ import { MintStore } from './mint-store.mjs'
 import { PermissionLedger } from '../agent-launch/permission-ledger.mjs'
 import { claudeProjectFolder, relocateClaudeSession } from '../agent-launch/resume.mjs'
 import { createAgentProjectMove } from './agent-project-move.mjs'
+import { claudeSessionHome, createAgentMoveRpc } from './agent-move-rpc.mjs'
 
 const SID = '0b5a1c2e-3d4f-4a5b-8c6d-7e8f9a0b1c2d'
 
@@ -66,6 +67,63 @@ function setup(t, { kind = 'claude' } = {}) {
   const go = () => moves.move({ mint_id: 'm1', to, project: 'paper', permissionGrant: 'writer' })
   return { from, to, projects, store, ledger, world, moves, parts, records, go, sessionPath }
 }
+
+test('a named account needs a destination it can wake in, even with guidance optional', async t => {
+  const { from, to, store, ledger, parts, records, world } = setup(t)
+  const root = path.dirname(to)
+  const configRoot = path.join(root, 'account')
+  const token = path.join(root, 'test-token')
+  fs.writeFileSync(token, 'test-only')
+  const other = { configRoot: path.join(root, 'other'), token: path.join(root, 'other-token') }
+  fs.writeFileSync(other.token, 'default-only')
+  const chosen = { configRoot, token }
+  const accounts = { claude: { default: 'other', values: { chosen, other } } }
+  const config = { requireGuidance: false, accounts }
+  const lane = path.join(other.configRoot, 'notes')
+  fs.mkdirSync(path.join(lane, 'claude'), { recursive: true })
+  const ownLane = path.join(chosen.configRoot, 'notes')
+  store.updateLaunchRecipe('m1', { ...records().recipe, claudeCenter: 'chosen' })
+  const sessionHome = (facts, dir) => claudeSessionHome(facts, dir, config)
+  const moves = createAgentProjectMove({ ...parts, sessionHome })
+  const rpc = createAgentMoveRpc({
+    store, ledger, move: moves.move,
+    projectsHere: () => [{ project: 'paper', sourceDir: to }],
+    planFor: ({ facts, to }) => {
+      sessionHome(facts, to)
+      return { permissionGrant: 'writer' }
+    },
+  })
+  const request = { fleet_id: 'fleet:one', project: 'paper' }
+  const ask = () => rpc['move-agent-project'](request)
+  const options = () => rpc['agent-move-options'](request)
+  const original = records()
+  world.running = from
+  assert.deepEqual((await options()).cannot, [{ project: 'paper', reason: 'agents can’t start here yet' }])
+  await assert.rejects(ask, /agents can’t start here yet/)
+  assert.deepEqual(records(), original)
+
+  config.agentConfigDir = lane
+  assert.deepEqual((await options()).projects, [])
+  fs.mkdirSync(path.join(ownLane, 'claude'), { recursive: true })
+  assert.deepEqual((await options()).projects, ['paper'])
+  await ask()
+  assert.equal(records().recipe.move.state, 'waiting')
+  delete accounts.claude.values.chosen
+  assert.deepEqual((await options()).cannot, [{ project: 'paper', reason: 'agents can’t start here yet' }])
+  world.running = null
+  await moves.asleep(request.fleet_id)
+  const failed = records()
+  assert.equal(failed.recipe.move.state, 'failed')
+  assert.match(failed.recipe.move.error, /agents can’t start here yet/)
+  delete failed.recipe.move
+  assert.deepEqual(failed, original)
+  assert.deepEqual(world.events, [])
+
+  accounts.claude.values.chosen = chosen
+  await ask()
+  assert.equal(records().recipe.move.state, 'moved')
+  assert.equal(records().session[1], path.join(ownLane, 'claude', 'projects', claudeProjectFolder(to), SID + '.jsonl'))
+})
 
 test('a sleeping move holds mail until commit, without a launch of its own', async t => {
   const s = setup(t)

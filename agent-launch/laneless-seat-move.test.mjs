@@ -5,6 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { launchMintProcess } from './index.mjs'
+import { relocateClaudeSession } from './resume.mjs'
+import { claudeSessionHome } from '../daemon/agent-move-rpc.mjs'
 
 // Agents minted before their project named a lane have their session in the
 // default ~/.claude tree. `tlda agent wake <a> --center team` refused them
@@ -105,6 +107,24 @@ test('waking a lane-less agent onto an account moves its session into that accou
   assert.ok(fs.existsSync(path.join(path.dirname(moved), SID, 'subagents', 'a.jsonl')), 'the session folder moves with it')
   assert.equal(result.session_path, moved, 'recorded as the mint\'s session_path')
   assert.equal(result.session_moved_from, f.sessionPath)
+  assert.match(spawned().cmd, new RegExp(`--resume '${SID}'`))
+  assert.match(spawned().cmd, new RegExp(`CLAUDE_CONFIG_DIR='${f.mathLane('team')}/claude'`))
+  assert.match(spawned().cmd, /CLAUDE_CODE_OAUTH_TOKEN='team-oauth-token'/)
+  assert.doesNotMatch(spawned().cmd, /inherited-max-token/)
+})
+
+test('an ordinary wake after a project move resumes the conversation on its named account', async t => {
+  const f = fixture()
+  t.after(() => fs.rmSync(f.root, { recursive: true, force: true }))
+  const { params, spawned } = launchParams(f, { config: { agentConfigDir: f.mathLane('max') }, claudeCenter: 'team' })
+  params.cwd = f.root
+  const destination = claudeSessionHome({ launchRecipe: params, sessionId: SID }, params.cwd, params.config)
+  assert.ok(destination.startsWith(path.join(f.mathLane('team'), 'claude', 'projects') + path.sep))
+  relocateClaudeSession(f.sessionPath, destination)
+  delete params._deps.resolveClaudeSessionBase
+  const result = await withInheritedToken(() => launchMintProcess(params))
+  assert.equal(result.session_path, destination)
+  assert.equal(result.session_id, SID)
   assert.match(spawned().cmd, new RegExp(`--resume '${SID}'`))
   assert.match(spawned().cmd, new RegExp(`CLAUDE_CONFIG_DIR='${f.mathLane('team')}/claude'`))
   assert.match(spawned().cmd, /CLAUDE_CODE_OAUTH_TOKEN='team-oauth-token'/)
