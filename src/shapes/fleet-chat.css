@@ -448,6 +448,10 @@
 .fleet-chat-shape .conv-agent-popover:has(.fleet-unread-rail-move) {
   width: min(280px, calc(100vw - 32px));
 }
+.fleet-chat-shape .conv-agent-popover > [role="group"] + .fleet-unread-rail-move {
+  margin-top: 8px;
+  padding-left: 12px;
+}
 .fleet-chat-shape .conv-agent-popover .fleet-unread-rail-find { width: 100%; }
 
 .fleet-chat-shape .fleet-unread-rail-act:focus-visible { opacity: 1; }
