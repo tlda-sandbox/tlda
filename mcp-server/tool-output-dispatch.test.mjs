@@ -146,6 +146,7 @@ const toolCases = [
   ['report', { task_id: 'task', summary: 'Read accepted text.' }], ['delegate', { help: true }],
   ['propose_lecture_interval', { project: 'paper', recording_id: 'recording', start_ms: 0, end_ms: 1000 }],
   ['login', {}], ['chat', { amend_id: 12, message: 'Accepted' }],
+  ['request_project_move', { to: 'reader', project: 'paper' }],
   ['rehearse', { action: 'status', rehearsalId: 'deck-1' }], ['attend', { action: 'status', attendanceId: 'deck-1-att-1' }],
   ['compare', { project: 'paper', file: 'paper.md', before: 'Accepted', after: 'Agreed', edited: false, why: 'Plainer.' }],
   ['list_options', { project: 'paper', slot_id: 'bed' }],
