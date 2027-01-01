@@ -548,7 +548,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // A phone fits the words of any page that sizes itself to the screen, as it does a chapter's.
   const fits = chapter || (isPhoneViewport() && !page.fixedSize && !media && !beside)
   const readerKey = classroomReaderKey(page.documentKey, page.file)
-  const phoneHomework = !!page.notebook && window.innerWidth <= 600
+  // A student's own homework on a phone, being written or come back with marks.
+  const phoneHomework = window.innerWidth <= 600 && (!!page.notebook || (identity?.role === 'student' && page.file.startsWith('received/')))
   const [toolsOut, setToolsOut] = useState(false)
   const toolsAway = phoneHomework && !toolsOut
   const restingHand = useMemo(() => page.notebook && editor ? createRestingHand() : null, [page.notebook, editor])

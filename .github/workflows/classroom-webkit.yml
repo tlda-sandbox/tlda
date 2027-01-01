@@ -1,0 +1,55 @@
+name: Classroom in Safari's engine
+
+# A made-up class, from joining to getting homework back, at the sizes students hold.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/admiring-planck-4l24rz']
+    paths: ['src/classroom/**', 'packages/tlda-notebook/**', 'server/**', 'tests/classroom-*.browser.mjs', '.github/workflows/classroom-webkit.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: classroom-webkit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whole-class:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Dependencies, as CI installs them
+        run: |
+          _PACOTE_NO_PREPARE_="$(node -p 'require("./package-lock.json").packages["node_modules/@tldraw/editor"].resolved')" \
+            npm ci --ignore-scripts
+          TLDA_CONFIG_DIR=/tmp/tlda-ci-cfg node cli/tlda.mjs config init
+          npm rebuild
+          npm run postinstall
+          npx playwright install --with-deps webkit
+      - name: Build
+        env:
+          NODE_OPTIONS: --max-old-space-size=6144
+          TLDA_CONFIG_DIR: /tmp/tlda-ci-cfg
+        run: npx vite build
+      - name: A whole class, on iPads
+        run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPad (gen 7)' node --import tsx tests/classroom-whole-term.browser.mjs --shots "$(mkdir -p shots/ipad && echo shots/ipad)"
+      - name: On iPads held sideways
+        if: ${{ !cancelled() }}
+        run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPad (gen 7) landscape' node --import tsx tests/classroom-whole-term.browser.mjs --shots "$(mkdir -p shots/ipad-sideways && echo shots/ipad-sideways)"
+      - name: On iPhones
+        if: ${{ !cancelled() }}
+        run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPhone 13' node --import tsx tests/classroom-whole-term.browser.mjs --shots "$(mkdir -p shots/iphone && echo shots/iphone)"
+      - name: Two devices at once, on iPads
+        if: ${{ !cancelled() }}
+        run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPad (gen 7)' node --import tsx --test tests/homework-in-two-places.browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots

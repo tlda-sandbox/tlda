@@ -183,6 +183,7 @@ try {
     await inbox.getByText('Fern').click()
     await until(async () => await page.locator('.tl-shape[data-shape-type="draw"]:visible').count() === 1, 'what the grader drew is there')
     await shot(page, `${name}-6-returned`)
+    if (held.viewport.width <= 600) assert.equal(await page.locator('[data-testid="tools.draw"]:visible').count(), 0, 'the drawing tools wait to be asked for')
     const everything = (await Promise.all(page.frames().map(frame => frame.content().catch(() => '')))).join(' ')
     assert.ok(everything.includes(`${name} wrote this.`) && !everything.includes(`${students[1 - i].name} wrote this.`), 'each sees their own, and only their own')
   }))
