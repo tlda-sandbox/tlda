@@ -51,3 +51,9 @@ test("a stylesheet's relative fonts and imports carry the token; data URIs and a
   assert.match(out, /url\(data:image\/png;base64,AA\)/)
   assert.match(out, /url\(https:\/\/cdn\.example\/x\.png\)/)
 })
+
+test('a picture written into a stylesheet never gets the token inside it', async () => {
+  const { carryClassroomTokenInStylesheet } = await import('../server/lib/classroom-token-links.mjs')
+  const css = `.pen{cursor:url("data:image/svg+xml,<svg><g filter='url(%23shadow)'/></svg>") 4 4, auto} .b{background:url(b.png)}`
+  assert.equal(carryClassroomTokenInStylesheet(css, T), css.replace('b.png', 'b.png?classroomToken=abc123'))
+})

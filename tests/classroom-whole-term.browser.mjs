@@ -12,6 +12,7 @@
 // only be made up in Chromium. TLDA_TEST_DEVICE='iPhone 13' or 'iPad (gen 7)' is what
 // the students hold; the grader's is a tablet too, or a laptop beside a phone.
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -46,10 +47,12 @@ const start = async () => {
 await start()
 const site = await classroomSite({ dist, port: () => port })
 const { origin } = site
+// As long as a real one: a short word turns up by chance in an embedded font.
+const FERN = randomBytes(32).toString('hex')
 {
   const { store } = backend
   store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
-  store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: 'fern' })
+  store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: FERN })
   store.upsertAssignment({ id: 'hw', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00', bookPageFile: bookPage })
 }
 
@@ -168,7 +171,7 @@ try {
   const grader = await device(held.viewport.width > 600 ? held : { viewport: { width: 1280, height: 860 } })
   const panel = grader.page.locator('.tlda-marking-panel')
   for (const { name } of students) {
-    await grader.page.goto(`${origin}/app.html?course=garden&classroomToken=fern`)
+    await grader.page.goto(`${origin}/app.html?course=garden&classroomToken=${FERN}`)
     await grader.page.locator('.classroom-gradebook tr', { hasText: name }).getByRole('button', { name: 'ungraded' }).click()
     await panel.getByText('Writing · not recorded').waitFor()
     if (flag('publication')) { await grader.page.getByLabel('Problem', { exact: true }).selectOption(box); await panel.getByText('Writing · not recorded').waitFor() }
@@ -199,6 +202,16 @@ try {
   }))
   assert.deepEqual(students.map(student => receipt(student).submittedAt), receipts, 'the receipts have not changed')
   console.log('ok: each reads what came back to them')
+} catch (error) {
+  // What everybody was looking at when it went wrong.
+  let n = 0
+  for (const page of browser.contexts().flatMap(context => context.pages())) {
+    console.log(`page ${++n}: ${page.url()}\n   ${(await page.locator('body').innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 400)}`)
+    for (const alert of await page.getByRole('alert').allInnerTexts().catch(() => [])) console.log('   SAYS:', alert.replace(/\s+/g, ' '))
+    await shot(page, `failed-${n}`).catch(() => {})
+  }
+  if (shots) fs.cpSync(dir, path.join(shots, 'failed'), { recursive: true })
+  throw error
 } finally {
   await browser.close()
   site.close()
