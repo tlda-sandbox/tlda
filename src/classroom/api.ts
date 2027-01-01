@@ -54,6 +54,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 /** The same credentialed request, at an API root outside `/api/classroom`. */
 async function requestAt<T>(url: string, init?: RequestInit): Promise<T> {
+  const response = await classroomResponse(url, init)
+  return response.json()
+}
+
+async function classroomResponse(url: string, init?: RequestInit) {
   const classroomToken = readClassroomToken()
   const response = await fetch(url, {
     // The classroom identity may ride as the HttpOnly cookie — the
@@ -84,7 +89,36 @@ async function requestAt<T>(url: string, init?: RequestInit): Promise<T> {
     // from a failure; the message alone cannot say which.
     throw Object.assign(new Error([body.error || `HTTP ${response.status}`, ...problems].join(' ')), { status: response.status })
   }
-  return response.json()
+  return response
+}
+
+export interface Classmate {
+  profileId: string
+  name: string
+  picture?: string | null
+  pronouns?: string | null
+}
+
+export function classroomProfiles(courseId: string) {
+  const root = `/profiles/${encodeURIComponent(courseId)}`
+  const person = (id: string) => `${root}/people/${encodeURIComponent(id)}`
+  const options = { cache: 'no-store', redirect: 'error' } as const
+  return {
+    instructors: () => request<{ names: string[] }>(`${root}/instructors`, options),
+    faces: () => request<{ students: Classmate[] }>(`${root}/faces`, options),
+    classmate: (id: string) => request<Classmate>(person(id), options),
+    picture: async (id: string, signal: AbortSignal) =>
+      (await classroomResponse(`${DATABASE_HTTP}/api/classroom${person(id)}/picture`, { ...options, signal })).blob(),
+    mine: () => request<Classmate>(`${root}/me`, options),
+    save: (name: string, pronouns: string) => request<Classmate>(`${root}/me`, {
+      ...options, method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name, pronouns }),
+    }),
+    upload: (body: Blob, token?: string) => request<Classmate>(`${root}/me/picture`, {
+      ...options, method: 'PUT', body, keepalive: Boolean(token),
+      headers: token ? { 'x-tlda-student-token': token } : {},
+    }),
+    remove: () => request<Classmate>(`${root}/me/picture`, { ...options, method: 'DELETE' }),
+  }
 }
 
 export type ClassroomIdentity =

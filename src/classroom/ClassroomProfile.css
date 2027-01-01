@@ -1,0 +1,101 @@
+.classroomRegistration, .classroom-profile {
+  --profile-paper: #f7f6f2;
+  --profile-panel: white;
+  --profile-border: #aaa59a;
+  --profile-label: #5e5a53;
+  color-scheme: light;
+  color: #262521;
+  background: var(--profile-paper);
+  font: 15px/1.4 system-ui, sans-serif;
+  box-sizing: border-box;
+  overflow-wrap: anywhere;
+}
+html[data-theme="dark"] :is(.classroomRegistration, .classroom-profile) {
+  --profile-paper: var(--tlda-canvas-background, #212121);
+  --profile-panel: #303030;
+  --profile-label: #d2d1cd;
+  --profile-border: #807d79;
+  color-scheme: dark;
+  color: #e6e6e6;
+}
+.classroom-profile {
+  border: 0;
+  padding: 24px;
+  width: min(480px, 100vw);
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.classroom-profile header { display: flex; align-items: center; justify-content: space-between; margin: 0 0 20px; }
+.classroom-profile h1 { margin: 0; font: bold 24px/1.4 system-ui, sans-serif; }
+.classroomRegistration form, .classroomRegistration .classroomTokenResult, .classroom-profile fieldset {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  border: 0;
+  padding: 20px;
+  background: var(--profile-panel);
+}
+.classroom-profile-fields { display: grid; gap: 14px; color: var(--profile-label); font-size: 14px; }
+.classroom-profile-fields strong { display: block; color: var(--profile-label); font-size: 16px; margin-bottom: 3px; }
+.classroomRegistration form label, .classroom-profile label {
+  display: grid;
+  gap: 5px;
+  font-size: 14px;
+  color: var(--profile-label);
+}
+.classroomRegistration form input:not([hidden]), .classroom-profile input:not([hidden]) {
+  font: 16px/1.4 system-ui, sans-serif;
+  border: 1px solid var(--profile-border);
+  border-radius: 6px;
+  padding: 9px 10px;
+  color: inherit;
+  background: var(--profile-panel);
+  min-width: 0;
+}
+.classroomRegistration form button, .classroom-account .classroom-profile button {
+  min-height: 40px;
+  padding: 7px 12px;
+  border: 1px solid var(--profile-border);
+  border-radius: 6px;
+  background: var(--profile-paper);
+  color: inherit;
+  font: inherit;
+  width: fit-content;
+  cursor: pointer;
+}
+.classroomRegistration form button[type=submit], .classroom-account .classroom-profile button[type=submit] { font-weight: 600; }
+.classroomRegistration form .classroomPasskeyFallback button { border: 0; background: none; padding: 0; text-decoration: underline; }
+.classroom-picture-choice { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; margin: 10px 0 4px; }
+.classroom-picture-choice > img { width: 88px; height: 88px; object-fit: cover; }
+.classroom-picture-fit { width: 100%; display: grid; gap: 6px; }
+.classroom-picture-crop { position: relative; overflow: hidden; width: min(200px, 100%); aspect-ratio: 1; background: white; }
+.classroom-picture-crop img { position: absolute; max-width: none; pointer-events: none; }
+.classroom-picture-crop[tabindex] { cursor: grab; touch-action: none; user-select: none; }
+.classroom-picture-crop[tabindex]:active { cursor: grabbing; }
+.classroom-picture-fit label:has(input[type=range]) { display: flex; align-items: center; gap: 12px; }
+.classroom-picture-fit label input[type=range]:not([hidden]) { width: 154px; padding: 0; margin: 0; }
+.classroom-picture-pinch { display: none; }
+@media (any-pointer: coarse) { .classroom-picture-pinch { display: inline; } }
+.classroom-roster { width: 100vw; height: 100dvh; padding: 32px; }
+.classroom-faces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+  gap: 28px 12px;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.classroom-faces li { text-align: center; min-width: 0; }
+.classroom-faces li div { width: 100%; aspect-ratio: 1; background: color-mix(in srgb, currentColor 5%, transparent); }
+.classroom-faces img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.classroom-faces strong { display: block; margin: 6px 0 2px; font-size: 17px; }
+.classroom-faces span { color: var(--profile-label); }
+.classroom-classmate img { width: 1.5em; height: 1.5em; margin-right: .4em; vertical-align: middle; }
+@media (max-width: 520px) {
+  .classroom-profile, .classroomRegistration { padding: 16px; }
+  .classroomRegistration form, .classroom-profile fieldset { padding: 16px; }
+  .classroomRegistration header { margin-bottom: 14px; }
+}

@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { ClassroomStore } from '../server/lib/classroom-store.mjs'
+import { classroomFiles } from '../server/lib/classroom-files.mjs'
 
 function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-classroom-'))
@@ -12,7 +13,8 @@ function fixture() {
   store.upsertStudent({ id: 'ada', courseId: 'qtm285', displayName: 'Ada', enrollmentToken: 'ada-secret' })
   store.upsertStudent({ id: 'grace', courseId: 'qtm285', displayName: 'Grace', enrollmentToken: 'grace-secret' })
   store.upsertAssignment({ id: 'hw1', courseId: 'qtm285', title: 'Homework 1', dueAt: '2026-09-01T20:00:00Z', sourceDocKey: 'hw1-source', bookPageFile: 'homework/hw1.html', handoutFilter: 'homework/assignment-callout.lua', solutionFilter: 'homework/solution-callout.lua', solutionsDocKey: 'hw1-solutions', solutionsVersion: 'abc' })
-  return { store, close() { store.close(); fs.rmSync(dir, { recursive: true, force: true }) } }
+  const files = classroomFiles({ filesRoot: dir, roomsRoot: dir, store })
+  return { store, files, close() { store.close(); fs.rmSync(dir, { recursive: true, force: true }) } }
 }
 
 test('gradebook derives missing and ungraded states from roster and submissions', () => {
@@ -23,6 +25,22 @@ test('gradebook derives missing and ungraded states from roster and submissions'
     assert.deepEqual(status.counts, { missing: 1, ungraded: 1, graded: 0, returned: 0 })
     assert.equal(status.rows.find(r => r.id === 'ada').assignments[0].state, 'ungraded')
     assert.equal(status.rows.find(r => r.id === 'grace').assignments[0].state, 'not-submitted')
+  } finally { f.close() }
+})
+
+test('explicit enrollment IDs allow edits only within their original course', () => {
+  const f = fixture()
+  try {
+    f.store.upsertCourse({ id: 'music', title: 'Music', preferredName: 'Instructor' })
+    const edit = { id: 'ada', courseId: 'qtm285', displayName: 'Ada', enrollmentToken: 'new-token' }
+    const original = f.store.upsertStudent({ ...edit, active: false, pronouns: 'she/her' })
+    assert.throws(() => f.store.upsertStudent({ ...edit, courseId: 'music' }), { code: 'STUDENT_ID_UNAVAILABLE' })
+    assert.deepEqual(f.store.getStudent('ada'), original)
+    const updated = f.store.upsertStudent({ ...edit, displayName: 'Ada Reed' })
+    assert.equal(updated.displayName, 'Ada Reed')
+    assert.equal(updated.pronouns, 'she/her')
+    assert.equal(f.store.studentForToken('new-token').id, 'ada')
+    assert.equal(f.store.upsertStudent({ ...edit, pronouns: '' }).pronouns, null)
   } finally { f.close() }
 })
 
@@ -101,55 +119,42 @@ test('enrollment tokens resolve server-side and are stored only as hashes', () =
   } finally { f.close() }
 })
 
-test('the source project is gated like solutions: a student is refused, an instructor is not', () => {
-  // The class link named `<assignment>-source`, whose mainFile is the master QMD
-  // with the worked solutions in it, and nothing stopped a student reading it:
-  // the gate matched only `solutions_doc_key`, so the OTHER document holding the
-  // answers answered {restricted: false, allowed: true} to anybody.
-  //
-  // Both directions are asserted. A rule that also refuses the instructor, or
-  // that refuses the handout students are supposed to open, gets switched off
-  // and then catches nothing.
+test('Classroom serves the handout and checks the course instructor for solutions, without publishing the master', () => {
   const f = fixture()
   try {
+    const assignment = f.store.upsertAssignment({ ...f.store.getAssignment('hw1'), handoutDocKey: 'hw1-handout' })
+    const teacher = f.store.registerInstructor({ courseId: 'qtm285', displayName: 'Instructor', universityLogin: 'teacher', token: 'teacher-token' })
+    const instructor = { role: 'instructor', courseId: teacher.courseId, instructorId: teacher.id }
     const student = { role: 'student', courseId: 'qtm285', studentId: 'ada' }
-    const instructor = { role: 'instructor' }
 
-    const refused = f.store.documentAccess('hw1-source', student)
-    assert.equal(refused.restricted, true)
-    assert.equal(refused.allowed, false)
-
-    const allowed = f.store.documentAccess('hw1-source', instructor)
-    assert.equal(allowed.restricted, true)
-    assert.equal(allowed.allowed, true)
-
-    // Anonymous is refused too — the leak was reachable without a principal.
-    assert.equal(f.store.documentAccess('hw1-source', null).allowed, false)
-
-    // And it does not over-fire: the handout is what students are sent to.
-    const handout = f.store.documentAccess('hw1-handout', student)
-    assert.equal(handout.restricted, false)
-    assert.equal(handout.allowed, true)
-
-    // Solutions are unchanged by the widening.
-    assert.equal(f.store.documentAccess('hw1-solutions', student).allowed, false)
-    assert.equal(f.store.documentAccess('hw1-solutions', instructor).allowed, true)
+    // A project may include ordinary chapters. Classroom separately selects
+    // which documents it serves and who may read each assignment's solutions.
+    assert.equal(assignment.sourceDocKey, 'hw1-source')
+    assert.equal(f.store.documentAccess(assignment.sourceDocKey, student).restricted, false)
+    assert.equal(f.files.knownDocument(assignment.sourceDocKey), false)
+    assert.equal(f.files.knownDocument(assignment.handoutDocKey), true)
+    assert.equal(f.files.knownDocument(assignment.solutionsDocKey), true)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, null), false)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, student), false)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, { role: 'instructor' }), false)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, instructor), true)
   } finally { f.close() }
 })
 
-test('handing in opens the source the same way it opens the solutions', () => {
-  // The source is gated by the solutions rule rather than by a new one, so it
-  // inherits "open once you have handed something in". That is deliberate: the
-  // master holds the same worked answers the solutions render does, and gating
-  // it more strictly than the solutions themselves would be a different rule.
-  // Asserted so that changing it is a decision rather than a surprise.
+test('handing in opens that student’s rendered solution while the master stays outside Classroom', () => {
   const f = fixture()
   try {
+    const assignment = f.store.getAssignment('hw1')
     const student = { role: 'student', courseId: 'qtm285', studentId: 'ada' }
-    assert.equal(f.store.documentAccess('hw1-source', student).allowed, false)
+    const peer = { ...student, studentId: 'grace' }
+    assert.equal(f.store.maySeeSolutionsFor(assignment, student), false)
+    assert.equal(f.files.knownDocument(assignment.sourceDocKey), false)
     f.store.submit({ assignmentId: 'hw1', studentId: 'ada', contentRef: 'hw1-ada' })
-    assert.equal(f.store.documentAccess('hw1-source', student).allowed, true)
-    assert.equal(f.store.documentAccess('hw1-solutions', student).allowed, true)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, student), true)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, peer), false)
+    assert.equal(f.files.knownDocument(assignment.sourceDocKey), false)
+    assert.equal(f.store.documentAccess('hw1-ada', peer).allowed, false)
+    assert.equal(f.store.documentAccess('hw1-ada', student).allowed, true)
   } finally { f.close() }
 })
 
