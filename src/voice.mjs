@@ -4056,8 +4056,11 @@ const UNANSWERED_SPEECH_LEVEL = 0.035
 const UNANSWERED_SPEECH_MS = 100
 let _soundMsSinceFinal = 0
 
-function voiceSpeechUnanswered() {
-  return _backend === 'deepgram' && _state === 'speech' && _soundMsSinceFinal >= UNANSWERED_SPEECH_MS
+function voiceSpeechUnanswered(draftKey) {
+  // Until the very first answer the recorder is still in 'edit', even
+  // when it has already sent a whole word to the recognizer.
+  return _backend === 'deepgram' && (_state === 'speech' || (draftKey && _recording))
+    && _soundMsSinceFinal >= UNANSWERED_SPEECH_MS
 }
 
 function resolvePendingVoiceSend(reason) {
@@ -4095,15 +4098,18 @@ function finalForPendingVoiceSend(msg) {
 
 /** Enter's entry point. Returns true when the send has been DEFERRED — the caller must
  *  not submit and must not clear the field; this owns the submit from here. Returns false
- *  when there is nothing to wait for and the caller should submit normally. */
-export function submitWhenVoiceFinal(submit) {
-  // A second Enter while one is pending is the same send, not another one. Swallow it —
-  // returning false would submit the provisional text this exists to avoid.
-  if (_pendingVoiceSend) return true
+ *  when there is nothing to wait for and the caller should submit normally.
+ *  @param {() => void} submit
+ *  @param {{ draftKey?: string, onPending?: () => void }} [options]
+ */
+export function submitWhenVoiceFinal(submit, { draftKey, onPending } = {}) {
+  // Only another tap on the same draft is a duplicate. A different
+  // conversation can send its own text while the first waits for speech.
+  if (_pendingVoiceSend) return !anotherDraftIsWaiting(draftKey)
   flushDeferredTyping()
   _sentBeforeFinal = false
   const tail = voiceTailAwaitingFinal()
-  if (!tail && !voiceSpeechUnanswered()) return false
+  if (!tail && !voiceSpeechUnanswered(draftKey)) return false
   showPendingTrickleWords()
   const waitMs = getPref('voice-finalize-wait-ms')
   // Ask Deepgram to commit the utterance now. Without this the wait ran to the
@@ -4115,11 +4121,16 @@ export function submitWhenVoiceFinal(submit) {
   vlog('send pending on final', { interimLen: (_interim || '').length, waitMs, finalizeRequested, soundMsSinceFinal: Math.round(_soundMsSinceFinal) })
   _pendingVoiceSend = {
     submit,
+    draftKey,
+    firstEpoch: draftKey && _state !== 'speech' ? _speechEpoch : null,
     highlight: _accumulator?.highlight ? _accumulator.applyEdit : null,
     armedAt: Date.now(),
     timer: setTimeout(() => resolvePendingVoiceSend('backstop elapsed'), waitMs),
   }
-  if (!tail) settlePendingVoiceSend(_pendingVoiceSend)
+  // A tap with audio still outstanding needs the recognizer's first reply.
+  // Silence in the box for 400 ms does not mean the microphone was silent.
+  if (!tail && !draftKey) settlePendingVoiceSend(_pendingVoiceSend)
+  onPending?.()
   return true
 }
 
@@ -4911,7 +4922,8 @@ function deliverDeepgramTranscript(msg) {
       // Words from the moment between Enter and the send, not in what was sent, are
       // the start of the next message.
       const carried = msg.epoch === _carriedSpeechEpoch || msg.saidAfterSent
-      if (!carried && (msg.from_finalize || sinceUserEdit < DEEPGRAM_EDIT_SUPPRESS_MS)) {
+      const answeringSend = _pendingVoiceSend?.firstEpoch === _speechEpoch
+      if (!carried && !answeringSend && (msg.from_finalize || sinceUserEdit < DEEPGRAM_EDIT_SUPPRESS_MS)) {
         vlog('DROPPED transcript (user editing)', {
           final: !!msg.is_final,
           fromFinalize: !!msg.from_finalize,
@@ -6149,8 +6161,15 @@ function afterSend(submittedTextOverride) {
   }
 }
 
-export function completeMessageSend(submittedText) {
-  afterSend(submittedText)
+function anotherDraftIsWaiting(draftKey) {
+  return Boolean(draftKey && _pendingVoiceSend?.draftKey && draftKey !== _pendingVoiceSend.draftKey)
+}
+
+/** @param {string} submittedText
+ *  @param {string} [draftKey] */
+export function completeMessageSend(submittedText, draftKey) {
+  // Clearing a different draft must not retire the pending speech epoch.
+  if (!anotherDraftIsWaiting(draftKey)) afterSend(submittedText)
 }
 
 // A native composer newline ends the current dictated span without sending the

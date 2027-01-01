@@ -80,12 +80,12 @@ Object.assign(globalThis, {
     disconnect() {}
   },
 })
-const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
+const { __test, setVoiceTarget, submitWhenVoiceFinal, completeMessageSend } = await import('../src/voice.mjs')
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 // For things that must happen: a fixed wait fails when the machine stalls for as long.
 async function until(done) { for (let i = 0; i < 400 && !done(); i++) await wait(5) }
 
-async function dictate() {
+async function dictate({ first = true } = {}) {
   __test.resetForVoiceTest()
   __test.forceDeepgram()
   __test.setRecording(true)
@@ -101,12 +101,39 @@ async function dictate() {
   // Ten quanta is one chunk and part of the next.
   for (let i = 0; i < 10; i++) mic.quantum(0.25)
   await until(() => heard(sent) > 0)
-  __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'last syllable', is_final: false })
+  if (first) __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'last syllable', is_final: false })
   return sent
 }
 const finish = () => __test.deepgramMessage({ type: 'transcript', epoch: __test.state().speechEpoch, text: 'last syllable.', is_final: true, from_finalize: true })
 const heard = sent => sent.filter(x => typeof x !== 'string').reduce((sum, pcm) => sum + pcm.length, 0)
 const spoken = Math.ceil(10 * QUANTUM / 3)
+
+test('Send before the first transcript waits through a slow reply and accepts a final alone once', async () => {
+  try {
+    const audio = await dictate({ first: false })
+    const field = [...document.querySelectorAll('textarea')].at(-1)
+    field.value = 'Draft'
+    for (let i = 0; i < 100; i++) mic.quantum(0.25)
+    await until(() => heard(audio) >= 3000)
+    const sent = []
+    const send = () => sent.push(field.value)
+    let pending = 0
+    const tap = () => submitWhenVoiceFinal(send, { draftKey: 'chat:first', onPending: () => pending++ })
+    assert.equal(tap(), true)
+    assert.equal(tap(), true)
+    assert.equal(pending, 1)
+    const epoch = __test.state().speechEpoch
+    const other = () => sent.push('other')
+    assert.equal(submitWhenVoiceFinal(other, { draftKey: 'chat:second' }), false)
+    completeMessageSend('other', 'chat:second')
+    assert.equal(__test.state().speechEpoch, epoch)
+    await wait(600)
+    assert.deepEqual(sent, [])
+    assert.equal(audio.filter(item => item === 'finalize').length, 1)
+    finish()
+    assert.deepEqual(sent, ['Draft last syllable.'])
+  } finally { __test.resetForVoiceTest() }
+})
 
 test('Enter sends the last partial chunk before it asks for the final words', async () => {
   let submitted = false

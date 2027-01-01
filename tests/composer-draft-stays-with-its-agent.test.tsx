@@ -19,8 +19,11 @@ test('a half-written message stays with the agent it was written to', async t =>
   const { chatDraftKey, chatDraftTargets, getComposerDraft, saveComposerDraft } = await import('../src/stores/composerDraftStore')
   const root = createRoot(document.getElementById('root')!)
   t.after(() => { React.act(() => root.unmount()); setTimeout(() => process.exit(), 50).unref() })
+  const sent: Array<[string, string[]]> = []
+  const handle = React.createRef<() => import('../src/shapes/ChatComposer').VoiceTargetHandle>()
   const show = (to: string[], follows = false) => React.act(async () => root.render(React.createElement(ChatComposer, {
-    sendTargets: to, agentNames: {}, onSend: () => true, draftKey: chatDraftKey(PANEL, to), draftFollows: follows,
+    sendTargets: to, agentNames: {}, onSend: (text, targets) => { sent.push([text, targets]); return true },
+    draftKey: chatDraftKey(PANEL, to), draftFollows: follows, voiceTargetSnapshotRef: handle,
   })))
   const field = () => document.querySelector('textarea')!
   const write = (words: string) => React.act(async () => {
@@ -46,6 +49,18 @@ test('a half-written message stays with the agent it was written to', async t =>
   // The front page comes back to the newest one, for as long as it is asked to.
   assert.deepEqual(chatDraftTargets(PANEL, Date.now() - 1000), ['hive-keeper'])
   assert.deepEqual(chatDraftTargets(PANEL, Date.now() + 1000), [])
+
+  // The final comes back after switching conversations and starting a new draft.
+  await show(['gardener'])
+  const finish = handle.current!().captureSubmit()
+  await show(['beekeeper'])
+  await write('new draft')
+  saveComposerDraft(chatDraftKey(PANEL, ['gardener']), 'cut the second paragraph please')
+  await React.act(async () => { assert.ok(finish()) })
+  assert.deepEqual(sent, [['cut the second paragraph please', ['gardener']]])
+  assert.equal(field().value, 'new draft')
+  await show(['gardener'])
+  assert.equal(field().value, '')
 
   // A draft saved before this, with no agent on it, is kept.
   saveComposerDraft('chat:shape:old', 'from last week')

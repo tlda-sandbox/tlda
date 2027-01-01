@@ -5,8 +5,8 @@
 // the stop: where each part of the chat is, and in Roomy how it is painted. In
 // Compact your words appear as you say them and the box's ring takes a color,
 // so there only places and sizes are held to.
-import { createDocument, drawChats } from './app-copy.mjs'
-import { openPeople, READER } from './people.mjs'
+import { createDocument, drawChats, saveSettings } from './app-copy.mjs'
+import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
 import { IOS_USER_AGENT, checkMutedMicRecovery } from './muted-mic.mjs'
@@ -83,6 +83,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     ['the inbox in a paper', paper, roomy],
     ...(touch ? [['a paper', paper, roomy, true]] : []),
   ])
+  const switchChat = 'the front page while switching chats'
+  if (touch) for (const roomy of [false, true]) places.push([switchChat, '/?name=reader', roomy])
   for (const [place, address, roomy, checkMute] of places) {
     const look = roomy ? 'Roomy' : 'Compact'
     const name = checkMute ? `an iOS mute in a paper, ${look}` : `the microphone in ${place}, ${look}`
@@ -97,6 +99,12 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     const speech = await addSpeechService(page)
     const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
     try {
+      if (place === switchChat) {
+        // Give even a busy WebKit time to switch before the send backstop.
+        await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
+        await people.otherWorks({ said: 'How are the bees?', wrote: 'Counting the hives', ran: 'ls hives' })
+        await people.helperSays('Ready for a slow reply')
+      }
       await page.goto(`${origin}${address}`)
       await page.waitForFunction(() => document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
       await sleep(4000)
@@ -121,7 +129,56 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       }, { inbox: place.includes('inbox'), front: place.includes('front') })
       if (!panel) throw new Error('no chat was there to speak into')
       const field = page.locator(`${panel} textarea`).last(), mic = page.locator(`${panel} :is(${MIC})`).first()
-      if (checkMute) {
+      if (place === switchChat) {
+        // Until the second send, hold the first word at the speech service.
+        // A repeated tap belongs to the first draft, a tap in another chat doesn't.
+        const errors = []
+        const start = await people.helperSays('Which flowers?')
+        await field.fill('Water')
+        await field.evaluate(box => box.setSelectionRange(box.value.length, box.value.length))
+        await press(mic)
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        const release = speech.holdReplies()
+        await speech.say(['tulips'], { wordMs: 225 })
+        const chat = page.locator(panel)
+        const send = chat.locator('.conv-send-btn, .fleet-chat-send-hint').first()
+        const tapped = Date.now()
+        await press(send)
+        if (await send.getAttribute('aria-busy') !== 'true') errors.push('no sign that Send was waiting for the word')
+        const box = await send.boundingBox()
+        await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2)
+        if (roomy) {
+          await press(chat.getByRole('button', { name: 'Conversations' }))
+          await press(chat.locator('.conv-agent-list').getByText(OTHER_HELPER.name, { exact: true }))
+        } else {
+          await page.locator('.fleet-filter-btn:visible').first().dispatchEvent('pointerup')
+          const row = page.locator('.fleet-filter-choices .fleet-agents-row:visible', { hasText: OTHER_HELPER.name })
+          await press(row.locator('.fleet-agents-row-main').getByText(OTHER_HELPER.name).first())
+        }
+        await chat.getByText('How are the bees?', { exact: false }).first().waitFor()
+        const reply = roomy ? 'Check the south hives' : 'Check the north hives'
+        await field.fill(reply)
+        await press(send)
+        if (!await until(async () => (await people.storedFromReader(reply)).length > 0, 2500)) {
+          errors.push('the second message did not go while the first was waiting')
+        }
+        if (Date.now() - tapped >= 5000) errors.push('the switch missed the wait for speech')
+        release()
+        await sleep(Math.max(1000, 5500 - (Date.now() - tapped)))
+        const end = await people.helperSays('End of slow reply')
+        const response = await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)
+        const { events } = await response.json()
+        if (!events.some(e => e.id === end)) throw new Error('the server did not return the end marker')
+        const sent = events.filter(e => e.id > start && e.id < end)
+        const left = await field.inputValue()
+        const received = (who, text) => sent.some(e => e.from === READER.id && e.text === text
+          && e.recipients?.length === 1 && e.recipients[0] === who.id)
+        if (sent.length !== 2 || !received(HELPER, 'Water tulips') || !received(OTHER_HELPER, reply) || left) {
+          errors.push(`expected “Water tulips” to ${HELPER.name} and “${reply}” to ${OTHER_HELPER.name}, got ${JSON.stringify(sent.map(e => [e.from, e.recipients, e.text]))}, box held “${left}”`)
+        }
+        outcome.places.push({ where: 'sending a second chat before the first word comes back', problems: errors, ok: !errors.length })
+      } else if (checkMute) {
         await checkMutedMicRecovery({ page, field, mic, press, speech, roomy })
         outcome.places.push({ where: 'recovering from an iOS mute', problems: [], ok: true })
       } else {

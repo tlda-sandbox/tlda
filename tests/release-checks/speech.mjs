@@ -83,10 +83,13 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
   let socket = null, down = false, liveEpoch = { value: 0 }, asleep = false
   let left = new Int16Array(0), run = { word: -1, frames: 0 }, words = [], quiet = 0
   let receivedBytes = 0, heardThrough = 0
+  let held = null
   const later = message => {
     const to = socket
     const build = typeof message === 'function' ? message : () => message
-    setTimeout(() => { try { if (to === socket) to?.send(JSON.stringify(build())) } catch { /* closed meanwhile */ } }, delayMs)
+    const send = () => { try { if (to === socket) to?.send(JSON.stringify(build())) } catch { /* closed meanwhile */ } }
+    if (held) held.push(send)
+    else setTimeout(send, delayMs)
   }
   const result = (epochBox, final, asked = false) => {
     const text = words.join(' ')
@@ -157,6 +160,11 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
     /** The recognizer behind the bridge goes away, with whatever it was still working out. */
     restart: () => { asleep = true; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []; quiet = 0; later({ type: 'epoch_loss', epoch: liveEpoch.value }) },
     connected: () => !!socket,
+    holdReplies() {
+      const replies = []
+      held = replies
+      return () => { held = null; for (const send of replies) send() }
+    },
   }
 }
 

@@ -36,6 +36,7 @@ export type ComposerFieldVoiceHandle = {
   getTargetKind?: () => string
   savePendingDraft?: (before: string, text: string) => boolean
   submitCurrent: (submittedText?: string) => boolean
+  captureSubmit: () => () => boolean
   submitAlternate?: (submittedText?: string) => boolean
 }
 /** Pre-send command hook (chat only, e.g. /terminal). Return true if consumed. */
@@ -267,7 +268,7 @@ export function ComposerField({
   // Sent-message history (ArrowUp/Down) — composer-owned.
   const sentHistoryRef = useRef<string[]>([])
   const historyIndexRef = useRef<number>(-1)
-  const submitCurrentRef = useRef<(submittedText?: string) => boolean>(() => false)
+  const submitCurrentRef = useRef<(submittedText?: string, field?: HTMLTextAreaElement | null) => boolean>(() => false)
   const submitAlternateRef = useRef<(submittedText?: string) => boolean>(() => false)
   const sendPendingRef = useRef(false)
   const draftGeneration = useRef(0)
@@ -279,6 +280,12 @@ export function ComposerField({
     getSendTargets() { return this.sendTargets },
     getAgentNames() { return this.agentNames },
     submitCurrent(submittedText) { return submitCurrentRef.current(submittedText) },
+    captureSubmit() {
+      // The live handle follows the selected chat. A tap owns this render's
+      // recipients, draft and dispatch even if the answer arrives in another.
+      const submit = submitCurrentRef.current, field = inputRef.current
+      return () => submit(undefined, field)
+    },
   })
   voiceTargetRef.current.sendTargets = sendTargets
   voiceTargetRef.current.agentNames = agentNames
@@ -326,10 +333,11 @@ export function ComposerField({
     if (!skipOverflowSync) syncComposerOverflow(ta, style?.maxHeight)
   }
 
-  const submitCurrent = (submittedText?: string) => {
-    const ta = inputRef.current
-    // What the field holds, and what a send may carry: never the pending-speech mark.
-    const fieldValue = ta?.value || ''
+  const submitCurrent = (submittedText?: string, ta = inputRef.current) => {
+    // Send can finish after this same panel has switched to someone else.
+    // Use the original recipient's stored draft and leave the new field alone.
+    const offscreen = () => ta !== inputRef.current || ta?.dataset.composerDraftKey !== draftKey
+    const fieldValue = draftKey && offscreen() ? getComposerDraft(draftKey) : ta?.value || ''
     const rawText = stripPendingSpeechMark(fieldValue)
     const text = keyPolicy === 'terminal' ? rawText : rawText.trim()
     if (!ta || !text.trim() || sendTargets.length === 0 || sendPendingRef.current) return false
@@ -341,7 +349,7 @@ export function ComposerField({
     const submittedGeneration = draftGeneration.current
     const restore = () => {
       if (sendOwnerRef.current !== sendOwner) return
-      if (draftKey && shownDraftKey.current !== draftKey) {
+      if (draftKey && offscreen()) {
         const later = getComposerDraft(draftKey)
         saveComposerDraft(draftKey, later ? `${rawText}\n${later}` : rawText)
         return
@@ -356,7 +364,7 @@ export function ComposerField({
       // pending. Its settlement does not own the replacement instance's draft.
       if (sendOwnerRef.current !== sendOwner) return
       sendPendingRef.current = false
-      if (draftKey && shownDraftKey.current !== draftKey) {
+      if (draftKey && offscreen()) {
         if (sent) flushComposerDraftIfUnchanged(draftKey, fieldValue, '')
         return
       }
@@ -380,7 +388,7 @@ export function ComposerField({
       } else {
         recordDraft(ta)
       }
-      completeMessageSend(submittedText ?? text)
+      completeMessageSend(submittedText ?? text, draftKey)
       sentHistoryRef.current = [...sentHistoryRef.current, text]
       historyIndexRef.current = -1
     }
@@ -413,7 +421,7 @@ export function ComposerField({
    *  it once the final lands. The terminal policy submits directly. */
   const submitOnEnter = () => {
     if (submitViaVoiceFinal) {
-      if (submitWhenVoiceFinal(() => submitCurrentRef.current())) return
+      if (submitWhenVoiceFinal(voiceTargetRef.current.captureSubmit(), { draftKey })) return
       submitCurrent()
     } else {
       submitCurrent()
