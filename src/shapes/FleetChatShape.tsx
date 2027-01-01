@@ -30,7 +30,7 @@ import { beginJump } from '../canvasJump'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars, type FocusSalience } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
@@ -218,7 +218,7 @@ import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchC
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { chatDraftKey, clearComposerDraft, getComposerDraft, saveComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
-import { getPref, subscribePref } from '../preferences'
+import { getPref, newChatRoomyFocus, subscribePref } from '../preferences'
 import { beginUiIntent, hashUiIntentState } from '../uiIntentTelemetry'
 import { DATABASE_HTTP } from '../activeConfig'
 import {
@@ -3462,6 +3462,7 @@ function showYankToast(toasts: Pick<ReturnType<typeof useToasts>, 'addToast' | '
 export type FleetChatDragCanvas = { editor: Editor; frame: FleetInteractionFrame }
 type FleetChatMountedProps = {
   shape: any
+  standalone?: boolean
   surface?: ChatSurface
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
@@ -3477,6 +3478,7 @@ let activeConversationalChatCount = 0
 
 function FleetChatInner({
   shape,
+  standalone,
   surface = 'canvas',
   maximize,
   senderDragCanvas,
@@ -3622,8 +3624,16 @@ function FleetChatInner({
     panelKey: String(shape.id),
   })
   const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
-  const focusKey = JSON.stringify([surface, doc?.projectName, shape.id])
-  const roomyFocus = useMemo(() => roomy ? getRoomyFocus(focusKey, trafficMode) : null, [roomy, focusKey, trafficMode, convStoreTick])
+  const visitKey = sendTargets.length === 1 ? primaryAgentId : filterKey
+  const conversationKey = JSON.stringify([surface, visitKey])
+  const panelKey = standalone ? undefined : JSON.stringify([surface, doc?.projectName, shape.id])
+  // Carry a menu choice across a change of recipient on the front page.
+  // On a fresh visit only the choice for that person survives.
+  const [visitFocus, setVisitFocus] = useState<FocusSalience>()
+  const initialFocus = standalone ? visitFocus ?? newChatRoomyFocus() : shape.meta?.roomyDefault
+  const roomyFocus = useMemo(() => roomy ? getRoomyFocus({
+    panel: panelKey, conversation: conversationKey, initial: initialFocus,
+  }) : null, [roomy, panelKey, conversationKey, initialFocus, convStoreTick])
   const isConversational = !roomy && surface === 'index' && trialEnabled && presentation === 'conversational'
   useEffect(() => {
     if (!roomy) return
@@ -4073,7 +4083,6 @@ function FleetChatInner({
   }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
   // Keep a quiet reply on screen if work resumes. Only remember answers
   // still in this chat's window, and only for this visit.
-  const visitKey = sendTargets.length === 1 ? primaryAgentId : filterKey
   const visit = useMemo(() => ({
     shown: new Set<number>(), working: new Map<string, number>(),
     lines: new Map() as ReturnType<typeof roomyConversation>['live'],
@@ -7626,12 +7635,13 @@ function FleetChatInner({
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
       setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
-      setRoomyFocus(focusKey, null)
+      if (panelKey) setRoomyFocus(panelKey, null)
+      else setVisitFocus(undefined)
       editor.updateShape({
         id: shape.id,
         type: shape.type,
         props: defaultAgentChatTarget(result.name),
-        meta: { sendTargets: null },
+        meta: { sendTargets: null, roomyDefault: newChatRoomyFocus() },
       })
       onSelectConversationalAgent?.({ id: result.id, name: result.name })
       return true
@@ -7641,7 +7651,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, focusKey, onSelectConversationalAgent, shape.id, shape.type, surface])
+  }, [agents, convCreatingChat, editor, panelKey, onSelectConversationalAgent, shape.id, shape.type, surface])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
     const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
@@ -8955,7 +8965,10 @@ function FleetChatInner({
               roomy={roomyFocus ? {
                 agentId: primaryAgentId,
                 focus: roomyFocus,
-                onFocusChange: value => setRoomyFocus(focusKey, value),
+                onFocusChange: value => {
+                  if (standalone) setVisitFocus(value)
+                  setRoomyFocus(panelKey ?? conversationKey, value)
+                },
                 hasOtherUnread: otherUnreadSenderIds.size > 0,
                 isCreatingChat: convCreatingChat,
                 newChatError: convNewChatError,
@@ -9755,6 +9768,7 @@ function useUnreadRailSubscription(enabled: boolean) {
  */
 export function FleetChatMounted({
   shape,
+  standalone,
   surface = 'canvas',
   maximize,
   senderDragCanvas,
@@ -9790,6 +9804,7 @@ export function FleetChatMounted({
   return (
     <FleetChatInner
       shape={shape}
+      standalone={standalone}
       surface={surface}
       maximize={maximize}
       senderDragCanvas={senderDragCanvas}

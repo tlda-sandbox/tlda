@@ -38,11 +38,12 @@ if [ ! -e "$APP/.built" ]; then
     pnpm rebuild
     pnpm exec patch-package --error-on-fail
     node cli/tlda.mjs config init
+    # The browser and /api/build-info must see the same revision.
+    printf '{"gitSha":"%s","sha":"%s","ref":"release-check","branch":"release-check","dirty":false,"builtAt":"%s"}\n' "$COMMIT" "$COMMIT" "$(date -u +%FT%TZ)" > server/build-info.json
     NODE_ENV=production pnpm run build
   }
   # A subshell keeps the build's settings away from the checks.
   if ! (set -e; build) > "$log" 2>&1; then echo "The build failed. The end of its log:"; tail -40 "$log"; exit 2; fi
-  printf '{"gitSha":"%s","sha":"%s","ref":"release-check","branch":"release-check","dirty":false}\n' "$COMMIT" "$COMMIT" > server/build-info.json
   touch .built
 fi
 touch "$APP"

@@ -20,6 +20,7 @@ import {
 } from './fleet-nudge-grid'
 import { readPermanentGuides, writePermanentGuides } from './fleet-permanent-guide-store'
 import { getFleetNudgeStrengthPx } from '../readabilityProfile'
+import { newChatRoomyFocus } from '../preferences'
 import { dispatchFleetHudReset, getHudEditor, markMainEditorHistoryStoppingPoint } from '../wm/editor-host-bridge'
 import { getEditorWMCore } from '../wm/editor-wm'
 import { frameFromHudPresence, type FleetInteractionFrame } from '../wm/fleet-interaction-frame'
@@ -649,6 +650,14 @@ export function consumePendingVoiceClaim(shapeId: string): boolean {
   return true
 }
 
+// Only a new chat takes today's default. Moving an existing panel preserves
+// whatever it started with, including the absence of a default on old panels.
+export function withNewChatDefault<T extends { type: string; meta?: object }>(shape: T) {
+  return shape.type === 'fleet-chat'
+    ? { ...shape, meta: { roomyDefault: newChatRoomyFocus(), ...shape.meta } }
+    : shape
+}
+
 export async function createOwnedFleetPanelShape(
   editor: Editor,
   input: OwnedFleetPanelCreateInput,
@@ -669,9 +678,9 @@ export async function createOwnedFleetPanelShape(
   if (input.type === 'fleet-chat') {
     markPendingVoiceClaim(id as unknown as string)
   }
-  editor.createShape({
+  editor.createShape(withNewChatDefault({
     id,
-    type: input.type as any,
+    type: input.type,
     opacity: 1,
     parentId: input.parentId,
     x: input.x,
@@ -679,7 +688,7 @@ export async function createOwnedFleetPanelShape(
     isLocked: input.isLocked,
     ...(input.meta && { meta: input.meta }),
     props: { ...fleetPanelDefaultProps(input.type), ...input.props, userId: myId, deviceId: myDevice },
-  } as any)
+  }) as any)
   return id as unknown as string
 }
 
@@ -951,7 +960,7 @@ function _createFleetLayoutInner(editor: Editor, agents: any[], variant: string,
       existingChatFilters,
       makeSlotId: slot => layoutSlotId(myId, myDevice, slot),
     }))
-    editor.createShapes(layoutPlan.shapes as any)
+    editor.createShapes(layoutPlan.shapes.map(withNewChatDefault) as any)
     // Choosing a layout replaces the permanent lines, including with none.
     writePermanentGuides(myId, myDevice, layoutPlan.permanentGuides)
     if (layoutPlan.dispatchHudReset) {

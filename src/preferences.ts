@@ -23,6 +23,7 @@ import {
   isChatLook,
   migrateReadabilityProfiles,
   type ChatLook,
+  type FocusSalience,
   type ReadabilityProfiles,
 } from './readabilityDefaults.ts'
 import { isPhoneScreen } from './phoneViewport.ts'
@@ -317,6 +318,13 @@ export function getChatLook(deviceId = getDeviceId() || 'this-device'): ChatLook
   const profiles = _cache['readability-profiles'] ?? DEFAULT_READABILITY_PROFILES
   const look = profiles[deviceId]?.chatLook ?? profiles[GLOBAL_READABILITY_PROFILE_KEY]?.chatLook
   return isChatLook(look) ? look : isPhoneScreen() ? 'roomy' : 'compact'
+}
+
+/** Capture the Roomy choice at creation, even if this device currently uses Compact. */
+export function newChatRoomyFocus(): FocusSalience {
+  const mode = _cache['fleet-chat-default-mode']
+  if (mode === 'dm' || mode === 'agent') return 'everything'
+  return mode === 'dm-chat' ? 'discussion' : 'discussion-thinking'
 }
 
 export function getPref<K extends PrefKey>(key: K): (typeof DEFAULTS)[K] {

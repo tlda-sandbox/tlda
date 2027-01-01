@@ -209,8 +209,50 @@ export default async function check({ page, screen, copy, origin, people, shot }
   await page.keyboard.press('Escape')
   await names.waitFor({ state: 'hidden' })
   await page.reload()
+  // The picker mounts before the front page has resolved the most recent DM.
+  await chat.getByText('The beds are planted.', { exact: false }).first().waitFor()
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('Just talk'))
-  console.log(screen, 'dm-quiet, 26 contacts, remote Find, fixed controls, explicit choice across retarget and reload', before)
   await startChat('With work folded', 'Direct messages')
+  await page.goto('about:blank')
+  await people.otherWorks({ said: 'The honey is ready.', wrote: 'I counted the jars.', ran: 'ls jars' })
+  await page.goto(href)
+  await chat.getByText('The honey is ready.', { exact: false }).first().waitFor()
+  await pick(chat)
+  assert.ok((await selected(chat).innerText()).includes('With work folded'))
+  console.log(screen, 'dm-quiet, 26 contacts, remote Find, fixed controls, explicit choice across retarget and by person on reload', before)
+
+  if (screen === 'ipad') {
+    await saveSettings(copy.origin, READER.id, { 'fleet-chat-default-mode': 'dm' })
+    await page.goto(href + '&project=' + project)
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60000 })
+    const menu = page.locator('.fleet-layout-options')
+    const layout = async name => {
+      await press(page.locator('.fleet-icon-pill-badge:visible').first())
+      await press(page.locator('.fleet-layout-slider [title^="Custom layouts"], .fleet-layout-slider [aria-label^="Custom layouts"]').first())
+      await press(menu.getByRole('button', { name, exact: true }))
+      if (name === 'Save 1') await press(menu.getByRole('button', { name: 'Done' }))
+      await menu.waitFor({ state: 'hidden' })
+    }
+    const panel = page.locator('.fleet-chat-shape--roomy:visible').first()
+    const panelId = () => panel.evaluate(el => el.closest('[data-shape-id]').dataset.shapeId)
+    const create = async name => {
+      await layout('Editor')
+      await panel.waitFor({ state: 'hidden' })
+      await layout(name)
+      await page.locator('.fleet-chat-shape--roomy:visible[data-focus="everything"]').waitFor()
+      return panelId()
+    }
+    const original = await create('Chat')
+    await layout('Save 1')
+    await pick(panel)
+    await press(panel.getByRole('menuitemradio', { name: 'Just talk', exact: true }))
+    await layout('Chat over editor')
+    assert.equal(await panelId(), original)
+    assert.equal(await panel.getAttribute('data-focus'), 'discussion')
+    const recalled = await create('Recall 1')
+    const stacked = await create('Chat over editor')
+    assert.equal(new Set([original, recalled, stacked]).size, 3)
+    console.log(screen, 'Chat, Recall and Chat over editor take the saved default on creation and preserve a reused chat')
+  }
 }

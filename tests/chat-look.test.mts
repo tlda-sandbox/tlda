@@ -14,7 +14,7 @@ function screen(width: number, height: number, touch: boolean) {
 screen(1440, 900, false)
 // The preferences behind it look for a window as they load.
 const { applyDeviceReadabilityOverride, getChatLook, resolveReadabilityProfile } = await import('../src/readabilityProfile.ts')
-const { getAllPrefs, getPref, setPref } = await import('../src/preferences.ts')
+const { getAllPrefs, getPref, newChatRoomyFocus, setPref } = await import('../src/preferences.ts')
 
 test('a phone draws chats Roomy until told otherwise, and everything else Compact', () => {
   screen(390, 844, true)
@@ -38,16 +38,20 @@ test('only an unset New chats default follows the look on this device', () => {
   assert.equal(getAllPrefs()['fleet-chat-default-mode'], mode())
   screen(1440, 900, false)
   assert.equal(mode(), 'dm')
+  assert.equal(newChatRoomyFocus(), 'discussion-thinking')
   setPref('readability-profiles', { default: { chatLook: 'roomy' } })
   assert.equal(mode(), 'dm-quiet')
   setPref('readability-profiles', applyDeviceReadabilityOverride(getPref('readability-profiles'), 'tablet', 'chatLook', 'compact'))
   assert.equal(getChatLook('tablet'), 'compact')
   assert.equal(mode(), 'dm-quiet')
-  for (const saved of ['dm', 'dm-quiet', 'dm-chat', 'agent'] as const) {
+  for (const [saved, focus] of [
+    ['dm-chat', 'discussion'], ['dm-quiet', 'discussion-thinking'], ['dm', 'everything'], ['agent', 'everything'],
+  ] as const) {
     setPref('fleet-chat-default-mode', saved)
     for (const chatLook of ['roomy', 'compact'] as const) {
       setPref('readability-profiles', { default: { chatLook } })
       assert.equal(mode(), saved)
+      assert.equal(newChatRoomyFocus(), focus)
       assert.equal(getAllPrefs()['fleet-chat-default-mode'], saved)
     }
   }

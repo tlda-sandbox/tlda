@@ -9,7 +9,6 @@
  */
 
 import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
-import type { FleetChatTrafficMode } from '../shapes/fleet-agent-filter-choices'
 import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 import { roomyActivityLabel } from './activity-render.mjs'
 
@@ -109,12 +108,19 @@ function writePresentationMap(map: PresentationMap, storage: Pick<Storage, 'setI
   } catch { /* storage quota exceeded or private mode */ }
 }
 
-// The chat already carries the mode it was created with. An explicit choice
-// in Roomy belongs to the panel, independently of the device's Focus setting.
-export function getRoomyFocus(key: string, mode: FleetChatTrafficMode, storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): FocusSalience {
-  const value = readPresentationMap(storage).roomyFocus?.[key]
-  if (isFocusSalience(value)) return value
-  return mode === 'chat' ? 'discussion' : mode === 'quiet' ? 'discussion-thinking' : 'everything'
+// Earlier panels stored the menu choice by conversation and otherwise folded
+// work, regardless of Compact's traffic mode. A front-page chat still has no
+// persistent panel of its own.
+export function getRoomyFocus(
+  { panel, conversation, initial }: { panel?: string; conversation: string; initial?: unknown },
+  storage: Pick<Storage, 'getItem'> | null = safeLocalStorage(),
+): FocusSalience {
+  const choices = readPresentationMap(storage).roomyFocus
+  const chosen = panel && choices?.[panel]
+  if (isFocusSalience(chosen)) return chosen
+  const saved = choices?.[conversation]
+  if (isFocusSalience(saved)) return saved
+  return isFocusSalience(initial) ? initial : 'discussion-thinking'
 }
 
 export function setRoomyFocus(key: string, value: FocusSalience | null, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage()) {

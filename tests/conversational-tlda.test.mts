@@ -32,26 +32,38 @@ function memoryStorage() {
   }
 }
 
-test('Roomy starts with the chosen traffic mode and keeps the scope on a change of recipient', () => {
-  for (const [mode, focus] of [
-    ['dm-chat', 'discussion'], ['dm-quiet', 'discussion-thinking'], ['dm', 'everything'], ['agent', 'everything'],
-  ] as const) {
+test('Roomy keeps the scope on a change of recipient', () => {
+  for (const mode of ['dm-chat', 'dm-quiet', 'dm', 'agent'] as const) {
     const chat = fleetChatTargetForMode('reader', 'first', mode)
-    assert.equal(getRoomyFocus('panel', chat.trafficMode, null), focus)
     assert.equal(retargetChatMode(chat, mode === 'agent' ? 'dm' : 'agent'), mode)
   }
   assert.equal(retargetChatMode({ filter: [] }, 'dm-chat'), 'dm-chat')
 })
 
-test('Roomy remembers one panel’s choice until New Chat, independently of the trial presentation', () => {
+test('earlier chats keep their Roomy choice or stay folded, and only new chats use the captured default', () => {
   const storage = memoryStorage()
+  const conversation = JSON.stringify(['canvas', 'garden'])
+  const old = { panel: 'left', conversation }
+  assert.equal(getRoomyFocus(old, storage), 'discussion-thinking')
+  assert.equal(getRoomyFocus({ ...old, initial: 'everything' }, storage), 'everything')
+  setRoomyFocus(conversation, 'everything', storage)
+  assert.equal(getRoomyFocus(old, storage), 'everything')
   setRoomyFocus('left', 'discussion', storage)
   setChatPresentationOverride({ surface: 'index', agentId: 'garden', presentation: 'working', storage })
-  assert.equal(getRoomyFocus('left', 'normal', storage), 'discussion')
-  assert.equal(getRoomyFocus('right', 'quiet', storage), 'discussion-thinking')
+  assert.equal(getRoomyFocus(old, storage), 'discussion')
+  assert.equal(getRoomyFocus({ panel: 'left', conversation: 'other' }, storage), 'discussion')
+  assert.equal(getRoomyFocus({ panel: 'right', conversation }, storage), 'everything')
   setRoomyFocus('left', null, storage)
-  assert.equal(getRoomyFocus('left', 'normal', storage), 'everything')
+  assert.equal(getRoomyFocus({ panel: 'left', conversation: 'new', initial: 'everything' }, storage), 'everything')
   assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
+})
+
+test('a fresh front page reads the saved choice for this person only', () => {
+  const storage = memoryStorage()
+  const conversation = JSON.stringify(['index', 'garden'])
+  setRoomyFocus(conversation, 'discussion', storage)
+  assert.equal(getRoomyFocus({ conversation, initial: 'everything' }, storage), 'discussion')
+  assert.equal(getRoomyFocus({ conversation: JSON.stringify(['index', 'bees']), initial: 'everything' }, storage), 'everything')
 })
 
 const reader = 'reader'
