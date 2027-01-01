@@ -195,6 +195,38 @@ class LeanCacheTest(unittest.TestCase):
             self.assertEqual(build('/tools/lake', ['build']), 0)
         return Path(run.call_args.kwargs['env']['LAKE_CACHE_DIR'])
 
+    def test_restore_times_inventory_and_local_checks_separately(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            storage = Storage()
+            manifest = {'name': 'Paper', 'packages': []}
+            runtime = CACHE['key_hash'](['test version', 'test version', 'test ABI'])
+            prefixes = CACHE['scopes_for'](manifest, 'Paper', runtime)
+            make_output(root / 'producer', '0123456789abcdef', b'retained output')
+            CACHE['publish'](storage, root / 'producer', prefixes, {}, root)
+            now = 0
+
+            def timed(fn, seconds):
+                def run(*args, **kwargs):
+                    nonlocal now
+                    now += seconds
+                    return fn(*args, **kwargs)
+                return run
+
+            with (patch('sys.stderr', new_callable=io.StringIO) as log,
+                  patch.object(storage, 'keys', timed(storage.keys, 1.25)),
+                  patch.dict(CACHE['build'].__globals__, {
+                      'time': SimpleNamespace(monotonic=lambda: now),
+                      'measure': timed(CACHE['measure'], 0.375),
+                      'read_object': timed(CACHE['read_object'], 10),
+                  })):
+                self.restore_project(root / 'paper', manifest, root / 'cache', storage)
+                self.restore_project(root / 'paper', manifest, root / 'cache', storage)
+            self.assertEqual([line for line in log.getvalue().splitlines() if line.startswith('Lake cache restored')], [
+                'Lake cache restored 2 of 2 files from 2 R2 objects (inventory 1.250s, local check 0.000s)',
+                'Lake cache restored 0 of 2 files from 0 R2 objects (inventory 1.250s, local check 0.750s)',
+            ])
+
     def test_second_project_restores_dependency_without_payload_gets(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
