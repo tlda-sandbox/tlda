@@ -145,7 +145,7 @@ if (fs.existsSync(made)) {
   report(names.some(file => file.endsWith(`${stem}.qmd`)) && strFromU8(files[names.find(file => file.endsWith(`${stem}.qmd`))]).includes(words), 'It has the .qmd, with the answer in it')
   report(pictures > 0, `It has ${pictures} ${pictures === 1 ? 'plot' : 'plots'}`)
 } else report(false, 'It makes a file to hand in')
-report(!said.some(line => /connect to your class|sign in to your class|class server|skipstats/i.test(line)), 'Nothing asked for a sign-in or mentioned the class server')
+report(!said.some(line => /connect to your class|sign in to your class|class server|cormorant/i.test(line)), 'Nothing asked for a sign-in or mentioned the class server')
 await browser.close().catch(() => {})
 if (app.endsWith('.app')) { for (let i = 0; i < 40 && spawnSync('pkill', ['-f', app]).status === 0; i++) await sleep(500); await sleep(2000) }
 else if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'])
