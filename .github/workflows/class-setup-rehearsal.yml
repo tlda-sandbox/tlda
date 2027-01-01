@@ -16,14 +16,16 @@ jobs:
       - name: Build a release from public main
         run: |
           set -e
-          brew install node@24 tailscale >/dev/null
-          export NODE_BIN=$(brew --prefix node@24)/bin
+          # No Homebrew: on Intel it builds from source and takes longer than the whole rehearsal.
+          curl -fsSL https://nodejs.org/dist/v24.24.0/node-v24.24.0-darwin-x64.tar.gz | tar -xz -C /tmp
+          export NODE_BIN=/tmp/node-v24.24.0-darwin-x64/bin PATH=/tmp/node-v24.24.0-darwin-x64/bin:$PATH
           git clone -q --depth 1 https://github.com/tlda-sandbox/tlda.git /tmp/src
           STUB_CLIENT=1 sh class-setup-rehearsal/make-release.sh /tmp/src /tmp/out
       - name: Put the setup files in place
         run: |
           set -e
-          mkdir -p /tmp/ts && cp "$(brew --prefix tailscale)/bin/tailscale" "$(brew --prefix tailscale)/bin/tailscaled" /tmp/ts/
+          mkdir -p /tmp/ts
+          GOBIN=/tmp/ts GOTOOLCHAIN=go1.26.3 CGO_ENABLED=0 go install tailscale.com/cmd/tailscaled@v1.98.5 tailscale.com/cmd/tailscale@v1.98.5
           sh class-setup-rehearsal/stage.sh /tmp/ts
           mkdir -p /Users/Shared/class-drop
           cp /tmp/out/release.tar.gz /tmp/out/release.commit /Users/Shared/class-drop/
