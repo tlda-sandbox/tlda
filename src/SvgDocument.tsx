@@ -1,6 +1,7 @@
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
 import { ReaderPills, readerComponents } from './document-pages/ReaderControls'
-import { PAGE_SVG, pageTextColumn } from './pageSvg'
+import { LibrarySaveQuickAction } from './overlays/LibraryCaptureAction'
+import { pageTextColumn } from './pageSvg'
 import { useMemo, useEffect, useRef, useState, useCallback, useContext, createContext, useSyncExternalStore, Component } from 'react'
 import type { ReactNode, ErrorInfo } from 'react'
 import { createPortal } from 'react-dom'
@@ -16,6 +17,8 @@ import {
   defaultShapeUtils,
   defaultBindingUtils,
   defaultTldrawOptions,
+  DefaultQuickActions,
+  DefaultQuickActionsContent,
   DrawShapeUtil,
   HighlightShapeUtil,
   createTLStore,
@@ -61,7 +64,7 @@ import { installTldaShapeLayers } from './wm/tlda-shape-layers'
 import { installProjectLayerModel } from './wm/project-layer-model'
 import { log } from './logger'
 import { firstDeclaredRootNode, placeEveryProjectDocument } from './projectDocumentPlacement'
-import { focusSpatialDocument } from './spatialDocumentWorld'
+import { currentSpatialDocument, focusSpatialDocument } from './spatialDocumentWorld'
 import { beginFirstLanding, endFirstLanding } from './firstLanding'
 import { dispatchShapeRenderError } from './shape-error-surface'
 import { ClusterShapeUtil } from './shapes/ClusterShape'
@@ -964,6 +967,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       return {
         LoadingScreen: DocumentLoadingScreen,
         ...readerComponents({ format: document.format, ToolbarAccessory }),
+        QuickActions: () => (
+          <DefaultQuickActions>
+            <DefaultQuickActionsContent />
+            <LibrarySaveQuickAction />
+          </DefaultQuickActions>
+        ),
         InFrontOfTheCanvas: () => chrome,
       }
     },
@@ -1915,9 +1924,15 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
               let landedOnColumn = false
               if (placesDocuments) {
                 placeEveryProjectDocument(editor, document.name).then(({ documents, roots, nodes }) => {
-                  if (!firstVisit || isPresentation) return
+                  const pdfRoot = document.format === 'pdf' && document.source?.root
+                  // Older rooms can have a saved camera on an extra column
+                  // that loaded the raw PDF instead of its native pages.
+                  const resumed = pdfRoot && !initialCamera && session?.camera
+                    ? currentSpatialDocument(editor, nodes)?.documentRef : null
+                  const onRawPdf = resumed?.kind === 'materialized' && resumed.path === pdfRoot
+                  if ((!firstVisit && !onRawPdf) || isPresentation) return
                   const first = firstDeclaredRootNode(roots, documents, nodes)
-                  if (first && first.documentRef.kind !== 'primary') {
+                  if (first && (onRawPdf || first.documentRef.kind !== 'primary')) {
                     landedOnColumn = true
                     focusSpatialDocument(editor, first, { glide: false })
                   }
@@ -1955,42 +1970,39 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                 })
               }
               if (isPhone) {
-                // Phone: fit text column width on load (unless URL camera was specified)
-                // Defer slightly so SVG content is injected and we can measure text bounds
+                // A phone's first visit fits the words across the screen. A page is
+                // drawn only once it is near and large enough, so the page is fitted
+                // first, and its words as soon as it is drawn and says where they are.
                 if (!initialCamera && !session?.camera) {
+                  const started = Date.now()
+                  let fitted = '', measured = ''
+                  readinessWindow.__tldaPhoneCameraSettlingUntil = started + 15_000
+                  const camera = () => { const { x, y, z } = editor.getCamera(); return `${x},${y},${z}` }
                   const fitToContent = () => {
-                    const pageShapes = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'svg-page')
-                    if (pageShapes.length === 0) return
-                    const first = pageShapes.sort((a, b) => (a as any).y - (b as any).y)[0]
-                    const b = editor.getShapePageBounds(first.id)
-                    if (!b) return
-                    // Try to find text column bounds from DOM
-                    const el = window.document.querySelector(`[data-shape-id="${first.id}"]:not(.tl-shape-background)`)
-                    const svg = el?.querySelector<SVGSVGElement>(PAGE_SVG)
-                    const vp = editor.getViewportScreenBounds()
-                    const column = svg && pageTextColumn(svg)
-                    if (column) {
-                      const z = vp.width / ((column.right - column.left) * b.width)
-                      editor.setCamera({ x: -(b.minX + column.left * b.width), y: -b.minY, z })
-                      return
+                    if (editor.isDisposed) return
+                    const first = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'svg-page').sort((a, b) => a.y - b.y)[0]
+                    const b = first && editor.getShapePageBounds(first.id)
+                    const across = (left: number, right: number) => {
+                      if (b) editor.setCamera({ x: -(b.minX + left * b.width), y: -b.minY, z: editor.getViewportScreenBounds().width / ((right - left) * b.width) })
+                      fitted = camera()
                     }
-                    // Fallback: full page width
-                    const z = vp.width / b.width
-                    editor.setCamera({ x: -b.minX, y: -b.minY, z })
-                  }
-                  const markPhoneCameraReady = () => {
+                    if (!fitted && b) across(0, 1)
+                    const content = first && window.document.querySelector(`[data-shape-id="${first.id}"]:not(.tl-shape-background) .svg-page-content`)
+                    const svg = content?.querySelector('svg')
+                    const words = svg && pageTextColumn(svg), last = measured
+                    // Until its fonts are in, the words are set in others, and wider.
+                    measured = words ? `${words.left},${words.right}` : ''
+                    const settled = !!words && measured === last && window.document.fonts.status === 'loaded'
+                    // Whoever has moved it already, or landed on another document, is left there.
+                    const theirs = landedOnColumn || (!!fitted && camera() !== fitted)
+                    // Some documents have no such pages, and some pages are a picture.
+                    const coming = Date.now() < started + (first && (words || !content?.childElementCount) ? 15_000 : 500)
+                    if (!theirs && !settled && coming) { setTimeout(fitToContent, 50); return }
+                    if (!theirs && words) across(words.left, words.right)
                     readinessWindow.__tldaPhoneCameraReadyAt = Date.now()
                     window.dispatchEvent(new Event('phone-camera-ready'))
                   }
-                  // Try immediately, retry after SVG injection
-                  readinessWindow.__tldaPhoneCameraSettlingUntil = Date.now() + 500
                   fitToContent()
-                  setTimeout(() => {
-                    // The visit may have landed on another document by now, and
-                    // this fit would take it back to the built one.
-                    if (!landedOnColumn) fitToContent()
-                    markPhoneCameraReady()
-                  }, 500)
                 }
               }
               if (session?.tool) {

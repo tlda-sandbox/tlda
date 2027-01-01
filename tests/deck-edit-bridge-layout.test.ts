@@ -123,7 +123,7 @@ function fakeEditor(deckShapeId: string, deckHeight: { get(): number }) {
     getCurrentPageShapes: () => [],
     getViewportPageBounds: () => ({ x: 5000, y: 0, w: 1000, h: 800 }),
     getShapeUtil: () => ({}),
-    store: { listen: () => () => {}, query: { records: () => ({ get: () => [] }) } },
+    store: { listen: () => () => {}, allRecords: () => [], query: { records: () => ({ get: () => [] }) } },
   }
   const editor = new Proxy(target, { get: (t, key) => (key in t ? t[key] : () => undefined) }) as unknown as Editor
   return { editor }

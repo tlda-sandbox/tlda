@@ -35,7 +35,7 @@ import { loadProofInfo, dryRunInvalidation } from '../lib/invalidation-graph.mjs
 import { loadSynctex } from '../lib/synctex-query.mjs'
 import { readPublishedAcceptSeq } from '../lib/build-runner.mjs'
 import { builtSavesOf } from '../lib/build-dispatch.mjs'
-import { comparePrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
+import { comparePrinted, levelPrinted, locatePrintedPassages } from '../lib/printed-diff.mjs'
 import { markFromAgent, ribbonAgainst, ribbonReport, ribbonRows, ribbonSentences } from '../lib/ribbon.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
@@ -1180,6 +1180,53 @@ router.get('/printed-diff', requireRead, async (req, res) => {
   } catch (error) {
     console.error(`[history] comparing ${name}/${texBase} with ${hash7}: ${error.message}`)
     res.status(500).json({ error: `Could not compare ${texBase} with ${hash7}: ${error.message}` })
+  }
+})
+
+/**
+ * GET /level?version=<hash>&target=<texBase>&page=<n>&y=<fraction> — the place
+ * in an old build that belongs level with a place on the current pages, found
+ * by the words around it. Answers `{ page, y, old: { page, y } }`, the points to
+ * bring level, with pages numbered within the document. `old` is null when the
+ * two print nothing alike, or the old version had no such document.
+ */
+router.get('/level', requireRead, async (req, res) => {
+  const { name } = req.params
+  const { version, target: texBase } = req.query
+  const page = Number(req.query.page), y = Number(req.query.y)
+  if (typeof version !== 'string' || !/^[0-9a-f]{7,40}$/.test(version) || typeof texBase !== 'string' || !Number.isInteger(page) || !(y >= 0 && y <= 1)) {
+    return res.status(400).json({ error: 'Required: version, target, page and y, a fraction of the page' })
+  }
+  const project = await readProject(name)
+  if (!project) return res.status(404).json({ error: 'Project not found' })
+  const pages = project.targets?.find(t => t?.texBase === texBase)?.pages
+  if (!(page >= 1 && page <= pages)) return res.status(404).json({ error: `${name} has no page ${page} of "${texBase}"` })
+  const hash7 = version.slice(0, 7)
+  try {
+    const before = await _historicalTargetPages(name, hash7, texBase)
+    if (before == null) throw new Error('its number of pages is not recorded')
+    if (!before) return res.json({ page, y, old: null })
+    const old = historicalCtx(name, hash7, texBase)
+    const some = async (from, to, file) => (await printedPages(to - from + 1, n => file(from + n - 1))).map((path, i) => ({ path, number: from + i }))
+    const between = (from, to, count) => [Math.max(1, from), Math.min(count, to)]
+    const level = async (was, is, reach) => {
+      const [historical, current] = await Promise.all([
+        some(...was, n => ensure(old, `${texBase}-page-${n}.svg`)),
+        some(...is, async n => {
+          const path = join(outputDir(name), `${texBase}-page-${n}.svg`)
+          return await pathExists(path) ? path : buildCurrentPage(name, n, texBase)
+        }),
+      ])
+      return levelPrinted(historical, current, { page, y }, reach)
+    }
+    // Making and reading every page takes seconds, and text seldom moves far.
+    const about = Math.round(page * before / pages)
+    const found = await level(between(about - 3, about + 3, before), between(page - 1, page + 1, pages), 0.5)
+      ?? await level([1, before], [1, pages], Infinity)
+    res.json(found ?? { page, y, old: null })
+  } catch (error) {
+    console.error(`[history] levelling ${name}/${texBase} with ${hash7}: ${error.message}`)
+    res.status(500).json({ error: `Could not find this place of ${texBase} in ${hash7}: ${error.message}` })
   }
 })
 

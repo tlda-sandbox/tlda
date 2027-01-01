@@ -67,6 +67,13 @@ export function shouldBuildOnPush(project, name, { changedFiles = [], anyChanged
     return { build: false, eager: false, reason: 'unchanged' }
   }
 
+  // A background handwriting reading kept beside its Library item changes no
+  // page: the Library reads the sidecar live. A commit of nothing else never
+  // builds, in any format.
+  if (changedFiles.length > 0 && changedFiles.every(f => /^library-assets\/[^/]+\.transcription\.json$/.test(f))) {
+    return { build: false, eager: false, reason: 'transcription-only' }
+  }
+
   // A brand-new SVG project builds eagerly, like every other changed project.
   if (format === 'svg' && Number(project.pages || 0) === 0) {
     return { build: true, eager: true, reason: 'initial-svg-build' }

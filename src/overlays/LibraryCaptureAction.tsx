@@ -1,13 +1,13 @@
 /**
- * Subtle authoring-canvas overlay for reverse Library capture
- * (`Select region or native objects -> Save to Library & Copy Reference`).
+ * Reverse Library capture (`Select region or native objects -> Save to Library
+ * & Copy Reference`), without any floating capsule over the selection.
  *
- * Visual & stillness principles:
- *   - Zero persistent chrome when nothing capturable is selected and region mode is off.
- *   - When native shapes/frames are selected, floats a single quiet capsule below
- *     the selection box (offset cleanly from RecognizeButton when both apply).
+ *   - Saving a selection lives at the end of the quick-actions strip
+ *     (`LibrarySaveQuickAction`), beside Undo/Delete/Duplicate, shown only
+ *     while a capturable selection stands; it asks this overlay to save via
+ *     the `tlda-library-capture-save` event.
  *   - Supports dragging a clipped region over document/PDF pages + overlaid ink
- *     (triggered from ProjectTab, the capsule's region icon, Alt+Shift+L, or
+ *     (triggered from ProjectTab, Alt+Shift+L, or
  *     the `tlda-library-capture-region` event).
  *   - Supports reopening saved editable captures onto the canvas via
  *     `tlda-library-capture-reopen` so edits save as immutable v<N+1>.
@@ -15,13 +15,13 @@
 
 import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { stopEventPropagation, useEditor, useValue } from 'tldraw'
+import { stopEventPropagation, TldrawUiButtonIcon, TldrawUiMenuItem, useEditor, useValue } from 'tldraw'
 import type { LibraryCaptureBounds, LibraryCaptureItem } from '../../shared/library-capture.mjs'
 import { ProjectContext } from '../PanelContext'
-import { canRecognize } from '../handwritingRecognize'
+import { recognizeAvailable, recognizeShapes } from '../handwritingRecognize'
 import {
+  attachLibraryTranscription,
   copyLibraryReference,
-  detectReopenedOrigin,
   getCapturableSelectedShapes,
   insertLibraryReferenceIntoChat,
   insertLibraryReferenceIntoDocument,
@@ -67,39 +67,17 @@ export function LibraryCaptureAction() {
 
   const isDarkMode = useValue('library-capture-dark-mode', () => editor.user.getIsDarkMode(), [editor])
 
-  const selectionState = useValue(
-    'library-capture-selection',
-    () => {
-      // UI stillness: hide floating selection pill during active drag/resize/brush,
-      // while allowing both select.idle and browse.idle selections (desktop & iPad).
-      if (!editor.isIn('select.idle') && !editor.isIn('browse.idle')) return null
-      const shapes = getCapturableSelectedShapes(editor)
-      if (!shapes.length) return null
-      const bounds = editor.getSelectionRotatedPageBounds()
-      if (!bounds) return null
-      const origin = detectReopenedOrigin(shapes)
-      const hasRecognize = canRecognize(editor)
-      const anchor = editor.pageToScreen({
-        x: (bounds.minX + bounds.maxX) / 2,
-        y: bounds.maxY,
-      })
-      return {
-        count: shapes.length,
-        origin,
-        hasRecognize,
-        x: anchor.x,
-        y: anchor.y,
-      }
-    },
-    [editor],
-  )
-
   const runCapture = useCallback(
     async (opts: { region?: LibraryCaptureBounds | null } = {}) => {
       if (!projectName || busy) return
       setBusy(true)
       setErrorMsg(null)
       setSavedNotice(null)
+      // Handwriting saved here is read afterwards, in the background. The
+      // selection is snapshotted now because the save must never wait for it.
+      const drawIds = opts.region ? [] : getCapturableSelectedShapes(editor)
+        .filter(shape => shape.type === 'draw')
+        .map(shape => shape.id)
       try {
         const saved = await saveCanvasCaptureToLibrary(editor, {
           project: projectName,
@@ -108,6 +86,17 @@ export function LibraryCaptureAction() {
         const status = `Saved “${saved.title}” v${saved.version}`
         setSavedNotice({ item: saved, status })
         scheduleDismiss(12000)
+        if (drawIds.length) {
+          void (async () => {
+            try {
+              if (!(await recognizeAvailable())) return
+              const latex = await recognizeShapes(editor, drawIds)
+              if (!latex) return
+              await attachLibraryTranscription(projectName, saved.itemId, latex)
+              window.dispatchEvent(new CustomEvent('tlda-library-capture-saved', { detail: { project: projectName } }))
+            } catch { /* reading never fails the save */ }
+          })()
+        }
         void copyLibraryReference(saved.chatReference).then(copied => {
           if (!copied) return
           setSavedNotice(current => current?.item === saved && current.status === status
@@ -123,6 +112,13 @@ export function LibraryCaptureAction() {
     },
     [editor, projectName, busy, scheduleDismiss],
   )
+
+  // The strip's Save icon asks for a save of the current selection.
+  useEffect(() => {
+    const onSave = () => { void runCapture() }
+    window.addEventListener('tlda-library-capture-save', onSave)
+    return () => window.removeEventListener('tlda-library-capture-save', onSave)
+  }, [runCapture])
 
   // Listen for region-capture trigger, reopen trigger, and Alt+Shift+L shortcut
   useEffect(() => {
@@ -254,58 +250,10 @@ export function LibraryCaptureAction() {
   }, [editor, projectName, savedNotice, scheduleDismiss])
 
   if (!projectName || typeof document === 'undefined') return null
-
-  const saveLabel = busy
-    ? 'Saving…'
-    : selectionState?.origin?.version
-      ? `Save v${selectionState.origin.version + 1} & Copy`
-      : 'Save to Library & Copy'
-
-  const pillLeft = selectionState
-    ? Math.max(140, Math.min((typeof window !== 'undefined' ? window.innerWidth : 1200) - 140, selectionState.x))
-    : 0
-  const pillTop = selectionState
-    ? Math.max(16, Math.min((typeof window !== 'undefined' ? window.innerHeight : 800) - 48, selectionState.y + (selectionState.hasRecognize ? 44 : 10)))
-    : 0
-
-  if (!selectionState && !regionMode && !savedNotice && !errorMsg) return null
+  if (!regionMode && !savedNotice && !errorMsg) return null
 
   return createPortal(
     <div className={isDarkMode ? 'tlda-lib-cap-portal tl-theme__dark' : 'tlda-lib-cap-portal'}>
-      {selectionState && !regionMode && (
-        <div
-          className="tlda-lib-cap-pill"
-          role="toolbar"
-          aria-label="Library capture actions"
-          style={{
-            left: `${pillLeft}px`,
-            top: `${pillTop}px`,
-          }}
-          onPointerDown={stopEventPropagation}
-          onPointerUp={stopEventPropagation}
-        >
-          <button
-            type="button"
-            className="tlda-lib-cap-btn tlda-lib-cap-btn--primary"
-            disabled={busy}
-            onClick={() => { void runCapture() }}
-            title="Save selection to Library and copy reference"
-          >
-            {saveLabel}
-          </button>
-          <button
-            type="button"
-            className="tlda-lib-cap-btn tlda-lib-cap-btn--icon"
-            disabled={busy}
-            onClick={() => { setRegionMode(true) }}
-            title="Drag a clipped region (document/PDF + ink) to save to Library"
-            aria-label="Capture region to Library"
-          >
-            ⬚
-          </button>
-        </div>
-      )}
-
       {regionMode && (
         <div
           className="tlda-lib-cap-region-scrim"
@@ -352,7 +300,8 @@ export function LibraryCaptureAction() {
           onPointerUp={stopEventPropagation}
         >
           <span className="tlda-lib-cap-toast-text">
-            {errorMsg || savedNotice?.status}
+            <span className="tlda-lib-cap-toast-text--full">{errorMsg || savedNotice?.status}</span>
+            <span className="tlda-lib-cap-toast-text--short">{errorMsg || 'Saved'}</span>
           </span>
           {savedNotice && !errorMsg && (
             <span className="tlda-lib-cap-toast-actions">
@@ -375,7 +324,7 @@ export function LibraryCaptureAction() {
               {savedNotice.item.editable && (
                 <button
                   type="button"
-                  className="tlda-lib-cap-btn"
+                  className="tlda-lib-cap-btn tlda-lib-cap-btn--wide-only"
                   onClick={() => { void handleReopenSaved() }}
                   title="Reopen native editable drawing on canvas"
                 >
@@ -396,5 +345,72 @@ export function LibraryCaptureAction() {
       )}
     </div>,
     document.body,
+  )
+}
+
+/**
+ * Save, at the end of the quick-actions strip beside Undo, Delete and
+ * Duplicate. Shown only while a capturable selection stands in an idle
+ * select/browse state, so nothing above it in the strip ever moves.
+ */
+export function LibrarySaveQuickAction() {
+  const editor = useEditor()
+  const doc = useContext(ProjectContext)
+  const canSave = useValue('library-save-quick-action', () => {
+    if (!editor.isIn('select.idle') && !editor.isIn('browse.idle')) return false
+    return getCapturableSelectedShapes(editor).length > 0
+  }, [editor])
+  if (!doc?.projectName || !canSave) return null
+  return (
+    <TldrawUiMenuItem
+      id="library-save"
+      label="Save to Library and copy a link"
+      icon="bookmark"
+      onSelect={() => { window.dispatchEvent(new Event('tlda-library-capture-save')) }}
+    />
+  )
+}
+
+/**
+ * The same short row on a phone, where the toolbar itself stays hidden:
+ * Undo, Delete, Duplicate and Save, flat along the bottom while something
+ * is selected, and gone when nothing is. CSS confines it to phone mode.
+ */
+export function PhoneSelectionRow() {
+  const editor = useEditor()
+  const doc = useContext(ProjectContext)
+  // The edge arrow and the saved line lift clear while this row is showing.
+  useEffect(() => () => document.body.classList.remove('phone-selection-row-visible'), [])
+  const state = useValue('phone-selection-row', () => {
+    const idle = editor.isIn('select.idle') || editor.isIn('browse.idle')
+    const selected = idle ? editor.getSelectedShapeIds() : []
+    return {
+      show: selected.length > 0,
+      canSave: idle && getCapturableSelectedShapes(editor).length > 0,
+      canUndo: editor.getCanUndo(),
+    }
+  }, [editor])
+  useEffect(() => {
+    document.body.classList.toggle('phone-selection-row-visible', state.show)
+  }, [state.show])
+  if (!state.show) return null
+  const selectedIds = () => editor.getSelectedShapeIds()
+  const item = (label: string, icon: string, onPress: () => void, disabled = false) => (
+    <button key={label} type="button" className="tlda-phone-selection-row__btn" title={label} aria-label={label}
+      disabled={disabled}
+      onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}
+      onClick={event => { event.stopPropagation(); onPress() }}>
+      <TldrawUiButtonIcon icon={icon as never} />
+    </button>
+  )
+  return (
+    <div className="tlda-phone-selection-row" role="toolbar" aria-label="Selection actions"
+      onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}>
+      {item('Undo', 'undo', () => editor.undo(), !state.canUndo)}
+      {item('Delete', 'trash', () => editor.deleteShapes(selectedIds()))}
+      {item('Duplicate', 'duplicate', () => editor.duplicateShapes(selectedIds()))}
+      {doc?.projectName && state.canSave && item('Save to Library and copy a link', 'bookmark',
+        () => window.dispatchEvent(new Event('tlda-library-capture-save')))}
+    </div>
   )
 }

@@ -929,7 +929,7 @@ function viewUploadCache(recordPath, artifactId) {
           states,
           manifest: { artifactId: reusable.artifactId, capturedAt: reusable.capturedAt, identity: reusable.identity },
           pngBytesFor: (st) => bytesByKey.get(`${st.slideIndex}:${st.frame}:${st.tabPane || ''}`),
-          figureBytesFor: (_st, fig) => readDeckFigurePngBytes(reusable, fig),
+          figureBytesFor: args.layoutOnly ? null : (_st, fig) => readDeckFigurePngBytes(reusable, fig),
         });
         process.stderr.write(`[mcp] view ready: ${project} slides ${wantedSlides.join(',')} (${states.length} states) in ${Date.now() - t0}ms\n`);
         return withAnnotationNote({ content, uploadCache: viewUploadCache(recordPath, reusable.artifactId),
@@ -983,7 +983,7 @@ function viewUploadCache(recordPath, artifactId) {
                       states: cachedStates,
                       manifest: { artifactId: lockedReusable.artifactId, capturedAt: lockedReusable.capturedAt, identity: lockedReusable.identity },
                       pngBytesFor: (st) => bytesByKey.get(`${st.slideIndex}:${st.frame}:${st.tabPane || ''}`),
-                      figureBytesFor: (_st, fig) => readDeckFigurePngBytes(lockedReusable, fig),
+                      figureBytesFor: args.layoutOnly ? null : (_st, fig) => readDeckFigurePngBytes(lockedReusable, fig),
                     }),
                     uploadCache: viewUploadCache(recordPath, lockedReusable.artifactId),
                     provenance: { artifactId: lockedReusable.artifactId, identity: lockedReusable.identity, selection, capturedAt: lockedReusable.capturedAt },
@@ -1237,7 +1237,7 @@ function viewUploadCache(recordPath, artifactId) {
         return withAnnotationNote({ ...assembleDeckReadBlocks({ states: result.states,
           manifest: { artifactId, capturedAt, identity: result.identity },
           pngBytesFor: st => readDeckPngBytes(entry, st),
-          figureBytesFor: (_st, fig) => readDeckFigurePngBytes(entry, fig) }),
+          figureBytesFor: args.layoutOnly ? null : (_st, fig) => readDeckFigurePngBytes(entry, fig) }),
           uploadCache: viewUploadCache(recordPath, artifactId),
           provenance: { artifactId, identity: result.identity, selection, capturedAt } });
         }, { key: artifactIdFor(identity).slice(0, 16), owner: { agent: process.env.FLEET_ID || null, project, slides: selectionSpec } });

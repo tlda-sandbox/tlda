@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { parentPort } from 'node:worker_threads'
-import { comparePrintedPages, pageWords } from './printed-words.mjs'
+import { comparePrintedPages, levelPlaces, pageWords } from './printed-words.mjs'
 import { locatePassages, lookupHasFile } from './passage-boxes.mjs'
 
 // Reading a page takes about a tenth of a second, and most pages of a paper
@@ -47,7 +47,14 @@ async function locate({ targets, slots }) {
   return located
 }
 
-parentPort.on('message', async ({ id, historical, current, passages }) => {
+parentPort.on('message', async ({ id, historical, current, passages, level }) => {
+  if (level) {
+    try {
+      const sheets = side => Promise.all(side.map(({ path, number }) => page(path, number)))
+      parentPort.postMessage({ id, result: levelPlaces(await sheets(level.historical), await sheets(level.current), level.at, level.reach) })
+    } catch (error) { parentPort.postMessage({ id, error: error.message }) }
+    return
+  }
   if (passages) {
     try { parentPort.postMessage({ id, result: await locate(passages) }) } catch (error) { parentPort.postMessage({ id, error: error.message }) }
     return

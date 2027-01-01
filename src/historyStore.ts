@@ -70,6 +70,12 @@ async function answerOf(res: Response, what: string, context?: { project: string
   throw new Error(detail && context?.includeStatus ? `${summary}: ${detail}` : error)
 }
 
+/** The points of the current pages and of an old build of them that belong level, for the place being read; `old` is null when there are none. */
+export async function fetchLevel(projectName: string, version: string, target: string, page: number, y: number): Promise<{ page: number; y: number; old: { page: number; y: number } | null }> {
+  const res = await fetch(`${serverBase}/api/projects/${projectName}/history/level?${new URLSearchParams({ version, target, page: `${page}`, y: `${y}` })}`)
+  return answerOf(res, 'This place in the old version could not be found', { project: projectName, version })
+}
+
 /** Every build. Throws what the server said when it can't tell. */
 export async function fetchVersionHistory(projectName: string): Promise<ShadowVersion[]> {
   const res = await fetch(`${serverBase}/api/projects/${projectName}/history/version-index`)
@@ -178,7 +184,7 @@ export async function fetchShadowMeta(projectName: string, hash: string): Promis
   return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
-export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean, bySomebodyElse?: boolean]
+export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean, bySomebodyElse?: boolean, joins?: boolean]
 
 /** Something a person did to the ribbon, or an agent passed on for them (server/lib/ribbon.mjs). */
 export type RibbonMark = {
@@ -215,7 +221,7 @@ export type RibbonAnswer = {
   versions: Record<string, number>
 }
 
-/** A file as it is in a version: its text, and its sentences, each with whether the reader approved it, whether something they approved is gone from before it, and whether somebody else approved it. */
+/** A file as it is in a version: its text, and its sentences, each with whether the reader approved it, whether something they approved is gone from before it, whether somebody else approved it, and whether it goes on the sentence before it, as the words after an equation do. */
 export async function fetchSentences(
   projectName: string,
   body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },

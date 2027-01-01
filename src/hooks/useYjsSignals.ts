@@ -11,6 +11,7 @@ import type { ReloadResult } from '../editorSetup'
 import { deckReloadNowMs, deckReloadWallMs, emitDeckReloadTelemetry, type DeckReloadTrigger } from '../deckReloadTelemetry'
 import type { SvgDocument } from '../svgDocumentLoader'
 import { getPageRenderHash, getSvgText } from '../stores'
+import { extractTextFromSvgAsync } from '../TextSelectionLayer'
 import { createDocVersionReloadObserver, docVersionHashFromRecord, hasRenderedPageMismatch, previewShapeUrl } from './docVersionReload'
 import type { DocVersionReloadObserver, PreviewUrl } from './docVersionReload'
 // @ts-ignore — vanilla JS module
@@ -21,6 +22,7 @@ import {
 } from '../wm/annotation-viewer-surface'
 import { HTML_PAGE_FORMATS } from '../../shared/document-formats.mjs'
 import { htmlIframeElements } from '../htmlIframeRegistry'
+import { getHistoryPaper, subscribeHistoryClock } from '../historyClock'
 import { htmlPageReloadUrl, withoutReloadToken } from '../html-page-navigation-helpers'
 
 type ProjectPartMarkdownShape = TLShape & {
@@ -262,6 +264,34 @@ export function useYjsSignals({
       if (reloadObserverRef.current === observer) reloadObserverRef.current = null
     }
   }, [editorMounted, document.name, hasSynctex])
+
+  // A history copy's clock moves through saved versions of the paper. Each one
+  // arrives the way a new build does, changed lines lit.
+  useEffect(() => {
+    const editor = editorRef.current
+    if (!editor || editorMounted === 0) return
+    const version = () => {
+      const paper = getHistoryPaper()
+      return paper?.project === document.name ? paper.version : undefined
+    }
+    let active = true
+    let shown = version()
+    const stop = subscribeHistoryClock(() => {
+      const next = version()
+      if (!next || next === shown) return
+      shown = next
+      const document = currentDocumentRef.current
+      // Lines are lit by comparing texts. A page drawn since the paper opened
+      // may not have had its text read yet.
+      void Promise.all(document.pages.map(async page => {
+        const svg = page.textData ? undefined : getSvgText(page.shapeId)
+        if (svg) page.textData = await extractTextFromSvgAsync(new DOMParser().parseFromString(svg, 'image/svg+xml'))
+      })).then(() => {
+        if (active && shown === next) runFullDocumentReload(editor, document, next, () => active)
+      })
+    })
+    return () => { active = false; stop() }
+  }, [editorMounted, document.name])
 
   // Refresh only the pinned/shared markdown popup whose materialized part
   // actually changed. This avoids the old flicker bug from refreshing the

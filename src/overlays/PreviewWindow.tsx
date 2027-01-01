@@ -8,16 +8,17 @@
  *
  * It listens for managed-surface requests, places, moves, resizes and closes
  * the window, and draws the places that come in a frame: a slide, a document's
- * section, another project's paper. It has no editor. A page with a canvas
+ * section, another project's paper, a source file. A page with a canvas
  * passes in how to draw a place on it and how to go there (AnnotationViewer).
  */
-import { useEffect, useState, useCallback, useRef, type ComponentType, type RefObject } from 'react'
+import { Suspense, useEffect, useState, useCallback, useRef, type ComponentType, type RefObject } from 'react'
 import { JumpControls } from '../JumpControls'
 import { SlideIframePreview } from './SlideIframePreview'
 import { PaperItemFrame } from './PaperItemFrame'
 import type {
   AnnotationViewerDeckPlace,
   AnnotationViewerFrame,
+  AnnotationViewerSourceFrame,
   AnnotationViewerSurfaceKind,
   AnnotationViewerSurfacePayload,
 } from '../wm/annotation-viewer-surface'
@@ -32,6 +33,9 @@ import { requestManagedSurface } from '../wm/managed-surfaces'
 import { ANNOTATION_VIEWER_CLOSED_EVENT, dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
 import { annotationViewerCanvasOwnsEvent } from './annotation-viewer-event-ownership'
 import './AnnotationViewer.css'
+
+/** The strip above an editor that holds the window's own controls, which would cover the editor's. */
+const SOURCE_CONTROLS = 24
 
 export type ViewerState = 'hovering' | 'pinned' | 'navigated'
 type Camera = { x: number; y: number; z: number }
@@ -90,6 +94,8 @@ export interface PreviewCanvas {
 }
 
 interface PreviewWindowProps {
+  /** Draws a source file in the editor. */
+  SourceFrame?: ComponentType<{ frame: AnnotationViewerSourceFrame; width: number; height: number }>
   /** A published paper's pinned Lean declarations have their own viewer.
    * A preview from an eye or a reference can then open alongside one. */
   leanDocView?: EventTarget
@@ -104,7 +110,7 @@ interface PreviewWindowProps {
   onClose?: (data: ViewerData) => void
 }
 
-export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, goToCanvas, onShow, onClose }: PreviewWindowProps) {
+export function PreviewWindow({ SourceFrame, leanDocView, goToFrame, canGoToFrame, Canvas, goToCanvas, onShow, onClose }: PreviewWindowProps) {
   const hasCanvas = !!Canvas
   const [data, setData] = useState<ViewerData | null>(null)
   const [state, setState] = useState<ViewerState>('hovering')
@@ -444,7 +450,7 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
   const isPinned = state === 'pinned'
   const leanNotation = data.managedRequest.payload.leanNotation
   // A frame naming no document (a file shown as text) has nowhere for Go to go.
-  const hasDestination = !data?.frame || data.frame.mode === 'paper' || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
+  const hasDestination = !data?.frame || data.frame.mode === 'paper' || data.frame.mode === 'source' || Boolean(data.frame.reading || data.frame.markdownSource || data.frame.href)
   const canGo = hasDestination && (!data.frame || !canGoToFrame || canGoToFrame(data.frame))
   const shouldLetCanvasOwnEvent = (event: { target: EventTarget | null }) =>
     annotationViewerCanvasOwnsEvent(data.managedHitPolicy, event.target)
@@ -487,7 +493,7 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
 
   return (
     <div
-      className={`annotation-viewer annotation-viewer--${state}`}
+      className={`annotation-viewer annotation-viewer--${state}${data.frame?.mode === 'source' ? ' annotation-viewer--source' : ''}`}
       data-lean-verification={leanDocView ? true : undefined}
       role={leanDocView ? 'region' : undefined}
       aria-label={leanDocView ? 'Lean DocView' : undefined}
@@ -573,6 +579,10 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
         {data.frame?.mode === 'paper' ? (
           <PaperItemFrame key={data.frame.href} href={data.frame.href} width={size.w} height={size.h}
             offsetRef={paperOffset} onPin={hovering ? pinPreview : undefined} />
+        ) : data.frame?.mode === 'source' ? SourceFrame && (
+          <Suspense fallback={null}>
+            <SourceFrame key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h - SOURCE_CONTROLS} />
+          </Suspense>
         ) : data.frame ? (
           <SlideIframePreview key={data.managedSurfaceId} frame={data.frame} width={size.w} height={size.h} />
         ) : Canvas && (
@@ -601,7 +611,7 @@ export function PreviewWindow({ leanDocView, goToFrame, canGoToFrame, Canvas, go
             </svg>
           </button>}
 
-          {hasCanvas && <JumpControls
+          {hasCanvas && data.frame?.mode !== 'source' && <JumpControls
             onBack={hopDepth.back ? () => followHop('back') : undefined}
             onCenter={data.frame ? undefined : recenter}
             onForward={hopDepth.forward ? () => followHop('forward') : undefined}

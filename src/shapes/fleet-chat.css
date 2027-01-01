@@ -54,7 +54,7 @@
   max-width: calc(100% - 8px);
   max-height: 100%;
   gap: 0;
-  padding: 2px 6px 4px 5px;
+  padding: 2px 6px 4px 4px;
   overflow: visible;
   pointer-events: none;
   background: transparent;
@@ -99,13 +99,9 @@
   -webkit-mask-composite: source-in;
 }
 
-.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] {
-  padding: 2px 4px;
-}
-
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] {
-  padding: 6px 10px 8px 8px;
-  gap: 4px;
+  /* One width, whoever is in it, so the box doesn't change size while you type. */
+  width: 280px;
   overflow: hidden;
   pointer-events: auto;
   background: color-mix(in srgb, var(--bg, var(--surface)) 88%, transparent);
@@ -113,7 +109,6 @@
   -webkit-backdrop-filter: blur(16px);
   border-right: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
-  border-bottom-right-radius: 10px;
 }
 
 .fleet-chat-shape .fleet-unread-rail-chip {
@@ -121,10 +116,9 @@
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  padding: 2px 5px;
+  padding: 2px 7px 2px 5px;
   margin: 0;
   border: none;
-  border-radius: 6px;
   background: transparent;
   color: var(--text);
   font-family: inherit;
@@ -158,13 +152,44 @@
   opacity: 1;
 }
 
+/* Room for two figures, so the ninth and tenth sender leave the sizes where they are. */
+.fleet-chat-shape .fleet-unread-rail-count {
+  min-width: 2ch;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Nobody unread: a dot alone, with the chat's own words clear behind it. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"]:has(.fleet-unread-rail-chip[data-nobody])::before {
+  content: none;
+}
+
+.fleet-chat-shape .fleet-unread-rail-chip[data-nobody] .fleet-unread-rail-dot {
+  background: var(--text);
+  opacity: 0.45;
+}
+
 .fleet-chat-shape .fleet-unread-rail-header {
   display: flex;
   align-items: center;
   flex-shrink: 0;
-  gap: 2px;
-  padding: 0 0 2px 0;
   pointer-events: none;
+}
+
+.fleet-chat-shape .fleet-unread-rail-sizes {
+  display: flex;
+}
+
+/* Folded, there's only the count, until somebody points at it or tabs to it.
+   The buttons touch it, so a pointer on its way to them doesn't lose them. */
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] .fleet-unread-rail-header:not(:has(:focus-visible)) .fleet-unread-rail-sizes {
+  display: none;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="folded"] .fleet-unread-rail-header:hover .fleet-unread-rail-sizes.fleet-unread-rail-sizes {
+    display: flex;
+  }
 }
 
 .fleet-chat-shape .fleet-unread-rail-btn {
@@ -172,34 +197,110 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 18px;
-  height: 16px;
-  padding: 0 3px;
+  width: 22px;
+  height: 20px;
+  padding: 0;
   border: none;
-  border-radius: 4px;
   background: transparent;
   color: var(--text);
-  font-family: inherit;
-  font-size: var(--fleet-font-micro);
-  line-height: 1;
   cursor: pointer;
-  opacity: var(--ui-tone-active, 0.72);
-  text-shadow:
-    0 0 6px var(--bg, var(--surface)),
-    0 0 2px var(--bg, var(--surface));
+  opacity: var(--ui-tone-rest, 0.55);
   transition: opacity 0.12s, background 0.12s;
 }
 
-.fleet-chat-shape .fleet-unread-rail-btn:hover {
-  opacity: 1;
-  background: color-mix(in srgb, var(--text) 10%, transparent);
+.fleet-chat-shape .fleet-unread-rail-btn:disabled {
+  opacity: 0.25;
+  background: transparent;
+  cursor: default;
 }
 
-.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-btn {
-  min-width: 28px;
-  height: 24px;
+.fleet-chat-shape .fleet-unread-rail-btn svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-linecap: round;
+}
+
+.fleet-chat-shape .fleet-unread-rail-btn[aria-pressed="true"] {
+  opacity: 1;
+  background: color-mix(in srgb, var(--text) 8%, transparent);
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-rail-btn:hover {
+    opacity: 1;
+    background: color-mix(in srgb, var(--text) 12%, transparent);
+  }
+}
+
+.fleet-chat-shape .fleet-unread-rail-find {
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: none;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+  color: var(--text);
+  font: inherit;
   font-size: var(--fleet-font-secondary);
-  opacity: var(--ui-tone-active, 0.8);
+  pointer-events: all;
+}
+
+/* A list a person types into has to let them select what they typed. */
+.fleet-chat-shape .fleet-unread-agent-rail .fleet-unread-rail-find {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot {
+  visibility: hidden;
+}
+
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot[data-unread] {
+  visibility: visible;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row {
+  display: flex;
+  align-items: center;
+  position: relative;
+  flex-shrink: 0;
+  min-height: 26px;
+}
+
+/* Behind the name, which fills the row so that it answers wherever it's pressed. */
+.fleet-chat-shape .fleet-unread-rail-row > .fleet-unread-rail-dot {
+  position: absolute;
+  left: 0;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row:active {
+  background: color-mix(in srgb, var(--text) 6%, transparent);
+}
+
+.fleet-chat-shape .fleet-unread-rail-failed {
+  padding: 4px 13px;
+  color: var(--text);
+  font-size: var(--fleet-font-secondary);
+  opacity: var(--ui-tone-rest, 0.55);
+}
+
+@media (pointer: coarse) {
+  /* 16px, or iOS zooms the page when it takes focus. */
+  .fleet-chat-shape .fleet-unread-rail-find { height: 32px; font-size: 16px; }
+  .fleet-chat-shape .fleet-unread-rail-chip { min-height: 32px; }
+  .fleet-chat-shape .fleet-unread-rail-btn { width: 34px; height: 32px; }
 }
 
 .fleet-chat-shape .fleet-unread-rail-rows {
@@ -207,17 +308,15 @@
   flex-direction: column;
   gap: 0;
   min-height: 0;
+  padding: 2px 0 0 4px;
   overflow: hidden;
   pointer-events: none;
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-rows {
-  gap: 4px;
-  min-height: 0;
   overflow-y: auto;
   pointer-events: auto;
-  /* Pills drag immediately with touch-action: none; touches starting on the
-     gaps and padding between them still pan this list. */
+  /* A finger scrolls from anywhere in it; a sideways one takes a name out. */
   touch-action: pan-y;
 }
 
@@ -229,12 +328,145 @@
 }
 
 .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-col-name {
-  min-height: 38px;
-  padding: 0 8px;
-  border-radius: 6px;
+  flex: 1;
+  align-self: stretch;
+  left: 0;
+  padding-left: 5px;
+  cursor: pointer;
   font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
   text-shadow: none;
-  background: color-mix(in srgb, var(--text) 5%, transparent);
+}
+
+@media (any-pointer: coarse) {
+  .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row { min-height: 44px; }
+}
+
+.fleet-chat-shape .fleet-unread-rail-project,
+.fleet-chat-shape .fleet-unread-rail-act {
+  pointer-events: all;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fleet-chat-shape .fleet-unread-rail-project {
+  width: 100%;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 5px;
+  font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
+}
+
+.fleet-chat-shape .fleet-unread-rail-project:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.fleet-chat-shape .fleet-unread-rail-why {
+  flex-shrink: 0;
+  max-width: 60%;
+  font-size: var(--fleet-font-secondary);
+}
+
+.fleet-chat-shape .fleet-unread-rail-move > span {
+  text-wrap: balance;
+}
+
+/* Reserve the tallest explanation so Cancel stays under the pointer. */
+.fleet-chat-shape .fleet-move-wait { display: grid; min-width: 0; }
+.fleet-chat-shape .fleet-move-wait > span { grid-area: 1 / 1; }
+.fleet-chat-shape .fleet-move-wait > [aria-hidden="true"] { visibility: hidden; }
+
+.fleet-chat-shape .fleet-move-heading {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 5px 5px;
+  white-space: nowrap;
+  font-size: var(--fleet-font-secondary);
+  color: var(--text);
+}
+
+.fleet-chat-shape .fleet-move-heading > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-chat-shape .fleet-unread-rail-header:has(.fleet-move-heading) {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.fleet-chat-shape .fleet-move-heading + .fleet-unread-rail-find {
+  flex-basis: 100%;
+  margin: 0 4px 4px;
+}
+
+.fleet-chat-shape [data-rail-mode="enlarged"] .fleet-unread-rail-rows + .fleet-unread-rail-move {
+  margin-top: 8px;
+}
+
+/* About the agent this chat is with: under the names, and there while they scroll. */
+.fleet-chat-shape .fleet-unread-rail-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  flex-shrink: 0;
+  max-width: 262px;
+  min-height: 26px;
+  padding: 0 5px 0 9px;
+  color: var(--text);
+  font-size: var(--fleet-font-secondary);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fleet-chat-shape .fleet-unread-rail-act {
+  min-height: 26px;
+  opacity: var(--ui-tone-rest, 0.55);
+}
+
+.fleet-chat-shape .fleet-move-review { z-index: 13; }
+.fleet-chat-shape .fleet-unread-rail-move {
+  max-height: 50%;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+.fleet-chat-shape .conv-agent-popover:has(.fleet-unread-rail-move) {
+  width: min(280px, calc(100vw - 32px));
+}
+.fleet-chat-shape .conv-agent-popover > [role="group"] + .fleet-unread-rail-move {
+  margin-top: 8px;
+  padding-left: 12px;
+}
+.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-find { width: 100%; }
+
+.fleet-chat-shape .fleet-unread-rail-act:focus-visible { opacity: 1; }
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-rail-act:hover { opacity: 1; }
+  .fleet-chat-shape .fleet-unread-rail-project:enabled:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+
+@media (any-pointer: coarse) {
+  .fleet-chat-shape .fleet-unread-rail-project,
+  .fleet-chat-shape .fleet-unread-rail-move,
+  .fleet-chat-shape .fleet-unread-rail-act { min-height: 44px; }
 }
 
 /* Lift fleet shapes above doc/canvas content (notes, pages, drawings) — but
@@ -433,7 +665,16 @@ body.phone-mode .fleet-composer-line .fleet-composer-scale-inner {
   user-select: none;
   -webkit-user-select: none;
 }
+button.fleet-voice-strip {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-family: inherit;
+  touch-action: manipulation;
+}
 .fleet-voice-strip[data-voice-strip='resume'],
+.fleet-voice-strip[data-voice-strip='stop'],
 .fleet-voice-strip[data-voice-strip='details'] {
   /* .chat-thinking sets pointer-events: none; restore pointer hit-testing for
      interactive voice status actions (resume / cycle details). */
@@ -1254,6 +1495,10 @@ body.power-light-mode .fleet-chat-shape .fleet-unread-rail-chip {
   border: 1px solid #111111;
   font-weight: 700;
 }
+body.power-light-mode .fleet-chat-shape .fleet-unread-rail-chip[data-nobody] {
+  background: transparent;
+  border-color: transparent;
+}
 body.power-light-mode .fleet-chat-shape .fleet-unread-rail-dot {
   background: #ff0099;
   opacity: 1;
@@ -1667,8 +1912,6 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   white-space: pre-wrap;
   word-break: break-all;
   color: var(--text-dim);
-  max-height: 120px;
-  overflow-y: auto;
 }
 /* Responded states for permission/attention cards: unmistakable card-wide
    color shift matching the chosen button, with the non-chosen button gone. */
@@ -3507,14 +3750,26 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    rather than as a value. The failure this column exists for is a blank that
    looked like nothing at all. */
 .fleet-agents-shape .fleet-agents-col-model {
-  width: 68px;
+  width: 80px;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   text-align: right;
   font-size: var(--fleet-font-secondary);
   margin-right: 8px;
   white-space: nowrap;
+}
+.fleet-agents-shape .fleet-agents-model-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.fleet-agents-shape .fleet-agents-machine-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.75;
 }
 
 /* Absence rather than a value: the row recorded no model, so the cell holds a
@@ -3551,6 +3806,10 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-pill,
 .fleet-chat-shape .fleet-unread-agent-rail .fleet-agents-pill {
   touch-action: none;
+}
+
+.fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-agents-pill {
+  touch-action: pan-y;
 }
 
 .fleet-agents-shape .fleet-agents-label-chip {
@@ -3802,7 +4061,8 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   cursor: default;
   pointer-events: none;
 }
-/* Error state: re-enable pointer events so hover/click works on the row */
+/* A launch awaiting confirmation can be dismissed but never retried. */
+.fleet-agents-shape .fleet-agents-opt-dismiss.is-visible,
 .fleet-agents-shape .fleet-agents-row--spawn-error .fleet-agents-row-main {
   pointer-events: all;
 }
@@ -3823,7 +4083,7 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   color: #e57373;
   font-size: var(--fleet-font-micro);
 }
-/* Retry button — inline in the task column */
+/* A failed start has no labels. Its Retry button uses their space. */
 .fleet-agents-shape .fleet-agents-opt-retry {
   background: none;
   border: none;
@@ -4017,6 +4277,25 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
 /* An option's values, unfolded under it once completion names it. */
 .fleet-agents-shape .fleet-agents-mint-option-value {
   padding-left: 14px;
+}
+.fleet-agents-shape .fleet-agents-mint-checkout {
+  grid-column: 1 / -1;
+  /* Leave row four for a refusal. Keep the retry button at the bottom. */
+  grid-row: 5;
+  padding: 4px 7px;
+  max-height: min(110px, calc(0.42 * var(--fleet-agents-mint-room, 154px)));
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.fleet-agents-shape .fleet-agents-mint-checkout + .fleet-agents-spawn-error {
+  max-width: 100%;
+  max-height: min(64px, calc(0.24 * var(--fleet-agents-mint-room, 154px)));
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+}
+.fleet-agents-shape .fleet-agents-mint-checkout > button {
+  margin-top: 3px;
 }
 .fleet-agents-shape .fleet-agents-mint-seat-warning {
   grid-column: 1 / -1;
@@ -6124,6 +6403,16 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   position: absolute;
   inset: 0;
 }
+/* A formula too wide for the panel must not widen the text around it. */
+.fleet-source-editor .cm-content.cm-lineWrapping { min-width: 0; }
+.fleet-source-editor .cm-outline-math-display { display: block; overflow-x: auto; }
+.fleet-source-editor .cm-outline-math-display .katex-display { margin: .25em 0; }
+.fleet-source-editor .cm-outline-name { color: var(--text-bright); font-weight: 600; }
+.fleet-source-editor .cm-outline-title-1 { font-size: 1.2em; }
+.fleet-source-editor .cm-outline-title-2 { font-size: 1.08em; }
+.fleet-source-editor .cm-outline-face .cm-foldPlaceholder { background: transparent; border: none; color: var(--text-dim, #8888a0); }
+.fleet-source-editor .cm-outline-face .cm-lintRange { background-image: none; }
+.fleet-source-editor .cm-outline-input { color: #6aa0e0; font-weight: bold; cursor: pointer; }
 .fleet-source-editor-split {
   position: absolute;
   inset: 0;
@@ -7222,16 +7511,8 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   overflow-wrap: anywhere;
   font: inherit;
 }
-.fleet-chat-shape .fleet-usage-limit-notice :is(select, .fleet-dead-reanimate) {
+.fleet-chat-shape .fleet-usage-limit-notice .fleet-dead-reanimate {
   pointer-events: auto;
-}
-.fleet-chat-shape .fleet-usage-limit-notice select {
-  max-width: 100%;
-  font: inherit;
-  color: var(--accent);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
 }
 .fleet-chat-shape .fleet-dead-agent-notice-error {
   color: #d56a6a;
@@ -7631,32 +7912,43 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 .compare-card__body blockquote:last-child {
   margin-bottom: 0;
 }
+.compare-card__edge {
+  display: grid;
+  justify-items: center;
+  min-height: 40px;
+}
+.compare-card__more {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.compare-card__more::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(135deg);
+}
+.compare-card__more[data-grow-up]::before {
+  transform: rotate(-45deg);
+}
+.compare-card__context {
+  padding-block: 3px;
+  white-space: normal;
+}
 .compare-card__body blockquote p {
   margin: 0 0 5px;
 }
 .compare-card__body blockquote p:last-child {
   margin-bottom: 0;
 }
-/* The rest of the section scrolls over what sets the size (compareContext.ts). */
-.compare-card__body blockquote.compare-card__passage {
-  position: relative;
-}
-.compare-card__size {
-  visibility: hidden;
-}
-.compare-card__scroll {
-  position: absolute;
-  inset: 0;
-  padding: inherit;
-  overflow-x: hidden;
-  overflow-y: auto;
-  touch-action: pan-y;
-  scrollbar-width: none;
-}
-.compare-card__scroll::-webkit-scrollbar { display: none; }
-.compare-card__around p { margin: 0 0 5px; }
-.compare-card__around[data-apart]:first-child,
-.compare-card__change:has(+ [data-apart]) { padding-bottom: 5px; }
 .compare-card__body blockquote del,
 .compare-card__body blockquote s {
   color: var(--text-muted);

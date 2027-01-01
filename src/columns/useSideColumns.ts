@@ -16,6 +16,7 @@ import {
   subscribePaperLeanVisibility,
 } from '../paperLeanVisibility'
 import { requestOpenEditsSlot } from './openEditsSlot'
+import { keptColumns } from './keptColumns'
 import {
   activateColumnById,
   attachColumnToLane,
@@ -44,7 +45,7 @@ export interface UseSideColumnsOptions {
 }
 
 export function useSideColumns({ projectName, geometry, defaultVersion }: UseSideColumnsOptions) {
-  const [rawState, setRawState] = useState(createInitialSideColumnsState)
+  const [rawState, setRawState] = useState(() => keptColumns(projectName)?.state ?? createInitialSideColumnsState())
   const hasLean = useSyncExternalStore(subscribePaperLeanVisibility, () => hasActivePaperLean(projectName))
   const leanVisible = useSyncExternalStore(subscribePaperLeanVisibility, () => isPaperLeanVisible(projectName))
   const lean = useMemo(() => ({ hasLean, leanVisible }), [hasLean, leanVisible])

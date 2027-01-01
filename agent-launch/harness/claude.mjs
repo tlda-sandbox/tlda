@@ -279,7 +279,7 @@ export function resumeId(handle) {
 // not evidence about which session belongs to this agent.
 const CLAUDE_RUNTIME = /(?:^|\s|[/\\])claude(?:\.exe)?(?:\s|$)/
 
-export async function resolveLiveSessionIdentity({ agent, tmuxSession, tmuxArgs = [], tmuxSocket = null, projectsBase = null, now = Date.now, _deps = {} } = {}) {
+export async function resolveLiveSessionIdentity({ agent, tmuxSession, tmuxArgs = [], tmuxSocket = null, projectsBase = null, accounts, now = Date.now, _deps = {} } = {}) {
   const run = _deps.execFile || execFileP
   const resolve = _deps.resolveTranscript || resolveTranscript
   const read = _deps.readFileSync || fs.readFileSync
@@ -300,7 +300,7 @@ export async function resolveLiveSessionIdentity({ agent, tmuxSession, tmuxArgs 
   const pid = owned.pid
   const launchTs = Date.parse(agent?.registered_at || '') || (now() - 60_000)
   const expectedSessionId = agent?.session_id || null
-  const baseOptions = projectsBase ? { projectsBase } : {}
+  const baseOptions = { projectsBase, accounts }
   // A known session id names its transcript file exactly (the filename IS the
   // id), so look that file up before searching: a lookup is not a guess, and
   // it is the only claude path that works when the runtime holds no transcript

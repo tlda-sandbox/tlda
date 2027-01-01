@@ -416,7 +416,9 @@ def save_dependency_object(pool, name, source):
 
 
 def restore(storage, cache, files, temporary, dependency_scopes=None):
+    started = time.monotonic()
     matches, objects = cached_objects(cache, files)
+    local_seconds = time.monotonic() - started
     shared = dependency_objects(files, dependency_scopes or {})
     entries = {entry['sha256']: entry for entry in files.values()}
     with (dependency_pool(cache.parent) if shared else nullcontext()) as pool:
@@ -455,7 +457,7 @@ def restore(storage, cache, files, temporary, dependency_scopes=None):
     for path in sorted(missing):
         target = checked_path(cache, path)
         install(objects[files[path]['sha256']], target, mode=0o400 if path.startswith('artifacts/') else 0o600)
-    print(f'Lake cache restored {len(missing)} of {len(files)} files from {downloads} R2 objects', file=sys.stderr)
+    return len(missing), downloads, local_seconds
 
 
 def publish(storage, cache, prefixes, files, temporary, *, pool=None, dependency_scopes=None):
@@ -1005,9 +1007,14 @@ def build(lake, args):
         prune_config = prune_settings_from_env()
         if prune_config is not None:
             prune_cache_directories(location, active_cache=cache, **prune_config)
+        started = time.monotonic()
         files = inventory(storage, prefixes, cache)
+        inventory_seconds = time.monotonic() - started
         with tempfile.TemporaryDirectory() as directory:
-            restore(storage, cache, files, Path(directory).resolve(), dependency_scopes)
+            restored, downloads, local_seconds = restore(
+                storage, cache, files, Path(directory).resolve(), dependency_scopes)
+        print(f'Lake cache restored {restored} of {len(files)} files from {downloads} R2 objects '
+              f'(inventory {inventory_seconds:.3f}s, local check {local_seconds:.3f}s)', file=sys.stderr)
         hydrate_mathlib(lake, root, manifest, args, env)
         result = subprocess.run([lake, *args], env=env)
         if result.returncode:

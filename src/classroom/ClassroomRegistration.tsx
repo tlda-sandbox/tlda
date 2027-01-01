@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import { classroomApi, type ClassroomIdentity } from './api'
+import { classroomApi, classroomProfiles, type ClassroomIdentity } from './api'
+import { ProfileFields } from './ClassroomPicture'
+import { cropPicture, type Crop } from './cropPicture'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { ACTIVE_CONFIG } from '../activeConfig'
 import { classroomRegistrationHref } from './classroomRegistrationLink'
 import { passkeysSupported, saveClassroomPasskey, signInWithClassroomPasskey } from './classroomPasskeys'
 import { ConnectPositron } from './ClassroomConnectEditor'
 import './ClassroomWorkspace.css'
+import './ClassroomProfile.css'
 
 type Course = { id: string; title: string }
 
@@ -28,10 +31,14 @@ export function ClassroomRegistration() {
     if (id) url.searchParams.set('course', id)
     else url.searchParams.delete('course')
     window.history.replaceState(null, '', url)
-    setError(''); setCourseId(id)
+    setError(''); setNames(undefined); setCrop(null); setCourseId(id)
   }
   const [preferredName, setPreferredName] = useState('')
   const [email, setEmail] = useState('')
+  const [pronouns, setPronouns] = useState('')
+  const [names, setNames] = useState<string[] | null>()
+  const [crop, setCrop] = useState<Crop | null>(null)
+  const [pictureError, setPictureError] = useState(false)
   const [member, setMember] = useState<ClassroomIdentity | null>(null)
   const [step, setStep] = useState<'who' | 'passkey' | 'done'>('who')
   const [error, setError] = useState('')
@@ -48,6 +55,14 @@ export function ClassroomRegistration() {
     }).catch(failure => { if (live) setError((failure as Error).message) })
     return () => { live = false }
   }, [])
+
+  // Who would see a picture, for the form to say.
+  useEffect(() => {
+    if (!courseId) return
+    let live = true
+    classroomProfiles(courseId).instructors().then(result => { if (live) setNames(result.names) }).catch(() => { if (live) setNames(null) })
+    return () => { live = false }
+  }, [courseId])
 
   // Somebody already in this class is not somebody to join it again: the link is
   // the same for everyone, and it takes them in.
@@ -74,10 +89,11 @@ export function ClassroomRegistration() {
     try { await work() } catch (failure) { setError((failure as Error).message) } finally { setBusy(false) }
   }
   const join = () => act(async () => {
-    const registered = await classroomApi.register(courseId, { preferredName: preferredName.trim(), universityLogin: email.trim() })
+    const registered = await classroomApi.register(courseId, { preferredName: preferredName.trim(), pronouns: pronouns.trim(), universityLogin: email.trim() })
     // Kept before anything else is shown, so closing the tab here loses nothing.
     rememberClassroomToken(courseId, registered.enrollmentToken, { id: `student:${registered.student.id}`, displayName: registered.student.displayName })
     setMember({ role: 'student', studentId: registered.student.id, courseId, displayName: registered.student.displayName, preferredName: registered.student.displayName })
+    if (crop) void cropPicture(crop).then(blob => classroomProfiles(courseId).upload(blob, registered.enrollmentToken)).catch(() => setPictureError(true))
     setStep(passkeysSupported() ? 'passkey' : 'done')
   })
   const joinWithPasskey = () => act(async () => {
@@ -94,8 +110,10 @@ export function ClassroomRegistration() {
       {courses?.map(open => <button key={open.id} type="button" onClick={() => choose(open.id)}>{open.title}</button>)}
     </section>}
     {courseId && step === 'who' && <form onSubmit={event => { event.preventDefault(); void join() }}>
-      <label>Name<input required value={preferredName} onChange={event => setPreferredName(event.target.value)} autoComplete="name" /></label>
+      <label>Name you go by<input required value={preferredName} onChange={event => setPreferredName(event.target.value)} autoComplete="name" /></label>
       <label>University email<input required type="email" value={email} onChange={event => setEmail(event.target.value)} autoComplete="email" /></label>
+      {names !== null ? <ProfileFields course={courseId} names={names} pronouns={pronouns} setPronouns={setPronouns} crop={crop} onChange={setCrop} />
+        : <label>Pronouns (optional)<input value={pronouns} onChange={event => setPronouns(event.target.value)} /></label>}
       <button type="submit" disabled={busy}>{busy ? 'Joining…' : 'Join'}</button>
       {passkeysSupported() && <div className="classroomPasskeyFallback">
         <p>Been here before? Your passkey works for every class.</p>
@@ -115,6 +133,7 @@ export function ClassroomRegistration() {
       <a className="classroomContinueLink" href={next}>{connecting ? 'Connect your editor' : params.get('location') ? 'Back to the page' : 'Go to class'}</a>
       {!connecting && <ConnectPositron courseId={courseId} className="classroomContinueLink" />}
     </section>}
+    {pictureError && <p role="alert" className="classroomError">Your picture didn’t save. You can add it in your account.</p>}
     {error && <p role="alert" className="classroomError">{error}</p>}
   </main>
 }

@@ -74,7 +74,7 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
     return { machine, accountContext: machines[machine].accountContext, sessionId: problem ? null : metadata.cloud_session_id, problem }
   }
 
-  async function notify(agentId, source = {}) {
+  async function notify(agentId, source = {}, { retryUnsent = false } = {}) {
     const target = await route(agentId)
     if (!target) return { ok: false, delivered: false, reason: 'not-a-cloud-machine-agent' }
     const channel = target.channel || 'claude-cloud-cli'
@@ -86,15 +86,18 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
       if (target.launch) {
         const key = { recipientId: agentId, eventId }
         const claim = await fleetStore.claimHostedDispatch({ ...key, routeKey: `agy:${target.launch.workspaceId}`,
-          mode: 'cli', agyLaunch: target.launch, timerFiring: source.timerFiring })
+          mode: 'cli', agyLaunch: target.launch, timerFiring: source.timerFiring, retryUnsent })
         if (!claim.claimed) dispatch = { ...claim.dispatch, duplicate: true }
         else {
           // Claim against the unmodified stored launch, including for a
           // legacy worker whose RPC must now verify a named account.
-          const result = await startAgy(target.resume, claim.dispatch.id)
+          // A follow-up may already have reached the conversation since the
+          // stored refusal, so a retry must see the conversation idle.
+          const resume = claim.retrying ? { ...target.resume, onlyIfIdle: true } : target.resume
+          const result = await startAgy(resume, claim.dispatch.id)
           dispatch = await fleetStore.finishHostedDispatch({ ...key, dispatchId: claim.dispatch.id,
             result: result.state === 'started' ? { state: 'started' } : result })
-          follow?.(agentId, eventId)
+          follow?.(agentId, eventId, dispatch)
         }
       } else {
         dispatch = await createClaudeCloudDispatcher({ fleetStore, queueCli,
@@ -107,12 +110,12 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
   // Following is in memory. After a restart, take up mail first tried recently.
   async function resumeFollowing() {
     if (!follow) return
-    for (const agent of await fleetStore.getAliveAgents()) {
+    for (const agent of await fleetStore.getAliveAgents('resumeFollowing')) {
       if (!agent.metadata?.agy_launch?.conversationId) continue
       const [pending] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
       const tried = pending && (await fleetStore.getEventById(pending.id))?.metadata?.hosted_dispatch?.[agent.id]
       const at = Date.parse(tried?.createdAt)
-      if (Date.now() - at < FOLLOW_UP_LIMIT_MS) follow(agent.id, pending.id, at)
+      if (Date.now() - at < FOLLOW_UP_LIMIT_MS) follow(agent.id, pending.id, tried, at)
     }
   }
 

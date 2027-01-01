@@ -14,7 +14,9 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { FleetStore } from './fleet-store.mjs'
-import { createFilterSubscriptions, HISTORY_PAGE_FLOOR } from './filter-subscriptions.mjs'
+import { FleetSearchClient } from './fleet-search-client.mjs'
+import { resolveSubscriptionEvents } from './fleet-history.mjs'
+import { createCatchUpReader, createFilterSubscriptions, HISTORY_PAGE_FLOOR } from './filter-subscriptions.mjs'
 
 const VIEWER = 'fleet:viewer'
 const OTHER = 'fleet:other'
@@ -55,13 +57,59 @@ function withStore(seedRuns, fn) {
     blocks?.length
       ? store.queryChatHistoryBlocks({ blocks, before, beforeId, limit, order: 'desc', continuation: true })
       : store.queryChatHistory({ before, agents: agentIds || [], limit, order: 'desc' })
-  return Promise.resolve(fn({ subs, queryPage, matching })).finally(() => {
+  return Promise.resolve(fn({ store, subs, queryPage, matching })).finally(() => {
     store.close()
     rmSync(dir, { recursive: true, force: true })
   })
 }
 
 const filter = [[['to', VIEWER]]]
+
+test('a selective restart uses one worker request with the same verdict, cursor and pass limit', async () => {
+  const runs = [{ sent: 0, received: 2 }, { sent: 1707, received: 0 }]
+  await withStore(runs, async ({ store, subs, queryPage, matching }) => {
+    const client = new FleetSearchClient(store.dbPath, { workers: 1 })
+    try {
+      await client.ready()
+      const reader = { readerId: VIEWER, serverOwnerId: VIEWER, serverOwnerName: 'viewer' }
+      const read = createCatchUpReader(client)
+      const fields = { humanId: VIEWER, humanName: 'viewer', after: '2026-01-01T00:00:00.000Z' }
+      const requests = []
+      const dispatch = client._dispatch.bind(client)
+      client._dispatch = (worker, request) => {
+        requests.push(request.method)
+        return dispatch(worker, request)
+      }
+      const expected = await subs.history(filter, { ...fields, limit: 100, queryPage })
+      const page = await read({ filter, ...fields, limit: 100, reader })
+      assert.deepEqual(requests, ['querySubscriptionCatchUp'])
+      assert.equal(page.reads, 18)
+      assert.equal(page.rowsExamined, 1709)
+      assert.deepEqual(page.events.map(row => row.id), matching)
+      assert.deepEqual(page, {
+        ...expected, catchUp: true, events: await resolveSubscriptionEvents(store, expected.events, reader),
+      })
+
+      // The same run needs more than 25 passes at the page floor. The server
+      // must fall back to the ordinary window instead of trusting a partial read.
+      requests.length = 0
+      const [partial, recent] = await Promise.all([
+        read({ filter, ...fields, limit: 50, reader }),
+        read({ filter: [[['from', OTHER]]], ...fields, after: '2026-01-01T00:00:02.000Z', limit: 100, reader }),
+      ])
+      assert.deepEqual(requests, ['filterMembershipSpans', 'querySubscriptionCatchUp', 'querySubscriptionCatchUp'])
+      assert.equal(recent.catchUp, true)
+      assert.deepEqual(recent.events.map(row => row.id), matching.slice(-1))
+      assert.equal(partial.reads, 25)
+      assert.equal(partial.truncated, true)
+      assert.equal(partial.catchUp, undefined)
+      assert.deepEqual(partial, await subs.history(filter, { ...fields, limit: 50, queryPage }))
+    } finally {
+      await client.close()
+    }
+  })
+})
+
 const contract = page => ({
   ids: page.events.map(e => Number(e.id)), hasMore: page.hasMore,
   nextCursor: page.nextCursor, nextCursorId: page.nextCursorId, truncated: page.truncated,

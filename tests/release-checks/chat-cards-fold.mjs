@@ -3,9 +3,10 @@
 // Each kind of folding card has its own press handler in the app, so each gets
 // its own step: open it, see the last words it was hiding, fold it, open it again.
 import { createDocument, saveSettings } from './app-copy.mjs'
-import { SETTINGS as CHAT_SETTINGS, writeHistory } from './chat-holds-still.mjs'
+import { SETTINGS as CHAT_SETTINGS, compactPrefs, writeHistory } from './chat-holds-still.mjs'
 import { openPeople, READER } from './people.mjs'
 import { judge, Reader } from './reader.mjs'
+import { checkRoomy } from './roomy-answers.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 4000) => {
@@ -26,7 +27,7 @@ export const SETTINGS = {
 export async function prepare({ copy, appDir, dir, settings }) {
   const project = await createDocument(copy.origin)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
-  await saveSettings(copy.origin, READER.id, SETTINGS[settings].prefs)
+  await saveSettings(copy.origin, READER.id, compactPrefs(SETTINGS[settings].prefs))
   await writeHistory(people)
   return { project, people, close: () => people.close() }
 }
@@ -77,7 +78,7 @@ function aimAt({ card, part, mark }) {
   return { top, bottom: box.bottom - panel.top, height: panel.height, above: above.at(-1)?.mark ?? null }
 }
 
-export async function run({ browser, browserOrigin: origin, project, screen, settings, people, report, only = '' }) {
+export async function run({ browser, browserOrigin: origin, origin: server, project, screen, settings, people, report, only = '' }) {
   const { mode, autoFoldSeconds } = SETTINGS[settings]
   const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode })
   const { page } = reader
@@ -268,4 +269,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
 
   report.page([reader])
   await reader.close()
+  const profile = SETTINGS[settings].prefs['readability-profiles']?.default
+  await saveSettings(server, READER.id, { 'readability-profiles': { default: { ...profile, chatLook: 'roomy' } } })
+  await checkRoomy({ browser, origin, project, screen, people, report, only })
 }

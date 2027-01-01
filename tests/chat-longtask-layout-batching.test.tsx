@@ -82,6 +82,7 @@ test('closed folds incur zero layout reads and zero ResizeObservers; opening one
     window: dom.window,
     document: dom.window.document,
     location: dom.window.location,
+    HTMLTextAreaElement: dom.window.HTMLTextAreaElement,
     Event: dom.window.Event,
     MouseEvent: dom.window.MouseEvent,
     PointerEvent: dom.window.MouseEvent,
@@ -156,6 +157,10 @@ test('closed folds incur zero layout reads and zero ResizeObservers; opening one
   Object.assign(globalThis, { React })
   const { act, createElement } = React
   const { createRoot } = await import('react-dom/client')
+  // FleetChatShape starts voice on import. Finish its first initialization
+  // while this window is open, before the test can tear it down.
+  const { initVoice } = await import('../src/voice.mjs')
+  await initVoice()
   const { ChatMessageRow } = await import('../src/shapes/FleetChatShape.tsx')
 
   const foldsHtml = Array.from({ length: 20 }, (_, i) => (

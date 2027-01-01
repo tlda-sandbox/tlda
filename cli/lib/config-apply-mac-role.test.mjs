@@ -1481,6 +1481,34 @@ test('chat login apply installs its own credential, edits scopes in place and re
   for (const { output } of [installed, changed, removed]) assert.ok(!output.includes(token))
 })
 
+test('a second chat login binding with TLDA_GEMINI_CHAT_LOGIN_TOKEN can be added, edited, and removed beside Claude', async t => {
+  const { role, apply, target } = bootRole(t, { config: before, listeners: 'testing' })
+  const claudeEnv = 'TLDA_CHAT_LOGIN_TOKEN', claudeToken = '5'.repeat(64)
+  const geminiEnv = 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', geminiToken = '6'.repeat(64)
+  const other = { OWNER_TOKEN: '2'.repeat(64) }
+  const withClaude = structuredClone(before)
+  withClaude.hostedEvents.bindings.push({ recipientId: 'fleet:claude-ai-connector', hostedThreadId: 'claude-ai', tokenEnv: claudeEnv,
+    initializeClient: true, chatLogin: {}, chatMessages: 'all', fleetRead: true, fleetChat: { mode: 'local' } })
+  assert.ifError((await apply(withClaude, { environment: { ...other, [claudeEnv]: claudeToken } })).error)
+  const withBoth = structuredClone(withClaude)
+  withBoth.hostedEvents.bindings.push({ recipientId: 'fleet:gemini-connector', hostedThreadId: 'gemini', tokenEnv: geminiEnv,
+    initializeClient: true, chatLogin: { prefix: 'gemini' },
+    chatMessages: 'own', chatExcludedAgentsFile: '/etc/tlda/excluded-agents.txt',
+    fleetRead: true, fleetChat: { mode: 'local' } })
+  const added = await apply(withBoth, { environment: { ...other, [geminiEnv]: geminiToken } })
+  assert.ifError(added.error)
+  assert.equal(readFileSync(join(role, 'config/secrets', claudeEnv), 'utf8'), claudeToken)
+  assert.equal(readFileSync(join(role, 'config/secrets', geminiEnv), 'utf8'), geminiToken)
+  const edited = structuredClone(withBoth)
+  edited.hostedEvents.bindings.at(-1).chatLogin.maxAgents = 12
+  assert.ifError((await apply(edited, { environment: other })).error)
+  assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), edited)
+  const droppedGemini = await apply(withClaude, { environment: other })
+  assert.ifError(droppedGemini.error)
+  assert.equal(existsSync(join(role, 'config/secrets', geminiEnv)), false)
+  assert.equal(readFileSync(join(role, 'config/secrets', claudeEnv), 'utf8'), claudeToken)
+})
+
 test('a boot dry run from a non-interactive shell renders the plist into the apply log and changes nothing', async t => {
   const { home, role, target, config, daemons, plist, directory, mac, calls, apply } = bootRole(t)
   const prior = [target.source, target.installed].map(path => readFileSync(path, 'utf8'))

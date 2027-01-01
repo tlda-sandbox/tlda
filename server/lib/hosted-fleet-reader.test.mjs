@@ -144,6 +144,11 @@ test('history preserves same-timestamp boundaries, received/self/owned events an
     pages.push(page); seen.push(...page.messages.map(event => event.id)); before_id = page.next_before_id
   } while (before_id !== null && pages.length < 10)
   assert.deepEqual(seen, [owned.id, activity.id, b.id, a.id])
+  // A page of several goes on from its oldest record, not from its newest.
+  const firstPage = await f.call('thread', { agent_id: peer, types: ['chat', 'activity', 'task_update'], limit: 2 })
+  assert.deepEqual([firstPage.messages.map(event => event.id), firstPage.next_before_id], [[activity.id, owned.id], activity.id])
+  const nextPage = await f.call('thread', { agent_id: peer, types: ['chat', 'activity', 'task_update'], limit: 2, before_id: firstPage.next_before_id })
+  assert.deepEqual([nextPage.messages.map(event => event.id), nextPage.next_before_id], [[a.id, b.id], null])
   const tools = await f.call('thread', { agent_id: peer, types: ['activity'] })
   assert.match(tools.messages[0].text, /pwd/); assert.match(tools.messages[0].text, /canonical source/)
   const taskEvents = await f.call('thread', { task_id: 'fleet:job' })

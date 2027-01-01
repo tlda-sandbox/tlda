@@ -17,7 +17,7 @@ async function startupScenario(t, options) {
   const manager = createGitSyncManager({
     bindingsFile: path.join(root, 'bindings.json'), daemonId: 'startup-check', server: 'http://unused.test',
     remoteUrlFor: () => 'remote.git',
-    execFile: async (_command, args, options) => ({ stdout: args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n' }),
+    execFile: async (_command, args, options) => ({ stdout: args.includes('--show-toplevel') || args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n' }),
     watch: () => Object.assign(new EventEmitter(), { close() {} }),
     log: { info() {}, warn() {}, error() {} },
     ...options,
@@ -222,7 +222,7 @@ test('a stalled recovery does not prevent later watchers, while startup stays bo
   const manager = createGitSyncManager({
     bindingsFile: path.join(root, 'bindings.json'), daemonId: 'startup-check', server: 'http://unused.test',
     remoteUrlFor: () => 'remote.git',
-    execFile: async (_command, args, options) => ({ stdout: args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n' }),
+    execFile: async (_command, args, options) => ({ stdout: args.includes('--show-toplevel') || args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n' }),
     watch: () => Object.assign(new EventEmitter(), { close() {} }),
     createProjectSync: ({ project }) => ({
       recover: async () => {
@@ -400,7 +400,7 @@ for (const stage of ['ensureRepo', 'members']) {
       const { root, manager } = await startupScenario(t, {
         execFile: async (_command, args, options) => {
           if (stage === 'ensureRepo' && !paused && args[0] === 'rev-parse' && args[1] === '--git-dir') await pause()
-          return { stdout: args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n' }
+          return { stdout: args.includes('--show-toplevel') || args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n' }
         },
         watch: dir => {
           registered.push(dir)

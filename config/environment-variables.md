@@ -66,7 +66,7 @@ variable names are gone — nothing reads them, and there is no alias.
 | `DEEPGRAM_API_KEY` | Secret, and it belongs to the *bridge* process on the voice box, not to this server. |
 | `TS_AUTHKEY`, `CODEX_AUTH_JSON` | Secrets consumed by the entrypoint before any app code runs. |
 | `OVERLEAF_TOKEN` | Existing Overleaf Git token consumed by `bin/git-credential-overleaf.mjs` through Git's credential pipe; absent here does not imply absent from Keychain. See [Overleaf access](../docs/overleaf-access.md). |
-| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `MYSCRIPT_APP_KEY`, `MYSCRIPT_HMAC_KEY`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `TLDA_FRIEND_GIT_TOKEN`, `TLDA_FRIEND_GIT_REMOTE`, `GRAFANA_ADMIN_PASSWORD` | Secrets. |
+| `LIVEKIT_API_KEY`, `LIVEKIT_API_SECRET`, `MYSCRIPT_APP_KEY`, `MYSCRIPT_HMAC_KEY`, `MYSCRIPT_API_URL`, `OPENROUTER_API_KEY`, `DEEPSEEK_API_KEY`, `TLDA_FRIEND_GIT_TOKEN`, `TLDA_FRIEND_GIT_REMOTE`, `GRAFANA_ADMIN_PASSWORD` | Secrets. `MYSCRIPT_API_URL` is not one: it only overrides the MyScript endpoint (a stand-in service in tests) and defaults to the public one. |
 
 ## 3. Not deployment configuration — out of scope, listed so nothing looks missed
 

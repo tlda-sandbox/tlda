@@ -203,8 +203,8 @@ try {
     const names = files.status === 0 && files.stdout ? files.stdout.split('\0').filter(Boolean) : readdirSync(folder)
     for (const name of names) if (existsSync(join(folder, name))) cpSync(join(folder, name), join(stage, 'your-project', name), { recursive: true })
   }
-  git('archive', '--format=tar.gz', '-o', join(stage, 'app.tar.gz'), commit)
-  const job = spawnSync(run, ['--sync', stage, '--remote-dir', remote, '--partition', partition, '--cpus', String(cpus), '--mem', mem, '--time', timeLimit,
+  const job = spawnSync('bash', [join(import.meta.dirname, 'with-release-bundle.sh'), stage, commit,
+    run, '--sync', stage, '--remote-dir', remote, '--partition', partition, '--cpus', String(cpus), '--mem', mem, '--time', timeLimit,
     '--job-name', 'tlda-release-checks', '--', 'bash', 'run.sh', root, commit, ...given], { stdio: 'inherit' })
   status = job.status ?? 2
   const elapsedSec = Math.round((Date.now() - startedAt) / 1000)

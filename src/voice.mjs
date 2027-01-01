@@ -558,6 +558,7 @@ export function isVoiceDumping() { return _voiceDumping }
 let _voiceTapCount = 0
 let _voiceTapTimer = null
 export function voiceTap() {
+  if (tapFailedMic('tap')) return
   _voiceTapCount++
   clearTimeout(_voiceTapTimer)
   if (_voiceTapCount >= 3) {
@@ -680,16 +681,25 @@ function advanceSpeechEpoch(reason) {
   notifyBridgeOfSpeechEpoch({ edit: keep })
 }
 
-// Sound sent since the recognizer last answered. If its connection dies, the words in
-// it were never heard, so it is sent again on the next one. Sound from before the last
-// answer is not: its words can be on screen already. While someone talks an answer
-// comes every second or so, so a few seconds is plenty.
+// Count local PCM bytes on this browser socket, across edits, recognizer restarts
+// and replays. A delayed transcript can cover only part of what we already sent.
 const UNANSWERED_PCM_MAX_BYTES = 5 * PCM_BYTES_PER_SECOND
+let _sentPcmBytes = 0
 let _unansweredPcm = []
 function noteSentPcm(chunk) {
-  _unansweredPcm.push(chunk)
-  let bytes = _unansweredPcm.reduce((sum, sent) => sum + sent.byteLength, 0)
-  while (bytes > UNANSWERED_PCM_MAX_BYTES) bytes -= _unansweredPcm.shift().byteLength
+  _sentPcmBytes += chunk.byteLength
+  _unansweredPcm.push({ chunk, end: _sentPcmBytes })
+  while (_unansweredPcm.length) {
+    const first = _unansweredPcm[0]
+    if (_sentPcmBytes - first.end + first.chunk.byteLength <= UNANSWERED_PCM_MAX_BYTES) break
+    _unansweredPcm.shift()
+  }
+}
+
+function noteAnsweredPcm(through) {
+  // Older bridges send no offset. Keep their original replay boundary.
+  if (through === undefined) through = _sentPcmBytes
+  while (_unansweredPcm.length && _unansweredPcm[0].end <= through) _unansweredPcm.shift()
 }
 
 // Every discard of queued speech goes through here, with the boundary that caused
@@ -770,6 +780,7 @@ function closeVoiceSpanBoundary(kind, submittedText = null) {
   _left = _interim = _right = ''
   _span = null
   if (kind === 'message-send') {
+    _asmPrevLeft = ''
     _voiceBoundaryTelemetry.messageSends++
     if (hadSpan) _voiceBoundaryTelemetry.closedSpanOnMessageSend++
   } else if (kind === 'line-break') {
@@ -1094,7 +1105,7 @@ const WHISPER_INPUT_TIMEOUT_MS = 10000
 // silently-dead/muted mic reads as "no mic input" instead of a fake "mic live".
 // Pure → unit-tested. `micAgo` = ms since the last worklet frame (null = none yet).
 function micPresence(micAgo, ctxState, timeoutMs = MIC_INPUT_TIMEOUT_MS) {
-  if (ctxState === 'closed') return 'no-input'
+  if (ctxState && ctxState !== 'running') return 'no-input'
   if (micAgo == null || micAgo > timeoutMs) return 'no-input'
   return 'live'
 }
@@ -1245,9 +1256,6 @@ function setTextareaGlow(color) {
   // colour-only and never moves.
   ta.style.transition = 'box-shadow 0.3s'
   ta.style.boxShadow = `0 0 0 2px ${color || 'transparent'}`
-  // Conversational draws the ring on the rounded box around the field, from
-  // this (conversational-chat.css); on the field it is a second, square box.
-  ta.closest('.conv-composer-capsule')?.style.setProperty('--voice-ring', color || 'transparent')
 }
 
 // Call when onresult fires — audio is flowing
@@ -1440,6 +1448,7 @@ function hideDontSpeak() {
 function dgStartMsg() {
   return JSON.stringify({
     type: 'start',
+    transcriptOnly: _transcriptOnly,
     idleMs: getPref('voice-idle-cutoff-ms'),
     prerollMs: getPref('voice-preroll-ms'),
     resumeRms: getPref('voice-resume-rms'),
@@ -1831,6 +1840,7 @@ function showHud(text, stateColor) {
       warningRow.addEventListener('click', event => {
         event.preventDefault()
         event.stopPropagation()
+        if (tapFailedMic('status tap')) return
         _voiceCauseDetailIndex++
         showRecordingHud()
       })
@@ -1929,6 +1939,9 @@ function voiceStatusLabel() {
   if (!_recording) return 'off'
   // One short word in place of "mic live"; the reason goes in the line under it.
   if (_micPausedForBackground) return 'paused'
+  if (iosMicMuted()) return 'mic dead'
+  if (_backend === 'deepgram' && !_deepgramHardFailure && !_lastMicFrameTime &&
+      Date.now() - _recordStartTime < VOICE_START_MS) return 'starting'
   const cached = voiceIndicatorState(true, _voiceHealthLabel)   // transient events
   const live = voiceIndicatorState(true, liveLivenessLabel())   // live chain state, recomputed now
   if (cached === 'mic dead' || live === 'mic dead') return 'mic dead'
@@ -2039,6 +2052,8 @@ function voiceCause(now = Date.now()) {
 // nothing wraps and nothing grows.
 function voiceReasonShort(now = Date.now()) {
   if (!_recording) return null
+  if (_micRetryArmed) return MIC_RETRY_STOP_LABEL
+  if (iosMicMuted()) return MIC_MUTED_LABEL
   const word = voiceStatusLabel()
   if (!NOT_LIVE_WORDS.has(word)) return null
   if (word === 'paused') return 'tap to resume'
@@ -2209,13 +2224,23 @@ function voiceComposerTarget() {
   return { ta, area }
 }
 
+// Every start spends a moment connecting. Saying so put a word in the chat's
+// status line and took it out again, and in a narrow chat that moved the whole
+// conversation. A start that has really failed is still said, and so is one
+// that takes longer than this.
+const VOICE_START_MS = 3000
+
+function voiceStillStarting() {
+  return Date.now() - _recordStartTime < VOICE_START_MS && voiceStatusLabel() !== 'mic dead'
+}
+
 function voiceGlyphState() {
   if (!_recording) return null
   const word = voiceStatusLabel()
   if (word === 'paused') return 'paused'
   if (word === 'mic live') return _micAudible ? 'waves' : 'mic'
   if (word === 'speaking') return 'waves'
-  return 'alert'
+  return voiceStillStarting() ? 'mic' : 'alert'
 }
 
 // Transient one-line status routed from a direct showHud call while the
@@ -2235,9 +2260,16 @@ function voiceMicWarningState() {
 // HUD's reason row: paused resumes, reason states cycle details, and
 // warning-only and transient lines are not tappable.
 function voiceComposerStatus() {
+  if (_recording && _micRetryArmed) return { text: MIC_RETRY_STOP_LABEL, title: MIC_RETRY_STOP_LABEL, action: 'stop' }
   if (_composerTransientText != null) return { text: _composerTransientText, title: null, action: null }
   if (!_recording) return { text: null, title: null, action: null }
   if (_micPausedForBackground) return { text: MIC_PAUSED_LABEL, title: MIC_PAUSED_LABEL, action: 'resume' }
+  if (iosMicMuted()) return { text: MIC_MUTED_LABEL, title: MIC_MUTED_LABEL, action: 'resume' }
+  if (_deepgramHardFailure === MIC_START_FAILED_LABEL) {
+    const text = voiceReasonShort()
+    return { text, title: text, action: 'resume' }
+  }
+  if (voiceStillStarting()) return { text: null, title: null, action: null }
   const micWarning = voiceMicWarningState()
   const reason = voiceReasonShort()
   if (!micWarning?.detail && !reason) return { text: null, title: null, action: null }
@@ -2264,7 +2296,7 @@ function buildVoiceIndicatorSnapshot() {
     glyphLabel: glyph === 'alert' ? voiceStatusLabel()
       : glyph === 'paused' ? 'paused — tap to resume'
       : glyph === 'waves' ? 'hearing you'
-      : glyph === 'mic' ? 'mic live'
+      : glyph === 'mic' ? (voiceStatusLabel() === 'mic live' ? 'mic live' : 'starting microphone')
       : null,
     statusText: status.text,
     statusTitle: status.title,
@@ -2296,7 +2328,10 @@ export function getVoiceStatusSnapshot() {
     micWarning: micWarning ? { ...micWarning } : null,
     level: _micLevel,
     audible: _micAudible,
+    capturing: _recording && !_micPausedForBackground && voiceLivenessStatus() === 'live',
     paused: _micPausedForBackground,
+    retryMic: iosMicMuted() || (_recording && _backend === 'deepgram' && _deepgramHardFailure === MIC_START_FAILED_LABEL),
+    stopAfterRetry: _recording && _micRetryArmed,
   }
 }
 
@@ -2312,9 +2347,11 @@ function renderVoiceIndicator() {
   return next
 }
 
-// The strip/glyph tap in the composer: resume when paused, dismiss a
-// transient toast to its underlying reason, or step reason details.
+// The strip/glyph tap retries audio startup, resumes a paused mic, dismisses
+// a transient toast, or steps through reason details.
 export function activateVoiceIndicatorStatus() {
+  const retry = tapFailedMic('status tap')
+  if (retry) return retry
   if (_recording && _micPausedForBackground) { toggleRecording(); return 'resumed' }
   if (_composerTransientText != null) { _composerTransientText = null; renderVoiceIndicator(); return 'cleared' }
   if (_recording && voiceReasonShort()) { _voiceCauseDetailIndex++; renderVoiceIndicator(); return 'details' }
@@ -2678,6 +2715,9 @@ function deliverWordsLeftBehind(msg) {
 }
 
 export function setVoiceTarget(textarea, targetHandle) {
+  // Already dictating for this box, with the words held back until it stops.
+  // Pressing or typing in it meanwhile must not end that and drop them.
+  if (textarea && _accumulator?.field === textarea) return
   const nextTargetsKey = targetHandleTargetsKey(targetHandle)
   const nextHasTargetsKey = typeof targetHandle?.getSendTargets === 'function'
   const sameTextareaTargetSwitch = Boolean(
@@ -2703,7 +2743,9 @@ export function setVoiceTarget(textarea, targetHandle) {
     keepTranscriptTail()
   }
   _voiceDumping = false
+  const taken = _accumulator?.onTaken
   _accumulator = null
+  taken?.()
   if (!_documentRecording && (textarea !== _activeTextarea || sameTextareaTargetSwitch || _state !== 'speech')) {
     _lastVoiceRetargetTextarea = textarea || null
     _lastVoiceRetargetAt = Date.now()
@@ -2726,6 +2768,7 @@ export function setVoiceTarget(textarea, targetHandle) {
       advanceSpeechEpoch('retarget')
       _left = _interim = _right = ''
       _span = null
+      _asmPrevLeft = ''
       if (_backend === 'deepgram') {
         // The bridge was told the new epoch by advanceSpeechEpoch() above.
         resetDeepgramTextState()
@@ -2810,7 +2853,10 @@ export function clearVoiceTarget(textarea) {
   if (_activeTextarea === textarea) {
     if (!_documentRecording) {
       flushDeferredTyping()
-      showPendingTrickleWords({ allowDisconnectedTextarea: true })
+      showPendingTrickleWords({
+        allowDisconnectedTextarea: true,
+        saveDraft: _activeTargetHandle?.savePendingDraft,
+      })
     }
     _removeInputListeners?.()
     _voiceDumping = false
@@ -2878,6 +2924,7 @@ export function setVoiceAccumulator(sink) {
   advanceSpeechEpoch('accumulator')
   _left = _interim = _right = ''
   _span = null
+  _asmPrevLeft = ''
   _accumulator = {
     applyEdit,
     getCursor: sink.getCursor || null,
@@ -2885,12 +2932,13 @@ export function setVoiceAccumulator(sink) {
     onSend: sink.onSend || null,
     onStop: sink.onStop || null,
     label: label || 'note',
+    field: sink.field || null,
+    onTaken: sink.onTaken || null,
     highlight: sink.highlight,
     disableMagicCommands: Boolean(sink.disableMagicCommands),
   }
   if (keepRecording) {
     _lastUserEditAt = 0
-    _asmPrevLeft = ''
     if (_backend === 'deepgram') resetDeepgramTextState()
     else if (_backend === 'whisper-stream') flushWhisperBridge()
     else if (_recognition) {
@@ -3249,17 +3297,21 @@ function maybeMarkFirstInterim(content) {
 // field's own sizing: in real browser profiles this function led 1,144 long
 // tasks in a day, and on a real chat composer 300 interims cost ~300 extra
 // layouts.
-function applyEditToTextarea(ta, { from, to, insert }) {
+function textareaValueWithVoiceEdit(value, { from, to, insert }) {
+  return value.slice(0, from) + insert + value.slice(to)
+}
+
+function applyEditToTextarea(ta, edit, notifyInput) {
   const before = ta.value ?? ''
-  const next = before.slice(0, from) + insert + before.slice(to)
+  const next = textareaValueWithVoiceEdit(before, edit)
   ta.value = next
-  const caret = from + insert.length
+  const caret = edit.from + edit.insert.length
   if (_state === 'speech' && caret <= next.length) ta.setSelectionRange(caret, caret)
-  ta.dispatchEvent(new Event('input', { bubbles: true }))
+  if (notifyInput) ta.dispatchEvent(new Event('input', { bubbles: true }))
   return { beforeLength: before.length, afterLength: next.length }
 }
 
-function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
+function fillTextarea(text, { allowDisconnectedTextarea = false, saveDraft = null } = {}) {
   maybeMarkFirstInterim(_left + _interim)
   const sinkIsAccumulator = !!_accumulator
   const ta = _activeTextarea
@@ -3277,7 +3329,15 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
   // speech entry is where the span is normally established. If we arrive without
   // one, start it here rather than writing blind.
   if (!_span) beginVoiceSpan()
-  const edit = voiceSpanEdit(_span, _left || '', deepgramInterimSeparator(_left, _interim) + (_interim || ''))
+  const span = saveDraft ? { ..._span } : _span
+  const edit = voiceSpanEdit(span, _left || '', deepgramInterimSeparator(_left, _interim) + (_interim || ''))
+  if (saveDraft) {
+    // A detached field cannot deliver its input event. Persist only this voice
+    // edit, and only while the stored draft still matches this field.
+    const before = ta?.value ?? ''
+    if (!ta || !saveDraft(before, textareaValueWithVoiceEdit(before, edit))) return false
+    _span = span
+  }
 
   // Until now the accumulator sinks — every voice note — delivered with no trace
   // at all: no record of what was handed over, and no COMMITTED TEXT LOST check,
@@ -3322,7 +3382,7 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
     return
   }
   _filling = true
-  const receipt = applyEditToTextarea(ta, edit)
+  const receipt = applyEditToTextarea(ta, edit, !saveDraft)
   _filling = false
 
   // THE VANISHING. A shrinking DISPLAY is not automatically a fault — Deepgram revises
@@ -3836,7 +3896,16 @@ let _deepgramRelayGeneration = 0
 let _deepgramRelayConnected = false
 let _deepgramRecognizerStatus = null // authoritative connected|idle|error from the bridge
 let _deepgramRecognizerRelay = null  // relay socket that delivered the status
-let _deepgramHardFailure = null      // explicit local nonrecoverable evidence only
+let _deepgramHardFailure = null      // explicit local capture failure
+const MIC_START_FAILED_LABEL = 'mic unavailable — tap to retry'
+const MIC_RETRY_STOP_LABEL = 'mic unavailable — tap again to stop'
+const MIC_MUTED_LABEL = 'mic muted — tap to reopen'
+const MIC_MUTE_REOPEN_DELAY_MS = 2000
+const MIC_MUTE_REOPEN_WINDOW_MS = 5 * 60 * 1000
+const MIC_MUTE_REOPEN_LIMIT = 2
+let _micMute = null
+const _automaticMicReopens = []
+let _micRetryArmed = false
 // Capture stopped because the page left the screen on a touch device, or the
 // platform refused a mic request the app made on its own: iOS ends a hidden page's
 // mic and grants it again only from a tap (on an iPhone, an automatic restart on
@@ -3881,6 +3950,7 @@ export function voiceInputObservation() {
 }
 let _voiceInputFallbackNote = null
 let _deepgramMicAttempt = 0          // exact owner of async mic-start publication
+let _deepgramMicStarting = false
 let _deepgramPcmPaused = false
 let _deepgramRecoveringEpoch = null
 let _deepgramReadyEpoch = null
@@ -4141,15 +4211,20 @@ function _dgTrickleFlush() {
 function showPendingTrickleWords(options = undefined) {
   if (_backend !== 'deepgram' || _state !== 'speech') return
   if (_dgTrickleShown >= _dgTrickleWords.length) return
+  const shown = _dgTrickleShown
+  const interim = _interim
   _dgTrickleFlush()
   _dgTrickleShown = _dgTrickleWords.length
   _interim = postProcessTranscript(_dgTrickleWords.join(' '))
-  fillTextarea(_left + (_interim ? ' ' + _interim : '') + _right, options)
+  if (fillTextarea(_left + (_interim ? ' ' + _interim : '') + _right, options) === false) {
+    _dgTrickleShown = shown
+    _interim = interim
+  }
 }
 
 function voiceConnectionLost(reason) {
   keepWordsWithNoFinalComing(reason)
-  const unanswered = _unansweredPcm
+  const unanswered = _unansweredPcm.map(frame => frame.chunk)
   _unansweredPcm = []
   if (!unanswered.length) return
   _deepgramAudioBacklog.putBack(_speechEpoch, unanswered)
@@ -4362,6 +4437,8 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     // Before composer epoch/content guards: these words belong to captured
     // audio, including a late final after Wrap, not to the current text field.
     if (relay === _deepgramWs) {
+      // Replay drains on epoch_ready, before the connected status arrives.
+      if (msg.type === 'hello' && msg.recordingTranscript === 1) _timedAudioSupported = true
       if (msg.type === 'hello' && msg.participantTranscripts === 1) {
         _participantTranscriptsSupported = true
         _collaboratorTranscriptCapture?.reconcile()
@@ -4413,7 +4490,13 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
             : msg.words
           for (const sink of _recordingTranscripts) sink.result({ final: !!msg.is_final, words })
         }
-        if (_transcriptOnly) return
+        // A sticky that opened the microphone stores only timed finals. A
+        // sticky observing dictation shares the composer's interim text.
+        if (_transcriptOnly) {
+          if (msg.is_final && msg.words?.length && Number.isSafeInteger(msg.answeredPcmBytes)
+              && _deepgramRecoveringEpoch !== msg.epoch) noteAnsweredPcm(msg.answeredPcmBytes)
+          return
+        }
       }
       if (msg.type === 'epoch_error' || msg.type === 'epoch_loss' || (msg.type === 'status' && msg.status === 'error')) {
         recordingTranscriptError('The voice service interrupted transcription; the recording is still available.')
@@ -4449,7 +4532,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         vlog('DROPPED transcript (from a lost session)', { text: vtail(msg.text, 60) })
         return
       }
-      _unansweredPcm = []
+      if (msg.text) noteAnsweredPcm(msg.answeredPcmBytes)
     }
 
     if (msg.type === 'epoch_ready') {
@@ -5188,6 +5271,7 @@ function connectDeepgramBridge(generation) {
     // The origin identifies the failing route without logging auth query params.
     vlog('bridge WS connecting', { origin: new URL(bridgeUrl).origin, timeoutMs: DEEPGRAM_CONNECT_TIMEOUT_MS })
     _timedAudioSupported = false
+    _sentPcmBytes = 0
     _deepgramWs = relay
     const timer = setTimeout(() => {
       if (_deepgramConnectDeadline?.timer !== timer || _deepgramWs !== relay ||
@@ -5315,8 +5399,8 @@ function disconnectDeepgramBridge() {
 // (see the long comment at the heartbeat call site): a 'running' (or unknown)
 // context is alive — NEVER tear it down on a timing heuristic, because the
 // teardown is itself what manufactures the cut-out. 'suspended' is repaired
-// cheaply by resume(); only a 'closed' context is genuinely dead and warrants a
-// rebuild. Pulled out as a pure function so this rule is unit-testable.
+// cheaply by resume(). A closed context warrants a rebuild. A rejected resume
+// takes the failure path and waits for a recovery signal.
 function micWatchdogAction(ctxState) {
   if (ctxState === 'suspended') return 'resume'
   if (ctxState === 'closed') return 'rebuild'
@@ -5324,9 +5408,9 @@ function micWatchdogAction(ctxState) {
 }
 
 // Stop capture and wait for a tap. Recording, the bridge and the text stay.
-function pauseMicForTap(reason) {
+function pauseMicForTap(reason, { preserveMute = false } = {}) {
   if (!_recording || _backend !== 'deepgram') return
-  stopDeepgramMic()
+  stopDeepgramMic({ preserveMute })
   _micPausedForBackground = true
   _deepgramHardFailure = null
   _voiceHealthLabel = MIC_PAUSED_LABEL
@@ -5341,8 +5425,111 @@ function resumeMicFromTap() {
   _voiceHealthLabel = ''
   vlog('mic resumed by a tap')
   noteVoiceEvent('mic resumed by a tap')
-  startDeepgramMic()
+  noteIosMicMute()
+  if (_micMute) {
+    _micRetryArmed = true
+    reopenMutedMic('tap')
+  } else {
+    startDeepgramMic()
+  }
   showRecordingHud()
+}
+
+function iosMicMuted(track = deepgramMicTrack()) {
+  return _isIOS && _recording && _backend === 'deepgram' && track?.readyState === 'live' && track.muted
+}
+
+function noteIosMicMute(track = deepgramMicTrack()) {
+  if (iosMicMuted(track)) {
+    _micMute ??= {
+      track, since: Date.now(), interrupted: _deepgramContext?.state !== 'running',
+      runningSince: null, reopenedBy: null,
+    }
+  }
+}
+
+function endIosMicMute(reason) {
+  if (!_micMute) return
+  if (_micMute.reopenedBy === 'tap' && reason !== 'stopped') _micRetryArmed = false
+  vlog('mic mute ended', { reason, durationMs: Date.now() - _micMute.since })
+  _micMute = null
+}
+
+function reopenMutedMic(reason) {
+  _micMute.reopenedBy = reason
+  stopDeepgramMic({ preserveMute: true })
+  void startDeepgramMic()
+}
+
+function checkMutedMic(now = Date.now()) {
+  if (!iosMicMuted() || !_micMute || _micMute.reopenedBy) return
+  const running = _deepgramContext?.state === 'running'
+  if (!running) _micMute.interrupted = true
+  if (!running || document.hidden || _deepgramMicStarting) {
+    _micMute.runningSince = null
+    return
+  }
+  if (!_micMute.interrupted) return
+  _micMute.runningSince ??= now
+  if (now - _micMute.runningSince < MIC_MUTE_REOPEN_DELAY_MS) return
+  while (_automaticMicReopens.length && now - _automaticMicReopens[0] >= MIC_MUTE_REOPEN_WINDOW_MS) {
+    _automaticMicReopens.shift()
+  }
+  if (_automaticMicReopens.length >= MIC_MUTE_REOPEN_LIMIT) return
+  _automaticMicReopens.push(now)
+  reopenMutedMic('reopened')
+  return true
+}
+
+function tapFailedMic(reason) {
+  if (!_recording || _backend !== 'deepgram' || document.hidden) return null
+  if (_micRetryArmed) {
+    stopRecording()
+    return 'stopped'
+  }
+  if (iosMicMuted() || (_micMute && _deepgramHardFailure === MIC_START_FAILED_LABEL)) {
+    resumeMicFromTap()
+    return 'resumed'
+  }
+  if (_deepgramHardFailure !== MIC_START_FAILED_LABEL) return null
+  _micRetryArmed = true
+  retryFailedDeepgramMic(reason)
+  showRecordingHud()
+  return 'resumed'
+}
+
+function retryFailedDeepgramMic(reason) {
+  if (!_recording || _backend !== 'deepgram' || _deepgramHardFailure !== MIC_START_FAILED_LABEL || document.hidden) return false
+  if (_micMute) return false
+  if (_deepgramMicStarting) return true
+  vlog('retrying microphone after audio device failure', { reason })
+  stopDeepgramMic()
+  void startDeepgramMic()
+  return true
+}
+
+function failDeepgramCapture(error, phase, micAttempt) {
+  if (micAttempt !== _deepgramMicAttempt || !_recording || _backend !== 'deepgram') return
+  const track = deepgramMicTrack()
+  vlog('mic audio device failed', {
+    phase, micAttempt, error: error?.name, message: error?.message,
+    audioCtxState: _deepgramContext?.state, trackMuted: track?.muted, trackLabel: track?.label,
+  })
+  noteVoiceEvent(`mic audio device failed (${error?.name || 'UnknownError'})`)
+  _deepgramHardFailure = MIC_START_FAILED_LABEL
+  _voiceHealthLabel = MIC_START_FAILED_LABEL
+  stopDeepgramMic({ waitForUnmute: !_micMute, preserveMute: Boolean(_micMute) })
+  setMicInputLevel(0)
+  showRecordingHud()
+}
+
+async function resumeDeepgramContext(phase) {
+  const micAttempt = _deepgramMicAttempt
+  try {
+    await _deepgramContext.resume()
+  } catch (error) {
+    failDeepgramCapture(error, phase, micAttempt)
+  }
 }
 
 function detachDeepgramDeviceListeners() {
@@ -5363,6 +5550,7 @@ function attachDeepgramTrackLifecycle(stream, selectedInput, appliedSuppressPlay
 
   const track = deepgramMicTrack(stream)
   if (!track) return
+  noteIosMicMute(track)
 
   if (selectedInput) {
     // Some routes change without ending the old track. A browser-reported
@@ -5399,23 +5587,28 @@ function attachDeepgramTrackLifecycle(stream, selectedInput, appliedSuppressPlay
   }
 
   track.onmute = () => {
+    if (_deepgramStream !== stream) return
     _voiceTransitions.record('track', 'mute')
     _trackMutedAt = Date.now()
+    _lastMicFrameTime = 0
     noteVoiceEvent(`mic track muted by the OS (${track.label || 'mic'})`)
     _micAudible = false
     _micLevel = 0
+    noteIosMicMute(track)
+    checkMutedMic()
     vlog('mic track muted', { label: track.label || null, readyState: track.readyState || null })
     _voiceHealthLabel = deepgramHealthLabel()
     runVoiceLivenessWatchdog()
     if (_recording) showRecordingHud()
   }
   track.onunmute = () => {
+    if (_deepgramStream !== stream) return
     _voiceTransitions.record('track', 'unmute')
     _trackMutedAt = null
+    if (_micMute?.track === track && !_micMute.reopenedBy) endIosMicMute('unmuted')
     noteVoiceEvent('mic track unmuted')
     _checkActiveVoiceInput?.()
     if (!_deepgramStream) return
-    _lastMicFrameTime = Date.now()
     vlog('mic track unmuted', { label: track.label || null, readyState: track.readyState || null })
     _voiceHealthLabel = deepgramHealthLabel()
     runVoiceLivenessWatchdog()
@@ -5479,6 +5672,7 @@ async function replaceDeepgramMicStream({ suppressPlayback = preferredSuppressPl
     _deepgramAppliedSuppressPlayback = acquired.appliedSuppressPlayback
     _micTrackLabel = acquired.track?.label || null
     _micSawNonZeroPcm = false
+    _lastMicFrameTime = 0
     _zeroPcmSince = Date.now()
 
     if (acquired.usedDefaultDeviceFallback) {
@@ -5530,11 +5724,24 @@ async function replaceDeepgramMicStream({ suppressPlayback = preferredSuppressPl
 }
 
 async function startDeepgramMic() {
-  if (_deepgramStream || !_recording || _micPausedForBackground) return
+  if (_deepgramStream || _deepgramMicStarting || !_recording || _micPausedForBackground) return
+  const micAttempt = ++_deepgramMicAttempt
+  _deepgramMicStarting = true
+  try {
+    await openDeepgramMic(micAttempt)
+  } catch (error) {
+    failDeepgramCapture(error, 'start', micAttempt)
+  } finally {
+    if (micAttempt === _deepgramMicAttempt) {
+      _deepgramMicStarting = false
+      checkMutedMic()
+    }
+  }
+}
 
+async function openDeepgramMic(micAttempt) {
   const requestedInput = _sessionVoiceInput
   const requestedSuppress = preferredSuppressPlayback()
-  const micAttempt = ++_deepgramMicAttempt
   const micStartPhase = (phase, detail = {}) => vlog('mic native start phase', {
     micAttempt,
     phase,
@@ -5571,9 +5778,6 @@ async function startDeepgramMic() {
     _deepgramAppliedSuppressPlayback = acquired.appliedSuppressPlayback
     _micTrackLabel = resolvedTrack?.label || null
     _micSawNonZeroPcm = false
-    if (deepgramTrackHasLiveInput(_deepgramStream)) {
-      _lastMicFrameTime = Date.now()
-    }
     micStartPhase('get-user-media-resolved', {
       audioTrackCount: _deepgramStream.getAudioTracks().length,
       trackLabel: resolvedTrack?.label || null,
@@ -5592,7 +5796,6 @@ async function startDeepgramMic() {
     })
     attachDeepgramTrackLifecycle(stream, selectedInput, acquired.appliedSuppressPlayback)
     micStartPhase('track-ended-handler-attached')
-    _deepgramHardFailure = null
     notifyVoiceInput()
   } catch (err) {
     micStartPhase('get-user-media-rejected', { error: err?.name || 'UnknownError' })
@@ -5605,10 +5808,10 @@ async function startDeepgramMic() {
     // request the app made on its own (iOS outside a tap): capture waits for
     // the next tap rather than reading as a dead mic.
     if (err?.name === 'NotAllowedError' && failure.kind !== 'denied') {
-      pauseMicForTap('the platform refused a mic request made without a tap')
+      pauseMicForTap('the platform refused a mic request made without a tap', { preserveMute: Boolean(_micMute) })
       return
     }
-    _deepgramHardFailure = failure.label
+    _deepgramHardFailure = _micMute ? MIC_START_FAILED_LABEL : failure.label
     notifyVoiceInput()
     _voiceHealthLabel = _deepgramHardFailure
     showHud(_deepgramHardFailure, '#c87070')
@@ -5618,13 +5821,16 @@ async function startDeepgramMic() {
 
   micStartPhase('audio-context-create')
   _deepgramContext = new AudioContext()
+  if (_isIOS) {
+    const context = _deepgramContext
+    context.addEventListener?.('statechange', () => {
+      if (_deepgramContext === context) checkMutedMic()
+    })
+  }
   micStartPhase('audio-context-created', { state: _deepgramContext.state })
   if (_deepgramContext.state === 'suspended') {
     micStartPhase('audio-context-resume')
-    try { await _deepgramContext.resume() } catch (err) {
-      if (micAttempt !== _deepgramMicAttempt) return
-      throw err
-    }
+    await _deepgramContext.resume()
     if (micAttempt !== _deepgramMicAttempt) return
     micStartPhase('audio-context-resumed', { state: _deepgramContext.state })
   }
@@ -5643,11 +5849,7 @@ async function startDeepgramMic() {
     micStartPhase('audio-worklet-module-rejected', { error: err?.name || 'UnknownError' })
     recordingTranscriptError('Transcription could not start audio capture; the recording is still available.')
     vlog('audioWorklet.addModule failed', { err: err?.message })
-    _deepgramHardFailure = 'mic unavailable; tap to retry'
-    _voiceHealthLabel = _deepgramHardFailure
-    showHud('mic init failed — tap to retry', '#c87070')
-    fadeHud(5000)
-    stopDeepgramMic()
+    failDeepgramCapture(err, 'load audio worklet', micAttempt)
     return
   }
   // addModule is async — a stop or backend switch may have torn the context
@@ -5663,7 +5865,12 @@ async function startDeepgramMic() {
   micStartPhase('audio-worklet-node-created')
   _deepgramWorklet.port.onmessage = (e) => {
     if (e.data?.flushed) { micFlushed(e.data.flushed); return }
+    if (!deepgramTrackHasLiveInput()) return
+    if (_micMute && _deepgramContext?.state === 'running') {
+      endIosMicMute(_micMute.reopenedBy || (deepgramMicTrack() === _micMute.track ? 'unmuted' : 'reopened'))
+    }
     const now = Date.now()
+    const firstFrame = !_lastMicFrameTime
     _micFrameCadenceMs = _lastMicFrameTime ? now - _lastMicFrameTime : null
     _lastMicFrameTime = now   // raw mic delivery — stamped BEFORE the route/idle gate so a paused-but-live mic still reads as live
     const pcm = e.data?.pcm ?? e.data
@@ -5684,6 +5891,10 @@ async function startDeepgramMic() {
       : performance.now()
     const level = pcmInputLevel(pcm)
     setMicInputLevel(level)
+    if (firstFrame && _recording) {
+      _voiceHealthLabel = deepgramHealthLabel(now)
+      showRecordingHud()
+    }
     // Only audio on its way to Deepgram can have words still to come back.
     const taken = sendDeepgramAudioChunk(pcm, capturedAt)
     if (taken && level >= UNANSWERED_SPEECH_LEVEL) _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
@@ -5700,11 +5911,11 @@ async function startDeepgramMic() {
   source.connect(_deepgramWorklet)
   micStartPhase('audio-worklet-source-connected')
   const connectNow = Date.now()
-  if (deepgramTrackHasLiveInput(_deepgramStream)) {
-    _lastMicFrameTime = connectNow
-  }
+  _deepgramHardFailure = null
+  if (_micMute?.reopenedBy !== 'tap') _micRetryArmed = false
   _zeroPcmSince = connectNow
   _voiceHealthLabel = deepgramHealthLabel(connectNow)
+  notifyVoiceInput()
   if (_recording) showRecordingHud()
 
   _lastAudioChunkTime = 0
@@ -5757,6 +5968,7 @@ async function startDeepgramMic() {
       routed: voiceHasRoute(),
       target: targetLabel(),
     })
+    if (checkMutedMic(heartbeatNow)) return
     const action = micWatchdogAction(ctxState)
 
     // A suspended context (tab backgrounded, OS audio pause) is the one benign
@@ -5764,9 +5976,7 @@ async function startDeepgramMic() {
     // NOT interrupt an in-flight utterance the way a teardown does.
     if (action === 'resume') {
       vlog('audio heartbeat: AudioContext suspended — resuming')
-      _deepgramContext.resume()
-        .then(() => vlog('audio heartbeat: AudioContext resumed'))
-        .catch(err => vlog('audio heartbeat: resume failed', { err: err.message }))
+      void resumeDeepgramContext('heartbeat resume')
       return
     }
 
@@ -5790,10 +6000,8 @@ async function startDeepgramMic() {
     // addModule) GUARANTEES a 1–3s real cut-out and flashes the false "mic stalled"
     // overlay — it MANUFACTURES the exact symptom it claimed to prevent, and resets
     // the timer so it can re-arm into a loop. So: never restart on this heuristic.
-    // Genuine death is caught by real events instead — the mic track's `onended`
-    // (OS killed the mic) and the bridge WS `onclose` (reconnect). The only death
-    // those two miss that this heartbeat can see is a context that went "closed"
-    // out from under us; that — and only that — warrants a rebuild.
+    // A track ending or a bridge closing already has its own handler. A context
+    // that closes on its own can also be rebuilt immediately.
     if (action === 'rebuild' && _backend === 'deepgram' && !_micPausedForBackground) {
       vlog('audio heartbeat: AudioContext closed — rebuilding mic pipeline')
       showDontSpeak('mic stopped; restarting')
@@ -5808,8 +6016,10 @@ async function startDeepgramMic() {
   }, 1000)
 }
 
-function stopDeepgramMic() {
+function stopDeepgramMic({ waitForUnmute = false, preserveMute = false } = {}) {
+  if (!preserveMute) endIosMicMute('stopped')
   _deepgramMicAttempt++
+  _deepgramMicStarting = false
   clearInterval(_audioHeartbeatInterval)
   _audioHeartbeatInterval = null
   _lastMicFrameTime = 0
@@ -5828,19 +6038,28 @@ function stopDeepgramMic() {
     try { _deepgramWorklet.port.onmessage = null; _deepgramWorklet.disconnect() } catch {}
     _deepgramWorklet = null
   }
-  if (_deepgramContext) {
+  if (_deepgramContext && _deepgramContext.state !== 'closed') {
     _deepgramContext.close().catch(e => console.warn('[voice] AudioContext close failed:', e.message))
-    _deepgramContext = null
   }
+  _deepgramContext = null
   detachDeepgramDeviceListeners()
   if (_deepgramStream) {
+    const mutedTrack = waitForUnmute && !document.hidden && deepgramMicTrack()
+    const listeningForUnmute = mutedTrack?.muted && mutedTrack.readyState === 'live'
     for (const track of _deepgramStream.getTracks()) {
       track.onended = null
       track.onmute = null
       track.onunmute = null
+      if (listeningForUnmute && track === mutedTrack) {
+        // Keep the muted track only to learn when the OS has the input back.
+        // The retry releases it before opening a new stream.
+        track.onunmute = () => retryFailedDeepgramMic('track unmuted')
+        track.onended = () => stopDeepgramMic()
+        continue
+      }
       try { track.stop() } catch {}
     }
-    _deepgramStream = null
+    if (!listeningForUnmute) _deepgramStream = null
   }
   clearMicAudioConsumer('voice')
   notifyVoiceInput()
@@ -6062,7 +6281,8 @@ function voiceStateSnapshot() {
     speechEpoch: _speechEpoch,
     readyEpoch: _deepgramReadyEpoch,
     gateOpen: _deepgramReadyEpoch === _speechEpoch,
-    micAlive: !!_deepgramStream,
+    micAlive: !!_deepgramStream && _deepgramContext?.state === 'running' && voiceLivenessStatus() === 'live',
+    hasMicStream: !!_deepgramStream,
     heartbeatAlive: !!_audioHeartbeatInterval,
     relayConnected: _deepgramRelayConnected,
     recognizerStatus: currentDeepgramRecognizerStatus(),
@@ -6173,6 +6393,8 @@ function startRecording() {
 
 function stopRecording() {
   _micPausedForBackground = false
+  _deepgramHardFailure = null
+  _micRetryArmed = false
   _speechHeardAt = null
   _lostSpeech = null
   _voiceInputFallbackNote = null
@@ -6322,15 +6544,16 @@ function onVoiceVisibilityChange() {
     // A phone or tablet ends a hidden page's mic and will not reopen it
     // without a tap, so capture pauses here rather than dying later. A
     // desktop browser keeps the mic and resumes as before.
-    if (navigator.maxTouchPoints > 0) pauseMicForTap('the page left the screen')
+    if (_deepgramHardFailure === MIC_START_FAILED_LABEL) stopDeepgramMic()
+    else if (navigator.maxTouchPoints > 0) pauseMicForTap('the page left the screen')
     return
   }
   if (!document.hidden && _recording) {
     if (_backend === 'deepgram') {
       // Resume AudioContext if suspended (tab came back from background)
-      if (_deepgramContext?.state === 'suspended') {
+      if (!retryFailedDeepgramMic('page visible') && _deepgramContext?.state === 'suspended') {
         vlog('visibilitychange: resuming AudioContext')
-        _deepgramContext.resume().catch(e => console.warn('[voice] AudioContext resume failed:', e.message))
+        void resumeDeepgramContext('foreground resume')
       }
       if (_micPausedForBackground) {
         showHud(MIC_PAUSED_LABEL, '#c8956a')
@@ -6529,6 +6752,12 @@ export async function initVoice() {
   // Also abort when tab goes hidden — Safari suspends recognition but
   // the callback can fire during the suspension transition.
   document.addEventListener('visibilitychange', onVoiceVisibilityChange)
+  window.addEventListener('pagehide', () => {
+    const saveDraft = _activeTargetHandle?.savePendingDraft
+    if (saveDraft && _activeTextarea && !_documentRecording) {
+      showPendingTrickleWords({ allowDisconnectedTextarea: true, saveDraft })
+    }
+  })
 
   // Composer indicator fallback: the owning composer scrolling or resizing
   // off screen hands the indicator back to the floating HUD (rAF-throttled;
@@ -6552,6 +6781,7 @@ export async function initVoice() {
 // --- Public controls ---
 
 export function toggleRecording() {
+  if (tapFailedMic('tap')) return
   if (_recording && _micPausedForBackground) { resumeMicFromTap(); return }
   if (_recording) { stopRecording() } else { startRecording() }
 }
@@ -6595,6 +6825,7 @@ export const __test = {
   connectBridge() { connectDeepgramBridge(_deepgramRelayGeneration) },
   // A stand-in relay socket with the bridge already acknowledging the current epoch.
   setRelaySocket(ws) {
+    _sentPcmBytes = 0
     _deepgramWs = ws
     _deepgramRelayConnected = true
     _deepgramRecognizerRelay = ws
@@ -6670,6 +6901,8 @@ export const __test = {
   replaceDeepgramMicStream(opts) { return replaceDeepgramMicStream(opts) },
   noteDeepgramPcmFrameForTest(hasNonZero, atMs) { _deepgramSuppressionMonitor?.notePcmFrame(hasNonZero, atMs) },
   resetForVoiceTest() {
+    _sentPcmBytes = 0
+    _unansweredPcm = []
     _soundMsSinceFinal = 0
     _voiceFrames = newVoiceFrames()
     _voiceTransitions.reset()
@@ -6714,6 +6947,9 @@ export const __test = {
     _deepgramRecognizerStatus = null
     _deepgramReadyEpoch = null
     _deepgramHardFailure = null
+    _micRetryArmed = false
+    _micMute = null
+    _automaticMicReopens.length = 0
     _micPausedForBackground = false
     _speechHeardAt = null
     _voiceInputFallbackNote = null

@@ -4,23 +4,22 @@ import {
   applyConversationalModeSetting,
   applyDeferredDictationEdit,
   BROWSE_SIDEBAR_MIN_WIDTH,
-  buildMovedProjectUrl,
   buildNewChatAgentName,
   classifyConversationalEvent,
   clearIndexWorkingOverrides,
-  detectDirectMoveRequest,
   formatReadableAgentTitle,
-  getSimulatedAgentMove,
+  getRoomyFocus,
+  roomyConversation,
+  workLineAt,
+  setRoomyFocus,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
-  mergeDictationIntoDraft,
+  dictationBetween,
   partitionConversationalEvents,
-  recordSimulatedAgentMove,
   resolveChatPresentation,
   resolveDefaultIndexLayout,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
-  SIMULATED_MOVE_STEPS,
 } from '../src/fleet/conversationalMode.ts'
 
 function memoryStorage() {
@@ -31,6 +30,138 @@ function memoryStorage() {
     removeItem: (k: string) => { data.delete(k) },
   }
 }
+
+test('Roomy remembers focus for one chat without changing the trial presentation', () => {
+  const storage = memoryStorage()
+  assert.equal(getRoomyFocus('garden', storage), 'discussion-thinking')
+  setRoomyFocus('garden', 'discussion', storage)
+  setChatPresentationOverride({ surface: 'index', agentId: 'garden', presentation: 'working', storage })
+  assert.equal(getRoomyFocus('garden', storage), 'discussion')
+  assert.equal(getRoomyFocus('other', storage), 'discussion-thinking')
+  setRoomyFocus('garden', 'everything', storage)
+  assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
+})
+
+const reader = 'reader'
+const tool = { from: 'gardener', _activity: true, _toolName: 'Bash', timestamp: '2026-12-09T20:00:00Z' }
+const thought = { ...tool, _toolName: '_reasoning' }
+const words = { from: 'gardener', type: 'activity', _activity: true, _isText: true, _text: 'The soil is dry.', _dbId: 4, timestamp: '2026-12-09T20:03:00Z' }
+const answer = { ...words, _activity: false, text: words._text }
+const reply = { from: 'gardener', type: 'chat', recipients: [reader], timestamp: words.timestamp }
+const prompt = { from: reader, type: 'chat', recipients: ['gardener'] }
+
+test('a reply collects only its own work, with questions, edits and requests still in the conversation', () => {
+  const request = { ...tool, _toolName: 'request_user_input' }
+  const error = { ...tool, _toolStatus: 'error', _toolResult: { error: 'missing' } }
+  const question = { ...words, from: 'helper', _text: 'Which bed?' }
+  const edit = { from: 'helper', type: 'chat', metadata: { compare: {} } }
+  const events = [tool, thought, error, question, request, edit, reply]
+  const talk = [{ ...question, _activity: false, text: question._text }, request, edit]
+  assert.deepEqual(roomyConversation(events, 'discussion', { reader }).lines, [...talk, reply])
+  assert.deepEqual(roomyConversation(events, 'discussion-thinking', { reader }).lines, [...talk,
+    ...[tool, thought, error].map(item => ({ ...item, _roomyWork: 'Worked for 3 minutes' })), reply])
+  const brief = { ...reply, timestamp: '2026-12-09T20:00:59Z' }
+  assert.equal(roomyConversation([tool, brief], 'discussion-thinking', { reader }).lines[0]._roomyWork, 'Worked')
+  assert.equal(roomyConversation(events, 'everything').lines, events)
+})
+
+test('only a chat to this reader in this turn replaces terminal answers, including after reload', () => {
+  for (const recipients of [[reader], ['helper', reader], ['helper'], []]) {
+    const chat = { ...reply, recipients }
+    const events = [prompt, tool, chat, words, { ...prompt }, { ...words, _dbId: 6 }]
+    const nextAnswer = { ...answer, _dbId: 6 }
+    const expected = recipients.includes(reader) ? [prompt, chat, prompt, nextAnswer] : [prompt, chat, answer, prompt, nextAnswer]
+    assert.deepEqual(roomyConversation(events, 'discussion', { reader }).lines, expected)
+    const folded = roomyConversation(events, 'discussion-thinking', { reader }).lines
+    assert.deepEqual(folded.filter(row => !row._activity), expected)
+    assert.equal(folded.filter(row => row._roomyWork).length, recipients.includes(reader) ? 2 : 1)
+  }
+  assert.deepEqual(roomyConversation([reply, words], 'discussion').lines, [reply, answer])
+})
+
+test('only final words become talk, including a turn without tools, leaving marked notifications out', () => {
+  const other = { ...prompt, recipients: ['helper'] }
+  const note = { ...words, _dbId: 2, _text: 'I wonder why?' }
+  const events = [note, other, thought, tool, words, { ...words, _text: '📬 Check your inbox' }]
+  assert.deepEqual(roomyConversation(events, 'discussion', { reader }).lines, [other, answer])
+  assert.deepEqual(roomyConversation([words], 'discussion-thinking', { reader }).lines, [answer])
+  assert.deepEqual(roomyConversation([words, tool], 'discussion', { reader }).lines, [])
+})
+
+test('work opens live, ends on idle or stop, and after quiet an answer stays visible through later work', () => {
+  const time = Date.parse(words.timestamp)
+  const live = { reader, now: time + 100, working: new Map([['gardener', time - 100]]) }
+  const waiting = roomyConversation([words], 'discussion-thinking', live)
+  assert.equal(waiting.lines[0]._roomyWork, 'Working')
+  assert.ok(waiting.live.has('gardener'))
+  assert.equal(waiting.revisitAt, time + 4000)
+  assert.deepEqual(roomyConversation([words], 'discussion', live).lines, [])
+  assert.deepEqual(roomyConversation([words], 'discussion', { ...live, ended: new Set(['gardener']) }).lines, [answer])
+  assert.deepEqual(roomyConversation([words], 'discussion', { ...live, now: waiting.revisitAt }).lines, [answer])
+  assert.deepEqual(roomyConversation([words, tool, reply], 'discussion', { reader, shown: new Set([4]) }).lines, [answer, reply])
+  const incoming = { ...words, _liveActivityReceivedAt: time }
+  assert.equal(roomyConversation([incoming], 'discussion', { now: time + 100 }).revisitAt, time + 4000)
+  assert.equal(roomyConversation([incoming], 'discussion', { now: time + 4000 }).lines[0].text, words._text)
+})
+
+test('the work line holds through bursts, incomplete sentences and repeats, then clears on idle', () => {
+  const reading = (n: number) => ({ ...tool, _toolName: 'Read', _toolInput: { file_path: `notes/section-${n}.tex` } })
+  const first = workLineAt('a', reading(0), undefined, 0)
+  assert.equal(first.line.label, 'Reading section-0.tex')
+  const quick = workLineAt('a', reading(1), first.line, 300)
+  assert.equal(quick.line, first.line)
+  assert.equal(quick.revisitAt, 2000)
+  let { line } = workLineAt('a', reading(2), quick.line, 2000)
+  assert.equal(line.label, 'Reading section-2.tex')
+  assert.equal(workLineAt('a', reading(0), line, 4100).line, line)
+  const unfinished = { ...words, _text: 'Just a fragment' }
+  assert.equal(workLineAt('a', unfinished, line, 4300).line, line)
+  assert.equal(workLineAt('b', unfinished, line, 4300).line.label, 'Writing')
+  const sentence = workLineAt('a', { ...words, _text: 'It is ready; there are two versions.' }, line, 5000)
+  assert.equal(sentence.line.label, 'It is ready')
+  assert.equal(workLineAt('a', reading(5), sentence.line, 7600).revisitAt, 10000)
+  for (let n = 3; n <= 11; n++) line = workLineAt('a', reading(n), line, n * 2100).line
+  assert.equal(line.recent.length, 10)
+  assert.equal(workLineAt('a', reading(0), line, 26000).line.label, first.line.label)
+  const live = roomyConversation([reading(0)], 'discussion-thinking', { working: new Map([['gardener', Date.parse(tool.timestamp)]]) })
+  assert.equal(live.live.get('gardener')?.label, first.line.label)
+  const idle = roomyConversation([reading(0)], 'discussion-thinking', { previousLines: live.live })
+  assert.equal(idle.live.size, 0)
+  assert.equal(idle.lines[0]._roomyWork, 'Worked')
+})
+
+test('a new busy time within a turn does not add a second disclosure that disappears on idle', () => {
+  const second = { ...tool, timestamp: words.timestamp }
+  const working = new Map([['gardener', Date.parse(second.timestamp)]])
+  const project = (events: any[], busy = true) => roomyConversation(events, 'discussion-thinking', { reader, working: busy ? working : undefined })
+  assert.deepEqual([...project([prompt]).thinking], ['gardener'])
+  const burst = project([prompt, tool, second])
+  assert.equal(burst.thinking.size, 0)
+  assert.deepEqual(burst.lines.map(m => m._roomyWork), [undefined, 'Working', 'Working'])
+  const idle = project([prompt, tool, second], false)
+  assert.deepEqual(idle.lines.map(m => m._roomyWork), [undefined, 'Worked for 3 minutes', 'Worked for 3 minutes'])
+  const direct = project([prompt, thought, reply])
+  assert.equal(direct.thinking.size, 0)
+  assert.deepEqual(direct.lines, [prompt, reply])
+})
+
+test('the next sentence appears after five seconds only if the same turn is still live', () => {
+  const now = Date.parse(words.timestamp)
+  const working = new Map([['gardener', now]])
+  const first = roomyConversation([words], 'discussion-thinking', { now, working })
+  const events = [words, { ...thought, timestamp: words.timestamp, _toolArg: 'Checking the other bed.' }]
+  const queued = roomyConversation(events, 'discussion-thinking', { now: now + 300, working, previousLines: first.live })
+  assert.equal(queued.live.get('gardener')?.label, words._text)
+  assert.equal(queued.revisitAt, now + 5000)
+  const due = { now: queued.revisitAt, previousLines: queued.live }
+  const ongoing = roomyConversation(events, 'discussion-thinking', { ...due, working })
+  assert.equal(ongoing.live.get('gardener')?.label, 'Checking the other bed.')
+  const ended = roomyConversation(events, 'discussion-thinking', { ...due, now: now + 1000, ended: new Set(['gardener']) })
+  assert.equal(ended.live.size, 0)
+  assert.equal(ended.revisitAt, Infinity)
+  assert.equal(roomyConversation(events, 'discussion-thinking', due).lines[0]._roomyWork, 'Worked')
+  assert.equal(roomyConversation([{ ...reply, from: 'helper' }], 'discussion-thinking', due).live.size, 0)
+})
 
 test('isConversationalTrialEnabled is off by default and strictly opt-in/reversible', () => {
   const session = memoryStorage()
@@ -44,7 +175,7 @@ test('isConversationalTrialEnabled is off by default and strictly opt-in/reversi
   assert.equal(isConversationalTrialEnabled({ search: '', session, prefEnabled: true }), true)
 })
 
-test('resolveChatPresentation defaults index=conversational, canvas=working in trial, and preserves explicit overrides across moves', () => {
+test('resolveChatPresentation defaults index=conversational, canvas=working in trial, and preserves explicit overrides', () => {
   const storage = memoryStorage()
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: false, storage }), 'working')
   assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: false, storage }), 'working')
@@ -63,20 +194,6 @@ test('resolveChatPresentation defaults index=conversational, canvas=working in t
   // A choice made on the front page is not made in papers
   setChatPresentationOverride({ surface: 'index', presentation: 'conversational', agentId: 'fleet:a4', storage })
   assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a4', storage }), 'working')
-
-  // Simulated move preserves chosen presentation on canonical agentId
-  recordSimulatedAgentMove({
-    agentId: 'fleet:a3',
-    agentName: 'chat-1',
-    targetProject: 'phase-paper',
-    targetTitle: 'Phase Paper',
-    presentation: 'conversational',
-    movedAt: '2026-12-30T09:00:00Z',
-    simulated: true,
-  }, storage)
-  assert.equal(getSimulatedAgentMove('fleet:a3', storage)?.targetProject, 'phase-paper')
-  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a3', storage }), 'conversational')
-  assert.equal(buildMovedProjectUrl('phase-paper', 'fleet:a3', 'conversational'), '/?project=phase-paper&conversational=1&chatAgent=fleet%3Aa3&chatPresentation=conversational')
 })
 
 test('classifyConversationalEvent hides incidental progress, tool calls, and unrelated fleet traffic while surfacing failures and requests for input', () => {
@@ -97,31 +214,23 @@ test('classifyConversationalEvent hides incidental progress, tool calls, and unr
   assert.equal(classifyConversationalEvent({ type: 'terminal_attention', from: 'fleet:agent1' }, active, 'fleet:human'), 'primary')
 })
 
-test('detectDirectMoveRequest, isHostedNonDaemonSeat, buildNewChatAgentName, and move lifecycle steps', () => {
-  const projects = [
-    { key: 'phase-randomized', title: 'Phase Randomized Balancing' },
-    { key: 'tryout', title: 'Tryout Paper' },
-  ]
-  assert.equal(detectDirectMoveRequest('Can you move yourself to Phase Randomized Balancing?', projects)?.key, 'phase-randomized')
-  assert.equal(detectDirectMoveRequest('move to tryout', projects)?.key, 'tryout')
-  assert.equal(detectDirectMoveRequest('Just thinking out loud about variance bounds.', projects), null)
-
+test('isHostedNonDaemonSeat and buildNewChatAgentName', () => {
   assert.equal(isHostedNonDaemonSeat({ id: 'fleet:chatgpt-708e9334', friendly_name: 'dot' }), true)
   assert.equal(isHostedNonDaemonSeat({ id: 'fleet:5ad7fe4b', friendly_name: 'chat-1', runtime_status: { kind: 'idle' } }), false)
 
   assert.equal(buildNewChatAgentName(['dot', 'chat-1', 'chat-2']), 'chat-3')
-  assert.deepEqual(SIMULATED_MOVE_STEPS.map(s => s.id), ['finishing_turn', 'moving_workspace', 'waking', 'verifying'])
 })
 
-test('deferred dictation hides partial words in memory and merges cleanly into existing editable draft', () => {
+test('deferred dictation hides partial words in memory and goes in at the cursor, spaced from what is there', () => {
   let buf = ''
   buf = applyDeferredDictationEdit(buf, 0, 0, 'We should check')
   buf = applyDeferredDictationEdit(buf, 0, 15, 'We should check the overlap bound')
   buf = applyDeferredDictationEdit(buf, buf.length, buf.length, ' when $h$ shrinks.')
   assert.equal(buf, 'We should check the overlap bound when $h$ shrinks.')
-  assert.equal(mergeDictationIntoDraft('Note:', buf), 'Note: We should check the overlap bound when $h$ shrinks.')
-  assert.equal(mergeDictationIntoDraft('', buf), 'We should check the overlap bound when $h$ shrinks.')
-  assert.equal(mergeDictationIntoDraft('Existing draft', ''), 'Existing draft')
+  assert.equal(dictationBetween('Note:', buf, ''), ' We should check the overlap bound when $h$ shrinks.')
+  assert.equal(dictationBetween('', ' the bound ', 'holds'), 'the bound ')
+  assert.equal(dictationBetween('Check ', 'the bound', '.'), 'the bound')
+  assert.equal(dictationBetween('Existing draft', '', ''), '')
 })
 
 test('resolveDefaultIndexLayout defaults phone/narrow split to Single and 11-inch iPad+ to Browse (#12620165)', () => {

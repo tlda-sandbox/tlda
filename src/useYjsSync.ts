@@ -332,9 +332,18 @@ let beside: () => LinkedBeside | null | undefined = () => undefined
 /** What goes with the camera to the people linked to it (hooks/useLinkedBeside.ts). */
 export function setLinkedBeside(read: typeof beside) { beside = read }
 
+let cameraSentAt = 0
+
 export function broadcastCamera(x: number, y: number, z: number) {
   const open = beside()
-  writeSignal('signal:camera-link', { x, y, z, ...(open === undefined ? {} : { beside: open }), viewerId: localViewerId })
+  void writeSignal('signal:camera-link', { x, y, z, ...(open === undefined ? {} : { beside: open }), viewerId: localViewerId })
+  // As it was sent, which is what the others compare theirs with.
+  cameraSentAt = signalCache.get('signal:camera-link')?.timestamp ?? cameraSentAt
+}
+
+/** Whether this tab has just said where its view is, and later than `signal`. Two in the same millisecond go by who sent them, so that both sides agree. */
+export function saidSince({ timestamp, viewerId }: CameraLinkSignal) {
+  return Date.now() - cameraSentAt < 1000 && (timestamp < cameraSentAt || (timestamp === cameraSentAt && viewerId < localViewerId))
 }
 
 export function broadcastSlideFragment(shapeId: string, current: number, total: number) {

@@ -21,7 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // @ts-ignore — vanilla JS module
 import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive, keepWordsLeftBehind } from '../voice.mjs'
 import { stripPendingSpeechMark } from '../voice-pending-mark.mjs'
-import { getComposerDraft, saveComposerDraft, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
+import { getComposerDraft, saveComposerDraft, flushComposerDraftIfUnchanged, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
 
 type DispatchedComposerSend = {
   accepted: true
@@ -34,6 +34,7 @@ export type ComposerFieldVoiceHandle = {
   getSendTargets: () => string[]
   getAgentNames: () => Record<string, string>
   getTargetKind?: () => string
+  savePendingDraft?: (before: string, text: string) => boolean
   submitCurrent: (submittedText?: string) => boolean
   submitAlternate?: (submittedText?: string) => boolean
 }
@@ -288,6 +289,10 @@ export function ComposerField({
   voiceTargetRef.current.submitAlternate = onAlternateSend
     ? (submittedText) => submitAlternateRef.current(submittedText)
     : undefined
+  voiceTargetRef.current.savePendingDraft = draftKey ? (before, text) => {
+    const key = shownDraftKey.current
+    return key ? flushComposerDraftIfUnchanged(key, before, text) : false
+  } : undefined
   if (voiceTargetSnapshotRef) {
     voiceTargetSnapshotRef.current = () => voiceTargetRef.current
   }
@@ -335,6 +340,11 @@ export function ComposerField({
     const submittedGeneration = draftGeneration.current
     const restore = () => {
       if (sendOwnerRef.current !== sendOwner) return
+      if (draftKey && shownDraftKey.current !== draftKey) {
+        const later = getComposerDraft(draftKey)
+        saveComposerDraft(draftKey, later ? `${rawText}\n${later}` : rawText)
+        return
+      }
       ta.value = ta.value ? `${rawText}\n${ta.value}` : rawText
       recordDraft(ta)
       syncComposerOverflow(ta, style?.maxHeight)
@@ -345,13 +355,17 @@ export function ComposerField({
       // pending. Its settlement does not own the replacement instance's draft.
       if (sendOwnerRef.current !== sendOwner) return
       sendPendingRef.current = false
+      if (draftKey && shownDraftKey.current !== draftKey) {
+        if (sent) flushComposerDraftIfUnchanged(draftKey, fieldValue, '')
+        return
+      }
       if (!sent) {
         recordDraft(ta)
         return
       }
       // Voice may revise the field while the transport is pending. Clear only
       // the exact text this operation submitted; newer words are the next draft.
-      if (ta.value === fieldValue && (keyPolicy !== 'terminal' || draftGeneration.current === submittedGeneration)) {
+      if (ta.value === fieldValue && draftGeneration.current === submittedGeneration) {
         ta.value = ''
         if (draftKey) clearComposerDraft(draftKey)
         ta.style.height = ''

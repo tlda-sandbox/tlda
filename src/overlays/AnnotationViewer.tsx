@@ -8,7 +8,7 @@
  * Rendered in bottomPanelsContent.
  * Triggered by custom DOM events from FleetChatShape ref-chip hover.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { lazy, useCallback, useEffect, useMemo, useState, type ComponentProps } from 'react'
 import { useValue, type Editor, type TLShapeId } from 'tldraw'
 import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
@@ -26,6 +26,9 @@ import {
 import { goToDeckPlace } from '../sourceSlideHover'
 import { openAnnotationFrame } from '../shapes/fleet-chat-markdown-open'
 import { getHudEditor } from '../wm/editor-host-bridge'
+import { launchBrowserSourceEditor, sourceEditorIn, VIEWER_SOURCE_EDITOR } from '../sourceEditorJump'
+
+const SourceFrame = lazy(() => import('./SourceFrame'))
 
 interface AnnotationViewerProps {
   mainEditor: Editor
@@ -50,6 +53,11 @@ export function AnnotationViewer({
 }: AnnotationViewerProps) {
   const goToFrame = useCallback(async (data: ViewerData, view: PreviewGo) => {
     const frame = data.frame!
+    if (frame.mode === 'source') {
+      const target = sourceEditorIn(VIEWER_SOURCE_EDITOR)?.here?.() ?? frame.target
+      if (!launchBrowserSourceEditor(frame.project, target)) throw new Error(`${frame.project} is not the project open here.`)
+      return 'closed'
+    }
     mainEditor.markHistoryStoppingPoint()
     const opened = await openAnnotationFrame(mainEditor, {
       x: Math.max(8, (window.innerWidth - view.size.w) / 2),
@@ -169,8 +177,11 @@ export function AnnotationViewer({
   // One component for the editor's life: a new one each render would remount the canvas.
   const Canvas = useCallback((view: PreviewCanvas) => <AnnotationCanvas mainEditor={mainEditor} {...view} />, [mainEditor])
 
+  const Source = useCallback((view: ComponentProps<typeof SourceFrame>) => <SourceFrame {...view} editor={mainEditor} />, [mainEditor])
+
   return (
     <PreviewWindow
+      SourceFrame={Source}
       leanDocView={leanDocView}
       goToFrame={goToFrame}
       goToCanvas={goToCanvas}

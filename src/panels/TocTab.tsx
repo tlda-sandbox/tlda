@@ -38,6 +38,7 @@ import {
   getLiveSession, subscribeLiveSession, toggleVoice, toggleCamera,
   probeLiveSessionConfig,
 } from '../livekit/liveSession'
+import { getCallMics, subscribeCallMics } from '../livekit/callMics'
 import { voiceControlStrings } from './tocVoiceState'
 import { FLEET_TOOL_DIMS, placeFleetShapeAtScreenPoint } from '../shapes/fleet-utils'
 import { getPref, setPref, subscribePref } from '../preferences'
@@ -54,6 +55,7 @@ import {
   type SourceSectionAccountingState,
 } from './tocSourceGraph'
 import { hasSourceMapping } from '../../shared/document-formats.mjs'
+import { getPageRenderHash } from '../stores'
 
 
 /**
@@ -222,7 +224,7 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
       source: pageShape?.meta?.materializedDoc ? '' : (page?.source?.file || pageShape?.props?.source || ''),
       outputFile: page?.file || '',
       markdownColumn: pageShape?.meta,
-      pdfTargets: pdfDocuments,
+      pdfTargets: pdfDocuments.map(target => ({ ...target, revision: shapeId ? getPageRenderHash(shapeId) : undefined })),
       visibleFrame: isHtmlLike && shapeId ? () => htmlIframeElements.get(shapeId) ?? null : undefined,
       sourceHint: (doc.format === 'svg' && !isHtmlLike ? 'latex' : doc.format === 'pdf' && !isHtmlLike ? 'pdf' : undefined) as 'latex' | 'pdf' | undefined,
     }
@@ -1579,7 +1581,10 @@ export function TocTab({ query = '', rowAddition, singlePageOutline = false, pag
             aria-label="Open outline"
             onClick={() => {
               const target = resolvePanelOutlineTarget()
-              if (target) openOutline(target)
+              if (!target) return
+              void import('../shapes/FleetSourceEditorShape')
+                .then(mod => mod.sourcePlaceForCanvas(editor, target.project)).catch(() => null)
+                .then(reading => void openOutline({ ...target, reading }))
             }}
           >
             <span aria-hidden="true">¶</span>
@@ -1651,13 +1656,27 @@ export function CameraLinkToggle() {
   )
 }
 
+function isOnlyCaller() {
+  const mics = getCallMics()
+  return mics.size === 1 && mics.values().next().value?.local === true
+}
+
 export function JoinVoiceVideoToggle() {
   // The front page has none, so nowhere to drag the video to.
   const editor = useMaybeEditor()
   const s = useSyncExternalStore(subscribeLiveSession, getLiveSession)
+  const onlyCaller = useSyncExternalStore(subscribeCallMics, isOnlyCaller)
+  const alone = s.status === 'connected' && s.voiceIntent && onlyCaller
+  const [showAlone, setShowAlone] = useState(false)
   const dragStartRef = useRef<{ x: number; y: number; summoned: boolean } | null>(null)
   const suppressVideoClickRef = useRef(false)
   useEffect(() => { void probeLiveSessionConfig() }, [])
+  useEffect(() => {
+    setShowAlone(false)
+    if (!alone) return
+    const timer = window.setTimeout(() => setShowAlone(true), 3000)
+    return () => window.clearTimeout(timer)
+  }, [alone])
 
   const summonVideoContainer = useCallback(async (clientX: number, clientY: number) => {
     if (!editor) return
@@ -1714,29 +1733,31 @@ export function JoinVoiceVideoToggle() {
 
   // Server has no LiveKit creds: omit the controls rather than rendering inert
   // "Voice unavailable" / "Video unavailable" buttons in the TOC bar.
-  if (s.configured === false) {
+  if (s.configured === false && !s.configProbeFailed) {
     return null
   }
 
   // Label and title share one derivation, so they cannot disagree, and a failed
   // join renders the error state the controller promises instead of a quiet off.
-  const voice = voiceControlStrings(s)
+  const voice = voiceControlStrings(s, alone && showAlone)
+  const showStatus = voice.failed || (alone && showAlone)
   const videoTitle = `Turn camera ${s.cameraIntent || s.cameraOn ? 'off' : 'on'}${editor ? '; drag to place video' : ''}`
 
   return (
     <>
       <button
-        className={`toc-diff-hint toc-state-control${voice.active ? ' toc-state-control--active' : ''}${voice.failed ? ' toc-state-control--error' : ''}`}
+        className={`toc-diff-hint toc-state-control${voice.active ? ' toc-state-control--active' : ''}${voice.failed ? ' toc-state-control--error' : ''}${showStatus ? ' toc-state-control--status' : ''}`}
         type="button"
         onClick={toggleVoice}
         title={voice.title}
         aria-label={voice.title}
+        aria-description={showStatus && !voice.failed ? voice.label : undefined}
         aria-pressed={voice.active}
       >
         <WhisperIcon />
         <span className="toc-state-control-label">{voice.label}</span>
       </button>
-      <button
+      {!s.configProbeFailed && <button
         className={`toc-diff-hint toc-state-control${s.cameraIntent || s.cameraOn ? ' toc-state-control--active' : ''}`}
         type="button"
         onClick={() => {
@@ -1756,7 +1777,7 @@ export function JoinVoiceVideoToggle() {
       >
         <VideoCameraIcon />
         <span className="toc-state-control-label">{s.cameraIntent || s.cameraOn ? 'Video on' : 'Video off'}</span>
-      </button>
+      </button>}
     </>
   )
 }

@@ -194,12 +194,33 @@ async function readProjectTextFile({ project, relPath, readAcceptedFile, readDis
   return { text: null, revision: null }
 }
 
+const RECENT_CAPTURES_MAX = 200
+const capturesByKey = new Map()
+
+/**
+ * One capture for each key, however often it is asked for. The promise is kept
+ * from the start, because a browser that gave up waiting asks again while the
+ * first is still being saved.
+ */
+export function saveProjectLibraryCapture(options) {
+  const { project, idempotencyKey } = options
+  const key = typeof idempotencyKey === 'string' && idempotencyKey.trim()
+    ? `${project}\0${idempotencyKey.trim().slice(0, 128)}` : ''
+  if (!key) return captureToLibrary(options)
+  if (capturesByKey.has(key)) return capturesByKey.get(key)
+  const saving = captureToLibrary(options)
+  capturesByKey.set(key, saving)
+  saving.catch(() => capturesByKey.delete(key))
+  if (capturesByKey.size > RECENT_CAPTURES_MAX) capturesByKey.delete(capturesByKey.keys().next().value)
+  return saving
+}
+
 /**
  * Capture selected canvas shapes, a frame, or a region (optionally over a
  * document/PDF page with overlaid ink) into an immutable versioned Library
  * entry in `project`.
  */
-export async function saveProjectLibraryCapture({
+async function captureToLibrary({
   project,
   title = '',
   libraryFile = '',
@@ -357,7 +378,7 @@ export async function saveProjectLibraryCapture({
         expectedRevision: headRevision,
         ...(editedBy ? { editedBy } : {}),
       })
-      if (submitted?.status === 409 && attempt < 1 && /expectedRevision|WrongHead|newer/i.test(String(submitted?.body?.error || ''))) {
+      if (submitted?.status === 409 && attempt < 3 && /expectedRevision|WrongHead|newer|stale base/i.test(String(submitted?.body?.error || ''))) {
         return attemptCommit(attempt + 1)
       }
       const canFallbackUnlinked = !headRevision && !projectRecord.sourceOwner && getSourceDir && submitted?.status === 409 && /is not syncing/i.test(String(submitted?.body?.error || ''))
@@ -490,7 +511,23 @@ export async function listProjectLibraryCaptures({
         assetPath: entry.assetPath,
         version: entry.version,
       })
-      items.push({ ...entry, ...refs })
+      const item = { ...entry, ...refs }
+      // A background reading kept beside the item, never inside its immutable
+      // section. Present only when a save of handwriting was read afterwards.
+      const sidecarPath = `${LIBRARY_ASSETS_DIR}/${entry.itemId}.transcription.json`
+      if (sourceFiles.map(normalizeRelPath).includes(sidecarPath)) {
+        const sidecar = await readProjectTextFile({ project, relPath: sidecarPath, readAcceptedFile, readDiskFile })
+        if (sidecar.text) {
+          try {
+            const parsed = JSON.parse(sidecar.text)
+            if (typeof parsed?.latex === 'string' && parsed.latex.trim()) {
+              item.transcription = parsed.latex
+              item.transcriptionVerified = parsed.verified === true
+            }
+          } catch { /* a malformed sidecar reads as no transcription */ }
+        }
+      }
+      items.push(item)
     }
   }
   return { ok: true, project, items }
@@ -544,4 +581,60 @@ export async function readProjectLibraryCapture({
     svg: svgRead.text,
     envelope,
   }
+}
+
+/**
+ * Keep a background handwriting reading with its saved item. The item's own
+ * section is immutable, so the LaTeX lands in a sidecar asset committed on
+ * its own; list/read merge it back in, always marked not checked.
+ */
+export async function attachProjectLibraryTranscription({
+  project,
+  itemId,
+  latex,
+  readProject,
+  listSourceFiles,
+  getHeadRevision,
+  readAcceptedFile,
+  readDiskFile,
+  getSourceDir,
+  submitFiles,
+  editedBy = null,
+}) {
+  if (typeof itemId !== 'string' || !SAFE_ITEM_ID_RE.test(itemId)) {
+    throw Object.assign(new Error(`Invalid capture itemId: ${itemId}`), { status: 400 })
+  }
+  const text = typeof latex === 'string' ? latex.trim() : ''
+  if (!text || text.length > 4000) {
+    throw Object.assign(new Error('A non-empty latex transcription of at most 4000 characters is required.'), { status: 400 })
+  }
+  const projectRecord = await readProject(project)
+  if (!projectRecord) {
+    throw Object.assign(new Error(`Project "${project}" not found.`), { status: 404 })
+  }
+  const { items } = await listProjectLibraryCaptures({ project, readProject, listSourceFiles, readAcceptedFile, readDiskFile })
+  if (!items.some(item => item.itemId === itemId)) {
+    throw Object.assign(new Error(`Library capture "${itemId}" not found in "${project}".`), { status: 404 })
+  }
+  const sidecarPath = `${LIBRARY_ASSETS_DIR}/${itemId}.transcription.json`
+  const files = [{
+    path: sidecarPath,
+    content: JSON.stringify({ latex: text, verified: false, updatedAt: new Date().toISOString() }, null, 2) + '\n',
+    encoding: 'utf8',
+  }]
+  if (submitFiles) {
+    const headRevision = getHeadRevision ? await getHeadRevision(project) : null
+    const submitted = await submitFiles(project, { files, expectedRevision: headRevision, ...(editedBy ? { editedBy } : {}) })
+    if (!submitted?.body?.ok && submitted?.status !== 202 && submitted?.status !== 200) {
+      if (!(!headRevision && !projectRecord.sourceOwner && getSourceDir && submitted?.status === 409 && /is not syncing/i.test(String(submitted?.body?.error || '')))) {
+        throw Object.assign(new Error(submitted?.body?.error || `Failed to attach transcription (HTTP ${submitted?.status || 500})`), { status: submitted?.status || 500 })
+      }
+      await writeFilesToLocalSourceDir(getSourceDir(project), files)
+    }
+  } else if (!projectRecord.sourceOwner && getSourceDir) {
+    await writeFilesToLocalSourceDir(getSourceDir(project), files)
+  } else {
+    throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
+  }
+  return { ok: true, itemId, transcription: text, transcriptionVerified: false, transcriptionPath: sidecarPath }
 }

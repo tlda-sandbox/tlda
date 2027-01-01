@@ -51,6 +51,22 @@ test('all document formats build eagerly after an accepted source change', () =>
   ), { build: true, eager: true, reason: 'svg-eager' })
 })
 
+test('a transcription sidecar alone never builds; mixed with a page change it does', () => {
+  const sidecar = 'library-assets/lib-20270101-120000-ab12.transcription.json'
+  for (const format of ['svg', 'markdown', 'html', 'slides']) {
+    assert.deepEqual(shouldBuildOnPush(
+      { ...rooted(format), pages: 2, buildStatus: 'success' },
+      `unused-${format}-transcription`,
+      { changedFiles: [sidecar], anyChanged: true },
+    ), { build: false, eager: false, reason: 'transcription-only' }, format)
+  }
+  assert.equal(shouldBuildOnPush(
+    { ...rooted('markdown'), pages: 1, buildStatus: 'success' },
+    'unused-mixed-transcription',
+    { changedFiles: [sidecar, 'notes.md'], anyChanged: true },
+  ).build, true)
+})
+
 test('SVG source changes without a usable relevant-files filter still build eagerly', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-build-decision-'))
   try {

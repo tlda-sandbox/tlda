@@ -6,8 +6,7 @@
  * (via `src/logger.ts` → `POST /api/log`) with structured context, without the
  * reader having to screenshot an alert banner to prove it happened.
  *
- * Designed to be safely importable from any UI surface (including Stream 5
- * consumers such as `TexOutlineView` and `App`), deduplicated within a short
+ * Designed to be safely importable from any UI surface, deduplicated within a short
  * window so re-renders or retry loops never flood `client.log`, and guaranteed
  * never to throw inside a catch/error path.
  */

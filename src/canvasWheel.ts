@@ -1,9 +1,13 @@
-import { tlenv } from 'tldraw'
+import { tlenv, type Editor } from 'tldraw'
 
 /** Chrome and Firefox report a trackpad pinch as a wheel with Control held. This is the most one of them zooms, as in tldraw. */
 const MOST_ZOOM = 10
 
 type Wheel = Pick<WheelEvent, 'deltaX' | 'deltaY' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>
+
+export function wheelZoomToolActive(editor: Editor): boolean {
+  return editor.isIn('zoom') && !editor.inputs.getIsEditing()
+}
 
 /**
  * What the canvas makes of a wheel, for one it didn't receive itself: over a

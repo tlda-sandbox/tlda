@@ -9,6 +9,11 @@
  * Where it is unclear whether a sentence ends, it doesn't: a piece that is too
  * long only loses approval too easily, while a fragment could keep approval
  * after the rest of its sentence changed.
+ *
+ * A displayed equation in the middle of a sentence is a piece of its own, and
+ * reads the same when all of it does. The words around it are still one
+ * sentence with it: each piece of them has the whole sentence, equation and
+ * all, in its key, so a change anywhere in it is a change to all of them.
  */
 
 const MATH = new Set(['equation', 'align', 'alignat', 'flalign', 'gather', 'multline', 'eqnarray', 'displaymath', 'math', 'dmath'])
@@ -26,6 +31,12 @@ const ABBREVIATION = /^(?:al|etc|cf|vs|eg|ie|resp|approx|fig|figs|eq|eqs|eqn|eqn
 const DEFINERS = new Set(['newcommand', 'renewcommand', 'providecommand', 'DeclareRobustCommand', 'DeclareMathOperator', 'def', 'gdef', 'edef', 'xdef', 'let', 'newenvironment', 'renewenvironment', 'newtheorem', 'NewDocumentCommand', 'RenewDocumentCommand', 'ProvideDocumentCommand', 'DeclareDocumentCommand', 'NewDocumentEnvironment', 'DeclarePairedDelimiter', 'DeclarePairedDelimiterX', 'DeclarePairedDelimiterXPP', 'newif', 'newtcolorbox', 'newsavebox'])
 /** Conditionals of TeX itself and its packages that take no \fi of their own in the source. */
 const NOT_CONDITIONAL = new Set(['\\ifthenelse', '\\iff', '\\ifx@'])
+
+/** Whether a token starts a displayed equation, or ends one. */
+const [opensDisplay, closesDisplay] = [['begin', '\\['], ['end', '\\]']].map(([edge, bracket]) => {
+  const edges = new Set([bracket, ...[...MATH].filter(name => name !== 'math').flatMap(name => [`\\${edge}{${name}}`, `\\${edge}{${name}*}`])])
+  return t => t === '$$' || (t[0] === '\\' && edges.has(t))
+})
 
 const isWord = token => /^[\p{L}\p{N}]/u.test(token)
 const isCommand = token => token.length > 1 && token[0] === '\\' && /[A-Za-z@]/.test(token[1])
@@ -60,6 +71,8 @@ export function texTokens(text) {
       if (text[i] === '\n' || (text[i] === '\r' && text[i + 1] === '\n')) { par = space = true; glued = false }
       continue
     }
+    // One space between two words, which is most of them.
+    if (c === ' ' && text[i + 1] > ' ' && text[i + 1] !== '~') { space = true; glued = false; i++; continue }
     if (/\s/.test(c) || c === '~') {
       const run = /^[\s~]+/.exec(text.slice(i, i + 4096))[0]
       if ((run.match(/\n/g) ?? []).length > 1) par = true
@@ -159,11 +172,63 @@ function definition(tokens, at) {
   return { name: environment ? `{${name}}` : name, to: j }
 }
 
+const isConditional = t => /^\\(?:if|(?:else|fi)$)/.test(t) && !NOT_CONDITIONAL.has(t)
+
+/**
+ * The tokens of one sentence, with each display in it apart from the words
+ * before and after it. It stays whole where a display could print otherwise
+ * than it reads: in the argument of a command, or beside a conditional or a
+ * definition, which are the sentence's and not the display's.
+ */
+function displaysApart(own) {
+  if (own.some(({ t, raw }) => !raw && isCommand(t) && (isConditional(t) || DEFINERS.has(plain(t.slice(1)))))) return [{ own }]
+  const pieces = [], groups = []
+  let from = 0, inside = false
+  own.forEach(({ t, raw }, n) => {
+    if (raw) return
+    if (inside) {
+      if (!closesDisplay(t)) return
+      pieces.push({ own: own.slice(from, n + 1), display: true })
+      from = n + 1; inside = false
+      // The end of a group around it is no word of either, and is often on its last line.
+      while (own[from]?.t === '}' && groups.length) from++
+    } else if (opensDisplay(t) && !groups.includes('argument')) {
+      if (n > from) pieces.push({ own: own.slice(from, n) })
+      from = n; inside = true
+    } else if (t === '{') groups.push(n && (isCommand(own[n - 1].t) || /^[}\]]$/.test(own[n - 1].t)) ? 'argument' : 'group')
+    else if (t === '}') groups.pop()
+  })
+  if (inside) return [{ own }]
+  if (from < own.length) pieces.push({ own: own.slice(from) })
+  return pieces
+}
+
+/** The commands some tokens use, and the files those print. */
+function usedBy(own, text) {
+  const uses = new Set(), files = []
+  own.forEach(({ t, raw }, n) => {
+    if (raw || !isCommand(t)) return
+    uses.add(t)
+    const environment = /^\\(?:begin|end)\{(.*)\}$/.exec(t)?.[1]
+    if (environment) uses.add(`{${environment}}`)
+    if (FILE_COMMANDS.has(plain(t.slice(1)))) {
+      let j = n + 1
+      while (own[j]?.t === '[') j = pastGroup(own, j)
+      const to = own[j]?.t === '{' ? pastGroup(own, j) : j
+      files.push(to > j + 1 ? text.slice(own[j].to, own[to - 1].from).trim() : '')
+    }
+  })
+  return { uses, files }
+}
+
 /**
  * The sentences of a file, in order, with what it defines and which files it
  * reads. A sentence is `{ key, from, to, tokens, uses, files, inside }`: `key`
  * is what it says, `uses` the commands in it, `files` those it prints, and
- * `inside` the conditionals around it.
+ * `inside` the conditionals around it. One with a display in it comes as
+ * several: each display, which says so as `display`, and the words before,
+ * between and after them. Those have `own`, what they say by themselves, which
+ * is `telling` from three words up. All but the first have `joins`.
  */
 export function texSentences(text) {
   const tokens = texTokens(text)
@@ -174,23 +239,18 @@ export function texSentences(text) {
   let lists = 0, floats = 0, heading = null, afterCommand = null, definedTo = 0
   let n = 0
   const defining = () => n < definedTo
+  // Whether the sentence so far has a display in it, and the token that ended the last one.
+  let displays = false, displayed = -1
   const cut = end => {
     if (end <= start) return
-    const own = tokens.slice(start, end)
-    const uses = new Set(), files = []
-    own.forEach(({ t, raw }, n) => {
-      if (raw) return
-      if (isCommand(t)) uses.add(t)
-      const environment = /^\\(?:begin|end)\{(.*)\}$/.exec(t)?.[1]
-      if (environment) uses.add(`{${environment}}`)
-      if (isCommand(t) && FILE_COMMANDS.has(plain(t.slice(1)))) {
-        let j = n + 1
-        while (own[j]?.t === '[') j = pastGroup(own, j)
-        const to = own[j]?.t === '{' ? pastGroup(own, j) : j
-        files.push(to > j + 1 ? text.slice(own[j].to, own[to - 1].from).trim() : '')
-      }
+    const whole = tokens.slice(start, end), pieces = displays ? displaysApart(whole) : [{ own: whole }]
+    displays = false
+    const says = own => own.map(({ t }) => t).join('\u001f')
+    const all = usedBy(whole, text), key = says(whole)
+    pieces.forEach(({ own, display }, piece) => {
+      const its = pieces.length === 1 ? { key, ...all } : display ? { key: says(own), ...usedBy(own, text) } : { key: `${key}\u001e${piece}`, ...all, own: says(own), telling: own.filter(({ t }) => isWord(t)).length > 2 }
+      sentences.push({ from: own[0].from, to: own.at(-1).to, tokens: own, ...its, ...(display && { display }), ...(piece > 0 && { joins: true }), inside: [...conditions] })
     })
-    sentences.push({ key: own.map(({ t }) => t).join('\u001f'), from: own[0].from, to: own.at(-1).to, tokens: own, uses, files, inside: [...conditions] })
     start = end
   }
   /** A conditional between sentences belongs to none of them; it is in their `inside`. */
@@ -210,6 +270,28 @@ export function texSentences(text) {
     if (tokens[j].t === '.' && isWord(before.t) && !tokens[j].space && (/^\p{L}$/u.test(before.t) || ABBREVIATION.test(before.t))) return false
     return true
   }
+  /**
+   * Whether a new sentence starts at `at`, right after a display that has no
+   * full stop. After a blank line it does. Without one it does at a capital, if
+   * the display ends in no punctuation at all: "for all $n$ with \[…,\] Theorem
+   * 2 holds" goes on. A name can still be taken for a beginning. That makes two
+   * pieces of one sentence, and each has to be word for word what was approved,
+   * so nothing changed is ever green. All it costs is that one half can stay
+   * green beside the other, which isn't.
+   */
+  const startsAfterDisplay = (at, par) => {
+    if (par) return !/^\\(?:label$|end\{)/.test(tokens[at].t)
+    if (!/^\p{Lu}/u.test(tokens[at].t)) return false
+    let j = at - 1
+    for (;;) {
+      while (j > start && /^(?:[)\]}]|\$\$|\\\]|\\\\|\\end\{.*\}|\\(?:nonumber|notag|qedhere))$/.test(tokens[j].t)) j--
+      let label = j
+      while (label > start && tokens[label].t !== '\\label' && j - label < 14) label--
+      if (tokens[label].t !== '\\label' || pastGroup(tokens, label + 1) <= j) break
+      j = label - 1
+    }
+    return !/^[.,;:?!]$/.test(tokens[j].t)
+  }
   const nothingYet = at => at <= start
   const mustBreak = at => {
     const last = tokens[at - 1]?.t
@@ -220,7 +302,7 @@ export function texSentences(text) {
     const { t, raw, space, par } = tokens[n]
     if (raw) { afterCommand = null; continue }
     if (n > start && splits()) {
-      if (par && (heading === null) && mustBreak(n)) cut(n)
+      if (heading === null && ((par && mustBreak(n)) || (displayed === n - 1 && startsAfterDisplay(n, par)))) cut(n)
       else if (space && ended(n) && (/^\p{Lu}/u.test(t) || /^[$`([\\]/.test(t)) && !REFERENCE.test(plain(t))) cut(n)
     }
     if (isCommand(t)) {
@@ -228,6 +310,8 @@ export function texSentences(text) {
       const environment = /^\\(begin|end)\{(.*)\}$/.exec(t)
       if (environment) {
         const base = plain(environment[2])
+        if (opensDisplay(t)) displays = true
+        if (closesDisplay(t)) displayed = n
         if (environment[1] === 'begin') {
           if (splits() && !WHOLE.has(base)) { if (LISTS.has(environment[2]) ? ended(n) : true) cut(n) }
           open.push({ environment: base, splits: splits() && !WHOLE.has(base) })
@@ -297,6 +381,8 @@ export function texSentences(text) {
       else if (closed?.caption && splits()) cut(n + 1)
       afterCommand = null
     } else {
+      if (opensDisplay(t)) displays = true
+      if (closesDisplay(t)) displayed = n
       if (t === '$' || t === '$$' || t === '\\[' || t === '\\]' || t === '\\(' || t === '\\)') {
         if (open.at(-1).formula) open.pop()
         else if (t !== '\\]' && t !== '\\)') open.push({ formula: true, splits: false })

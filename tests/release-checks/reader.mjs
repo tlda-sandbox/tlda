@@ -49,7 +49,7 @@ export async function penButtonTaps(page, touch) {
 // on each frame: its first report carries the geometry the browser is about to
 // paint, after resize observers have made their corrections. Reading in the
 // animation frame itself would see text mid-move and report jumps nobody sees.
-function installRecorder() {
+export function installRecorder() {
   if (window.__painted) return
   const panel = () => {
     let best = null

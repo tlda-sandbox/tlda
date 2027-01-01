@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 
-test('fleet chat returns the transport settlement to the shared composer', () => {
+test('fleet chat returns early acceptance only after the outbox write', () => {
   const source = fs.readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
   const start = source.indexOf('const composerSend =')
   const end = source.indexOf('\n\n  const composerCommand', start)
   const composerSend = source.slice(start, end)
   assert.ok(start >= 0 && end > start)
-  assert.match(composerSend, /const settlement = \(async \(\) => \{[\s\S]*return \{ accepted: true as const, settlement \}/)
+  assert.match(composerSend, /onQueued: \(\) => \{ queued = true \}/)
+  assert.match(composerSend, /return queued \? \{ accepted: true as const, settlement \} : settlement/)
 })
 
 test('failed chat send leaves the exact composer text and durable draft intact', async () => {

@@ -3,10 +3,11 @@
 // The steps come from what went wrong: clicking into another chat and having
 // words go nowhere (Nov 13), losing words while touching nothing (Dec 2), and
 // a message sent without its last sentence (Dec 25).
-import { createDocument } from './app-copy.mjs'
-import { HELPER, openPeople, OTHER_HELPER } from './people.mjs'
+import { createDocument, drawChats } from './app-copy.mjs'
+import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { VOCABULARY, addMicrophone, addSpeechService } from './speech.mjs'
+import { checkFailedMicStop } from './stop-dictation.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -31,7 +32,7 @@ export async function prepare({ copy, appDir, dir }) {
 const spoken = text => (text.toLowerCase().match(/[a-z]+/g) ?? []).filter(word => VOCABULARY.includes(word))
 const list = words => words.length ? `“${words.join(' ')}”` : 'nothing'
 
-export async function run({ browser, browserOrigin: origin, project, screen, report, only = '', place = 'a document' }) {
+export async function run({ browser, origin: server, browserOrigin: origin, project, screen, people, report, only = '', place = 'a document' }) {
   const front = place === 'the front page' // which has one chat, on no canvas
   const { context: contextOptions, engine } = SCREENS[screen]
   const touch = engine === 'webkit'
@@ -42,7 +43,16 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   const page = await context.newPage()
   page.setDefaultTimeout(15_000)
   page.on('pageerror', error => pageErrors.push(String(error?.message || error).slice(0, 300)))
+  let committedLosses = 0
+  let transcriptFinals = 0
+  page.on('console', message => {
+    const line = message.text()
+    if (line.startsWith('voice: COMMITTED TEXT LOST')) committedLosses++
+    if (line.startsWith('voice: assembly: append final')) transcriptFinals++
+  })
   const speech = await addSpeechService(page)
+  // Words appear as you say them in Compact; a phone starts on Roomy.
+  await drawChats(server, READER.id, 'compact')
   const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
   await page.goto(front ? `${origin}/?name=reader` : `${origin}/?project=${project}&name=reader${screen === 'iphone' ? '' : '&fleetLayout=3-col'}`)
   await page.waitForFunction(front => !!window.__tldraw_editor__ !== front && document.querySelector('.fleet-chat-shape textarea'), front, { timeout: 60_000 })
@@ -78,6 +88,12 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     const got = await inBox(i)
     return got.join(' ') === wanted.join(' ') ? [] : [`${where} had ${list(got)}, and not ${list(wanted)}`]
   }
+  const sayAndCommit = async said => {
+    const before = transcriptFinals
+    await speech.say(said)
+    if (!await until(() => transcriptFinals > before, 6000)) throw new Error('no final arrived for the spoken draft')
+  }
+  const lostWhile = (before, action) => committedLosses === before ? [] : [`a committed-text warning appeared ${action}`]
 
   const step = async (name, body, where = 'in the message box') => {
     if (!name.includes(only)) return
@@ -93,6 +109,20 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
     if (!outcome.ok) await report.evidence(name, { page }, await page.evaluate(() => window.__voiceLogs?.slice(-120) ?? null).catch(() => null))
+    report.step(outcome)
+  }
+
+  for (const [name, hold] of [['a second tap stops dictation after another microphone failure', false], ['stopping dictation releases a late microphone without touching the draft', true]]) {
+    if (!name.includes(only)) continue
+    const outcome = { name, places: [] }
+    try {
+      await checkFailedMicStop({ page, field: boxOf(0), mic: chat(0).locator('.fleet-composer-mic-toggle'), press, speech, hold, stopByStatus: hold })
+      outcome.places.push({ where: 'in the message box', ok: true, problems: [] })
+    } catch (error) {
+      outcome.error = error.message
+      await report.evidence(name, { page }, await page.evaluate(() => window.__voiceLogs?.slice(-120)))
+    }
+    outcome.ok = !outcome.error
     report.step(outcome)
   }
 
@@ -132,6 +162,29 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     return [`of ${list(said)}, the message had ${list(went.slice(0, went.length - box.length))} and the box had ${list(box)}`]
   })
 
+  await step('sending and deleting text leave no committed-text warning', async () => {
+    const before = committedLosses
+    const [sentWords, deletedWords, nextWords] = [words(4), words(3), words(3)]
+    await sayAndCommit(sentWords)
+    await page.keyboard.press('Enter')
+    const accepted = await until(async () => {
+      const stored = await people.storedFromReader(sentWords.slice(1).join(' '))
+      return stored.some(row => has(spoken(row.text || row.content || row.snippet || ''), sentWords))
+    }, 8000)
+    if (!accepted) return ['the server did not store the dictated message']
+
+    await sayAndCommit(deletedWords)
+    const problems = await shows(0, deletedWords, 'the new draft')
+    await boxOf(0).focus()
+    await boxOf(0).evaluate(box => box.select())
+    await page.keyboard.press('Backspace')
+    if (await boxOf(0).inputValue() !== '') problems.push('Backspace did not clear the selected draft')
+    await sleep(500)
+    await sayAndCommit(nextWords)
+    problems.push(...await shows(0, nextWords, 'the draft after deletion'))
+    return [...problems, ...lostWhile(before, 'after an accepted send or a deletion')]
+  })
+
   if (names.length > 1) {
     await step('clicking into another chat while you talk puts your words there', async () => {
       await boxOf(1).fill('') // this puts the cursor there, so go back
@@ -147,7 +200,59 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       await boxOf(1).fill('')
       return problems
     }, 'in the message boxes')
+
+    await step('switching chats keeps both drafts without a committed-text warning', async () => {
+      await boxOf(1).fill('')
+      await press(boxOf(0))
+      const before = committedLosses
+      const [first, second] = [words(4), words(3)]
+      await sayAndCommit(first)
+      const problems = await shows(0, first, 'the first chat before switching')
+      const firstDraft = await boxOf(0).inputValue()
+      await press(boxOf(1))
+      await sayAndCommit(second)
+      problems.push(...await shows(1, second, 'the second chat'))
+      await press(boxOf(0))
+      if (await boxOf(0).inputValue() !== firstDraft) problems.push('the first draft changed while the second chat had dictation')
+      return [...problems, ...lostWhile(before, 'while switching chats')]
+    }, 'in both chats')
   }
+
+  if (!front && screen !== 'iphone') await step('switching between a chat and a note keeps both drafts without a committed-text warning', async () => {
+    const before = committedLosses
+    const [first, second] = [words(4), words(3)]
+    await sayAndCommit(first)
+    const problems = await shows(0, first, 'the chat before switching')
+    const chatDraft = await boxOf(0).inputValue()
+    const noteId = 'shape:dictation-switch-note'
+    await page.evaluate(id => {
+      const editor = window.__tldraw_editor__
+      const at = editor.screenToPage({ x: innerWidth * 0.72, y: innerHeight * 0.45 })
+      editor.createShape({ id, type: 'math-note', x: at.x, y: at.y, props: { w: 200, h: 100, text: '' } })
+      editor.setEditingShape(id)
+    }, noteId)
+    const note = page.locator(`[data-shape-id="${noteId}"] .cm-content`)
+    try {
+      await note.waitFor()
+      if (!await until(() => speech.connected(), 8000)) throw new Error('dictation did not reach the note')
+      await sayAndCommit(second)
+      if (!await until(async () => spoken(await note.innerText()).join(' ') === second.join(' '), 6000)) {
+        problems.push('the note did not contain the words dictated into it')
+      }
+      const noteDraft = await note.innerText()
+      await press(boxOf(0))
+      if (await boxOf(0).inputValue() !== chatDraft) problems.push('dictating in the note changed the chat draft')
+      await page.evaluate(id => { window.__tldraw_editor__.setEditingShape(id) }, noteId)
+      if (await note.innerText() !== noteDraft) problems.push('returning to the note changed its draft')
+      return [...problems, ...lostWhile(before, 'while switching between chat and note')]
+    } finally {
+      await page.evaluate(id => {
+        const editor = window.__tldraw_editor__
+        editor.setEditingShape(null)
+        editor.deleteShapes([id])
+      }, noteId)
+    }
+  }, 'in the chat and the note')
 
   // In a document a chat's filter button is on a layer of its own; there the step above switches.
   if (front) await step('pointing the chat at another agent while you talk leaves your words with the first', async () => {
@@ -217,4 +322,5 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
 
   report.page([{ pageErrors, notes: [] }])
   await context.close()
+  await drawChats(server, READER.id, null)
 }

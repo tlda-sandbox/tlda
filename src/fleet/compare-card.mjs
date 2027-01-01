@@ -276,7 +276,7 @@ export function comparePassages(parsed) {
       if (original) was = words
       const shown = [was, words.replace(/\*\*[\s\S]*?\*\*/g, '').replaceAll('~~', ''), words.replace(/~~[\s\S]*?~~/g, '')]
       passages.push({
-        file: entry.file, line: entry.line, slot: entry.slotId ?? null, option: entry.optionIds?.[option] ?? entry.optionIds?.[0] ?? null,
+        group: next, file: entry.file, line: entry.line, slot: entry.slotId ?? null, option: entry.optionIds?.[option] ?? entry.optionIds?.[0] ?? null,
         shown: [...new Set(shown)].filter(text => text?.trim()),
       })
       if (!original) option++
@@ -284,6 +284,26 @@ export function comparePassages(parsed) {
     heading = ''
   }
   return passages
+}
+
+// Segment the prose with the math masked at its original UTF-16 offsets.
+// A full stop inside a formula never ends a piece of context.
+const sentences = new Intl.Segmenter('en', { granularity: 'sentence' })
+export function contextPieces(markdown) {
+  const masked = markdown.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$|`[^`]+`|\[[^\]]+\]\([^)]+\)/g,
+    span => 'X'.repeat(span.length)).replace(/(?<!\n)\n(?!\n)/g, ' ')
+  const pieces = []
+  let start = 0
+  for (const { index, segment } of sentences.segment(masked)) {
+    if (/\b(?:e\.g|i\.e|Dr|Mr|Mrs|Prof|Fig|Eq|vs|al)\.\s*$/i.test(segment)) continue
+    const end = index + segment.length
+    if (markdown.slice(start, end).trim()) {
+      pieces.push(markdown.slice(start, end))
+      start = end
+    }
+  }
+  if (markdown.slice(start).trim()) pieces.push(markdown.slice(start))
+  return pieces
 }
 
 /**

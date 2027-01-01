@@ -13,3 +13,24 @@ export function createMintProgressNotice({ getAgent, chat }) {
     return chat('fleet:tlda', entry.ownerId, text, metadata)
   }
 }
+
+// The mailbox and its reservation identify one mint, even if two agents
+// were requested with the same name and directory. null means it resumed.
+export function recordMintPressure(entry, daemonKey, message, spawnLibrarian) {
+  if (entry?.kind !== 'spawn' || !['pending', 'expired'].includes(entry.status)) return
+  const { meta } = entry
+  if (entry.id !== message.mailbox_id || !daemonKey || meta.daemonKey !== daemonKey ||
+    !meta.agentId || meta.agentId !== message.agent_id || meta.launchHold === null) return
+  if (message.level === null) {
+    meta.launchHold = null
+    spawnLibrarian.setLaunchHeld(meta.agentId, false)
+    return
+  }
+  const at = Date.parse(message.observed_at)
+  if (!Number.isSafeInteger(message.level) || message.level < 2 || !Number.isFinite(at)) return
+  const first = !meta.launchHold
+  meta.launchHold = `High memory pressure on ${meta.machineId} (level ${message.level} at ${new Date(at).toISOString()}). The agent hasn't started. The launch is queued until pressure drops. Another request can start a duplicate.`
+  if (!first) return
+  spawnLibrarian.setLaunchHeld(meta.agentId, true)
+  return meta.launchHold
+}

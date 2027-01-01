@@ -47,14 +47,14 @@ function request(ws, id, type, payload) {
       const message = JSON.parse(String(raw))
       if (message.id !== id) return
       ws.off('message', onMessage)
-      if (message.error) reject(new Error(message.error)); else resolve(message.result)
+      if (message.error) reject(new Error(message.error.message || JSON.stringify(message.error))); else resolve(message.result)
     }
     ws.on('message', onMessage)
     ws.send(JSON.stringify({ id, type, ...payload }))
   })
 }
 
-test('server chat routing does not call the full roster for label recipients', async () => {
+test('label delivery, roster preview and agent search avoid full roster reads', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-chat-roster-wire-'))
   const dbPath = join(dir, 'fleet.db')
   const store = new FleetStore(dbPath, { taskDoc: false })
@@ -97,6 +97,13 @@ test('server chat routing does not call the full roster for label recipients', a
         _tempId: 'full-roster-wire',
       })
       assert.deepEqual(result.recipients, ['fleet:agent-777'])
+
+      const page = await request(ws, 2, 'fleet-roster-truth', {})
+      assert.equal(page.shown, 50)
+      assert.ok(page.matched >= 1200)
+      assert.equal(page.agents.length, 50)
+      const search = await request(ws, 3, 'fleet-search', { eventType: 'agent', limit: 7 })
+      assert.deepEqual(search.results.map(row => row.agentId), page.agents.slice(0, 7).map(agent => agent.id))
     } finally {
       ws?.close()
       child.kill('SIGTERM')

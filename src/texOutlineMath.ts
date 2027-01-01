@@ -240,25 +240,6 @@ export function findOutlineMathSpans(body: string): OutlineMathSpan[] {
   return spans
 }
 
-/**
- * Replace every math span with an equal-length neutral placeholder (`x`,
- * preserving `\n`) before Markdown parsing so `*` or `_` inside math (e.g.
- * `$a * b$`, `$f_1$ and $f_2$`) can never be paired into bogus `<em>` emphasis,
- * while every character offset in the Markdown AST stays identical to `body`.
- */
-export function maskMathSpans(body: string, spans: readonly OutlineMathSpan[]): string {
-  if (spans.length === 0) return body
-  let out = ''
-  let cursor = 0
-  for (const span of spans) {
-    if (span.from < cursor) continue
-    out += body.slice(cursor, span.from)
-    out += body.slice(span.from, span.to).replace(/[^\n]/g, 'x')
-    cursor = span.to
-  }
-  return out + body.slice(cursor)
-}
-
 /** Render one math span to KaTeX HTML, returning null on empty input or unexpected failure. */
 export function renderOutlineMathHtml(
   tex: string,
@@ -278,11 +259,4 @@ export function renderOutlineMathHtml(
   } catch {
     return null
   }
-}
-
-/** Extract the project slug from an outline endpoint like `/api/projects/<name>/tex-outline`. */
-export function projectFromOutlineEndpoint(endpoint: string): string | null {
-  const match = /\/api\/projects\/([^/?#]+)\/tex-outline(?:[/?#]|$)/.exec(endpoint)
-  if (!match) return null
-  try { return decodeURIComponent(match[1]) } catch { return match[1] }
 }

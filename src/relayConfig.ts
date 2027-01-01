@@ -20,7 +20,7 @@ export interface RelayAwareConfig {
   basePath: string
   publicationUrl?: string
   classroomCourseUrl?: string
-  historyClock?: { stretches: Array<{ from: string; to: string; speed?: number }>; tour?: unknown[]; viewer?: string }
+  historyClock?: { stretches: Array<{ from: string; to: string; speed?: number }>; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: Array<{ from: string; project: string; version?: string }> }
   publication?: 'paper'
   allowServerParam?: boolean
 }

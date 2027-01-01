@@ -52,10 +52,13 @@ with tempfile.TemporaryDirectory(prefix="oneshot-entry-") as tmp:
         "publish-item.sh",
         "resolve-publish-destination.py",
         "strip-discussion.py",
+        "strip-script-comments.mjs",
+        "vendor/acorn.mjs",
     ]:
         put(course / "bin" / name, (COURSE_LIB / name).read_text())
     put(course / "index.qmd", "Synthetic index\n")
     put(course / "sample.qmd", "Synthetic sample\n")
+    put(course / "_quarto.yml", "book:\n  chapters:\n    - index.qmd\n    - sample.qmd\n")
     git(course, "add", ".")
     git(course, "commit", "-qm", "Synthetic course")
     index = course / "_projects" / "index"
@@ -90,7 +93,9 @@ with tempfile.TemporaryDirectory(prefix="oneshot-entry-") as tmp:
             path = urlsplit(self.path).path
             if path in ("/api/projects/index", "/api/projects/sample"):
                 name = path.split("/")[-1]
-                payload = json.dumps({"name": name, "mainFile": name + ".qmd"}).encode()
+                payload = json.dumps(
+                    {"name": name, "documentRoots": [name + ".qmd"]}
+                ).encode()
             elif path == "/api/projects/sample/published-tree":
                 payload = json.dumps(
                     {

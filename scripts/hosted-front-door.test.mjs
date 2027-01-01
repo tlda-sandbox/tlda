@@ -76,5 +76,20 @@ test('tlda being down is a 502 that logs no request content', async t => {
 
 test('a weak token or an upstream off this machine is refused at start', () => {
   assert.throws(() => createFrontDoor({ token: 'short', upstream: 'http://127.0.0.1:1' }), /64 lowercase hex/)
+  assert.throws(() => createFrontDoor({ tokens: [], upstream: 'http://127.0.0.1:1' }), /at least one token/)
+  assert.throws(() => createFrontDoor({ tokens: [token, 'short'], upstream: 'http://127.0.0.1:1' }), /64 lowercase hex/)
+  assert.throws(() => createFrontDoor({ tokens: [token, token], upstream: 'http://127.0.0.1:1' }), /distinct/)
   assert.throws(() => createFrontDoor({ token, upstream: 'http://example.com' }), /on this machine/)
+})
+
+test('multiple tokens are each accepted and forwarded as whichever came in', async t => {
+  const second = 'b2'.repeat(32)
+  const f = await setup(t, { token: undefined, tokens: [token, second] })
+  const r1 = await f.send('/mcp/hosted', { headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{"v":1}' })
+  const r2 = await f.send('/mcp/hosted', { headers: { authorization: `Bearer ${second}`, 'content-type': 'application/json' }, body: '{"v":2}' })
+  const r3 = await f.send('/mcp/hosted', { headers: { authorization: `Bearer ${'c3'.repeat(32)}`, 'content-type': 'application/json' }, body: '{"v":3}' })
+  assert.deepEqual([r1.status, r2.status, r3.status], [200, 200, 401])
+  assert.equal(f.seen.length, 2)
+  assert.equal(f.seen[0].headers.authorization, `Bearer ${token}`)
+  assert.equal(f.seen[1].headers.authorization, `Bearer ${second}`)
 })

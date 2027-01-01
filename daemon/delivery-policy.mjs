@@ -14,6 +14,8 @@ import { DAEMON_UP_CLASSES } from '../shared/fleet-daemon-subjects.mjs'
 const DURABLE_TYPES = new Set([
   'activity-event',
   'agent-route',
+  'agent-move-changed',
+  'mint-pressure',
   'agent-context',
   'daemon-warning',
   'jsonl-index',

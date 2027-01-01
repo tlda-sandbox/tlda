@@ -38,7 +38,7 @@ export class FleetSourceEditorTool extends StateNode {
       line: Math.max(1, target?.line || 1),
       title: target?.file || 'Source',
     }).then(id => {
-      if (id && target && (target.highlightId || target.column)) jumpAfterPlacement(id, target)
+      if (id && target && (target.highlightId || target.column || target.outline)) jumpAfterPlacement(id, target)
     })
     this.editor.setCurrentTool('select')
   }

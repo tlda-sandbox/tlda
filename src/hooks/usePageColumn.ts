@@ -45,6 +45,8 @@ export interface PageColumnOptions {
   opacity?: number
   onDragPosition?: (x: number, y: number) => void
   yOffset?: number
+  /** It isn't level yet, and has no pages until it is: only its handle. */
+  waiting?: boolean
   /** False when tucked behind another tab in a stacked lane: hides shapes locally and frees the gutter handle. */
   active?: boolean
   /**
@@ -460,9 +462,10 @@ class PageColumn {
     this.options.onFirstPages?.(now)
   }
 
-  sync() {
+  sync(tidy = true) {
     if (this.destroyed || !this.active) return
     if (!this.handle) this.createHandle()
+    if (this.options.waiting) return
     // Repair shapes deleted out from under us (startup sweep, eraser):
     // loaded accrues only after successful creation, so a missing shape
     // is genuinely gone — drop it so it re-creates below.
@@ -482,7 +485,7 @@ class PageColumn {
       this.yOffset, this.options.prefetch ?? 1,
     )
     if (!range) {
-      if (this.loaded.size > 0) this.removePages([...this.loaded])
+      if (tidy && this.loaded.size > 0) this.removePages([...this.loaded])
       this.tellFirstPages({ coming: false, error: null })
       return
     }
@@ -492,7 +495,7 @@ class PageColumn {
     for (const p of this.loaded) {
       if (p < range.first - 3 || p > range.last + 3) toRemove.push(p)
     }
-    if (toRemove.length > 0) this.removePages(toRemove)
+    if (tidy && toRemove.length > 0) this.removePages(toRemove)
 
     // Add missing pages (sequential fetch)
     const toAdd: number[] = []
@@ -615,6 +618,9 @@ export function usePageColumn(
     col.setActive(options.active ?? true)
     col.setColumnX(options.columnX)
     col.setYOffset(options.yOffset ?? 0)
+    // Moved, or no longer waiting, it can need more pages than it has. The view
+    // can be on its way to those it doesn't.
+    col.sync(false)
   }, [options])
 
   const destroy = useCallback(() => cleanup.current?.(), [])

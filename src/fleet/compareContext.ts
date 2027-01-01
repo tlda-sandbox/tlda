@@ -1,23 +1,16 @@
-/**
- * The passage in a compare() card can be read where it would go: it opens on
- * the change, as big as it always was, and scrolls to the rest of the section
- * above and below.
- *
- * What the card showed goes on setting its size, unseen, and the scrolling text
- * lies over it. So a card is as tall before its section arrives as after, and
- * one whose section can't be had stays as it was.
- */
 import { STORE_HTTP } from '../activeConfig'
 import { log } from '../logger'
-import { attachCardWheel } from './cardWheel'
+import { getPref } from '../preferences'
+import { measureCssScale } from '../shapes/anchoredScrollPhysics.mjs'
+import { contextPieces } from './compare-card.mjs'
 
-interface Passage { file: string; line: number; slot: string | null; option: string | null; shown: string[] }
-interface Section { before: string; after: string; macros?: Record<string, string> }
+interface Passage { group: number; file: string; line: number; slot: string | null; option: string | null; shown: string[] }
+interface Section { revision: string; heading: number; end: number; before: string; after: string; macros?: Record<string, string> }
 
 const KEPT = 200
 const sections = new Map<string, Promise<Section | null> | Section | null>()
-/** How far from its change the reader left each passage: a chat's rows come and go as it scrolls. */
-const places = new Map<string, number>()
+// Remember the exact pieces already shown across virtualization and badge refreshes.
+const expanded = new Map<string, string[]>()
 
 function keep<T>(map: Map<string, T>, key: string, value: T) {
   map.delete(key)
@@ -47,60 +40,156 @@ function sectionOf(project: string, passage: Passage, key: string) {
   return asked
 }
 
-function surround(quote: HTMLElement, { before, after, macros }: Section, key: string, render: (markdown: string, macros?: Record<string, string>) => string) {
-  const doc = quote.ownerDocument, part = (name: string) => { const el = doc.createElement('div'); el.className = `compare-card__${name}`; return el }
-  const size = part('size'), scroll = part('scroll'), change = part('change')
-  size.append(...[...quote.childNodes].map(node => node.cloneNode(true)))
-  size.setAttribute('aria-hidden', 'true')
-  change.append(...quote.childNodes)
-  const beside = (markdown: string, apart: boolean) => {
-    const el = part('around')
-    el.innerHTML = render(markdown, macros)
-    if (apart) el.dataset.apart = ''
-    return el
+type Render = (markdown: string, macros?: Record<string, string>) => string
+type Side = 'before' | 'after'
+type Gap = { pieces: string[]; buttons: HTMLButtonElement[] }
+
+// Count the actual wrapped lines in this chat. Include an equation once,
+// without counting its superscripts or its accessible copy as more lines.
+function lineCount(el: HTMLElement) {
+  const boxes: DOMRect[] = []
+  const range = el.ownerDocument.createRange()
+  function collect(node: Node) {
+    if (node.nodeType === Node.TEXT_NODE) {
+      if (!node.textContent?.trim()) return
+      range.selectNodeContents(node)
+      boxes.push(...range.getClientRects())
+    } else if (node instanceof Element && node.matches('.katex, .katex-display')) {
+      boxes.push(node.getBoundingClientRect())
+    } else node.childNodes.forEach(collect)
   }
-  if (before.trim()) scroll.append(beside(before, /\n\s*\n\s*$/.test(before)))
-  scroll.append(change)
-  if (after.trim()) scroll.append(beside(after, /^\s*\n\s*\n/.test(after)))
-  quote.classList.add('compare-card__passage')
-  quote.replaceChildren(size, scroll)
-  const start = () => change.offsetTop - parseFloat(doc.defaultView!.getComputedStyle(scroll).paddingTop)
-  const settle = () => { scroll.scrollTop = start() + (places.get(key) ?? 0) }
-  settle()
-  // Type that arrives later, or a chat made wider, moves the change: go with it.
-  let width = scroll.clientWidth, top = start()
-  const resized = new ResizeObserver(() => {
-    if (scroll.clientWidth === width && start() === top) return
-    width = scroll.clientWidth
-    top = start()
-    settle()
-  })
-  for (const el of scroll.children) resized.observe(el)
-  scroll.addEventListener('scroll', () => { if (start() === top) keep(places, key, scroll.scrollTop - top) }, { passive: true })
-  const detach = attachCardWheel(scroll)
-  return () => { resized.disconnect(); detach(); quote.classList.remove('compare-card__passage'); quote.replaceChildren(...change.childNodes) }
+  collect(el)
+  let lines = 0, bottom = -Infinity
+  for (const box of boxes) {
+    if (!box.width || !box.height) continue
+    if (box.top >= bottom) lines++
+    bottom = Math.max(bottom, box.bottom)
+  }
+  return lines
 }
 
-/** Gives the passages of a row's compare() cards the sections around them. Returns what undoes the listening. */
-export function addCompareContext(row: HTMLElement, rowKey: string, render: (markdown: string, macros?: Record<string, string>) => string) {
-  const undo: (() => void)[] = []
+function attach(edge: HTMLElement, side: Side, gap: Gap, key: string, render: Render, section: Section) {
+  const up = side === 'before'
+  const chunks = expanded.get(key) ?? []
+  const insert = () => {
+    const part = edge.ownerDocument.createElement('div')
+    part.className = 'compare-card__context'
+    part.dataset.side = side
+    if (up) edge.after(part)
+    else edge.before(part)
+    return part
+  }
+  // The chat's large virtual scroll offset loses fractional pixels. Keep
+  // prepends on whole CSS pixels without fixing their height on reflow.
+  const align = (part: HTMLElement) => {
+    if (!up) return
+    const height = part.getBoundingClientRect().height / measureCssScale(edge)
+    const padding = parseFloat(getComputedStyle(part).paddingTop)
+    part.style.paddingTop = (padding + Math.round(height) - height) + 'px'
+  }
+  for (const chunk of chunks) {
+    const part = insert()
+    part.innerHTML = render(chunk, section.macros)
+    align(part)
+  }
+  const button = edge.ownerDocument.createElement('button')
+  button.type = 'button'
+  button.className = 'compare-card__more'
+  button.dataset.compareMore = side
+  if (up) button.dataset.growUp = ''
+  button.setAttribute('aria-label', up ? 'Show more before this passage' : 'Show more after this passage')
+  button.onclick = () => {
+    const part = insert()
+    const min = getPref('compare-context-lines')
+    let chunk = ''
+    do {
+      chunk = up ? gap.pieces.pop()! + chunk : chunk + gap.pieces.shift()!
+      part.innerHTML = render(chunk, section.macros)
+    } while (gap.pieces.length && lineCount(part) < min)
+    align(part)
+    chunks.push(chunk)
+    keep(expanded, key, chunks)
+    if (!gap.pieces.length) for (const b of gap.buttons) b.remove()
+  }
+  gap.buttons.push(button)
+  edge.append(button)
+}
+
+export function addCompareContext(row: HTMLElement, rowKey: string, render: Render) {
+  const edges: HTMLElement[] = []
   let gone = false
   row.querySelectorAll<HTMLElement>('.compare-card[data-compare-passages]').forEach((card, c) => {
     const project = card.dataset.compareProject!
     let passages: (Passage | null)[]
-    try { passages = JSON.parse(decodeURIComponent(card.dataset.comparePassages!)) } catch { return }
+    try { passages = JSON.parse(decodeURIComponent(card.dataset.comparePassages!)) } catch (error) {
+      if (!(error instanceof SyntaxError || error instanceof URIError)) throw error
+      // Leave the original comparison readable without the invalid context lookup.
+      delete card.dataset.comparePassages
+      log.warn('chat', 'Invalid compare card data', { project, rowKey, error: String(error) })
+      return
+    }
     const quotes = card.querySelectorAll<HTMLElement>(':scope > .compare-card__body > blockquote')
     if (quotes.length !== passages.length) return
+    const groups = new Map<number, { passage: Passage; first: HTMLElement; last: HTMLElement }>()
     passages.forEach((passage, i) => {
       if (!passage) return
-      const key = JSON.stringify([project, passage]), place = JSON.stringify([rowKey, c, i])
-      const add = (section: Section | null) => {
-        if (section && !gone && (section.before.trim() || section.after.trim())) undo.push(surround(quotes[i], section, place, render))
-      }
-      const section = sectionOf(project, passage, key)
-      if (section instanceof Promise) void section.then(add)
-      else add(section)
+      const group = groups.get(passage.group)
+      if (group) group.last = quotes[i]
+      else groups.set(passage.group, { passage, first: quotes[i], last: quotes[i] })
     })
+    const edge = () => {
+      const el = row.ownerDocument.createElement('div')
+      el.className = 'compare-card__edge'
+      edges.push(el)
+      return el
+    }
+    const entries = [...groups.values()].map(({ passage, first, last }) => {
+      const before = edge(), after = edge()
+      first.prepend(before)
+      last.append(after)
+      const key = JSON.stringify([project, passage])
+      return { before, after, file: passage.file, key: JSON.stringify([rowKey, c, key]), section: sectionOf(project, passage, key) }
+    })
+    const fill = (sections: (Section | null)[]) => {
+      if (gone) return
+      const bySection = new Map<string, number[]>()
+      sections.forEach((section, i) => {
+        if (!section) return
+        const id = JSON.stringify([entries[i].file, section.revision, section.heading])
+        if (!bySection.has(id)) bySection.set(id, [])
+        bySection.get(id)!.push(i)
+      })
+      for (const indices of bySection.values()) {
+        indices.sort((a, b) => sections[a]!.before.length - sections[b]!.before.length)
+        for (let n = 0; n <= indices.length; n++) {
+          const left = indices[n - 1], right = indices[n]
+          const a = sections[left], b = sections[right]
+          const text = b ? b.before.slice(a?.end ?? 0) : a!.after
+          const sides: [number, Side][] = []
+          if (a) sides.push([left, 'after'])
+          if (b) sides.push([right, 'before'])
+          const gap: Gap = { pieces: contextPieces(text), buttons: [] }
+          for (const [i, side] of sides) {
+            const shown = expanded.get(entries[i].key + side)
+            if (shown) {
+              const count = shown.reduce((sum, chunk) => sum + contextPieces(chunk).length, 0)
+              gap.pieces.splice(side === 'before' ? -count : 0, count)
+            }
+          }
+          for (const [i, side] of sides) attach(entries[i][side], side, gap, entries[i].key + side, render, sections[i]!)
+          if (!gap.pieces.length) for (const button of gap.buttons) button.remove()
+        }
+      }
+    }
+    const sections = entries.map(entry => entry.section)
+    if (sections.some(s => s instanceof Promise)) void Promise.all(sections).then(fill)
+    else fill(sections as (Section | null)[])
   })
-  return () => { gone = true; for (const stop of undo) stop() }
+  return () => {
+    gone = true
+    for (const edge of edges) {
+      edge.parentElement?.querySelectorAll(':scope > .compare-card__context').forEach(part => part.remove())
+      edge.remove()
+    }
+  }
 }

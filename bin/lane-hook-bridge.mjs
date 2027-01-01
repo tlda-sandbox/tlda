@@ -15,6 +15,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { resolveLaneArtifacts } from '../agent-launch/harness/lane-hooks.mjs'
+import { canonicalMuseToolName } from '../shared/agent-mode.mjs'
 import { matcherMatches } from './policy-hook.mjs'
 
 export function matcherMatchesTool(matcher, toolName) {
@@ -246,7 +247,7 @@ export function normalizeBridgeInput(raw = {}) {
 
   return {
     rawToolName,
-    canonicalToolName: rawToolName,
+    canonicalToolName: canonicalMuseToolName(rawToolName),
     fallbackToolName: null,
     toolInput: argsObj,
     cwd,

@@ -23,13 +23,42 @@ function replaceSymlink(targetPath, sourcePath) {
   fs.symlinkSync(sourcePath, targetPath)
 }
 
-export const loginPrompt = ({ agentConfigDir = null } = {}) => {
+// Muse loads trusted .mcp.json files from the repository root through the
+// workspace. Project entries shadow user settings and reserve their names
+// even against -c overrides. Never give a project command the agent's env.
+function fleetServerName(cwd, inherited) {
+  if (!cwd || !fs.existsSync(cwd)) return 'tlda'
+  const taken = new Set()
+  for (let dir = fs.realpathSync(cwd); ; dir = path.dirname(dir)) {
+    const file = path.join(dir, '.mcp.json')
+    try {
+      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) {
+        const project = JSON.parse(fs.readFileSync(file, 'utf8'))
+        for (const key of Object.keys(project?.mcpServers ?? {})) taken.add(key)
+      }
+    } catch {
+      // Muse diagnoses unreadable or malformed workspace configuration.
+    }
+    if (dir === path.dirname(dir) || ['.git', '.sl', '.hg'].some(marker => fs.existsSync(path.join(dir, marker)))) break
+  }
+  if (!taken.has('tlda')) return 'tlda'
+  let name = 'tlda_fleet'
+  for (let i = 2; taken.has(name) || Object.hasOwn(inherited, name); i++) name = `tlda_fleet_${i}`
+  return name
+}
+
+function fleetGuidance(serverName) {
+  return serverName === 'tlda' ? '' : `Use only mcp__${serverName}__* for Fleet calls. The workspace owns the separate tlda server.`
+}
+
+export const loginPrompt = ({ agentConfigDir = null, serverName = 'tlda' } = {}) => {
   const lane = agentConfigDir ? resolveLaneArtifacts(agentConfigDir) : null
   const agentsMd = lane?.agentsMdPath || (agentConfigDir ? path.join(agentConfigDir, 'AGENTS.md') : null)
   const laneContract = agentsMd
     ? ` After login, read ${agentsMd} before acting.`
     : ''
-  return `${SYSTEM_MARKER} Call mcp__tlda__login with the tlda MCP server.${laneContract} Then call mcp__tlda__inbox to check for a pending task.`
+  const kickoff = `${SYSTEM_MARKER} Call mcp__${serverName}__login with the ${serverName} MCP server.${laneContract} Then call mcp__${serverName}__inbox to check for a pending task.`
+  return [kickoff, fleetGuidance(serverName)].filter(Boolean).join(' ')
 }
 
 export const capabilities = Object.freeze({
@@ -119,12 +148,18 @@ export function buildCmd(options = {}) {
   assertMuseFleetReady(options, options._capabilities || capabilities)
   const fleet = !!(options.fleetId || options.localAgentId)
   const agentConfigDir = options.harnessOptions?.env?.TLDA_AGENT_CONFIG_DIR || options.env?.TLDA_AGENT_CONFIG_DIR || null
-  const args = buildArgs({ ...options, prompt: options.prompt ?? (fleet && options.includePrompt !== false && !options.resumeId ? loginPrompt({ agentConfigDir }) : undefined) })
+  const args = buildArgs(options)
   const launchEnv = { ...(options.harnessOptions?.env || {}) }
   for (const key of ['META_API_KEY', 'OPENROUTER_API_KEY']) {
     if (Object.hasOwn(launchEnv, key)) throw new Error('Provider credentials must come from the deployment environment, not daemon model configuration')
   }
-  if (fleet) Object.assign(launchEnv, prepareFleetConfig(options))
+  if (fleet) {
+    const { env, serverName } = prepareFleetLaunch(options)
+    Object.assign(launchEnv, env)
+    if (options.prompt == null && options.includePrompt !== false && !options.resumeId) {
+      args.push(loginPrompt({ agentConfigDir, serverName }))
+    }
+  }
   const assignments = Object.entries(launchEnv).map(([key, value]) => {
     if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`Invalid environment variable: ${key}`)
     return `${key}=${sq(value)}`
@@ -173,7 +208,11 @@ export function launchEnvHasApiKey({ env = process.env, harnessOptions = {} } = 
   return Boolean({ ...env, ...(harnessOptions.env || {}) }.META_API_KEY)
 }
 
-export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, model = null, env = process.env, harnessOptions = {}, permissionGrant = null }) {
+export function prepareFleetConfig(options) {
+  return prepareFleetLaunch(options).env
+}
+
+function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, model = null, env = process.env, harnessOptions = {}, permissionGrant = null }) {
   const sourceEnv = { ...env, ...(harnessOptions.env || {}) }
   const sourceRoot = sourceEnv.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
   const identity = localAgentId || fleetId
@@ -201,9 +240,11 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, m
     if (sourceEnv[key]) mcpEnv[key] = sourceEnv[key]
   }
   if (sourceEnv.TLDA_MACHINE_ID) mcpEnv.FLEET_DAEMON_KEY = `${sourceEnv.TLDA_MACHINE_ID}:${mcpEnv.TLDA_ENV}`
+  const serverName = fleetServerName(cwd, settings.mcpServers ?? {})
+  if (settings.mcpServers) delete settings.mcpServers.tlda
   settings.mcpServers = {
     ...(settings.mcpServers || {}),
-    tlda: {
+    [serverName]: {
       transport: 'stdio',
       ...managedMcpCommand({ envName: mcpEnv.TLDA_ENV }),
       env: mcpEnv,
@@ -245,11 +286,12 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, m
   }
 
   // Muse spawns hook subprocesses via `/bin/sh -c` without inheriting the TUI
-  // launch shell's FLEET_* / TLDA_* variables (`settings.mcpServers.tlda.env`
+  // launch shell's FLEET_* / TLDA_* variables (`settings.mcpServers[serverName].env`
   // reaches only the MCP child). Prefix the exact agent identity and config
   // vars inline onto each hook command so `agent-mode-hook.mjs` and
   // `lane-hook-bridge.mjs` never fail closed with `Fault: no-identity`.
   const hookEnvPairs = [
+    ['TLDA_MUSE_FLEET_SERVER', serverName],
     ['FLEET_ID', mcpEnv.FLEET_ID],
     ['FLEET_LOCAL_ID', mcpEnv.FLEET_LOCAL_ID],
     ['FLEET_MINT_ID', mcpEnv.FLEET_MINT_ID],
@@ -290,13 +332,17 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, m
   fs.mkdirSync(target, { recursive: true, mode: 0o700 })
   const modelGuidance = loadModelGuidance({ agentConfigDir, model })
   const targetAgentsMd = path.join(target, 'AGENTS.md')
-  if (modelGuidance) {
+  // Native resume takes no prompt, so it needs the same server instruction.
+  const serverGuidance = fleetGuidance(serverName)
+  if (modelGuidance || serverGuidance) {
     fs.rmSync(targetAgentsMd, { recursive: true, force: true })
     const baseText = lane.agentsMdPath ? fs.readFileSync(lane.agentsMdPath, 'utf8').trim() : ''
-    const combined = [baseText, modelGuidance].filter(Boolean).join('\n\n')
+    const combined = [baseText, modelGuidance, serverGuidance].filter(Boolean).join('\n\n')
     fs.writeFileSync(targetAgentsMd, `${combined}\n`, { mode: 0o600 })
   } else if (lane.agentsMdPath) {
     replaceSymlink(targetAgentsMd, lane.agentsMdPath)
+  } else {
+    fs.rmSync(targetAgentsMd, { force: true })
   }
   if (lane.skillsDir) replaceSymlink(path.join(target, 'skills'), lane.skillsDir)
   if (lane.qualificationsPath) replaceSymlink(path.join(target, 'qualifications.json'), lane.qualificationsPath)
@@ -305,7 +351,7 @@ export function prepareFleetConfig({ fleetId, localAgentId, tmuxSession, name, m
     const authLink = path.join(target, 'auth.json')
     if (!fs.existsSync(authLink)) fs.symlinkSync(auth, authLink)
   }
-  return { ...mcpEnv, XDG_CONFIG_HOME: root }
+  return { serverName, env: { ...mcpEnv, XDG_CONFIG_HOME: root } }
 }
 
 // Where Muse records the session a running process owns.

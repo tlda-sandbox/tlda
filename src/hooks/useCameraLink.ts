@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { onCameraLink } from '../useYjsSync'
+import { broadcastCamera, onCameraLink, saidSince } from '../useYjsSync'
 import { getRole } from '../viewerRole'
 import { getCameraLinked } from '../cameraLink'
 import type { Editor, TLEventInfo } from 'tldraw'
@@ -22,6 +22,14 @@ export function useCameraLink(editorRef: React.MutableRefObject<Editor | null>, 
     if (!getCameraLinked()) return
     // Presentation: only viewers follow by default
     if (isPresentation && getRole() !== 'viewer') return
+    // Two who move at once would each take the other's place, and stay apart. The
+    // later move stands for both: here it was this one, which they may not take
+    // for the later if their clock is ahead, so it is said again.
+    if (!suppressBroadcastRef.current && saidSince(signal)) {
+      const { x, y, z } = editor.getCamera()
+      broadcastCamera(x, y, z)
+      return
+    }
     suppressBroadcastRef.current = true
     if (broadcastTimerRef.current) clearTimeout(broadcastTimerRef.current)
     editor.setCamera({ x: signal.x, y: signal.y, z: signal.z }, { animation: { duration: 80 } })

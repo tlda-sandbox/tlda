@@ -85,7 +85,7 @@ import { clearCompilerCache } from '../lib/clear-compiler-cache.mjs'
 import { isCacheFailure } from '../../shared/cache-failure.mjs'
 import { measureProjectInfoSync, measureProjectInfoWait } from '../lib/http-project-info-observation.mjs'
 import { NO_SOURCE_LOOKUP_MESSAGE, projectHasSourceLookup } from '../../shared/source-lookup.mjs'
-import { resolveSpawnMachine } from '../lib/spawn-routing.mjs'
+import { machineProjectChoices, resolveSpawnMachine } from '../lib/spawn-routing.mjs'
 import { basenameOf, pageOffsetFor, projectTargets, resolveLineAcrossRoots } from '../../shared/root-lookup.mjs'
 import { unbuiltSourcePageFile, markdownColumnFileForSource, markdownProjectRootColumn, listProjectPartColumns, pageInfoFromDocumentColumns, listLazyMarkdownColumns, markdownDocumentColumnForOutputFile, declaredLeanColumns } from '../lib/document-columns.mjs'
 import { extractQuartoProjectMacros } from '../lib/quarto-macros.mjs'
@@ -95,7 +95,7 @@ import { materializeRecordingAudioClip } from '../lib/recording-audio-clip.mjs'
 import { isManagedSourcePath, normalizeSourceManifest, referencedRootsFromPaths, sourceManifestContext } from '../../shared/source-manifest.mjs'
 import historyRoutes, { proseOriginReader } from './history.mjs'
 import { verifyRestoredProse } from '../lib/prose-review.mjs'
-import { listProjectLibraryCaptures, readProjectLibraryCapture, saveProjectLibraryCapture } from '../lib/project-library-capture.mjs'
+import { attachProjectLibraryTranscription, listProjectLibraryCaptures, readProjectLibraryCapture, saveProjectLibraryCapture } from '../lib/project-library-capture.mjs'
 import { getRoomRecords, getRecord, putShape, updateShape, deleteShape, onShapeChange, getOrCreateRoom, broadcastSignal, getLastSignal, onSignal, replaceRoomSnapshot, getShapesAt, emitGlobalEvent, onGlobalEvent, UntypedRoomRecordError, LockedSourceCardError } from '../lib/sync-rooms.mjs'
 import { getActiveEnvName, getFleetServerUrl, getServerUrl } from '../../shared/config.mjs'
 import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-formats.mjs'
@@ -300,10 +300,10 @@ function readableProjects(req, projects) {
  * take their names in the request BODY instead, so no path gate can see them,
  * and both return a project's history. This is the same decision for those.
  */
-function projectReadFilter(req) {
-  const store = req.app?.locals?.classroomStore
+export function projectReadFilter(req, locals = req.app?.locals) {
+  const store = locals?.classroomStore
   if (!store) return () => true
-  const resolvePrincipal = req.app?.locals?.resolveClassroomPrincipal || classroomPrincipal
+  const resolvePrincipal = locals?.resolveClassroomPrincipal || classroomPrincipal
   const principal = resolvePrincipal(req, store)
   return name => {
     const access = store.documentAccess(name, principal)
@@ -326,7 +326,11 @@ router.get('/', requireRead, async (req, res) => {
   if (req.query.purpose === 'mint') {
     try {
       const names = await req.app.locals.mintableProjectNames(req.query.user, req.query.machine ? String(req.query.machine) : null)
-      projects = projects.filter(project => names.has(project.name))
+      if (req.query.include === 'checkout' && req.query.machine !== 'cloud') {
+        projects = machineProjectChoices(projects, { projects: names })
+      } else {
+        projects = projects.filter(project => names.has(project.name))
+      }
     } catch (error) {
       return res.status(409).json({ error: error.message, projects: [] })
     }
@@ -1503,22 +1507,31 @@ async function exportedPdf(req, res) {
     res.status(404).json({ error: `${name} has no document "${wanted}". Its documents are: ${targets.map(t => t.texBase).join(', ')}.` })
     return null
   }
-  const { ensure, currentCtx } = await import('../lib/ensure.mjs')
-  const path = await ensure(currentCtx(name, target.texBase), `${target.texBase}.pdf`)
-  return { name, target, targets, path }
+  const revision = req.query.revision
+  if (revision !== undefined && typeof revision !== 'string') {
+    res.status(400).json({ error: 'The printed PDF needs a single revision' })
+    return null
+  }
+  const { ensureVersionPdf } = await import('../lib/ensure.mjs')
+  const pdf = await ensureVersionPdf(name, target.texBase, revision, { response: res })
+  return { name, target, targets, ...pdf }
 }
 
 router.get('/:name/printed', requireRead, async (req, res) => {
   try {
     const pdf = await exportedPdf(req, res)
     if (!pdf) return
-    const { name, target, targets, path } = pdf
-    const { printed, exportedAt } = JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
+    const { name, target, targets, path, href, revision, sourceRevision, timestamp, savedAt } = pdf
+    const { printed, exportedAt } = savedAt
+      ? { printed: null, exportedAt: null }
+      : JSON.parse(await readFile(`${path}.recipe.json`, 'utf8'))
     const status = projectRevisionStatus((await sourceLifecycleStore(name)).listRevisionLifecycles(name))
     res.set('Cache-Control', 'no-store').json({
       project: name, target: target.texBase, targets: targets.map(t => t.texBase),
-      pdf: `/docs/${encodeURIComponent(name)}/${encodeURIComponent(target.texBase)}.pdf`,
-      exportedAt, buildStatus: status.status, sourceRevision: status.sourceRevision, readerPages: target.pages ?? null, printed,
+      pdf: href, revision, sourceRevision, versionTimestamp: timestamp,
+      exportedAt, ...(savedAt && { savedAt }), buildStatus: status.status,
+      readerPages: sourceRevision && status.sourceRevision === sourceRevision && status.status === 'success' ? target.pages ?? null : null,
+      printed,
     })
   } catch (error) {
     res.status(error.status || 502).json({ error: error?.message || String(error) })
@@ -1592,6 +1605,7 @@ router.post('/:name/library/capture', requireOperatorWrite, async (req, res) => 
       padding: body.padding,
       records: body.records,
       editedBy: body.editedBy,
+      idempotencyKey: body.idempotencyKey,
       ...projectLibraryCaptureDeps(req),
     })
     res.set('Cache-Control', 'no-store').status(201).json(result)
@@ -1610,6 +1624,20 @@ router.get('/:name/library/captures', requireRead, async (req, res) => {
     res.set('Cache-Control', 'no-store').json(result)
   } catch (error) {
     res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
+  }
+})
+
+router.post('/:name/library/captures/:itemId/transcription', requireOperatorWrite, async (req, res) => {
+  try {
+    const result = await attachProjectLibraryTranscription({
+      project: req.params.name,
+      itemId: req.params.itemId,
+      latex: req.body?.latex,
+      ...projectLibraryCaptureDeps(req),
+    })
+    res.set('Cache-Control', 'no-store').json(result)
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: publicRouteError(error) })
   }
 })
 
@@ -2479,7 +2507,8 @@ router.get('/:name/files', requireRead, async (req, res) => {
   // A TeX root in a project whose build does not compile TeX is listed at its
   // source page (unbuiltTexColumns), not at pages that will never exist.
   // A TeX root is unbuilt here when TeX does not own the build (other-documents.mjs).
-  const texUnbuilt = buildFormatOf(project) !== 'svg'
+  const owner = buildFormatOf(project)
+  const texUnbuilt = owner !== 'svg'
   const documents = []
   for (const root of rootDocuments) {
     if (root.format === 'markdown') {
@@ -2497,14 +2526,20 @@ router.get('/:name/files', requireRead, async (req, res) => {
       continue
     }
     const rootBase = root.path.split('/').pop()
-    const outputFile = root.format === 'svg'
-      ? `${rootBase.replace(/\.tex$/i, '')}-page-1.svg`
+    // A standalone PDF is already rendered as native SVG pages by its
+    // adapter. Listing the raw PDF as a column makes the first visit focus
+    // that iframe instead of the PDF's built pages.
+    const builtPdf = root.format === 'pdf' && owner === 'pdf'
+      ? project.targets?.find(target => target.mainFile === root.path)
+      : null
+    const outputFile = builtPdf ? `${builtPdf.texBase}-page-1.svg`
+      : root.format === 'svg' ? `${rootBase.replace(/\.tex$/i, '')}-page-1.svg`
       : root.path.replace(/\.(?:tex|qmd|md|markdown|html|htm)$/i, '.html')
     documents.push({
       sourceFile: root.path,
       outputFile,
       title: root.path.split('/').pop().replace(/\.[^.]+$/, ''),
-      format: root.format,
+      format: builtPdf ? 'svg' : root.format,
     })
   }
   // A filed Lean document is a declared root only; the computed roots above
@@ -2852,7 +2887,7 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
       res.set('Content-Length', String(bytes.length))
       res.set('X-Content-Type-Options', 'nosniff')
       if (binaryType === 'image/svg+xml') {
-        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+        res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox")
       }
       // RFC 5987 only: a bare `filename=` carries the name in the header's own
       // Latin-1 character set, so a Greek or Cyrillic basename is either
@@ -2873,7 +2908,7 @@ router.get('/:name/source/:file', requireRead, async (req, res) => {
           res.set('Content-Type', binaryType)
           res.set('X-Content-Type-Options', 'nosniff')
           if (binaryType === 'image/svg+xml') {
-            res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+            res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox")
           }
           return res.send(accepted)
         }

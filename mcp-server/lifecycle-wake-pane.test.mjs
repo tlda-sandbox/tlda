@@ -113,6 +113,21 @@ test('a wake whose terminal cannot be read is unverified, not confirmed', async 
   assert.doesNotMatch(text, /^wake agent-x\./m)
 })
 
+test('an earlier confirmed AGY wake reports the prior timestamp', async () => {
+  const updatedAt = '2026-12-31T19:21:20.759Z'
+  lifecycleReply = { ok: true, agent: 'agent-x', channel: 'agy-cloud-cli',
+    dispatch: { duplicate: true, state: 'started', updatedAt } }
+  const before = captureRequests
+  try {
+    const result = await handleFleetTool('lifecycle', { action: 'wake', agent: 'agent-x' })
+    assert.equal(result.isError, undefined)
+    assert.equal(result.content[0].text, `Fleet confirmed an earlier inbox turn for agent-x at ${updatedAt}.`)
+    assert.equal(captureRequests, before)
+  } finally {
+    lifecycleReply = { agent: 'agent-x', harness: 'claude' }
+  }
+})
+
 test('a wake with a readable terminal keeps its exact success shape', async () => {
   captureMode = 'ok'
   const result = await handleFleetTool('lifecycle', { action: 'wake', agent: 'agent-x' })

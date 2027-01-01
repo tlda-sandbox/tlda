@@ -17,7 +17,10 @@ import { openEditsColumn, openHistoryVersion } from '../openHistoryVersion'
 import { createDocCard, createReadingCard, docPlaceCard, paperCardPoint } from './InlineDocShape'
 import { documentSourceFile } from './document-download.mjs'
 import { createMiniChat } from './MiniChatShape'
-import { createHudPanel } from './fleet-utils'
+import { createHudPanel, createOwnedFleetPanelShape } from './fleet-utils'
+import { currentVisibleViewportSize, fitPanelOnScreen } from './fleet-layout-sizing'
+import { isMyFleetShape } from './fleet-ownership'
+import { chatDraftTargets } from '../stores/composerDraftStore'
 import { panelForPress, panelPreview } from './fleet-placement'
 import { FLEET_TOOL_DIMS } from './fleet-panel-registry'
 import { parseCanonicalEventReference } from '../../shared/canonical-references.mjs'
@@ -45,8 +48,31 @@ import { MARKDOWN_CHIP_SELECTOR, chipFileTitle, markdownChipSource, markdownChip
 
 export type OpenedDocument = { shapeId?: TLShapeId; externalUrl?: string; focusError?: string }
 
+/** The chat a press happened in: its shape and where it is on the screen. */
+export type PressedIn = { shapeId: string; rect: { left: number; right: number } }
+
+/**
+ * Where a press in a chat opens another: in the chat an earlier press opened,
+ * unless something is half-written there, or else beside the one pressed in,
+ * on the right if there is room and otherwise on the left. Null when there is
+ * room on neither side, as on a phone.
+ */
+function chatBesidePress(editor: Editor, y: number, from: PressedIn) {
+  const opened = editor.getCurrentPageShapes().filter(shape => shape.meta.openedByPress && String(shape.id) !== from.shapeId && isMyFleetShape(shape))
+  const again = opened.find(shape => !chatDraftTargets(String(shape.id), 0).length)
+  const { w, h } = FLEET_TOOL_DIMS['fleet-chat']
+  const screen = currentVisibleViewportSize() ?? editor.getViewportScreenBounds()
+  const right = from.rect.right + 16, left = from.rect.left - 16 - w
+  const x = right + w <= screen.w ? right : left >= 0 ? left : null
+  if (x === null) return { again, rect: null }
+  // Those left open are half-written; step down from them so none is covered.
+  const step = 40 * opened.length
+  const spot = fitPanelOnScreen({ x, y: y - h / 2, w, h }, screen)
+  return { again, rect: fitPanelOnScreen({ ...spot, x: spot.x + step, y: spot.y + step }, screen) }
+}
+
 /** Keep the opening point in client coordinates until we know the destination layer. */
-export async function openChatRecordReference(editor: Editor, screen: { x: number; y: number }, reference: string, gesture: 'press' | 'drop' = 'press') {
+export async function openChatRecordReference(editor: Editor, screen: { x: number; y: number }, reference: string, gesture: 'press' | 'drop' = 'press', from?: PressedIn) {
   const eventRef = parseCanonicalEventReference(reference)
   let event
   let agent
@@ -75,6 +101,17 @@ export async function openChatRecordReference(editor: Editor, screen: { x: numbe
   if (!conversation.length) throw new Error(`${reference}: conversation unavailable`)
   const homeMessage = String(event.id)
   if (getHudEditor() === editor) {
+    const beside = from && chatBesidePress(editor, screen.y, from)
+    if (beside?.again) {
+      const { again } = beside
+      // A new chat in its place, so that it opens at this message.
+      editor.deleteShapes([again.id])
+      return createOwnedFleetPanelShape(editor, {
+        type: 'fleet-chat', x: again.x, y: again.y, meta: { ...again.meta, homeMessage },
+        props: { filter: conversation, w: (again.props as { w: number }).w, h: (again.props as { h: number }).h },
+      })
+    }
+    if (beside?.rect) return createHudPanel(editor, 'fleet-chat', beside.rect, { filter: conversation }, { homeMessage, openedByPress: true })
     const rect = (gesture === 'press' ? panelForPress : panelPreview)(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
     return createHudPanel(editor, 'fleet-chat', rect, { filter: conversation }, { homeMessage })
   }
@@ -484,7 +521,7 @@ export async function openChatDocument(editor: Editor, clientPoint: { x: number;
 }
 
 /** Go uses the same document/card and live Markdown actions as primary clicks. */
-export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: AnnotationViewerFrame, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
+export async function openAnnotationFrame(editor: Editor, point: { x: number; y: number }, frame: Exclude<AnnotationViewerFrame, { mode: 'source' }>, title: string, beforeCreate?: () => void): Promise<OpenedDocument> {
   let opened: OpenedDocument
   if (frame.mode === 'paper') {
     if (frame.offset == null || !Number.isFinite(frame.offset)) throw new Error('The paper has no visible passage to embed.')

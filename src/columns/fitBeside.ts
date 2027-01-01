@@ -7,6 +7,7 @@
  * back what they had, unless they have changed it.
  */
 import type { Editor } from 'tldraw'
+import { getReadabilityProfile } from '../readabilityProfile'
 
 type AppWindow = Window & { __tldaCameraRestoredAt?: number; __tldaPhoneCameraSettlingUntil?: number; __tldaPhoneCameraReadyAt?: number }
 type Span = { left: number; right: number }
@@ -87,13 +88,40 @@ export function fitBeside(editor: Editor, span: () => Span | null) {
 /** Resolves when a fit under way is done, so what else brings the column into view starts from there. */
 export const fitted = () => fitting
 
+/** What of the Edits column has something in it, with a little either side: 584 of its 800 (EditsColumnHost.css). */
+export const CARD_WIDTH = 608
+
+type View = { x: number; z: number }
+const atFit = (camera: View, fitted: View) =>
+  Math.abs(camera.z - fitted.z) <= 1e-3 && Math.abs(camera.x - fitted.x) <= 2
+
+// Going to an edit can recenter the view after fitting both columns. Compare
+// the reader's next move with that landing, keeping the original departure.
+export function rememberEditMove(editor: Editor, fitted: View) {
+  const { x, z } = editor.getCamera()
+  const camera = before?.editor === editor && atFit({ x, z }, before.fitted) ? before.camera : { x, z }
+  before = { editor, camera, fitted }
+}
+
+/**
+ * The camera with a point in the middle, zoomed out as far as `width` needs to
+ * be all on the screen. Closing the column goes back to the zoom there was.
+ */
+export function cameraShowing(editor: Editor, { x, y }: { x: number; y: number }, width: number) {
+  const camera = editor.getCamera(), { w, h } = editor.getViewportScreenBounds()
+  const z = getReadabilityProfile().fitBeside ? Math.min(camera.z, w / width) : camera.z
+  const next = { x: w / 2 / z - x, y: h / 2 / z - y, z }
+  if (z < camera.z) rememberEditMove(editor, next)
+  return next
+}
+
 /** The last column closed: back to the zoom there was, on the lines being read now. */
 export function unfit(editor: Editor) {
   const was = before
   before = null
   if (!was || was.editor !== editor) return
   const { x, y, z } = editor.getCamera()
-  if (Math.abs(z - was.fitted.z) > 1e-3 || Math.abs(x - was.fitted.x) > 2) return
+  if (!atFit({ x, z }, was.fitted)) return
   const { h } = editor.getViewportScreenBounds()
   editor.setCamera({ ...was.camera, y: y + h / 2 / was.camera.z - h / 2 / z }, { animation: { duration: MS } })
 }

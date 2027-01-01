@@ -9,6 +9,7 @@ import { createOperationMailbox, operationMailboxStartedResult, operationMailbox
 import { resolveEventImages, extractImageRefAlts, THREAD_HYDRATE_MAX_IMAGES, IMAGE_DELIVERY_MAX_BYTES } from '../../shared/image-attachments.mjs'
 import { uploadBufferToServer } from '../../shared/chat-file-processing.mjs'
 import { tldaFetch } from '../../shared/http-client.mjs'
+import { isOutsideChat, listedForChat, paperFileForChat, paperPageForChat } from './hosted-chat-limits.mjs'
 import { formatNote, formatHighlight, resolveHighlightMeta } from '../../mcp-server/format-annotation.mjs'
 
 const readOnly = { readOnlyHint: true, openWorldHint: false, destructiveHint: false }
@@ -45,7 +46,7 @@ function invalid(message) { const error = new Error(message); error.code = -3260
 export function createHostedDocuments({ serverUrl, configDir, environment,
   projectRoot = fileURLToPath(new URL('../../', import.meta.url)), uploadsDir,
   serverFetch = (url, options = {}) => tldaFetch(url, { ...options, server: serverUrl }),
-  sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
+  studentProject, courseProject, sendChat, upload = (bytes, name) => uploadBufferToServer(bytes, name, serverUrl),
 } = {}) {
   async function readCurrentPaper(binding, name, args, active) {
     const keys = paperToolKeys.get(name)
@@ -73,9 +74,18 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
     if (!await active()) invalid('Document access is not authorized')
     return result
   }
+  // For a chat, only projects on its own list that exist under exactly this name
+  // and are not students' work. One that cannot be placed is refused.
+  async function chatMayRead(binding, project) {
+    if (!isOutsideChat(binding)) return true
+    if (typeof studentProject !== 'function') return false
+    if (!listedForChat(binding, project) || studentProject(project)) return false
+    return (await serverFetch('/api/projects')).projects.some(listed => listed.name === project)
+  }
   async function admit(binding, project, active) {
     if (!hasHostedDocumentScope(binding) || !await active()) invalid('Document access is not authorized')
     if (typeof project !== 'string' || !project || /[\/\\?#\0]/.test(project) || ['.', '..'].includes(project)) invalid('Invalid project name')
+    if (!await chatMayRead(binding, project)) invalid(`No project ${project} that a chat may read`)
   }
   async function tool(binding, name, args, { active }) {
     if (binding.paperAssistant) return readCurrentPaper(binding, name, args, active)
@@ -101,17 +111,22 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
           ...(accepted.files || []).map(file => ({ kind: 'source', file })),
           ...(info.pageInfo || []).map(page => ({ kind: 'rendered', file: page.file, source: page.source, build: page.build, variant: page.variant })),
         ]
+        if (isOutsideChat(binding)) rows = rows.filter(row => paperPageForChat(row, info.documentRoots))
         rows = rows.filter(row => !args.query || row.file.toLowerCase().includes(args.query.toLowerCase()))
         return { project: args.project, sourceRevision: accepted.sourceRevision, buildStatus: info.buildStatus, documents: rows.slice(offset, offset + limit), total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null }
       }
       if (!await active()) invalid('Recipient access was revoked')
       const inventory = await serverFetch('/api/projects')
-      rows = inventory.projects.filter(project => !args.query || `${project.name} ${project.title || ''}`.toLowerCase().includes(args.query.toLowerCase()))
+      if (isOutsideChat(binding) && typeof studentProject !== 'function') invalid('This server cannot tell which projects are students\' work, so a chat may read none')
+      rows = inventory.projects.filter(project => !isOutsideChat(binding) || (listedForChat(binding, project.name) && !studentProject(project.name))).filter(project => !args.query || `${project.name} ${project.title || ''}`.toLowerCase().includes(args.query.toLowerCase()))
         .map(project => ({ project: project.name, title: project.title, documentRoots: project.documentRoots, sourceRevision: project.sourceRevision, buildStatus: project.buildStatus }))
       return { projects: rows.slice(offset, offset + limit), total: rows.length, nextOffset: offset + limit < rows.length ? offset + limit : null }
     }
     if (!args.project) invalid('project is required')
     await admit(binding, args.project, active)
+    // Students write on the shared layer of a course's documents.
+    if (isOutsideChat(binding) && (name === 'annotations' || (args.annotations !== undefined && args.annotations !== false))
+      && (typeof courseProject !== 'function' || courseProject(args.project))) invalid(`A chat cannot read the marks on ${args.project}: a course uses it, and students write there`)
     if (name === 'annotations') {
       const offset = args.offset ?? 0, limit = args.limit ?? 50
       if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) invalid('Invalid annotation page')
@@ -124,6 +139,7 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
         const referencedProjects = new Set([embedded?.project, shape.meta?.sourceAnchor?.project].filter(Boolean))
         let readable = true
         for (const project of referencedProjects) {
+          if (!await chatMayRead(binding, project)) { readable = false; break }
           await admit(binding, project, active)
           try { await serverFetch(`/api/projects/${encodeURIComponent(project)}`) }
           catch (error) { if (![403, 404].includes(error.status)) throw error; readable = false; break }
@@ -143,6 +159,14 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       await admit(binding, args.project, active)
       return { project: args.project, annotations: items.slice(offset, offset + limit), nextOffset: offset + limit < items.length ? offset + limit : null }
     }
+    let documentRoots
+    if (isOutsideChat(binding)) {
+      ({ documentRoots } = await serverFetch(`/api/projects/${encodeURIComponent(args.project)}`))
+      for (const key of ['file', 'deckFile']) {
+        const named = args[key]?.replace(/^tlda-(?:file|paper):/s, '')
+        if (named !== undefined && !paperFileForChat(named, documentRoots)) invalid(`A chat reads the paper itself, and ${named} is not part of it`)
+      }
+    }
     let currentSourceRevision = null
     const checkedFetch = async (url, options) => {
       await admit(binding, args.project, active)
@@ -153,7 +177,20 @@ export function createHostedDocuments({ serverUrl, configDir, environment,
       const api = `/api/projects/${encodeURIComponent(args.project)}`
       const docs = `/docs/${encodeURIComponent(args.project)}/`
       if (parsed.origin !== new URL(serverUrl).origin || !(parsed.pathname === api || parsed.pathname.startsWith(api + '/') || parsed.pathname.startsWith(docs))) invalid('Document reference leaves the requested project')
+      // However a tool came by a file, a chat is not handed one that is not the paper's.
+      if (isOutsideChat(binding)) {
+        const under = prefix => decoded.startsWith(decodeURIComponent(prefix)) ? decoded.slice(decodeURIComponent(prefix).length) : null
+        const page = under(docs)?.replace(/^history\/shadow-[a-f0-9]+\/(?:quarto\/)?/i, '')
+        const asked = [under(api + '/source/'), /\/source$/.test(decoded) ? parsed.searchParams.get('file') : null, /\.(?:html?|qmd|md)$/i.test(page || '') ? page : null]
+        for (const file of asked) if (file && !paperFileForChat(file, documentRoots)) invalid(`A chat reads the paper itself, and ${file} is not part of it`)
+      }
       const result = await serverFetch(url, options)
+      if (isOutsideChat(binding) && result && typeof result === 'object') {
+        if (Array.isArray(result.files)) result.files = result.files.filter(file => paperFileForChat(typeof file === 'string' ? file : file?.path, documentRoots))
+        if (Array.isArray(result.documentRoots)) result.documentRoots = result.documentRoots.filter(root => paperFileForChat(typeof root === 'string' ? root : root?.path, documentRoots))
+        if (Array.isArray(result.pageInfo)) result.pageInfo = result.pageInfo.filter(page => paperPageForChat(page, documentRoots))
+        if (Array.isArray(result.documents)) result.documents = result.documents.filter(document => paperFileForChat(typeof document === 'string' ? document : document?.path || document?.file, documentRoots))
+      }
       if (url === `/api/projects/${encodeURIComponent(args.project)}?include=page-info`) {
         currentSourceRevision = result.sourceRevision
       }

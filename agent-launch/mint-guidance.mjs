@@ -7,13 +7,13 @@ import { projectDaemonOverridePath } from './permission-ledger.mjs'
 // where the project configures guidance for its harness. `config` is the daemon
 // config for `cwd`, the project's override joined in; only that override can
 // set agentConfigDir. Called before a seat or a ledger row exists.
-export function mintGuidanceRefusal({ cwd, config, kind, claudeCenter }) {
-  if (config?.requireGuidance !== true || kind === 'bot') return null
+export function mintGuidanceRefusal({ cwd, config, kind, claudeCenter, checkout = false }) {
+  if ((!checkout && config?.requireGuidance !== true) || kind === 'bot') return null
   const guidance = path.join(kind, kind === 'claude' ? 'CLAUDE.md' : 'AGENTS.md')
   const refuse = missing => ({
     ok: false, code: 'missing-project-guidance', reason: 'missing-project-guidance',
     error: `Cannot start a new ${kind} agent in ${cwd}: ${missing} `
-      + `This machine's daemon.yaml sets requireGuidance: true, so a new agent needs a .tlda-daemon.yaml, `
+      + (checkout ? 'A cloned checkout needs a .tlda-daemon.yaml, ' : `This machine's daemon.yaml sets requireGuidance: true, so a new agent needs a .tlda-daemon.yaml, `)
       + `in its folder or one above, whose agentConfigDir contains ${guidance}.`,
   })
   const dir = config.agentConfigDir

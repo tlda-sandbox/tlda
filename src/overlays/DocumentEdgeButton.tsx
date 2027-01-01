@@ -3,6 +3,7 @@ import { stopEventPropagation, useEditor, useValue } from 'tldraw'
 import type { SvgDocument } from '../svgDocumentLoader'
 import { documentEdgeButton } from '../spatial-document-layout.mjs'
 import { spatialNavigationDocuments, SPATIAL_MAP_ZOOM } from '../spatialDocumentWorld'
+import './DocumentEdgeButton.css'
 
 function keepActivationOnButton(event: KeyboardEvent) {
   if (event.key === 'Enter' || event.key === ' ') event.stopPropagation()
@@ -24,8 +25,10 @@ export function DocumentEdgeButton({ document }: { document: SvgDocument }) {
 
   if (!button) return null
   const up = button.direction === 'up'
+  const label = up ? 'Go up to document' : 'Go down to document'
   return (
-    <button type="button" data-document-edge-button={button.direction}
+    <button type="button" className="document-edge-button" data-document-edge-button={button.direction}
+      title={label} aria-label={label}
       onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}
       onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}
       onKeyDownCapture={keepActivationOnButton} onKeyUpCapture={keepActivationOnButton}
@@ -35,16 +38,12 @@ export function DocumentEdgeButton({ document }: { document: SvgDocument }) {
         editor.setCamera({ x, y: button.cameraY, z })
       }}
       style={{
-        position: 'absolute', left: button.x, transform: 'translateX(-50%)',
+        left: button.x,
         top: up ? 'calc(16px + env(safe-area-inset-top))' : undefined,
         bottom: up ? undefined : 'calc(16px + env(safe-area-inset-bottom))',
-        pointerEvents: 'auto', cursor: 'pointer', whiteSpace: 'nowrap',
-        padding: '6px 12px', borderRadius: 8, border: '1px solid var(--border)',
-        background: 'var(--surface)', color: 'var(--text-bright)',
-        boxShadow: '0 2px 6px var(--shadow-lg)', fontSize: 13, fontWeight: 600, lineHeight: '18px',
       }}
     >
-      {up ? 'Go up to document' : 'Go down to document'}
+      <span aria-hidden="true">{up ? '↑' : '↓'}</span>
     </button>
   )
 }

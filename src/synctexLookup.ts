@@ -4,6 +4,7 @@
 import type { SourceAnchor, PdfPosition } from './synctexAnchor'
 import { editedPassage } from './editedPassage'
 import { onReloadSignal } from './useYjsSync'
+import { atHistoryVersion } from './historyClock'
 import { optionalJson } from './optionalJson'
 import { documentBase } from './pageSource'
 import { collectTexLookupDocumentFiles, filesShareTexDocument, lookupLineEntry } from './lookupLine'
@@ -105,7 +106,7 @@ export function mergeTexLookups(parts: Array<{ lookup: LookupData | null; pageOf
  */
 export function loadLookup(projectName: string): Promise<LookupData | null> {
   if (!lookupCache.has(projectName)) {
-    const fetchLookup = (file: string) => fetch(`${documentBase(projectName)}${file}`)
+    const fetchLookup = (file: string) => fetch(atHistoryVersion(`${documentBase(projectName)}${file}`))
       .then(resp => optionalJson<LookupData>(resp))
       .catch(() => {
         console.warn(`[SyncTeX] Could not load ${file} for ${projectName}`)

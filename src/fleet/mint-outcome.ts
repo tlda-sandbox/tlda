@@ -5,6 +5,7 @@ export type MintOutcome = {
   agentId?: string
   mailboxId?: string
   assignedName?: string
+  progressMessage?: string
   errorMessage?: string
 }
 
@@ -17,6 +18,10 @@ export function mintOutcome(result: any): MintOutcome {
     assignedName: result?.assigned_name || undefined,
   }
   if (result?.queued) return { ...identity, status: 'unconfirmed', errorMessage: 'Queued for delivery; launch not confirmed.' }
+  if (identity.mailboxId && result?.launch_hold !== undefined && (result.status === 'pending' || result.status === 'expired')) {
+    const deadline = result.status === 'expired' ? 'The mailbox deadline did not cancel this launch.' : ''
+    return { ...identity, status: 'spawning', progressMessage: [result.launch_hold, deadline].filter(Boolean).join(' ') || undefined }
+  }
   if (result?.status === 'expired' || result?.expired || result?.status === 'unknown' || result?.status === 'indeterminate') {
     return { ...identity, status: 'unconfirmed', errorMessage: `Launch not confirmed; the agent may still arrive.${result?.error ? ` ${result.error}` : ''}` }
   }

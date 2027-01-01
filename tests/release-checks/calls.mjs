@@ -6,6 +6,7 @@ import { startCallServices } from './call-services.mjs'
 import { registerReader } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { VOCABULARY, addCameras, addMicrophone, addSpeechService } from './speech.mjs'
+import { checkFailedMicStop } from './stop-dictation.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, what, ms = 20_000) => {
@@ -41,7 +42,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
   let next = 0
   const words = count => Array.from({ length: count }, () => VOCABULARY[next++ % VOCABULARY.length])
 
-  const arrive = async name => {
+  const arrive = async (name, beforeOpen) => {
     const context = await browser.newContext(contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
     await addMicrophone(context)
@@ -66,6 +67,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       const before = soundFrom(name)
       await until(() => soundFrom(name) > before + 5, `${name}’s sound never reached the speech service`)
     }
+    await beforeOpen?.(page)
     await page.goto(`${origin}/?name=${name}`)
     await front()
     return Object.assign(person, {
@@ -113,7 +115,7 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     const outcome = { name, places: [] }
     const people = []
     try {
-      const problems = await body(async who => { const person = await arrive(who); people.push(person); return person })
+      const problems = await body(async (who, beforeOpen) => { const person = await arrive(who, beforeOpen); people.push(person); return person })
       outcome.places.push({ where: 'on both screens', problems, ok: !problems.length })
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
@@ -121,6 +123,69 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     report.step(outcome)
     for (const person of people) await person.context.close()
   }
+
+  const joiningFeedback = () => step('Voice shows why the second caller cannot speak or join', async arrives => {
+    const robin = await arrives('robin')
+    const voice = (person, wording) => person.page.locator('.toc-bottom-controls').getByRole('button', { name: wording }).first()
+    const visibleLabel = (person, label) => person.page.locator('.toc-bottom-controls').getByText(label, { exact: true }).waitFor()
+    const settings = person => person.press(person.page.locator('.phone-toc-btn').first())
+    const join = person => person.press(voice(person, 'Join the live voice room'))
+    const peers = person => person.page.evaluate(() => {
+      const room = window.__tldaLiveSession?.room()
+      return room?.state === 'connected' ? room.remoteParticipants.size : null
+    })
+    const capture = (name, person, extra = {}) => report.evidence(name, person, extra)
+
+    await settings(robin); await join(robin)
+    await until(async () => await peers(robin) === 0, 'the first caller was never alone in the room')
+    if (await robin.page.getByText('Voice on · just you', { exact: true }).isVisible()) throw new Error('The solo label appeared without its pause')
+    await visibleLabel(robin, 'Voice on · just you')
+    await capture('the first caller sees Voice on just you', robin, { otherPeople: 0 })
+
+    const denied = [
+      ['token refused', '**/api/livekit/token', 403],
+      ['voice file missing', /\/assets\/LiveRoomAudio-[^/]+\.js(?:\?.*)?$/, 404],
+    ]
+    for (const [failure, route, status] of denied) {
+      let refused = 0
+      const wren = await arrives('wren', page => page.route(route, request => {
+        refused++
+        return request.fulfill({ status })
+      }))
+      await settings(wren); await join(wren)
+      await visibleLabel(wren, "Couldn't join")
+      if (!refused || await peers(robin) !== 0 || await peers(wren) !== null) throw new Error(`${failure} did not leave the callers apart`)
+      await capture(failure, wren, { rejectedRequests: refused, otherPeople: 0 })
+      await wren.context.close()
+    }
+
+    const blocked = await arrives('wren')
+    await blocked.page.evaluate(() => {
+      navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('Permission denied', 'NotAllowedError') }
+    })
+    await settings(blocked); await join(blocked)
+    await visibleLabel(blocked, 'Mic blocked')
+    await until(async () => await peers(robin) === 1, 'the caller with a blocked microphone did not join')
+    if (await blocked.listening()) throw new Error('A blocked microphone still had a live track')
+    if (await robin.page.getByText('Voice on · just you', { exact: true }).isVisible()) throw new Error('The first caller still saw just you after someone joined')
+    await capture('the second caller sees Mic blocked', blocked, { otherPeople: 1, mic: 'blocked' })
+    await blocked.press(voice(blocked, /^Mic blocked/))
+    await until(async () => await peers(robin) === 0, 'the blocked microphone caller did not leave')
+    await blocked.context.close()
+
+    let probes = 0
+    const recovered = await arrives('wren', page => page.route('**/api/livekit/config', route => ++probes === 1 ? route.fulfill({ status: 503 }) : route.continue()))
+    await settings(recovered)
+    await visibleLabel(recovered, 'Voice unavailable')
+    if (await voice(recovered, /^Turn camera on/).count()) throw new Error('The failed configuration check showed an inert Video button')
+    await capture('a failed configuration check leaves Voice available to retry', recovered, { probes })
+    await recovered.press(voice(recovered, /^Voice unavailable/))
+    await until(async () => await peers(robin) === 1 && await peers(recovered) === 1, 'the retry did not put both callers in the room')
+    await visibleLabel(recovered, 'Voice on')
+    if (probes !== 2) throw new Error(`Recovering Voice made ${probes} configuration requests`)
+    await capture('the configuration retry joins the second caller', recovered, { probes, otherPeople: 1 })
+    return []
+  })
 
   const meetings = async () => (await (await fetch(`${origin}/api/calls`)).json()).meetings
   const read = async id => (await fetch(`${origin}/api/calls/${id}/transcript.md`)).text()
@@ -202,9 +267,14 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
       await robin.index()
       const box = robin.page.locator('.fleet-chat-shape textarea').last(), said = robin.said.length
       await robin.press(box); await sleep(300)
-      if (!await robin.page.locator('.fleet-composer-mic-toggle[aria-label="Stop dictation"]:visible').count()) await robin.press(robin.page.locator('.fleet-composer-mic-toggle:visible').first())
+      // Phones draw Roomy, whose microphone is another button with another name.
+      const mic = ':is(.fleet-composer-mic-toggle, .conv-mic-btn)'
+      if (!await robin.page.locator(`${mic}[aria-label^="Stop"]:visible`).count()) await robin.press(robin.page.locator(`${mic}:visible`).first())
       await until(() => robin.dictation.connected(), 'dictation never started', 10_000)
       await sleep(1500); await robin.say(); await sleep(2500)
+      // Roomy puts the words in the box when you press its microphone again.
+      const done = robin.page.locator('.conv-mic-btn[aria-pressed="true"]:visible')
+      if (await done.count()) { await robin.press(done.first()); await sleep(2000) }
       const boxed = saidIn(await box.inputValue()), wanted = robin.said.slice(said).join(' ')
       if (!boxed.endsWith(wanted)) problems.push(`robin dictated “${wanted}” and the box has “${boxed}”`)
       await box.fill(''); await robin.open(PROJECTS[0][1])
@@ -363,5 +433,22 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     await robin.leave(); await sees(wren, 'You'); await wren.leave()
     return problems
   })
+  await step('a second tap stops failed dictation during a call while the call stays connected', async arrives => {
+    const [robin, wren] = [await arrives('robin'), await arrives('wren')]
+    for (const person of [robin, wren]) { await person.open(PROJECTS[0][1]); await person.call() }
+    await robin.index()
+    const chat = robin.page.locator('.fleet-chat-shape:visible').first()
+    await checkFailedMicStop({
+      page: robin.page, field: chat.locator('textarea').last(),
+      mic: chat.locator(':is(.fleet-composer-mic-toggle, .conv-mic-btn):visible').first(),
+      press: robin.press, speech: robin.dictation, hold: true,
+    })
+    const participants = await robin.page.evaluate(() => window.__tldaLiveSession.room()?.remoteParticipants.size)
+    await robin.talking()
+    await robin.leave()
+    await wren.leave()
+    return participants === 1 ? [] : ['stopping dictation disconnected the call']
+  })
+  await joiningFeedback()
   report.page([{ pageErrors, notes: [] }])
 }

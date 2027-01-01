@@ -218,8 +218,9 @@ export class BrowseIdle extends StateNode {
       if (fleetLayoutActiveRef.current && target.closest('.fleet-hud-wrap .tl-canvas')) return
 
       // The toolbar's delete, duplicate, actions and styles act on the selection,
-      // so pressing them has to leave it there.
-      if (target.closest('.tlui-main-toolbar__extras, .tlui-popover__content, [data-testid="mobile-styles.button"]')) return
+      // so pressing them has to leave it there. The phone selection row is the
+      // same strip in that layout.
+      if (target.closest('.tlui-main-toolbar__extras, .tlui-popover__content, [data-testid="mobile-styles.button"], .tlda-phone-selection-row')) return
 
       // If clicking on a tldraw selection/resize handle, don't interfere
       if (target.closest('.tl-corner-handle, .tl-resize-handle, .tl-selection__fg')) return

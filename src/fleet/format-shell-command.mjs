@@ -23,12 +23,12 @@
 /** Joins between commands, longest first so `&&` is never read as two `&`. */
 const OPERATORS = ['&&', '||', ';;', ';', '|']
 
-export function formatShellCommand(command) {
+export function formatShellCommand(command, { omitComments = false } = {}) {
   const text = typeof command === 'string' ? command : ''
   if (!text || text.includes('\n')) return text
 
-  const parts = splitTopLevel(text)
-  if (parts.length < 2) return text
+  const parts = splitTopLevel(text, omitComments)
+  if (parts.length < 2 && !omitComments) return text
 
   return parts
     .map((part, index) => (index === 0 ? part.text : `  ${part.text}`))
@@ -44,7 +44,7 @@ export function formatShellCommand(command) {
  * FOLLOWED it, so the operator stays at the end of its own line the way it is
  * written by hand.
  */
-function splitTopLevel(text) {
+function splitTopLevel(text, omitComments) {
   const parts = []
   let current = ''
   let single = false
@@ -70,6 +70,7 @@ function splitTopLevel(text) {
     if (char === '(' || char === '{') { depth++; current += char; continue }
     if (char === ')' || char === '}') { depth = Math.max(0, depth - 1); current += char; continue }
     if (depth > 0) { current += char; continue }
+    if (omitComments && char === '#' && (i === 0 || /\s/.test(text[i - 1]))) break
 
     // `2>&1` and friends: a single `&` is a redirection or a background marker,
     // never a join, so only the doubled form splits.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { comparePassages, parseCompareMessage, renderCompareCard } from '../src/fleet/compare-card.mjs'
+import { comparePassages, contextPieces, parseCompareMessage, renderCompareCard } from '../src/fleet/compare-card.mjs'
 import { sectionAround } from '../server/lib/passage-section.mjs'
 import { compareBatchMessage } from '../shared/compare-batch.mjs'
 import { findPassage, placeInVersions, printedNames } from '../shared/compare-text.mjs'
@@ -23,6 +23,22 @@ function sent(options, edited = false, text = paper, was = before) {
 }
 const passagesOf = ({ message, compare }) => comparePassages(parseCompareMessage(message, compare))
 const around = (texts, { shown }) => sectionAround(texts, shown, { file, line: 5, names })
+
+test('soft wraps, abbreviations and punctuation inside formulas cannot cut a sentence', () => {
+  const pieces = ['See Fig. 2 for $x. Y$\nand the result. ', 'Then $$x. Y +\n z$$ follows. ', 'Done.']
+  assert.deepEqual(contextPieces(pieces.join('')), pieces)
+})
+
+test('two changes in one version bound the same gap in the readable section', () => {
+  const locate = words => sectionAround([paper], [words], { file, names, revisions: ['one'] })
+  const a = locate('The north bed is dry.'), b = locate('Nobody knows why.')
+  assert.equal(a.heading, b.heading)
+  assert.equal(a.revision, b.revision)
+  const gap = b.before.slice(a.end)
+  assert.ok(gap.includes('Section 3'))
+  assert.ok(gap.includes('It helped.'))
+  assert.equal(gap, a.after.slice(0, -'Nobody knows why.'.length))
+})
 
 test('the text around a proposed change is the rest of its section, and starts where the card stops', () => {
   for (const after of [`${before} We ought to look.`, 'The south bed is wet, as Section~\\ref{sec:soil} says.', 'Nothing of the kind has ever been seen near any other bed in this garden.']) {
