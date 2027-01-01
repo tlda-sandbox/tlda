@@ -56,7 +56,15 @@ child.on('error', error => console.log('could not start the editor:', error.mess
 
 let browser
 for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null) }
-if (!browser) { console.log('The editor never opened.'); process.exit(1) }
+if (!browser) {
+  // The screen itself, since the editor's window cannot be reached to ask.
+  const picture = path.join(evidence, `${name}-screen.png`)
+  if (process.platform === 'darwin') spawnSync('screencapture', ['-x', picture])
+  if (process.platform === 'win32') spawnSync('powershell', ['-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.SystemInformation]::VirtualScreen; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen($b.Location,[Drawing.Point]::Empty,$b.Size); $i.Save('${picture}')`])
+  const running = process.platform === 'win32' ? spawnSync('tasklist', [], { encoding: 'utf8' }).stdout : spawnSync('ps', ['-axo', 'comm'], { encoding: 'utf8' }).stdout
+  console.log(`The editor's window could not be reached in a minute. ${product} is ${new RegExp(product, 'i').test(running) ? 'running' : 'not running'}.`)
+  process.exit(1)
+}
 let page
 for (let i = 0; i < 120; i++) {
   page = browser.contexts().flatMap(context => context.pages()).find(candidate => candidate.url().includes('workbench'))
