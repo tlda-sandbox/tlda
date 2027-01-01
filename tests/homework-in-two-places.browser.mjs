@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { after, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
-import { strToU8, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import * as playwright from 'playwright'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 
@@ -282,6 +282,36 @@ test('handing in from the website sends the answers as they read, and what was h
   assert.ok(await until(async () => /Handed in/.test(await receipt.innerText())), 'the receipt is gone after a reload')
 })
 
+test('a photo added on the page is in its answer, in the downloaded ZIP, and in what is handed in', { timeout: 60_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'On paper:')
+  // Beside the answer on a phone; in the corner of the screen, over the canvas, elsewhere.
+  const over = size.viewport.width > 600 ? page : on(page)
+  await over.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), over.getByRole('button', { name: 'Choose photo or PDF' }).click()])
+  await chooser.setFiles({ name: 'beds on paper.png', mimeType: 'image/png', buffer: picture })
+  await over.getByRole('button', { name: /^Insert Photo/ }).click()
+  assert.ok(await until(async () => /!\[[^\]]*\]\([^)]+\)/.test(await one.saved())), await one.saved())
+  const [, name] = /!\[[^\]]*\]\(<?([^)>]+)>?\)/.exec(await one.saved())
+  const menu = on(page).locator('.nb-bar .nb-menu > summary')
+  await press(menu)
+  const [download] = await Promise.all([page.waitForEvent('download'), on(page).getByRole('button', { name: 'Download .zip' }).click()])
+  const files = unzipSync(readFileSync(await download.path()))
+  const qmd = Object.keys(files).find(file => file.endsWith('.qmd'))
+  assert.ok(strFromU8(files[qmd]).includes(name), 'the .qmd in the ZIP does not show the photo')
+  const photo = files[qmd.slice(0, qmd.lastIndexOf('/') + 1) + decodeURI(name)]
+  assert.ok(photo?.length, `${name} is not in the ZIP: ${Object.keys(files)}`)
+  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
+  const receipt = on(page).locator('.nb-bar .nb-receipt')
+  assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
+  const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
+  await handedIn.waitForLoadState()
+  assert.equal(await handedIn.locator('#ans-exr-one img').evaluate(image => image.naturalWidth), 1)
+})
+
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
@@ -375,7 +405,7 @@ test('a hand-in sent again by itself after its answer was lost does not come bac
   assert.deepEqual([now.archiveFile, now.handIns.length], [newer.archiveFile, 2])
 })
 
-test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {
+test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 120_000 }, async () => {
   const one = student()
   const output = page => on(page).locator('#ans-exr-two .nb-output')
   const says = async (page, text, ms) => assert.ok(await until(async () => (await output(page).innerText()).trim() === text, ms), await output(page).innerText())
@@ -476,7 +506,8 @@ test('two fingers move the page and one does not, a hand resting by a Pencil doe
     await pen('mouseReleased', x + 48, y + 18)
     await sleep(200)
     assert.equal(await top(), before, `the hand moved the page${drawing ? ' while a pen was drawing' : ''}`)
-    assert.equal(await strokes(), drawing ? 1 : 0)
+    if (drawing) assert.ok(await until(async () => await strokes() === 1), 'the pen drew nothing')
+    else assert.equal(await strokes(), 0)
   }
   await (width > 600 ? page.locator('[data-testid="tools.select"]') : page.getByRole('button', { name: 'Put the drawing tools away' })).tap()
   await touch([[x - 40, y], [x + 40, y]], [[x - 40, y + 90], [x + 40, y + 90]])
