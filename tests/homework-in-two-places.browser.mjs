@@ -171,21 +171,21 @@ test('what was typed offline in a tab that was then closed is there when the hom
 test('while the class server is down, typing waits for it and handing in says that it did not happen', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
-  const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar .nb-hand-in')
+  const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
   let down = true
   await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
   await write(page, 'typed while it was down')
-  assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this device and will be sent when it’s back\.$/.test(await status.innerText())), await status.innerText())
-  const bar = await on(page).locator('.nb-bar').evaluate(bar => {
+  assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this (phone|device), and goes up when it’s back\.$/.test(await status.innerText())), await status.innerText())
+  const bar = await on(page).locator('.nb-bar').first().evaluate(bar => {
     const edge = bar.getBoundingClientRect().right, output = bar.querySelector('output')
     return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
   })
   assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
   await press(button)
-  assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar .nb-receipt').innerText())))
+  assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())))
   down = false
   assert.ok(await until(async () => (await one.saved()).includes('typed while it was down')), 'it was not sent when the server came back')
-  assert.ok(await until(async () => await status.innerText() === 'Saved to server'), await status.innerText())
+  assert.ok(await until(async () => await status.innerText() === 'Saved'), await status.innerText())
   assert.equal(await one.handIns(), 0)
 })
 
@@ -262,8 +262,8 @@ test('handing in from the website sends the answers as they read, and what was h
   await write(page, 'The spread is $\\hat\\sigma$ <b>bold</b>.')
   await runCode(page)
   assert.ok(await until(async () => /10/.test(await on(page).locator('#ans-exr-two .nb-output').innerText()), 45_000))
-  await press(on(page).locator('.nb-bar .nb-hand-in'))
-  const receipt = on(page).locator('.nb-bar .nb-receipt')
+  await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
@@ -311,9 +311,9 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   assert.ok(strFromU8(files[qmd]).includes(name), 'the .qmd in the ZIP does not show the photo')
   const photo = files[qmd.slice(0, qmd.lastIndexOf('/') + 1) + decodeURI(name)]
   assert.ok(photo?.length, `${name} is not in the ZIP: ${Object.keys(files)}`)
-  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
   await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
-  const receipt = on(page).locator('.nb-bar .nb-receipt')
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
   const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
   await handedIn.waitForLoadState()
@@ -323,7 +323,7 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
-  const button = on(page).locator('.nb-bar .nb-hand-in')
+  const button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
   const { width } = page.viewportSize()
   const [here, saved] = [await button.boundingBox(), await on(page).locator('.nb-bar > output').boundingBox()]
   assert.ok(here.x + here.width <= width && Math.abs(here.y + here.height / 2 - saved.y - saved.height / 2) < 4, 'Hand in is not on the screen beside how the work is saved')
@@ -343,8 +343,15 @@ test('handing in says first what is missing, and a lost answer is not a second h
   })
   await press(button)
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-bar .nb-receipt').innerText())), await on(page).locator('.nb-bar .nb-receipt').innerText())
+  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())), await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
+  // The bar after the last answer says the same, and its button hands in as well.
+  const end = on(page).locator('.nb-end-bar')
+  assert.match(await end.innerText(), /Saved[^]*Hand in[^]*Handed in/)
+  assert.ok(await end.evaluate(node => Boolean(document.querySelector('#ans-exr-three').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
+  await press(end.getByRole('button', { name: 'Hand in' }))
+  await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
+  assert.ok(await until(async () => await one.handIns() === 2), 'the button at the end did nothing')
 })
 
 test('a hand-in repeated after its answer was lost does not take the place of a later one, or of its mark', { timeout: 60_000 }, async () => {
@@ -366,9 +373,9 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
     backend.store.setStatus('hw', later.studentId, 'graded')
     return route.abort()
   })
-  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
   await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
-  const receipt = on(page).locator('.nb-bar .nb-receipt')
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
   const now = backend.store.getSubmission('hw', later.studentId)
   assert.deepEqual([uploads, now.handIns.length, now.archiveFile, now.gradingStatus], [2, 2, later.archiveFile, 'graded'])
@@ -377,7 +384,7 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
   assert.ok(asked, 'the page never asked for the last hand-in')
   assert.doesNotMatch(await receipt.innerText(), /2020/)
   // Pressing it again is a new hand-in.
-  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
   await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => await one.handIns() === 3), 'handing in again on purpose did nothing')
 })
@@ -385,9 +392,9 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
 test('a hand-in sent again by itself after its answer was lost does not come back over a newer one from another tab', { timeout: 60_000 }, async () => {
   const one = student()
   const first = await one.open(await device()), second = await one.open(await device())
-  const receipt = page => on(page).locator('.nb-receipt')
+  const receipt = page => on(page).locator('.nb-receipt').first()
   const handIn = async page => {
-    await press(on(page).getByRole('button', { name: 'Hand in', exact: true }))
+    await press(on(page).getByRole('button', { name: 'Hand in', exact: true }).first())
     await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   }
   await write(first, 'The older answer.')
@@ -473,8 +480,10 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
     return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
   })
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
-  // Down here the bar is out of sight, and Hand in has come along.
-  await other.locator('.nb-hand-in-corner').getByRole('button', { name: 'Hand in' }).waitFor()
+  // Down here the bar is out of sight. Hand in has come along where there is room, and on a phone covers nothing.
+  const corner = other.locator('.nb-hand-in-corner').getByRole('button', { name: 'Hand in' })
+  if (width > 600) await corner.waitFor()
+  else assert.equal(await corner.isVisible(), false)
 })
 
 test('two fingers move the page and one does not, a hand resting by a Pencil does not either, and a phone’s drawing tools wait to be asked for',

@@ -31,8 +31,8 @@ export async function askServer(address, options) {
   return response
 }
 
-const serverSaved = 'Saved to server'
-const keptBoth = 'Saved to server. An answer was changed in two places, so it now holds both versions.'
+const serverSaved = 'Saved'
+const keptBoth = 'Saved. An answer was changed in two places, so it now holds both versions.'
 
 export function openClassroomRunCache(endpointOrKey) {
   const local = localNotebooks()
@@ -144,8 +144,8 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   let down = false
   let refusal = null
   let timer
-  const localOnly = 'Saved on this device. Server save pending.'
-  const unconfirmed = 'This browser could not save a recovery copy. Server save pending.'
+  const here = screen.width <= 600 ? 'phone' : 'device'
+  const unconfirmed = 'This browser could not keep a copy, and your latest typing is not saved yet.'
 
   // Typing is faster than a busy device's storage. What is waiting to be written
   // is always the newest, so a tab that closes loses at most the last moment.
@@ -164,7 +164,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     clearTimeout(timer)
     sending = true
     // Tried again every few seconds while the server is down, without saying so each time.
-    if (!down) updateStatus('Saving to server…')
+    if (!down) updateStatus('Saving…')
     if (!state.sending) {
       const { document, revision, pending: changeId } = state
       state = { ...state, sending: { document, revision, changeId } }
@@ -182,13 +182,15 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       state = { ...state, revision: merged && pending ? saved.base : saved.revision, pending, sending: null }
       if (merged && !pending) show(saved.document)
       void persist().catch(() => {})
-      updateStatus(pending ? 'Saving to server…' : saved.keptBoth?.length ? keptBoth : serverSaved)
+      updateStatus(pending ? 'Saving…' : saved.keptBoth?.length ? keptBoth : serverSaved)
       if (pending) timer = setTimeout(save, 0)
     } catch (error) {
       down = Boolean(error.unreachable)
       refusal = error.refused ? error : null
-      updateStatus(down && savedLocally ? 'The class server isn’t answering. Your work is saved on this device and will be sent when it’s back.'
-        : `${savedLocally ? localOnly : unconfirmed} ${error.message}`, true)
+      updateStatus(!savedLocally ? `${unconfirmed} ${error.message}`
+        : down && !navigator.onLine ? `Saved on this ${here}. It goes up when you’re back online.`
+          : down ? `The class server isn’t answering. Your work is saved on this ${here}, and goes up when it’s back.`
+            : `Saved on this ${here}. ${error.message}`, true)
     } finally {
       sending = false
     }
@@ -228,8 +230,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       const pending = crypto.randomUUID()
       state = { ...state, document, pending }
       if (!down) updateStatus('Saving…')
-      void persist().then(
-        () => { if (!sending && !down && state.pending === pending) updateStatus(localOnly) },
+      void persist().catch(
         () => { if (!sending && state.pending === pending) updateStatus(unconfirmed) },
       )
       clearTimeout(timer)

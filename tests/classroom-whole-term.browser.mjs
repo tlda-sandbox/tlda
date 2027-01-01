@@ -141,7 +141,7 @@ try {
     await sleep(3000)
     await shot(page, `${name}-2-down`)
     console.log(`   ${name} sees:`, (await homework(page).locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260))
-    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).click()
+    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
     await sleep(4000)
     await shot(page, `${name}-3-hand-in-down`)
     console.log(`   ${name} sees:`, (await homework(page).locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260))
@@ -158,7 +158,7 @@ try {
       // A homework with other questions in it says first that they have no answers yet.
       const anyway = page.getByRole('button', { name: 'Hand in anyway' })
       if (await anyway.isVisible()) { await shot(page, `${name}-4-asked`); await anyway.click() }
-      return /Handed in/.test(await homework(page).locator('.nb-receipt').innerText())
+      return /Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText())
     }, `there is a receipt for ${name}`, 60_000)
     await shot(page, `${name}-4-handed-in`)
   }))

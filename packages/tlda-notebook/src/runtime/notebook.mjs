@@ -82,6 +82,7 @@ export async function mountNotebook({
 
   // ---- Bar: how the work is saved, and the few things that act on all of it.
   const status = element('output', { className: 'nb-status', 'aria-live': 'polite' })
+  const endStatus = element('span', { className: 'nb-status' })
   const retry = element('button', { type: 'button', className: 'nb-button nb-text-button', hidden: true }, 'Retry save')
   const working = element('span', { className: 'nb-status nb-working', hidden: true })
   const tools = element('div', { className: 'nb-bar-tools' })
@@ -90,9 +91,9 @@ export async function mountNotebook({
   // Work from another device that comes in before the page is ready is read with the rest below.
   let receive = null
   const draft = await adapter.openDraft((message, failed) => {
-    status.value = message
+    status.value = endStatus.textContent = message
     retry.hidden = !failed
-    status.classList.toggle('nb-failed', Boolean(failed))
+    for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
   }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text) })
   retry.addEventListener('click', () => void draft.save())
 
@@ -115,6 +116,7 @@ export async function mountNotebook({
   let active = null
   let last = null
   let handInPressed = false
+  const handInButtons = [], handInReceipts = []
   let library = null
   let vimOn = readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
@@ -477,12 +479,13 @@ export async function mountNotebook({
   if (download.items.childNodes.length) tools.append(download.root)
   if (typeof adapter.handIn === 'function') {
     const receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
-    const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn([button], [receipt]) }, 'Hand in')
+    const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
     tools.append(button)
     bar.append(receipt)
-    followHandIn(button, receipt)
+    handInButtons.push(button)
+    handInReceipts.push(receipt)
     // Unless the button has been pressed since: what came of that is newer.
-    void adapter.lastHandIn().then(sent => { if (sent && !handInPressed) showReceipt([receipt], sent) }).catch(error => console.warn(error.message))
+    void adapter.lastHandIn().then(sent => { if (sent && !handInPressed) showReceipt(handInReceipts, sent) }).catch(error => console.warn(error.message))
   }
   syncHidden()
   // The plain page is the same homework, so it looks like the one on the canvas.
@@ -510,6 +513,7 @@ export async function mountNotebook({
     if (title) title.after(bar)
     else body.prepend(bar)
   }
+  if (handInButtons.length) handInElsewhere(questions.at(-1)?.entry.element)
 
   for (const [label, saved] of Object.entries(draft.metadata?.savedOutputs || {})) {
     const piece = [...pieces.values()].find(({ cell, block }) => cell && block.label === label && !cell.hasOutput)
@@ -813,19 +817,34 @@ export async function mountNotebook({
 
   // ---- Handing in.
 
-  /** The bar is at the top of a long page. Away from it, the button follows along in the corner. */
-  function followHandIn(button, receipt) {
+  // The bar is at the top, and a student is done at the end: it is there again
+  // after the last answer. Where there is room beside the page, Hand in also
+  // stays in the corner while neither bar is on the screen.
+  function handInElsewhere(lastAnswer) {
+    const press = { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }
+    const seen = new Map([[handInButtons[0], false]])
+    if (lastAnswer) {
+      const button = element('button', press, 'Hand in'), receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
+      lastAnswer.after(element('div', { className: 'nb-bar nb-ui nb-end-bar' }, endStatus, element('div', { className: 'nb-bar-tools' }, button), receipt))
+      handInButtons.push(button)
+      handInReceipts.push(receipt)
+      seen.set(button, false)
+    }
+    body.classList.add('nb-corner-room')
     const own = { doc: host.ownerDocument }
     const said = element('span', { ...own, className: 'nb-status nb-receipt' })
-    const follower = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn([button, follower], [receipt, said]) }, 'Hand in')
-    const corner = element('div', { ...own, className: 'nb-ui nb-hand-in-corner', hidden: true }, said, follower)
+    const button = element('button', { ...own, ...press }, 'Hand in')
+    const corner = element('div', { ...own, className: 'nb-ui nb-hand-in-corner', hidden: true }, said, button)
     host.append(corner)
-    body.classList.add('nb-corner-room')
-    new IntersectionObserver(([seen]) => {
-      corner.hidden = seen.isIntersecting
-      // What was said here is in the bar too, and old news the next time.
-      if (seen.isIntersecting) said.replaceChildren()
-    }, { threshold: 1 }).observe(button)
+    handInButtons.push(button)
+    handInReceipts.push(said)
+    const observer = new IntersectionObserver(entries => {
+      for (const { target, isIntersecting } of entries) seen.set(target, isIntersecting)
+      corner.hidden = [...seen.values()].some(Boolean)
+      // What was said here is in the bars too, and old news the next time.
+      if (corner.hidden) said.replaceChildren()
+    }, { threshold: 1 })
+    for (const shown of seen.keys()) observer.observe(shown)
     window.addEventListener('pagehide', () => corner.remove(), { once: true })
   }
 
@@ -894,7 +913,8 @@ export async function mountNotebook({
     })
   }
 
-  async function handIn(buttons, receipts) {
+  async function handIn() {
+    const buttons = handInButtons, receipts = handInReceipts
     handInPressed = true
     const busy = is => buttons.forEach(button => { button.disabled = is })
     busy(true)

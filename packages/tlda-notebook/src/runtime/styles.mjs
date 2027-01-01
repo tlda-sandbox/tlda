@@ -68,7 +68,8 @@ export const NOTEBOOK_STYLES = `
 .nb-hand-in-corner .nb-receipt { flex-basis: auto; padding: 5px 10px; border-radius: 6px; background: var(--nb-canvas); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
 /* On a phone the corner is over the text, so the title starts below it. */
 @media (max-width: 600px) { .nb-corner-room { padding-top: 3.2rem !important; } }
-@media (max-width: 600px) { .classroom-notebook-overlay-host .nb-hand-in-corner { top: calc(10px + env(safe-area-inset-top)); right: 52px; max-width: calc(100vw - 60px); } }
+.nb-end-bar { margin: 1.2rem 0 2rem; }
+@media (max-width: 600px) { .nb-hand-in-corner { display: none; } }
 
 /* Text */
 .nb-piece { position: relative; cursor: text; }
@@ -183,7 +184,7 @@ table.nb-piece, .nb-piece .nb-table, .nb-table.nb-piece { margin-bottom: 1rem; }
 @media (hover: none) { .nb-result > .nb-over { display: none; }
   :is(.nb-open, .nb-current) .nb-result > .nb-over { position: static; display: flex; justify-content: flex-start; gap: .6rem; padding-top: .3rem; }
   .nb-result > .nb-over .nb-button { padding: 0 8px; background: transparent; opacity: .75; }
-  .nb-words { display: inline; } .nb-result-table { max-width: 100%; } }
+  .nb-words { display: inline; } .nb-result > .nb-over .nb-button:has(.nb-words:empty) { display: none; } .nb-result-table { max-width: 100%; } }
 @media (hover: none) { .nb-tile > .nb-over, .nb-open .nb-over, .nb-current .nb-over { opacity: 1; } .nb-cell:not(.nb-open, .nb-current) .nb-over { pointer-events: none; } .nb-over .nb-button { min-width: 30px; height: 30px; } }
 .nb-image { position: relative; display: inline-block; max-width: 100%; }
 .nb-image > img { display: block; width: 100%; }
