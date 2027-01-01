@@ -4084,7 +4084,7 @@ function FleetChatInner({
   // Keep a quiet reply on screen if work resumes. Only remember answers
   // still in this chat's window, and only for this visit.
   const visit = useMemo(() => ({
-    shown: new Set<number>(), working: new Map<string, number>(),
+    shown: new Set<number>(), repliesWithoutWork: new Set<number>(), working: new Map<string, number>(),
     lines: new Map() as ReturnType<typeof roomyConversation>['live'],
     sent: null as { id: string; height: number; event: { _tempId?: string; _dbId?: number | string } } | null,
   }), [visitKey])
@@ -4095,7 +4095,8 @@ function FleetChatInner({
     const ended = new Set(hibernatingAgents)
     for (const id of visit.working.keys()) if (!working.has(id)) ended.add(id)
     return roomyConversation(messages, roomyFocus, {
-      reader: getHumanId(), working, ended, shown: visit.shown, previousLines: visit.lines, now: historyNow(),
+      reader: getHumanId(), working, ended, shown: visit.shown, repliesWithoutWork: visit.repliesWithoutWork,
+      previousLines: visit.lines, now: historyNow(),
     })
   }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
   const chatMessages = transcript?.lines ?? messages
@@ -4110,6 +4111,7 @@ function FleetChatInner({
   useLayoutEffect(() => {
     visit.working = working
     visit.lines = transcript?.live ?? new Map()
+    visit.repliesWithoutWork = transcript?.repliesWithoutWork ?? new Set()
     if (transcript) visit.shown = new Set(transcript.lines
       .filter(m => m._isText && !m._activity && m._dbId != null)
       .map(m => m._dbId))

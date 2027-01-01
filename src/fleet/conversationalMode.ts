@@ -368,40 +368,43 @@ export function workLineAt(start: string, item: any, prior: WorkLine | undefined
 // no idle events. Only the open end of each speaker's conversation needs
 // the live status or a short wait for more words.
 export function roomyConversation(events: any[], focus: FocusSalience, {
-  reader, working = new Map(), ended = new Set(), shown = new Set(), previousLines, now = Date.now(),
+  reader, working = new Map(), ended = new Set(), shown = new Set(), repliesWithoutWork: seen, previousLines, now = Date.now(),
 }: {
   reader?: string | null
   working?: ReadonlyMap<string, number>
   ended?: ReadonlySet<string>
   shown?: ReadonlySet<number>
+  repliesWithoutWork?: ReadonlySet<number>
   previousLines?: ReadonlyMap<string, WorkLine>
   now?: number
 } = {}) {
   const live = new Map<string, WorkLine>()
   const thinking = new Set(working.keys())
+  const repliesWithoutWork = new Set<number>()
   let revisitAt = Infinity
-  if (focus === 'everything') return { lines: events, live, thinking, revisitAt }
+  if (focus === 'everything') return { lines: events, live, thinking, repliesWithoutWork, revisitAt }
 
-  type Turn = { work: any[]; reply?: any }
+  type Turn = { work: any[]; afterReply?: any; delayed?: boolean }
   const turns = new Map<string, Turn>()
-  // Insert the work together, just above the reply, without reordering
-  // interleaved messages from other people.
+  // Each direct reply closes the work that preceded it. Later work starts
+  // its own group and must never move above that reply, even on reload.
   const before = new Map<any, any[]>()
+  const after = new Map<any, any[]>()
   const answers = new Set<any>()
   const talk = new Set<any>()
-  function finish(from: string, atEnd = false) {
+  function finish(from: string, atEnd = false, reply?: any) {
+    const since = working.get(from)
+    if (reply && since != null && Date.parse(reply.timestamp) >= since) thinking.delete(from)
     const turn = turns.get(from)
     if (!turn) return
     turns.delete(from)
-    const { work, reply } = turn
-    const since = working.get(from)
-    if (reply && (atEnd || (since != null && Date.parse(reply.timestamp) >= since))) thinking.delete(from)
+    const { work, afterReply } = turn
     const last = work.at(-1)
     if (!last) return
     const current = atEnd && !ended.has(from)
     const running = current && since != null && !reply
     let answer
-    if (last._isText && !reply) {
+    if (last._isText && !reply && !afterReply) {
       const received = last._liveActivityReceivedAt ?? (running ? Date.parse(last.timestamp) : 0)
       const due = received + 4000
       if (current && received && now < due && !shown.has(last._dbId)) {
@@ -416,17 +419,19 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     const start = work[0]
     const elapsed = Date.parse((answer || reply || last).timestamp) - Date.parse(start.timestamp)
     const minutes = Math.round(elapsed / 60_000)
-    const active = !answer && !reply && (running || (current && last._isText))
+    const active = !answer && !reply && (running || (current && last._isText && !afterReply))
     if (active) {
       thinking.delete(from)
       const next = workLineAt(String(start._dbId ?? start.timestamp), last, previousLines?.get(from), now)
       live.set(from, next.line)
       revisitAt = Math.min(revisitAt, next.revisitAt)
     }
-    if ((answer || reply) && work.every(item => item._isReasoning || item._toolName === '_reasoning')) return
+    if (!active && (answer || reply || afterReply) && work.every(item => item._isReasoning || item._toolName === '_reasoning')) return
     const label = active ? 'Working' : elapsed >= 60_000
       ? `Worked for ${minutes} minute${minutes === 1 ? '' : 's'}` : 'Worked'
-    before.set(reply || answer || start, work.map(item => ({ ...item, _roomyWork: label })))
+    const group = work.map(item => ({ ...item, _roomyWork: label }))
+    if (turn.delayed && !reply) after.set(afterReply, group)
+    else before.set(reply || answer || start, group)
   }
 
   for (const event of events) {
@@ -438,9 +443,12 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     if (!event._activity) {
       talk.add(event)
       if (type === 'chat' && reader && recipients?.includes(reader) && !event._failed) {
-        const turn: Turn = turns.get(from) ?? { work: [] }
-        turn.reply ??= event
-        turns.set(from, turn)
+        // An older page can bring work for an answer already on screen.
+        // Extend an existing fold, but never insert a new one above it.
+        const delayed = seen?.has(event._dbId) ? turns.get(from)?.work : undefined
+        if (!delayed?.length) finish(from, false, event)
+        if (focus === 'discussion-thinking' && event._dbId != null && !before.has(event)) repliesWithoutWork.add(event._dbId)
+        turns.set(from, { work: delayed ?? [], afterReply: event, delayed: !!delayed?.length })
       }
       continue
     }
@@ -457,10 +465,7 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     turns.set(from, turn)
     // Quiet can end before the turn does. Never take a line back once
     // the reader has seen it on this visit.
-    if (event._isText && shown.has(event._dbId)) {
-      turn.reply = undefined
-      finish(from)
-    }
+    if (event._isText && shown.has(event._dbId)) finish(from)
   }
   for (const from of turns.keys()) finish(from, true)
   const lines = []
@@ -469,8 +474,10 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     if (group) lines.push(...group)
     if (answers.has(event)) lines.push({ ...event, _activity: false, text: event._text })
     else if (talk.has(event)) lines.push(event)
+    const delayed = after.get(event)
+    if (delayed) lines.push(...delayed)
   }
-  return { lines, live, thinking, revisitAt }
+  return { lines, live, thinking, repliesWithoutWork, revisitAt }
 }
 
 export function partitionConversationalEvents<T>(

@@ -74,6 +74,48 @@ const answer = { ...words, _activity: false, text: words._text }
 const reply = { from: 'gardener', type: 'chat', recipients: [reader], timestamp: words.timestamp }
 const prompt = { from: reader, type: 'chat', recipients: ['gardener'] }
 
+test('a reply keeps work on its own side, through a burst, idle, a second message and a reload', () => {
+  const first = { ...reply, _dbId: 10 }
+  const later = { ...tool, _dbId: 11, timestamp: first.timestamp }
+  const second = { ...reply, _dbId: 13 }
+  const busy = new Map([['gardener', Date.parse(first.timestamp)]])
+  for (const early of [[], [tool]]) {
+    const prefix = [prompt, ...early, first]
+    const start = roomyConversation(prefix, 'discussion-thinking', { reader, working: busy })
+    const project = (tail: any[], running = false) => roomyConversation([...prefix, ...tail], 'discussion-thinking', {
+      reader, working: running ? busy : undefined, repliesWithoutWork: start.repliesWithoutWork,
+    })
+    assert.deepEqual(project([later], true).lines, [...start.lines, { ...later, _roomyWork: 'Working' }])
+    const burst = [later, { ...later, _dbId: 12 }]
+    const live = project(burst, true)
+    assert.ok(live.live.has('gardener') && !live.thinking.has('gardener'))
+    const folded = [...start.lines, ...burst.map(item => ({ ...item, _roomyWork: 'Worked' }))]
+    assert.deepEqual(project(burst).lines, folded)
+    assert.deepEqual(project([...burst, second]).lines, [...folded, second])
+    assert.deepEqual(roomyConversation([...prefix, ...burst, second], 'discussion-thinking', { reader }).lines, [...folded, second])
+    assert.deepEqual(project([thought]).lines, start.lines)
+    assert.deepEqual(project([words]).lines, [...start.lines, { ...words, _roomyWork: 'Worked' }])
+  }
+})
+
+test('a delayed event joins a fold above a seen reply only if that fold already existed', () => {
+  const sent = { ...reply, _dbId: 10 }
+  const late = { ...tool, _dbId: 9, timestamp: sent.timestamp }
+  for (const early of [[], [tool]]) {
+    const events = [prompt, ...early, sent]
+    const { repliesWithoutWork } = roomyConversation(events, 'discussion-thinking', { reader })
+    const merged = roomyConversation([prompt, ...early, late, sent], 'discussion-thinking', { reader, repliesWithoutWork })
+    assert.equal(merged.lines.indexOf(sent), events.indexOf(sent) + (early.length ? 1 : 0))
+    assert.equal(merged.lines.findIndex(m => m._dbId === 9), 2)
+    assert.equal(merged.lines.at(2)._roomyWork, early.length ? 'Worked for 3 minutes' : 'Worked')
+    const second = { ...sent, _dbId: 11 }
+    const both = [prompt, ...early, late, sent, second]
+    const more = roomyConversation(both, 'discussion-thinking', { reader, repliesWithoutWork: merged.repliesWithoutWork })
+    assert.deepEqual(more.lines, [...merged.lines, second])
+    assert.deepEqual(roomyConversation(both, 'discussion-thinking', { reader, repliesWithoutWork: more.repliesWithoutWork }).lines, more.lines)
+  }
+})
+
 test('a reply collects only its own work, with questions, edits and requests still in the conversation', () => {
   const request = { ...tool, _toolName: 'request_user_input' }
   const error = { ...tool, _toolStatus: 'error', _toolResult: { error: 'missing' } }
