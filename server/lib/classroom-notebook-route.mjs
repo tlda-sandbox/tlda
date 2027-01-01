@@ -171,7 +171,7 @@ function formatQuestionLibrary(items, apiBase) {
         ? `Plot ${++plotCount}`
         : item.kind === 'pdf'
           ? (item.name || `PDF ${++pdfCount}`)
-          : item.meta?.ink ? `Drawing ${item.meta.ink.number}` : `Photo ${++photoCount}`
+          : item.meta?.ink ? `Drawing ${item.meta.ink.number}` : item.meta?.handwriting ? 'Handwriting' : `Photo ${++photoCount}`
       photos.push({
         id: item.id,
         kind: item.kind,
@@ -440,7 +440,7 @@ export function createClassroomDraftManager({
     // One at a time for each homework: those who ask meanwhile wait for the same answer.
     const key = `${assignment.id}\0${studentId}`
     if (!drawing.has(key)) {
-      drawing.set(key, bringDrawingsIn({ ...draft, assignmentId: assignment.id, studentId, readRoomRecords })
+      drawing.set(key, bringDrawingsIn({ ...draft, assignmentId: assignment.id, studentId, readRoomRecords, store })
         // The strokes are kept whatever happens here, and the next reader tries again.
         .catch(error => console.error(`[classroom] the handwriting in ${assignment.id} could not be brought up to date:`, error))
         .finally(() => drawing.delete(key)))

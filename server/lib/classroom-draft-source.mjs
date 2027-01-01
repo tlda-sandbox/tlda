@@ -189,14 +189,15 @@ async function missingAttachments(repository, revision, attachments) {
  * the history. The answer then carries the merged `source`, the `base` their
  * own text was committed as (what they go on typing from), and `keptBoth`, the
  * answers that now hold two versions. `conflict` is left for a revision this
- * draft never had. Files in `remove` are ones this version no longer shows.
+ * draft never had. Files in `remove` are ones this version no longer shows,
+ * and those in `replace` are written even where the draft has them.
  */
-export async function saveClassroomDraftSource(repository, file, { expectedRevision, source, attachments = [], remove = [], changeId = null }) {
+export async function saveClassroomDraftSource(repository, file, { expectedRevision, source, attachments = [], replace = [], remove = [], changeId = null }) {
   checkQmd(file)
   if (typeof expectedRevision !== 'string' || !oid.test(expectedRevision) || typeof source !== 'string') {
     throw new Error('Expected a Git revision and QMD text.')
   }
-  for (const attachment of attachments) {
+  for (const attachment of [...attachments, ...replace]) {
     if (!attachmentPath.test(attachment.path) || !Buffer.isBuffer(attachment.bytes)) {
       throw new Error('Expected a supported photo or PDF inside the homework photos folder.')
     }
@@ -205,7 +206,7 @@ export async function saveClassroomDraftSource(repository, file, { expectedRevis
   let written = null
   for (let attempt = 0; attempt < 5; attempt++) {
     const current = await readClassroomDraftSource(repository, file)
-    let missing = await missingAttachments(repository, current.revision, attachments)
+    const missing = [...await missingAttachments(repository, current.revision, attachments), ...replace]
     if (current.source === source && !missing.length) return { conflict: false, revision: current.revision }
     // The save arrived and its answer was lost, so the browser sent it again.
     const received = changeId && (await git(repository, ['log', '-1', '--format=%H', '--fixed-strings', `--grep=Change-Id: ${changeId}`, current.revision])).trim()

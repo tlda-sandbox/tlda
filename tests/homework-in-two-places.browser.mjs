@@ -914,6 +914,61 @@ test('handwriting in an answer with nothing else stays where it is put, through 
   assert.match(await one.saved(), /from the editor/)
 })
 
+test('ink on typed words is handed in with the words, follows them, and fits a phone', { timeout: 90_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'This sentence is the wrong one.')
+  await page.keyboard.press('Escape')
+  const line = page => on(page).locator('#ans-exr-one .nb-piece', { hasText: 'wrong one' })
+  await bring(line(page))
+  const at = await line(page).boundingBox()
+  await pickPen(page)
+  await stroke(page, [[at.x + 90, at.y + at.height / 2], [at.x + 200, at.y + at.height / 2 + 2]])
+  const picture = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-one'), files = path && await one.files()
+    return files ? strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array()) : ''
+  }
+  assert.ok(await until(async () => /wrong one\.<\/text>/.test(await picture())), `the crossed-out words are not in the picture: ${await picture()}`)
+  const off = async page => (await inkOn(page).first().boundingBox()).y - (await line(page).boundingBox()).y
+  const was = await off(page)
+  // Words written above do not leave the ink behind, and changed ones are changed in the picture.
+  await putPenAway(page)
+  await press(line(page), { position: { x: 20, y: 10 } })
+  await on(page).locator('#ans-exr-one .cm-content').waitFor()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.type('Something above.\n\nSurely: ')
+  await page.keyboard.press('Escape')
+  assert.ok(await until(async () => /Surely: This sentence is the wrong one\.<\/text>/.test(await picture())), await picture())
+  assert.match(await one.saved(), /Something above\.\n\nSurely: This sentence is the wrong one\.\n\n!\[\]\(photos/)
+
+  // It is in the answer's Library by itself, as it is now, under one name.
+  const kept = async () => ((await (await fetch(`${origin}/api/classroom/assignments/hw/draft/library`, { headers: { 'x-tlda-student-token': one.token } })).json()).questions['exr-one']?.photos || []).filter(item => !item.removed)
+  const held = await kept()
+  assert.deepEqual(held.map(({ name }) => name), ['Handwriting'])
+  assert.match(await (await fetch(new URL(held[0].url, origin), { headers: { 'x-tlda-student-token': one.token } })).text(), /Surely: This sentence/)
+
+  // A screen of another size shows it on the same words, or in the picture where it is too wide.
+  const other = await one.open(await browser.newContext(size.hasTouch ? { viewport: { width: 1280, height: 800 } } : { ...playwright.devices['iPhone 13'], defaultBrowserType: undefined }))
+  await bring(line(other))
+  const fits = () => other.evaluate(() => window.visualViewport.scale > 0.95 && document.documentElement.scrollWidth <= window.innerWidth + 1)
+  const shownThere = async () => {
+    if (await on(other).locator('#ans-exr-one.nb-ink-picture img').evaluate(image => image.naturalWidth > 100).catch(() => false)) return !await inkOn(other).first().isVisible()
+    return await inkOn(other).count() === 1 && Math.abs(await off(other) - was) < 30
+  }
+  assert.ok(await until(async () => await shownThere() && await fits()), `elsewhere the ink is ${await off(other).catch(error => error.message)} from its words`)
+  // With the words gone, the ink is only ink.
+  await one.editor(source => source.replace('Surely: This sentence is the wrong one.', ''))
+  assert.ok(await until(async () => { const svg = await picture(); return /<path d="M/.test(svg) && !/wrong one/.test(svg) }), await picture())
+  // Rubbed out, it is out of the Library as well.
+  await pickPen(page)
+  await bring(on(page).locator('#ans-exr-one'))
+  const left = await inkOn(page).first().boundingBox()
+  await page.locator('[data-testid="tools.select"]').click()
+  await stroke(page, [[left.x + left.width / 2, left.y + left.height / 2]])
+  await page.keyboard.press('Delete')
+  assert.ok(await until(async () => await inkOn(page).count() === 0 && (await kept()).length === 0), 'it is still in the Library')
+})
+
 test('a finger or a Pencil writes in an answer, a resting hand adds nothing, and a finger brushing over ink leaves it where it is',
   { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
   const one = student()

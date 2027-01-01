@@ -1,6 +1,7 @@
 // Brings the pictures of a student's handwriting in their homework up to date
 // with the strokes, wherever those were drawn. Asked before a draft is read, so
 // the page, the editor, the ZIP and the hand-in all have the same one.
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
 import { homeworkNotebookPage, pageRoomId, studentOverlayRoomId } from '../../shared/classroom-rooms.mjs'
@@ -19,7 +20,25 @@ async function withFonts(svg) {
   return faces.length ? svg.replace(/^<svg [^>]*>/, open => `${open}<style>${faces.join('')}</style>`) : svg
 }
 
-export async function bringDrawingsIn({ repoPath, qmdFile, assignmentId, studentId, readRoomRecords }) {
+/** Each answer's handwriting in the Library, and the files of it that the homework shows somewhere else too. */
+function keepInLibrary(store, { assignmentId, studentId, source, pictures }) {
+  const replace = []
+  for (const [questionId, svg] of pictures) {
+    const id = createHash('sha256').update(`handwriting\0${questionId}`).digest('hex')
+    if (svg === null) {
+      const item = store.listDraftLibrary(assignmentId, studentId, { questionId }).find(item => item.id === id && !item.removed)
+      if (item && !source.includes(`(${item.path})`)) store.removeDraftLibraryItem(assignmentId, studentId, questionId, id)
+      continue
+    }
+    const name = questionId.toLowerCase().replace(/[^a-z0-9_-]+/g, '-')
+    const changed = store.putDraftLibraryDrawing(assignmentId, studentId, questionId, { id, data: `data:image/svg+xml;base64,${Buffer.from(svg).toString('base64')}`,
+      pathForSeq: seq => `photos/${name}-handwriting-${String(seq).padStart(2, '0')}.svg` })
+    if (changed && source.includes(`(${changed.path})`)) replace.push({ path: changed.path, bytes: Buffer.from(svg) })
+  }
+  return replace
+}
+
+export async function bringDrawingsIn({ repoPath, qmdFile, assignmentId, studentId, readRoomRecords, store }) {
   const { documentKey, file } = homeworkNotebookPage(assignmentId)
   let records
   try { records = await readRoomRecords(studentOverlayRoomId(pageRoomId(`doc-${documentKey}`, file), studentId)) }
@@ -43,10 +62,12 @@ export async function bringDrawingsIn({ repoPath, qmdFile, assignmentId, student
   const next = placeDrawings(source, paths)
   if (next === source) return
   const held = new Set(placedDrawings(next).values())
-  const pictures = [...drawings.values()].filter(({ path }) => held.has(path))
+  const made = new Map(await Promise.all([...drawings].filter(([, { path }]) => held.has(path)).map(async ([question, { path, svg }]) => [question, { path, svg: await withFonts(svg) }])))
+  const replace = store ? keepInLibrary(store, { assignmentId, studentId, source: next,
+    pictures: new Map([...paths].flatMap(([question, path]) => path === null ? [[question, null]] : made.has(question) ? [[question, made.get(question).svg]] : [])) }) : []
   await saveClassroomDraftSource(repoPath, qmdFile, {
     expectedRevision: current.revision, source: next,
-    attachments: await Promise.all(pictures.map(async ({ path, svg }) => ({ path, bytes: Buffer.from(await withFonts(svg)) }))),
+    attachments: [...made.values()].map(({ path, svg }) => ({ path, bytes: Buffer.from(svg) })), replace,
     remove: [...placed].filter(([question, path]) => paths.has(question) && !held.has(path) && path !== firstDrawingPath(question)).map(([, path]) => path),
   })
 }

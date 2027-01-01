@@ -59,7 +59,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     if (panel.open) placeDrawer()
     toggle.setAttribute('aria-expanded', String(panel.open))
     onOpen(panel.open)
-    if (panel.open) draw()
+    if (panel.open) { draw(); void refresh() }
   }
   const close = () => { if (panel.open) { panel.open = false; sync() } }
   for (const part of [panel, drawer]) {
