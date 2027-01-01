@@ -47,7 +47,7 @@ export async function run(options) {
 // #13054230: “the menus you get clicking buttons like tgat stsrt under them vs popping over them”
 // Record the button before pressing it. The table-of-contents button goes
 // away when the panel opens, so its absence alone proves nothing.
-async function topMenus({ browser, browserOrigin: origin, origin: server, project, screen, report, only = '' }) {
+async function topMenus({ browser, browserOrigin: origin, origin: server, project, people, screen, report, only = '' }) {
   const name = 'the menus at the top cover the buttons that opened them'
   if (!name.includes(only)) return
   const outcome = { name, places: [] }
@@ -108,6 +108,7 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
         await menu.waitFor({ state: 'hidden' })
         if (place === 'a document') {
           // Keep reading the gardener, but change where Send goes.
+          const start = await people.helperSays('How are the hives?')
           await page.evaluate(id => {
             const editor = window.__tldraw_editor__
             const chat = editor.getShape(window.__checksPanel.id)
@@ -116,9 +117,18 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
           }, OTHER_HELPER.id)
           await reader.settle()
           const field = chat.locator('textarea:visible').last()
-          await field.fill('Honey')
+          const message = 'Honey from the south hives'
+          await field.fill(message)
           await checkName(OTHER_HELPER.name)
-          await field.fill('')
+          await reader.press('.fleet-chat-shape--roomy:visible .conv-send-btn')
+          await until(async () => (await people.storedFromReader(message)).length > 0)
+          const end = await people.helperSays('The flowers are open.')
+          const response = await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)
+          const { events } = await response.json()
+          const sent = events.filter(event => event.from === READER.id && event.text === message)
+          if (sent.length !== 1 || sent[0].recipients?.length !== 1 || sent[0].recipients[0] !== OTHER_HELPER.id) {
+            problems.push(`Expected one message to ${OTHER_HELPER.id}, the server recorded ${JSON.stringify(sent.map(event => event.recipients))}`)
+          }
           await field.blur()
         }
         await covers('☰', '.phone-toc-btn:visible', '.doc-panel-open')
