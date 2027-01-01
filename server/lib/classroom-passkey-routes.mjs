@@ -216,7 +216,7 @@ export function installClassroomPasskeyRoutes(router, {
     const who = activePrincipal(req, courseId)
     if (!who) return res.status(401).json({ error: 'Sign in to this course to view your passkeys.' })
     const passkeys = store.listPasskeys({ courseId, principalType: who.principalType, principalId: who.principalId })
-      .map(({ id, label, rpId, transports, createdAt, lastUsedAt }) => ({ id, label, rpId, transports, createdAt, lastUsedAt }))
+      .map(({ id, label, rpId, transports, createdAt }) => ({ id, label, rpId, transports, createdAt }))
     return res.json({ passkeys })
   })
 
@@ -335,7 +335,6 @@ export function installClassroomPasskeyRoutes(router, {
           rpId: saved.rpId,
           transports: saved.transports,
           createdAt: saved.createdAt,
-          lastUsedAt: saved.lastUsedAt,
         },
       })
     } catch (error) {

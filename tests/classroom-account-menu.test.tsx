@@ -49,7 +49,7 @@ const tick = () => new Promise(resolve => setTimeout(resolve, 10))
 
 const studentAda = { role: 'student', studentId: 'ada', courseId: 'qtm285', displayName: 'Ada Lovelace', preferredName: 'Ada' }
 const instructorSkip = { role: 'instructor', instructorId: 'instructor', courseId: 'qtm285', preferredName: 'Skip' }
-const adaPasskey = { id: 'pk1', label: 'Ada\u2019s MacBook', rpId: 'x', transports: [], createdAt: '', lastUsedAt: null }
+const adaPasskey = { id: 'pk1', label: 'Ada\u2019s MacBook', rpId: 'x', transports: [], createdAt: '' }
 
 async function renderMenu(element: React.ReactElement) {
   const React = await import('react')
