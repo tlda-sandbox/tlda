@@ -184,7 +184,7 @@ export async function fetchShadowMeta(projectName: string, hash: string): Promis
   return answerOf(res, 'Shadow layout unavailable', { project: projectName, version: hash7, includeStatus: true })
 }
 
-export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean, bySomebodyElse?: boolean]
+export type SentenceState = [from: number, to: number, approved: boolean, broken: boolean, bySomebodyElse?: boolean, joins?: boolean]
 
 /** Something a person did to the ribbon, or an agent passed on for them (server/lib/ribbon.mjs). */
 export type RibbonMark = {
@@ -221,7 +221,7 @@ export type RibbonAnswer = {
   versions: Record<string, number>
 }
 
-/** A file as it is in a version: its text, and its sentences, each with whether the reader approved it, whether something they approved is gone from before it, and whether somebody else approved it. */
+/** A file as it is in a version: its text, and its sentences, each with whether the reader approved it, whether something they approved is gone from before it, whether somebody else approved it, and whether it goes on the sentence before it, as the words after an equation do. */
 export async function fetchSentences(
   projectName: string,
   body: { version: string; sentences: true; file: string; person: string; automated: boolean; marks: RibbonMark[] },

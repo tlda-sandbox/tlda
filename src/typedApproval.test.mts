@@ -38,6 +38,17 @@ test('the ribbon runs on through an approved change, but not where something els
   assert.deepEqual(said(1), ['Two is soaked.', 'Three is new.'])
 })
 
+test('a word typed beside an equation approves all of its sentence, and nothing of one that was not', () => {
+  const text = 'One is dry. The level is \\[ L \\] where L is low. Three is new.', after = text.replace('low', 'high')
+  const pieces = ['One is dry.', 'The level is', '\\[ L \\]', 'where L is low.', 'Three is new.']
+  const at = (text: string, approved: (n: number) => boolean) => ({ text, sentences: pieces.map((piece, n) => { const says = text === after ? piece.replace('low', 'high') : piece; return [text.indexOf(says), text.indexOf(says) + says.length, approved(n), false, false, n === 2 || n === 3] as [number, number, boolean, boolean, boolean, boolean] }) })
+  const from = text.indexOf('low'), steps: Step[] = [{ mine: true, edits: [{ from, to: from + 3, insert: 4 }] }]
+  const said = (approved: (n: number) => boolean) => approvedAfter(at(text, approved), at(after, () => false), steps).map(([a, b]) => after.slice(a, b))
+  assert.deepEqual(said(() => true), ['One is dry.', 'The level is \\[ L \\] where L is high.', 'Three is new.'])
+  assert.deepEqual(said(n => n === 2), [])
+  assert.deepEqual(said(n => n !== 2), [])
+})
+
 test('typing in a sentence somebody else approved approves that one, and not the ones beside it', () => {
   const after = START.replace('wet', 'soaked')
   const from = START.indexOf('wet'), steps: Step[] = [{ mine: true, edits: [{ from, to: from + 3, insert: 6 }] }]
