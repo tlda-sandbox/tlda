@@ -558,7 +558,7 @@ export function isVoiceDumping() { return _voiceDumping }
 let _voiceTapCount = 0
 let _voiceTapTimer = null
 export function voiceTap() {
-  if (retryFailedDeepgramMic('tap')) return
+  if (tapFailedMic('tap')) return
   _voiceTapCount++
   clearTimeout(_voiceTapTimer)
   if (_voiceTapCount >= 3) {
@@ -1829,7 +1829,7 @@ function showHud(text, stateColor) {
       warningRow.addEventListener('click', event => {
         event.preventDefault()
         event.stopPropagation()
-        if (retryFailedDeepgramMic('status tap')) return
+        if (tapFailedMic('status tap')) return
         _voiceCauseDetailIndex++
         showRecordingHud()
       })
@@ -2042,6 +2042,7 @@ function voiceReasonShort(now = Date.now()) {
   if (!_recording) return null
   const word = voiceStatusLabel()
   if (!NOT_LIVE_WORDS.has(word)) return null
+  if (micRetryCanStop(now)) return 'mic unavailable — tap again to stop'
   if (word === 'paused') return 'tap to resume'
   if (word === 'waiting') return `no text yet · ${noTextYetSeconds(now)} s`
   if (_backend !== 'deepgram') return null
@@ -2250,7 +2251,8 @@ function voiceComposerStatus() {
   if (!_recording) return { text: null, title: null, action: null }
   if (_micPausedForBackground) return { text: MIC_PAUSED_LABEL, title: MIC_PAUSED_LABEL, action: 'resume' }
   if (_deepgramHardFailure === MIC_START_FAILED_LABEL) {
-    return { text: MIC_START_FAILED_LABEL, title: MIC_START_FAILED_LABEL, action: 'resume' }
+    const text = voiceReasonShort()
+    return { text, title: text, action: 'resume' }
   }
   if (voiceStillStarting()) return { text: null, title: null, action: null }
   const micWarning = voiceMicWarningState()
@@ -2332,7 +2334,8 @@ function renderVoiceIndicator() {
 // The strip/glyph tap retries audio startup, resumes a paused mic, dismisses
 // a transient toast, or steps through reason details.
 export function activateVoiceIndicatorStatus() {
-  if (retryFailedDeepgramMic('status tap')) return 'resumed'
+  const retry = tapFailedMic('status tap')
+  if (retry) return retry
   if (_recording && _micPausedForBackground) { toggleRecording(); return 'resumed' }
   if (_composerTransientText != null) { _composerTransientText = null; renderVoiceIndicator(); return 'cleared' }
   if (_recording && voiceReasonShort()) { _voiceCauseDetailIndex++; renderVoiceIndicator(); return 'details' }
@@ -3863,6 +3866,8 @@ let _deepgramRecognizerStatus = null // authoritative connected|idle|error from 
 let _deepgramRecognizerRelay = null  // relay socket that delivered the status
 let _deepgramHardFailure = null      // explicit local capture failure
 const MIC_START_FAILED_LABEL = 'mic unavailable — tap to retry'
+const MIC_RETRY_STOP_MS = 2000
+let _micRetryTappedAt = null
 // Capture stopped because the page left the screen on a touch device, or the
 // platform refused a mic request the app made on its own: iOS ends a hidden page's
 // mic and grants it again only from a tap (on an iPhone, an automatic restart on
@@ -5372,6 +5377,23 @@ function resumeMicFromTap() {
   showRecordingHud()
 }
 
+function micRetryCanStop(now = Date.now()) {
+  return _micRetryTappedAt !== null && now - _micRetryTappedAt <= MIC_RETRY_STOP_MS
+}
+
+function tapFailedMic(reason) {
+  if (!_recording || _backend !== 'deepgram' || document.hidden) return null
+  if (micRetryCanStop()) {
+    stopRecording()
+    return 'stopped'
+  }
+  if (_deepgramHardFailure !== MIC_START_FAILED_LABEL) return null
+  _micRetryTappedAt = Date.now()
+  retryFailedDeepgramMic(reason)
+  showRecordingHud()
+  return 'resumed'
+}
+
 function retryFailedDeepgramMic(reason) {
   if (!_recording || _backend !== 'deepgram' || _deepgramHardFailure !== MIC_START_FAILED_LABEL || document.hidden) return false
   if (_deepgramMicStarting) return true
@@ -5389,6 +5411,7 @@ function failDeepgramCapture(error, phase, micAttempt) {
     audioCtxState: _deepgramContext?.state, trackMuted: track?.muted, trackLabel: track?.label,
   })
   noteVoiceEvent(`mic audio device failed (${error?.name || 'UnknownError'})`)
+  if (_micRetryTappedAt !== null) _micRetryTappedAt = Date.now()
   _deepgramHardFailure = MIC_START_FAILED_LABEL
   _voiceHealthLabel = MIC_START_FAILED_LABEL
   stopDeepgramMic({ waitForUnmute: true })
@@ -5767,6 +5790,7 @@ async function openDeepgramMic(micAttempt) {
   micStartPhase('audio-worklet-source-connected')
   const connectNow = Date.now()
   _deepgramHardFailure = null
+  _micRetryTappedAt = null
   _zeroPcmSince = connectNow
   _voiceHealthLabel = deepgramHealthLabel(connectNow)
   notifyVoiceInput()
@@ -6246,6 +6270,7 @@ function startRecording() {
 function stopRecording() {
   _micPausedForBackground = false
   _deepgramHardFailure = null
+  _micRetryTappedAt = null
   _speechHeardAt = null
   _lostSpeech = null
   _voiceInputFallbackNote = null
@@ -6626,7 +6651,7 @@ export async function initVoice() {
 // --- Public controls ---
 
 export function toggleRecording() {
-  if (retryFailedDeepgramMic('tap')) return
+  if (tapFailedMic('tap')) return
   if (_recording && _micPausedForBackground) { resumeMicFromTap(); return }
   if (_recording) { stopRecording() } else { startRecording() }
 }
@@ -6789,6 +6814,7 @@ export const __test = {
     _deepgramRecognizerStatus = null
     _deepgramReadyEpoch = null
     _deepgramHardFailure = null
+    _micRetryTappedAt = null
     _micPausedForBackground = false
     _speechHeardAt = null
     _voiceInputFallbackNote = null

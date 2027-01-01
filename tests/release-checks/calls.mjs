@@ -6,6 +6,7 @@ import { startCallServices } from './call-services.mjs'
 import { registerReader } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { VOCABULARY, addCameras, addMicrophone, addSpeechService } from './speech.mjs'
+import { checkFailedMicStop } from './stop-dictation.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, what, ms = 20_000) => {
@@ -367,6 +368,22 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     if (await seen(wren) !== 'You+robin') problems.push(`wren sees “${await seen(wren)}”`)
     await robin.leave(); await sees(wren, 'You'); await wren.leave()
     return problems
+  })
+  await step('a second tap stops failed dictation during a call while the call stays connected', async arrives => {
+    const [robin, wren] = [await arrives('robin'), await arrives('wren')]
+    for (const person of [robin, wren]) { await person.open(PROJECTS[0][1]); await person.call() }
+    await robin.index()
+    const chat = robin.page.locator('.fleet-chat-shape:visible').first()
+    await checkFailedMicStop({
+      page: robin.page, field: chat.locator('textarea').last(),
+      mic: chat.locator(':is(.fleet-composer-mic-toggle, .conv-mic-btn):visible').first(),
+      press: robin.press, speech: robin.dictation, hold: true,
+    })
+    const participants = await robin.page.evaluate(() => window.__tldaLiveSession.room()?.remoteParticipants.size)
+    await robin.talking()
+    await robin.leave()
+    await wren.leave()
+    return participants === 1 ? [] : ['stopping dictation disconnected the call']
   })
   report.page([{ pageErrors, notes: [] }])
 }

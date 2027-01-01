@@ -7205,7 +7205,7 @@ function FleetChatInner({
       convDictStoppingRef.current = false
       // Always stop/flush so any buffered trickle words land in convDictBufferRef
       // before we release the accumulator.
-      stopRecording()
+      if (isRecording()) stopRecording()
       if (convDictApplyRef.current) {
         clearVoiceAccumulator(convDictApplyRef.current)
         convDictApplyRef.current = null
@@ -7294,11 +7294,15 @@ function FleetChatInner({
       finishConversationalDictation()
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
+    const unsubRecording = onRecordingChange(active => {
+      if (!active) finishConversationalDictation()
+    })
     checkFailure()
     const watch = window.setInterval(checkFailure, 400)
     return () => {
       unsubLevel()
       unsubInput()
+      unsubRecording()
       window.clearInterval(paint)
       window.clearInterval(watch)
       mic?.style.removeProperty('--mic-level')

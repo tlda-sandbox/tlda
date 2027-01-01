@@ -183,7 +183,6 @@ test('an audio-device startup rejection recovers on unmute, a visible page, or t
           __test.visibilityChange()
         } else {
           toggleRecording()
-          toggleRecording() // A second tap during the retry must not reopen again.
         }
         await new Promise(resolve => setImmediate(resolve))
         assert.equal(requests, 2)
@@ -200,6 +199,47 @@ test('an audio-device startup rejection recovers on unmute, a visible page, or t
         __test.resetForVoiceTest()
       }
     })
+  }
+})
+
+test('a second tap stops a failed retry and disposes a track that arrives after stop', async () => {
+  __test.resetForVoiceTest()
+  __test.forceDeepgram()
+  __test.setRecording(true)
+  const input = attachTarget()
+  input.value = 'Keep this draft'
+  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, close() {}, send() {} })
+  const muted = makeMockTrack({ muted: true })
+  const late = makeMockTrack()
+  let requests = 0
+  let release
+  mockGetUserMedia = async () => {
+    if (++requests === 1) return makeMockStream([muted])
+    return new Promise(resolve => { release = () => resolve(makeMockStream([late])) })
+  }
+  mockResumeError = new DOMException('Failed to start the audio device', 'NotReadableError')
+  try {
+    await __test.startDeepgramMic()
+    const contextCount = mockContexts.length
+    toggleRecording()
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(typeof release, 'function')
+    assert.match(__test.reasonShort(), /tap again to stop/)
+    assert.equal(__test.activateIndicator(), 'stopped')
+    assert.equal(voice.isRecording(), false)
+    release()
+    await new Promise(resolve => setImmediate(resolve))
+    late.onunmute?.()
+    __test.visibilityChange()
+    assert.equal(late.stopped, true)
+    assert.equal(mockContexts.length, contextCount)
+    assert.equal(requests, 2)
+    assert.equal(voice.isRecording(), false)
+    assert.equal(input.value, 'Keep this draft')
+  } finally {
+    mockResumeError = null
+    input.remove()
+    __test.resetForVoiceTest()
   }
 })
 
