@@ -63,8 +63,10 @@ export async function prepare({ copy, appDir, dir }) {
     body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
   })
   if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
+  const { slot_id } = await proposed.json()
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
+  await people.helperSays(`**\`${FILE}\`, line 11.** Shorter. · [Open in Edits](/?project=${PROJECT}&edits=${slot_id})\n\n**Option, not in the paper**\n\n> § Soil. Second draft. The north bed dried out first, so I moved the hose.`)
   return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
