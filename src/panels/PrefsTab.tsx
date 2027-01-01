@@ -95,7 +95,7 @@ type PrefsSectionId = 'account' | 'appearance' | 'chat-activity' | 'document-edi
 const PREFS_SEARCH_TEXT: Record<PrefsSectionId, string> = {
   account: 'account user identity switch classroom device transfer',
   appearance: 'appearance chats compact roomy theme colour color scheme dark light system one fog warm power company text font size content foreground background opacity focus salience discussion thinking quiet',
-  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only conversational working index unread sender rail badge single chat off activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
+  'chat-activity': 'chat activity workspace agents project all default dm quiet tools only conversational working index unread sender rail badge single chat off compare context lines per tap activity text size auto-fold live activity step cues slides chapters hover click subtitles radio dwell browser notifications',
   'document-editor': 'document editor link previews eye hover click panel toc button table of contents compact vim follow build save cmd click local texsync',
   voice: 'voice microphone audio input system default bluetooth backend off browser deepgram suppress computer audio playback tv tts echo cancellation collaborators livekit recording toggle shortcut right shift f18 submit phrases dictation destination editor note color',
   'devices-system': 'devices system rename per device overrides global zoom out fit column beside paper history edits panel layout height rail column preferred minimum margin aspect snap strength nudge touch resize stickiness single axis elastic breakout relock re-lock edge zone response curve bots self check countdown tailscale vpn on demand magicdns automatic shortcut android ios iphone ipad macos server connection recovery',
@@ -362,6 +362,7 @@ function readAll() {
     readabilityProfiles: getReadabilityProfiles(),
     agentsDefaultScope: getPref('fleet-agents-default-scope'),
     chatDefaultMode: getPref('fleet-chat-default-mode'),
+    compareLines: getPref('compare-context-lines'),
     conversationalTrial: isConversationalTrialEnabled({ prefEnabled: Boolean(getPref('conversational-tlda-trial')) }),
     unreadRailMode: normalizeUnreadRailVisibilityMode(getPref('fleet-unread-rail-mode')),
     foldBash: getPref('fold-bash-lines'),
@@ -802,6 +803,13 @@ export function PrefsTab({
             ))}
           </div>
         </div>
+
+        <label className="prefs-num-row">
+          <span className="prefs-num-label">Compare context per tap</span>
+          <ReadabilityNumber min={1} max={Number.MAX_SAFE_INTEGER} step={1}
+            value={prefs.compareLines} onValue={n => setPref('compare-context-lines', Math.round(n))} />
+          <span className="prefs-num-unit">lines</span>
+        </label>
 
         <label className="prefs-num-row">
           <span className="prefs-num-label">Activity text size</span>

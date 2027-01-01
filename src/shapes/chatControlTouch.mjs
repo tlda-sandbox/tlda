@@ -18,7 +18,7 @@ export const CHAT_CONTROL_SELECTOR =
 export function isChatRowAction(element, followingTail) {
   const control = element.closest(
     '.semantic-operation-collapse, .code-block-toggle, .reasoning-expand, .activity-header, .schedule-loop-toggle, '
-    + '.pretty-expand-btn, .lc-expand-btn, .build-result-header, .fleet-search-group-more, .tool-line-expandable',
+    + '.pretty-expand-btn, .lc-expand-btn, .build-result-header, .fleet-search-group-more, .tool-line-expandable, .compare-card__more',
   )
   if (!control) return false
   if (control.matches('.tool-line-expandable') && element.closest('.fold-collapse-shell, .ref-chip')) return false

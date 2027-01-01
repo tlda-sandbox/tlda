@@ -371,7 +371,7 @@ export function bindChatProposal(block, signal) {
   }
 }
 
-export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
+export function renderMarkdown(html, extraMacros, { proposals = false, breaks = true } = {}) {
   // Input arrives esc()'d — unescape back to raw markdown for marked
   let text = html
     .replace(/&amp;/g, '&')
@@ -500,7 +500,7 @@ export function renderMarkdown(html, extraMacros, { proposals = false } = {}) {
   const _markedParser = configureChatMarked(
     (typeof window !== 'undefined' && window.marked) ? window.marked : _markedFallback,
   )
-  let result = _markedParser.parse(text, { breaks: true })
+  let result = _markedParser.parse(text, { breaks })
   // Unwrap single <p> — marked wraps everything in <p> tags, which are block-level
   // and break inline chat layout. Strip if the result is just one paragraph.
   const trimmed = result.trim()

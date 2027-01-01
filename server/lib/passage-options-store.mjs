@@ -151,7 +151,7 @@ export function aggregate(options, rankings) {
   return { options: ordered, ordered_option_ids, top_attribution }
 }
 
-function slotStatusFields(slot, { text, place, range, span, liveText, liveOptionIds }) {
+function slotStatusFields(slot, { place, range, span, liveText, liveOptionIds, pending }) {
   const stale = !place
   const decided = Array.isArray(slot.decided_option_ids) ? new Set(slot.decided_option_ids) : null
   const activeOptionIds = []
@@ -184,6 +184,7 @@ function slotStatusFields(slot, { text, place, range, span, liveText, liveOption
       if (source === liveText) continue
       if (decided && decided.has(stored.option_id)) continue
       if (!decided && liveIsApplied && latestPreviousAt && stored.created_at <= latestPreviousAt) continue
+      pending?.add(stored.option_id)
       pendingCount++
     }
   }
@@ -202,7 +203,7 @@ function slotStatusFields(slot, { text, place, range, span, liveText, liveOption
   }
 }
 
-export function summarizeSlot(slot, { text }) {
+export function summarizeSlot(slot, { text, pending }) {
   const { file, slot_id, current_source } = slot
   const range = findPassage(text || '', current_source, file)
   const stale = !!range.error
@@ -217,13 +218,32 @@ export function summarizeSlot(slot, { text }) {
       if (source === liveText) liveOptionIds.push(stored.option_id)
     }
   }
-  const status = slotStatusFields(slot, { text, place, range, span, liveText, liveOptionIds })
+  const status = slotStatusFields(slot, { pending, place, range, span, liveText, liveOptionIds })
   return {
     slot_id,
     file,
     line: span?.line ?? null,
     ...status,
   }
+}
+
+// Use the same definition of pending as the Edits counter, including
+// decisions recorded before decided_option_ids existed.
+export function withdrawOption(slot, option, author, text) {
+  const id = option.option_id
+  if (option.kind !== 'proposal') throw problem(409, id + ' is a ' + option.kind + ' version, not a proposal.')
+  if (!author || option.author !== author) throw problem(403, id + ' belongs to another writer.')
+  if (option.superseded_by) throw problem(409, id + ' has already been withdrawn or superseded.')
+  if (option.starred) throw problem(409, id + ' is starred.')
+  if (Object.values(slot.rankings).some(v => v.ranking.includes(id))) throw problem(409, id + ' is ranked.')
+  const pending = new Set()
+  const status = summarizeSlot(slot, { text, pending })
+  if (status.stale) throw problem(409, 'The passage for ' + id + ' has changed.')
+  if (status.live_option_ids.includes(id)) throw problem(409, id + ' is in the paper now.')
+  if (!pending.has(id)) throw problem(409, id + ' was already decided.')
+  // No successor option. Keep the draft under includeSuperseded.
+  option.superseded_by = 'withdrawn'
+  slot.updated_at = new Date().toISOString()
 }
 
 export function presentSlot(slot, { text, revision, versions = [], names, includeSuperseded = false, type = false }) {

@@ -2231,6 +2231,7 @@ export function getFleetTools() {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'The tlda project the file is in.' },
+          withdraw: { type: 'string', description: 'Supply only project and withdraw (one option_id from list_options) to withdraw your own pending, unstarred, unranked proposal. Keeps it under include_superseded. Sends no chat.' },
           file: { type: 'string', description: 'Project-relative target path. In a batch, file="…" on the edit or nearest enclosing heading takes precedence.' },
           source_file: { type: 'string', description: 'Local Markdown path. Use ## Shorten {.edit} with ### Before {.before} and ### Tighter {.option why="Avoid repetition."}. Use more .option headings for alternatives. A single outer code fence is removed. Omit inline before and after.' },
           selector: { type: 'string', description: 'Optional Markdown selector or bare heading ID in source_file. The default includes all edits.' },
@@ -4553,6 +4554,19 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   }
 
   if (name === 'compare') {
+    if (args.withdraw !== undefined) {
+      try {
+        if (!args.project || typeof args.withdraw !== 'string' || !args.withdraw.trim()
+          || Object.keys(args).some(key => key !== 'project' && key !== 'withdraw')) {
+          throw new Error('Supply only project and withdraw (one option_id from list_options).');
+        }
+        const caller = await passageCaller();
+        const result = await passageRequest(args.project, '/withdraw', { option_id: args.withdraw, author: caller.id });
+        return { content: [{ type: 'text', text: `Withdrew ${result.option_id} from ${result.slot_id}. It remains in list_options with include_superseded.` }] };
+      } catch (e) {
+        return { content: [{ type: 'text', text: `Could not withdraw: ${e.message}` }], isError: true };
+      }
+    }
     const to = args.to || 'fleet:skip';
     let comparison;
     try {

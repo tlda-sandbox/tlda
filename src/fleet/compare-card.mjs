@@ -248,6 +248,65 @@ export function latestCompareProjectInMessages(messages) {
 }
 
 /**
+ * The passages a card quotes, in order, with what finds the text around each
+ * (POST /passage-section): its file, and its words before the change and after.
+ * Null for what some other version says, which is not where the change goes.
+ */
+export function comparePassages(parsed) {
+  let entry = parsed.entries ? null : { file: parsed.file, line: parsed.line, slotId: parsed.slotId, optionIds: parsed.optionIds }
+  let next = 0, option = 0, heading = '', was = null
+  const passages = []
+  for (const block of String(parsed.body || '').split(/\n{2,}/)) {
+    if (!block.startsWith('>')) {
+      heading = block
+      if (parsed.entries && /\[Open in Edits\]\([^)]*\)\s*$/.test(block)) {
+        entry = parsed.entries[next++] ?? null
+        option = 0
+        heading = ''
+        was = null
+      }
+      continue
+    }
+    const words = block.split('\n').map(line => line.replace(/^>\s?/, '')).join('\n')
+    const name = /^\*\*(.*?)\*\*/.exec(heading)?.[1] ?? null
+    if (!entry?.file || (name && !/\b(?:Now|Option|Before this edit)\b/.test(name))) passages.push(null)
+    else {
+      // A rewrite is shown whole, under the whole passage it replaces.
+      const original = !!name && /\b(?:Now|Before this edit)$/.test(name) && !/~~|\*\*added/.test(heading)
+      if (original) was = words
+      const shown = [was, words.replace(/\*\*[\s\S]*?\*\*/g, '').replaceAll('~~', ''), words.replace(/~~[\s\S]*?~~/g, '')]
+      passages.push({
+        group: next, file: entry.file, line: entry.line, slot: entry.slotId ?? null, option: entry.optionIds?.[option] ?? entry.optionIds?.[0] ?? null,
+        shown: [...new Set(shown)].filter(text => text?.trim()),
+      })
+      if (!original) option++
+    }
+    heading = ''
+  }
+  return passages
+}
+
+// Segment the prose with the math masked at its original UTF-16 offsets.
+// A full stop inside a formula never ends a piece of context.
+const sentences = new Intl.Segmenter('en', { granularity: 'sentence' })
+export function contextPieces(markdown) {
+  const masked = markdown.replace(/\$\$[\s\S]+?\$\$|\$[^$\n]+\$|`[^`]+`|\[[^\]]+\]\([^)]+\)/g,
+    span => 'X'.repeat(span.length)).replace(/(?<!\n)\n(?!\n)/g, ' ')
+  const pieces = []
+  let start = 0
+  for (const { index, segment } of sentences.segment(masked)) {
+    if (/\b(?:e\.g|i\.e|Dr|Mr|Mrs|Prof|Fig|Eq|vs|al)\.\s*$/i.test(segment)) continue
+    const end = index + segment.length
+    if (markdown.slice(start, end).trim()) {
+      pieces.push(markdown.slice(start, end))
+      start = end
+    }
+  }
+  if (markdown.slice(start).trim()) pieces.push(markdown.slice(start))
+  return pieces
+}
+
+/**
  * Render a parsed `compare()` message as a subtle structured card while keeping
  * doc/line linkification, KaTeX math, and inline diff markup intact.
  *
@@ -269,9 +328,11 @@ export function renderCompareCard(parsed, { esc, renderSegment, liveStatus = nul
   const bodyHtml = parsed.body
     ? `<div class="compare-card__body">${renderSegment(parsed.body)}</div>`
     : ''
+  const passages = parsed.project ? comparePassages(parsed) : []
+  const passagesAttr = passages.some(Boolean) ? ` data-compare-project="${esc(parsed.project)}" data-compare-passages="${esc(encodeURIComponent(JSON.stringify(passages)))}"` : ''
   const slotAttr = parsed.slotId ? ` data-compare-slot="${esc(parsed.slotId)}"` : ''
   return (
-    `<div class="compare-card compare-card--${esc(kind)}" data-compare-kind="${esc(kind)}"${slotAttr}>` +
+    `<div class="compare-card compare-card--${esc(kind)}" data-compare-kind="${esc(kind)}"${slotAttr}${passagesAttr}>` +
       `<div class="compare-card__header">` +
         `<span class="compare-card__badge">${esc(statusLabel)}</span>` +
         `<span class="compare-card__place">${placeHtml}</span>` +

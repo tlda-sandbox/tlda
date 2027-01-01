@@ -7755,6 +7755,37 @@ html[data-theme="dark"] .message-body .chat-mark-cut-atom { background: rgba(230
 .compare-card__body blockquote:last-child {
   margin-bottom: 0;
 }
+.compare-card__edge {
+  display: grid;
+  justify-items: center;
+  min-height: 40px;
+}
+.compare-card__more {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 40px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.compare-card__more::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 1.5px 1.5px 0 0;
+  transform: rotate(135deg);
+}
+.compare-card__more[data-grow-up]::before {
+  transform: rotate(-45deg);
+}
+.compare-card__context {
+  padding-block: 3px;
+  white-space: normal;
+}
 .compare-card__body blockquote p {
   margin: 0 0 5px;
 }

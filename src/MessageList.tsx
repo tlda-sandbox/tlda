@@ -348,7 +348,7 @@ export function MessageList<T extends MessageListItem>({
   // (expanding a card, opening a thread) grows down from the row's top, the
   // way it does on a page; everything else that changes size while following
   // keeps the newest message on the panel's bottom.
-  const rowActedRef = useRef<{ key: string, at: number } | null>(null)
+  const rowActedRef = useRef<{ key: string, at: number, prepend: boolean } | null>(null)
   // When the reader last shortened a row while scrolled up, until
   // landReaderShrink has checked whether that left the last line too high.
   const readerShrankAtRef = useRef(0)
@@ -1480,7 +1480,14 @@ export function MessageList<T extends MessageListItem>({
       const rowTop = getLiveStarts().get(key) ?? geometryStartsRef.current.get(key) ?? 0
       const acted = rowActedRef.current
       const pressed = !!acted && acted.key === key && Date.now() - acted.at < ROW_ACTED_WINDOW_MS
-      if (pressed && nextHeight > previousHeight) actedGrowth = true
+      // A prepend grows toward the start of the chat. Tail follow already
+      // does this. Away from the tail, move the window by the inserted height.
+      if (pressed && nextHeight > previousHeight) {
+        if (acted.prepend) {
+          if (offTail) topAdjustment += nextHeight - previousHeight
+          rowActedRef.current = null
+        } else actedGrowth = true
+      }
       if (pressed && offTail && nextHeight < previousHeight - 0.5) readerShrankAtRef.current = Date.now()
       // Physical law ("sheet of paper behind a fixed window"):
       //   1. Strictly above viewport top: grows/shrinks upward (+delta).
@@ -2111,7 +2118,7 @@ export function MessageList<T extends MessageListItem>({
     rowActedRef.current = null
     if (!element || !isRowAction?.(element, tailModeRef.current && !pendingDepartureRef.current)) return
     const key = element.closest('[data-chat-item-key]')?.getAttribute('data-chat-item-key')
-    if (key) rowActedRef.current = { key, at: Date.now() }
+    if (key) rowActedRef.current = { key, at: Date.now(), prepend: !!element.closest('[data-grow-up]') }
   }
 
   function endTouch() {

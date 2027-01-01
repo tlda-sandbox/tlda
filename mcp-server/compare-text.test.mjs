@@ -41,6 +41,7 @@ const server = createServer((req, res) => {
     req.on('end', () => {
       const input = JSON.parse(data)
       writes.push(input)
+      if (url.pathname.endsWith('/withdraw')) return json({ slot_id: 'beds', option_id: input.option_id })
       json({ slot_id: input.file === 'pots.md' ? 'pots' : 'beds', ordered_option_ids: ['live'] })
     })
     return
@@ -72,6 +73,17 @@ const { __setFleetTransportForTest, getFleetTools, handleFleetTool } = await imp
 after(() => { server.close(); rmSync(dir, { recursive: true, force: true }) })
 
 const sent = []
+test('withdraw uses the signed-in writer, with no comparison, edit or message', async () => {
+  const args = { project: 'garden', withdraw: 'opt_1' }
+  const result = await handleFleetTool('compare', args)
+  assert.match(result.content[0].text, /Withdrew opt_1 from beds/)
+  assert.deepEqual(writes.pop(), { option_id: 'opt_1', author: 'fleet:writer' })
+  assert.equal(asked.pop(), '/api/projects/garden/passage-options/withdraw')
+  for (const mixed of [{ after: 'new' }, { apply: true }, { author: 'fleet:other' }]) {
+    assert.equal((await handleFleetTool('compare', { ...args, ...mixed })).isError, true)
+  }
+  assert.equal(sent.length + writes.length + applications.length, 0)
+})
 __setFleetTransportForTest({
   ephemeral: async operation => operation === 'resolve-agent' ? { agent: { id: 'fleet:writer', friendly_name: 'writer' } }
     : operation === 'store-agents-by-ids' ? [{ id: 'fleet:reader', friendly_name: 'reader', status: 'awake' }] : null,
