@@ -2602,7 +2602,11 @@ html[data-theme="dark"] .history-compare-btn.active {
   border-radius: 0;
 }
 
-.toc-bottom-controls--compact .toc-state-control-label {
+.toc-bottom-controls--compact .toc-state-control--status {
+  width: auto;
+}
+
+.toc-bottom-controls--compact .toc-state-control:not(.toc-state-control--status) .toc-state-control-label {
   display: none;
 }
 

@@ -106,6 +106,7 @@ export function LiveRoomAudio() {
   const [status, setStatus] = useState<Status>(() => getLiveSession().status === 'connecting' ? 'connecting' : 'idle')
   const { id: humanId } = useFleetIdentity()
   const [micOn, setMicOn] = useState(false)
+  const [micBlocked, setMicBlocked] = useState(false)
   const [cameraOn, setCameraOn] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const roomRef = useRef<Room | null>(null)
@@ -482,6 +483,7 @@ export function LiveRoomAudio() {
     for (const tile of getLiveVideoTiles()) removeLiveVideoTile(tile.key)
     localVideoKeyRef.current = null
     setMicOn(false)
+    setMicBlocked(false)
     setCameraOn(false)
     if (!stayInCall) {
       stopTranscriptCapture()
@@ -607,7 +609,10 @@ export function LiveRoomAudio() {
         .on(RoomEvent.LocalTrackPublished, (publication: LocalTrackPublication) => {
           if (publication.kind === Track.Kind.Audio && publication.source === Track.Source.Microphone) {
             const audioTrack = publication.audioTrack as LocalAudioTrack | undefined
-            if (audioTrack) localAudioTrackRef.current = audioTrack
+          if (audioTrack) {
+            localAudioTrackRef.current = audioTrack
+            setMicBlocked(false)
+          }
             return
           }
           if (publication.kind !== Track.Kind.Video || publication.source !== Track.Source.Camera) return
@@ -716,11 +721,20 @@ export function LiveRoomAudio() {
     const room = roomRef.current
     if (!room) return
     const wantMic = !session.muteIntent
+    if (!wantMic) setMicBlocked(false)
     if (wantMic === micOn) return
     let cancelled = false
     applyLocalMicPolicy(room, wantMic)
-      .then((live) => { if (!cancelled) setMicOn(live) })
-      .catch((e) => { if (!cancelled) setError(e instanceof Error ? e.message : String(e)) })
+      .then((live) => {
+        if (cancelled) return
+        setMicOn(live)
+        setMicBlocked(false)
+      })
+      .catch((e) => {
+        if (cancelled) return
+        setMicBlocked(wantMic)
+        setError(e instanceof Error ? e.message : String(e))
+      })
     return () => { cancelled = true }
   }, [applyLocalMicPolicy, session.muteIntent, status, micOn])
 
@@ -842,8 +856,8 @@ export function LiveRoomAudio() {
   // Publish runtime back to the store, which drives the contents' Voice and
   // Video. Nothing else on the page says that there is a call but its panel.
   useEffect(() => {
-    setLiveRuntime({ status, micOn, cameraOn, error })
-  }, [status, micOn, cameraOn, error])
+    setLiveRuntime({ status, micOn, micBlocked, cameraOn, error })
+  }, [status, micOn, micBlocked, cameraOn, error])
 
   // What echo cancelling the call's microphone really got, whenever that changes.
   // At a level the log keeps: an echo is only ever reported afterwards.
