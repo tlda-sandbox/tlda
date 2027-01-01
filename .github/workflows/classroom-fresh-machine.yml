@@ -116,3 +116,74 @@ jobs:
         with:
           name: evidence-${{ matrix.os }}-${{ matrix.editor }}
           path: ${{ runner.temp }}/evidence
+
+  # The real first homeworks, as the class site posts them, with no class server
+  # to reach. First with R and nothing else, as a student who was told only to
+  # install R would have it, and then with the packages the homework loads.
+  by-itself:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Driver
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          node -p "JSON.stringify({ private: true, dependencies: { fflate: require('./package-lock.json').packages['node_modules/fflate'].version, playwright: '1.62.0' } })" > "$RUNNER_TEMP/packages/package.json"
+          (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
+          mv "$RUNNER_TEMP/packages/node_modules" node_modules
+          cd extensions/tlda-classroom-positron
+          npm install --omit=dev
+          npx -y @vscode/vsce package -o "$RUNNER_TEMP/plugin.vsix"
+      - name: Positron and the plugin
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = macOS ]; then
+            curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+            hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
+            cp -R dmg/Positron.app /Applications/
+            APP=/Applications/Positron.app; CLI=$(find "$APP/Contents/Resources/app/bin" -type f ! -name "*tunnel*" | head -1)
+          else
+            curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
+            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+            DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
+          fi
+          "$CLI" --install-extension plugin.vsix
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+      - name: The homeworks, as posted
+        run: |
+          SITE=https://qtm285.github.io/test-site/static/book/homework/handouts
+          for homework in conditioning covariate-shift; do curl -fsSLo "$homework.zip" "$SITE/homework-$homework-handout.zip"; done
+          mkdir previous && (cd previous && if [ "$RUNNER_OS" = macOS ]; then ditto -xk ../covariate-shift.zip .; else powershell -NoProfile -Command "Expand-Archive ../covariate-shift.zip ."; fi)
+          Rscript -e 'for (p in c("rstudioapi", "tidyverse")) cat(p, requireNamespace(p, quietly = TRUE), "\n")'
+      - name: Homework 1 with R and no packages (what a student sees, not a pass or a fail)
+        run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence/no-packages" || true
+      - name: The packages it loads
+        run: |
+          Rscript -e 'install.packages(c("tidyverse", "knitr", "kableExtra", "scales", "htmltools", "rmarkdown"), repos = "https://cloud.r-project.org")'
+          Rscript -e 'cat("rstudioapi came with them:", requireNamespace("rstudioapi", quietly = TRUE), "\n")'
+      - name: Homework 1, with only its file open
+        if: ${{ !cancelled() }}
+        env: { EVERY_CHUNK: 1 }
+        run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence"
+      - name: Homework 1, with another homework's folder still open
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence" previous/homework-covariate-shift
+      - name: Homework 2, with only its file open
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" covariate-shift.zip "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: by-itself-${{ matrix.os }}
+          path: ${{ runner.temp }}/evidence
