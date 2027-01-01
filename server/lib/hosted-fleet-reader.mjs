@@ -1,6 +1,6 @@
 import { eventBodyMarkdown } from '../../src/fleet/thread-markdown.mjs'
 import { createHash } from 'node:crypto'
-import { createChatMessagePolicy, isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
+import { beforeChatMessagesSince, createChatMessagePolicy, isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
 const integer = (minimum, maximum) => ({ type: 'integer', minimum, maximum })
@@ -25,6 +25,7 @@ const OWN_THREAD_TOOL = {
 const keys = new Map(HOSTED_FLEET_READ_TOOLS.map(tool => [tool.name, Object.keys(tool.inputSchema.properties)]))
 const WINDOW = 24000, PREVIEW = 1600
 function invalid(message) { throw Object.assign(new Error(message), { code: -32602, status: 400 }) }
+const tooOld = binding => `This chat reads only what was said from ${binding.chatMessagesSince} on`
 function metadata(value) { return typeof value === 'string' ? JSON.parse(value) : value || {} }
 function window(record, offset = 0, expectedRevision) {
   const text = JSON.stringify(record)
@@ -87,6 +88,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         if (args.cursor !== undefined || args.limit !== undefined) invalid('Task detail accepts only task_id and offset')
         const task = await fleetStore.getTask(args.task_id)
         if (!task) invalid('Task not found')
+        if (beforeChatMessagesSince(binding, task.delegated_at)) invalid(tooOld(binding))
         return { observed_at, task: window(task, args.offset, args.revision) }
       }
       if (args.offset !== undefined || args.revision !== undefined) invalid('offset/revision require task_id')
@@ -94,7 +96,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
       let page
       try { page = await fleetStore.getActiveTasksPage({ limit, cursor: args.cursor }) }
       catch (error) { if (error.code === 'INVALID_CURSOR') invalid('Invalid tasks cursor'); throw error }
-      return { observed_at, tasks: page.tasks.map(task => ({ id: task.id, agent: task.agent, delegated_by: task.delegated_by,
+      return { observed_at, tasks: page.tasks.filter(task => !beforeChatMessagesSince(binding, task.delegated_at)).map(task => ({ id: task.id, agent: task.agent, delegated_by: task.delegated_by,
         description: preview(task.description), status: task.status, delegated_at: task.delegated_at, updated_at: task.updated_at,
         last_checked: task.last_checked, blocked: !!task.blockedBy?.length, detail: { task_id: task.id } })),
       total: await fleetStore.getActiveTaskCount(), next_cursor: page.nextCursor, has_more: !!page.nextCursor }
@@ -107,6 +109,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         if (!event || !await policy.mayReadEvent(binding, event)) invalid('This record is not readable from a chat: only this connector\'s own conversations are readable')
       } else {
         if (!event) invalid('Message not found')
+        if (beforeChatMessagesSince(binding, event.timestamp)) invalid(tooOld(binding))
         if (withheld(event)) invalid('This record is not readable from a chat: it holds what an agent ran, or a student\'s work')
       }
       return { observed_at, event: window(event, args.offset, args.revision) }
@@ -126,12 +129,15 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     const rows = await historyWorker().getFleetEventsPage({ agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit: limit + 1, types: args.types || readableTypes,
       _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, taskId: args.task_id, beforeId: args.before_id, limit, types: args.types || readableTypes } })
     const selected = rows.slice(0, limit)
+    const oldest = selected.at(-1)
     const ordered = selected.reverse()
+    // Past the chat's own limit everything older is withheld, so paging ends.
+    const more = rows.length > limit && !beforeChatMessagesSince(binding, oldest.timestamp)
     const visible = mode === 'own'
       ? (await Promise.all(ordered.map(async event => (await policy.mayReadEvent(binding, event)) ? event : null))).filter(Boolean)
       : ordered.filter(event => !withheld(event))
-    return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: rows.length > limit,
-      next_before_id: rows.length > limit ? selected.at(-1).id : null,
+    return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: more,
+      next_before_id: more ? oldest.id : null,
       messages: visible.map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
         recipients: event.recipients.slice(0, 20), recipient_count: event.recipients.length, recipients_truncated: event.recipients.length > 20,
         agent_id: event.agent_id, task_id: event.task_id, ...preview(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false })),

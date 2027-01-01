@@ -48,7 +48,7 @@ export function validateHostedEventsConfig(config) {
   if (!Array.isArray(config.bindings) || !config.bindings.length) throw new Error('hostedEvents.bindings must contain at least one explicit route')
   const recipients = new Set(), tokens = new Map(), threads = new Set(), conversations = new Set()
   for (const binding of config.bindings) {
-    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'chatProjects', 'chatMessages', 'chatExcludedAgentsFile', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient', 'chatLogin'], 'binding')
+    exact(binding, ['recipientId', 'hostedThreadId', 'tokenEnv', 'documentRead', 'leanBuildProjects', 'fleetRead', 'fleetChat', 'chatProjects', 'chatMessages', 'chatMessagesSince', 'chatExcludedAgentsFile', 'claudeCloud', 'openaiCloud', 'paperAssistant', 'initializeClient', 'chatLogin'], 'binding')
     if ((binding.tokenEnv === PAPER_ASSISTANT_TOKEN) !== (binding.paperAssistant !== undefined)) {
       throw new Error(`hostedEvents paperAssistant and its dedicated ${PAPER_ASSISTANT_TOKEN} tokenEnv must be configured together`)
     }
@@ -86,6 +86,12 @@ export function validateHostedEventsConfig(config) {
       if (binding.chatLogin === undefined) throw new Error('hostedEvents chatMessages belongs to a chatLogin binding')
       if (binding.chatMessages !== 'all' && binding.chatMessages !== 'own') {
         throw new Error('hostedEvents chatMessages must be "all" or "own"')
+      }
+    }
+    if (binding.chatMessagesSince !== undefined) {
+      if (binding.chatMessages !== 'all') throw new Error('hostedEvents chatMessagesSince belongs with chatMessages "all"')
+      if (typeof binding.chatMessagesSince !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})$/.test(binding.chatMessagesSince) || Number.isNaN(Date.parse(binding.chatMessagesSince))) {
+        throw new Error('hostedEvents chatMessagesSince must be a quoted time with its zone, like "2026-12-22T00:00:00-05:00"')
       }
     }
     if (binding.chatExcludedAgentsFile !== undefined) {

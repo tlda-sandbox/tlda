@@ -19,6 +19,11 @@ export function chatMessagesMode(binding) {
   return 'none'
 }
 
+/** With `chatMessagesSince`, a chat that reads everybody's messages reads none
+ * from before that moment. A record without a readable time is from before. */
+export const beforeChatMessagesSince = (binding, timestamp) => isOutsideChat(binding) && binding.chatMessagesSince !== undefined
+  && !(Date.parse(timestamp) >= Date.parse(binding.chatMessagesSince))
+
 /** Is this project on the chat's list? */
 export const listedForChat = (binding, project) => Array.isArray(binding?.chatProjects) && binding.chatProjects.includes(project)
 
@@ -80,10 +85,11 @@ function* projectsPointedAt(value) {
 }
 const metadataOf = event => typeof event?.metadata === 'string' ? JSON.parse(event.metadata) : event?.metadata || {}
 
-/** Records of an agent's commands, and finished views of a project the chat may
- * not read. A view that does not say which project it is of is withheld. */
+/** Records of an agent's commands, records from before `chatMessagesSince`, and
+ * finished views of a project the chat may not read. A view that does not say
+ * which project it is of is withheld. */
 export function withheldFromOutsideChat(event, studentProject, binding) {
-  if (event.type === 'activity') return true
+  if (event.type === 'activity' || beforeChatMessagesSince(binding, event.timestamp)) return true
   const metadata = metadataOf(event)
   if (metadata.type !== 'mailbox_complete') return false
   if (metadata.mailbox_kind === 'document-view' && !listedForChat(binding, metadata.detail?.project)) return true
@@ -94,7 +100,7 @@ export function withheldFromOutsideChat(event, studentProject, binding) {
  * or points at a project that is not on the chat's list. Withholding one too
  * many is fine here. */
 export function attachmentWithheld(event, studentProject, binding) {
-  if (event.type === 'activity') return true
+  if (event.type === 'activity' || beforeChatMessagesSince(binding, event.timestamp)) return true
   const metadata = metadataOf(event), said = [...strings([event.text, metadata])]
   if (metadata.context?.project && !listedForChat(binding, metadata.context.project)) return true
   for (const project of projectsPointedAt(said)) if (!listedForChat(binding, project)) return true
@@ -164,7 +170,8 @@ function eventParticipants(event) {
 }
 
 /** Per-binding message access and send-destination policy for outside chats.
- * - `chatMessages: 'all'` preserves full Claude access (minus withheld records).
+ * - `chatMessages: 'all'` preserves full Claude access (minus withheld records),
+ *   and reads nothing from before `chatMessagesSince` when that is set.
  * - `chatMessages: 'own'` limits reads to this connector's own conversations and
  *   refuses sending to (or reading from) excluded agents, class/student-project
  *   agents, and newer agents registered after `chatExcludedAgentsFile` was written.

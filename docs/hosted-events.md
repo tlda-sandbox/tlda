@@ -164,6 +164,8 @@ files are present and forwards the matching bearer token to `/mcp/hosted`.
     the tool list so a forgotten setting never opens anything.
   - `"all"`: preserves full fleet-message access (still excluding activity and
     withheld views/attachments).
+    Add `chatMessagesSince: "2026-12-22T00:00:00-05:00"` (a quoted time with its
+    zone) to have it read only messages, attachments and tasks from then on.
   - `"own"`: limits reads to this connector's own conversations (`thread` only
     for this connector's own chat agents or messages, no `search`, no `tasks`,
     no `task_id`), hides private fields on `roster`, and requires
