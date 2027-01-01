@@ -9,7 +9,7 @@ import { createServer, request } from 'node:http'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { after, before, test } from 'node:test'
+import { after, afterEach, before, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
@@ -51,6 +51,8 @@ before(async () => {
   origin = `http://127.0.0.1:${backend.server.address().port}`
   browser = await playwright[process.env.TLDA_TEST_BROWSER || 'chromium'].launch()
 })
+// In Safari's engine an open homework takes a gigabyte, and a machine holds fifteen.
+afterEach(() => Promise.all(browser.contexts().map(context => context.close())))
 after(async () => {
   await browser?.close()
   await backend?.close()
