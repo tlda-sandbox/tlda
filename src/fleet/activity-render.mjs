@@ -1735,7 +1735,7 @@ export function renderUnifiedEditDiff(input, ctx, opts = {}) {
   </div>`
 }
 
-export function renderCodeCard(toolName, input, ctx) {
+export function renderCodeCard(toolName, input, ctx, { omitComments = false } = {}) {
   if (!input) return ''
   const { langFromFilePath, highlightSyntax } = ctx
   const n = (toolName || '').toLowerCase()
@@ -1754,7 +1754,7 @@ export function renderCodeCard(toolName, input, ctx) {
     // the agent ran -- what you paste should be what happened, not our rendering
     // of it. See format-shell-command.mjs.
     const source = input.command
-    const cmd = formatShellCommand(source)
+    const cmd = formatShellCommand(source, { omitComments })
     const lines = cmd.split('\n')
     const escaped = esc(cmd)
     const highlighted = highlightSyntax(escaped, 'bash')
@@ -1840,7 +1840,7 @@ export function renderCodeCard(toolName, input, ctx) {
 
 // --- Deduplication ---
 
-export function dedupTools(toolItems) {
+export function dedupTools(toolItems, { separateSteps = false } = {}) {
   const editedFiles = new Set()
   const failedThreadCalls = new Set()
   for (const t of toolItems) {
@@ -1867,7 +1867,7 @@ export function dedupTools(toolItems) {
     const sameCall = t._toolCallId
       ? result.find(r => r._toolCallId === t._toolCallId || r._mergedCallIds?.has(t._toolCallId))
       : null
-    if (name === 'read' && editedFiles.has(t._toolArg) && !tIsImageRead) continue
+    if (!separateSteps && name === 'read' && editedFiles.has(t._toolArg) && !tIsImageRead) continue
     if (sameCall && sameCall._mergedCallIds?.has(t._toolCallId)) {
       if (t._toolStatus === 'completed' && sameCall._toolStatus !== 'completed') {
         sameCall._toolStatus = 'completed'
@@ -1877,7 +1877,7 @@ export function dedupTools(toolItems) {
       mergeInlineAttachmentsOntoHost(sameCall, t)
       continue
     }
-    if (tIsRead && prev && isReadToolName(prev._toolName) && !sameCall && tIsImageRead === isImageReadItem(prev) && toolFailed(t) === toolFailed(prev)) {
+    if (!separateSteps && tIsRead && prev && isReadToolName(prev._toolName) && !sameCall && tIsImageRead === isImageReadItem(prev) && toolFailed(t) === toolFailed(prev)) {
       const tPath = readToolPathOf(t)
       const prevArgs = prev._mergedArgs || [readToolPathOf(prev)]
       if (tPath && !prevArgs.includes(tPath)) {
@@ -1934,7 +1934,7 @@ export function dedupTools(toolItems) {
       const host = result.find(r => (semanticKey ? r._semanticKey === semanticKey : r._key === key) && !r._prettyResult)
       if (host) { mergePrettyResultOntoHost(host, t); host._count++; if (semanticKey) mergeSemanticInspected(host, t); continue }
     }
-    if (semanticKey) {
+    if (semanticKey && !separateSteps) {
       const host = result.find(r => r._semanticKey === semanticKey)
       if (host) {
         host._count++
@@ -2010,7 +2010,8 @@ export function dedupTools(toolItems) {
     // argument summary. Only the descriptor, same-call ID, or set+settlement
     // pairing above can join them; distinct timer ticks stay intact for
     // groupTimerLoops so the latest live countdown is never dropped.
-    if (!isThread && !isScheduleTimerTool(t._toolName) && prev && prev._key === key) {
+    if (!isThread && !isScheduleTimerTool(t._toolName) && prev && prev._key === key &&
+        (!separateSteps || (!t._toolCallId && t._toolStatus === 'completed' && prev._toolStatus === 'started'))) {
       // One call, not two. Every tool call is recorded when it starts and again
       // when its result lands, with the same name and the same arguments, so
       // counting both is how `x2` came to mean one Bash command. The completion
@@ -2062,7 +2063,92 @@ function reasoningTextOf(t) {
   return String(t?._reasoning ?? t?._toolArg ?? t?.arg ?? t?.text ?? '').trim()
 }
 
-export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasoningOnly = false, roomyWork = null } = {}) {
+const actions = {
+  read: 'Reading', check: 'Checking', find: 'Finding', look: 'Looking', build: 'Building', put: 'Putting',
+  run: 'Running', edit: 'Editing', write: 'Writing', add: 'Adding', open: 'Opening', remove: 'Removing',
+  search: 'Searching', verify: 'Verifying', update: 'Updating', compare: 'Comparing', list: 'Listing',
+  test: 'Testing', measure: 'Measuring', render: 'Rendering', rebuild: 'Rebuilding', inspect: 'Inspecting',
+  see: 'Seeing', take: 'Taking', gather: 'Gathering', reread: 'Rereading', fix: 'Fixing', apply: 'Applying',
+  confirm: 'Confirming', count: 'Counting', record: 'Recording', locate: 'Locating', try: 'Trying', report: 'Reporting',
+  print: 'Printing', rerun: 'Rerunning', keep: 'Keeping', get: 'Getting', show: 'Showing', ask: 'Asking',
+  diff: 'Comparing', redraw: 'Redrawing', fetch: 'Fetching', make: 'Making', stop: 'Stopping', move: 'Moving',
+  'set up': 'Setting up', rename: 'Renaming', create: 'Creating', survey: 'Surveying', generate: 'Generating',
+  finalize: 'Finalizing', extract: 'Extracting', split: 'Splitting', outline: 'Outlining', copy: 'Copying',
+  correct: 'Correcting', pull: 'Pulling', trim: 'Trimming', append: 'Appending', restructure: 'Restructuring',
+  shorten: 'Shortening', draft: 'Drafting', classify: 'Classifying', give: 'Giving',
+}
+
+function firstAction(text) {
+  let clause = text.split(/;|:\s|,?\s+then\s/i)[0]
+  const next = clause.matchAll(/(?:,\s+(?:and\s+)?|\s+and\s+)(set up\b|\w+)/gi)
+  for (const match of next) {
+    if (Object.hasOwn(actions, match[1].toLowerCase())) {
+      clause = clause.slice(0, match.index)
+      break
+    }
+  }
+  return clause.replace(/^(set up\b|\w+)/i, verb => Object.hasOwn(actions, verb.toLowerCase()) ? actions[verb.toLowerCase()] : verb)
+}
+
+// A command can also arrive as a description or quoted in a terminal note.
+function looksLikeCommand(text) {
+  return /^(?:[~./]|\$ |\w+\s+-\w|\w+\(|\x60{3}|~{3})|&&|\|\||\$\(|\bmcp__\w+|\btlda\/\w+\(/.test(text) ||
+    /(?:^|\x60)(?:git|rg|ls|cd|cat|grep|sed|awk|bash|zsh|pnpm|npm|node|python3?|qtm-run)\s/.test(text)
+}
+
+// A folded Roomy turn shows a description, never the command or its result.
+// Keep the whole call in the open card. Only name a file by its last component.
+export function roomyActivityLabel(item) {
+  const { toolName, input } = unwrapToolCall(item?._toolName, item?._toolInput)
+  const tool = humanizeToolName(toolName).toLowerCase().replace(/^tlda\//, '')
+  const leaf = path => String(path || '').split(/[\\/]/).filter(Boolean).at(-1) || ''
+  const words = value => String(value || '')
+    .replace(/(?:^|(?<=\s|[("'\x60]))(?:https?:\/\/|\/?(?:[\w.~-]+[\\/])+|\/)[^\s,;)`]+/g, leaf)
+    .replace(/[*\x60]+/g, '').replace(/\s+/g, ' ').trim()
+  if (item?._isText || isReasoningItem(item)) {
+    const text = item._isText ? String(item._text || '').trim() : reasoningTextOf(item)
+    const heading = text.match(/^(?:#{1,6}\s+(.+)|\*\*([^\n]+?)\*\*)/m)
+    const sentence = text.match(/^[^\n]*?[.!?;](?=\s|$)/)?.[0].replace(/;$/, '')
+    const first = item._isText ? sentence : heading?.[1] || heading?.[2] || sentence || text.split('\n')[0]
+    return first && first !== 'No response requested.' && !looksLikeCommand(first) ? words(first) : ''
+  }
+  const description = bashCardSummary(input)
+  if (description && !looksLikeCommand(description) &&
+      description !== toolName && description !== input?.cmd) return firstAction(words(description))
+  if (isReadToolName(tool)) {
+    const name = leaf(readToolPathOf(item))
+    if (READ_IMAGE_EXT_RE.test(name) || tool === 'view_image') return 'Looking at a picture'
+    return name ? 'Reading ' + name : 'Reading a file'
+  }
+  if (['edit', 'multiedit', 'filechange', 'write', 'apply_patch'].includes(tool)) {
+    const file = leaf(input?.file_path || input?.path || input?.files?.[0])
+    return (tool === 'write' ? 'Writing ' : 'Editing ') + (file || 'a file')
+  }
+  if (['search', 'grep', 'glob', 'websearch'].includes(tool)) {
+    const query = words(input?.query || input?.pattern)
+    if (tool === 'search' && (/(^|\s)\w+:\S/.test(query) || !query)) return 'Looking back through messages'
+    return query ? 'Searching for “' + query + '”' : 'Searching'
+  }
+  if (tool === 'bash' || tool === 'exec_command') return 'Running a command'
+  if (tool === 'bashoutput' || tool === 'codeoutput') return 'Waiting for a result'
+  if (tool === 'thread') return 'Reading a conversation'
+  if (tool === 'roster') return 'Looking up people'
+  if (tool === 'agent') return 'Asking another agent'
+  if (tool === 'ref') {
+    const ref = words(input?.ref).replace(/^lem:/, 'lemma ').replace(/^eq:/, 'equation ').replace(/[:-]/g, ' ')
+    return ref ? 'Looking up ' + ref : 'Looking up a reference'
+  }
+  if (tool === 'skill') return 'Reading instructions'
+  if (tool === 'inbox') return 'Checking messages'
+  if (tool === 'compare') return 'Comparing edits'
+  if (tool === 'todowrite') return 'Updating the plan'
+  if (tool === 'report') return 'Reporting progress'
+  if (tool === 'delegate') return 'Assigning work'
+  if (tool === 'chat') return 'Sending a message'
+  return ''
+}
+
+export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasoningOnly = false, roomyWork = null, liveWork = false } = {}) {
   const { agentLabel, getNickClass, getAgents } = ctx
   const m = group[group.length - 1]
   const nick = agentLabel(m.from)
@@ -2169,7 +2255,8 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       drawnTexts++
       return `<div class="activity-text-block${long ? ' scrollable' : ''}" data-block-id="${esc(textBlockId)}"><div class="pretty-msg-body">${body}</div></div>`
     }
-    const deduped = dedupTools(seg.items)
+    // In an open Roomy turn each step keeps its own caption and result.
+    const deduped = dedupTools(seg.items, { separateSteps: !!roomyWork })
     if (deduped.length > 0) drewTools = true
     const renderToolEntry = t => {
       const num = lineNum++
@@ -2213,7 +2300,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
         && !String(t._toolInput?._semanticOutputHandle || '').startsWith('agy-step:')
       if (isExplicitPollWait) {
         const since = Date.parse(t._waitFirstTs || t.timestamp || '') || Date.now()
-        const subject = t._toolInput?.waitingOn || t._toolName || ''
+        const subject = roomyWork ? 'Waiting for a result' : t._toolInput?.waitingOn || t._toolName || ''
         return `<div class="tool-line tool-waiting-row" data-line="${num}" data-tool-name="${esc(t._toolName || '')}">`
           + `<span class="drag-handle" title="Drag tool call"></span>`
           + `<span class="tool-linenum">${num}</span>`
@@ -2257,7 +2344,9 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const renderInput=regionTransferInput||(canonicalEdit?{...t._toolInput,file_path:t._toolInput.canonical_source.file,old_string:canonicalDisplay.old_source||'',new_string:canonicalDisplay.new_source||''}:t._toolInput)
       const isEdit = Boolean(regionTransferInput)||((tnLower === 'edit' || isPropose) && t._toolInput?.old_string && t._toolInput?.new_string)||canonicalEdit
       const isUnifiedEdit = tnLower === 'edit' && typeof t._toolInput?.diff === 'string' && t._toolInput.diff.trim()
-      const codeCardHtml = renderCodeCard(t._toolName, t._toolInput, ctx)
+      const codeCardHtml = roomyWork && tnLower === 'exec_command' && t._toolInput?.cmd
+        ? renderCodeCard('Bash', { command: t._toolInput.cmd }, ctx, { omitComments: true })
+        : renderCodeCard(t._toolName, t._toolInput, ctx, { omitComments: !!roomyWork })
       const resultEdits = !codeCardHtml && Array.isArray(t._toolResult?.edits)
         ? t._toolResult.edits.filter(e => e?.diff)
         : []
@@ -2276,12 +2365,12 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
       const cmd = toolToCommand(t._toolName, t._toolInput)
       const cmdAttr = cmd ? ` data-cmd="${esc(cmd)}"` : ''
       const isBashCodeCard = tnLower === 'bash' && Boolean(codeCardHtml)
-      const bashSummary = isBashCodeCard ? bashCardSummary(t._toolInput) : ''
+      const bashSummary = isBashCodeCard && !roomyWork ? bashCardSummary(t._toolInput) : ''
       const bashSummaryHtml = bashSummary ? `<span class="tool-bash-summary" title="${esc(bashSummary)}">${esc(bashSummary)}</span>` : ''
       const copyBtn = isBashCodeCard
         ? `<span class="code-block-copy tool-line-copy" title="Copy command">⎘</span>`
         : (cmd ? `<span class="tool-copy" title="Copy command">⎘</span>` : '')
-      const showArg = arg && !codeCardHtml
+      const showArg = arg && !codeCardHtml && (!roomyWork || t._inlineAttachments?.length)
       const taskAct = taskCallActLine(t._toolName, t._toolInput, t._resultTaskId)
       if (taskAct) arg = esc(taskAct)
       const resultAct = (taskAct || t._mergedArgs) ? '' : (resultActLine(t._toolResult) || fileToolActLine(t._toolName, t._toolInput))
@@ -2368,7 +2457,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
           + `<span class="drag-handle" title="Drag tool call"></span>`
           + `<span class="tool-linenum">${num}</span>`
           + `${countHtml}`
-          + `<span class="tool-name">Subagent</span>`
+          + `<span class="tool-name">${roomyWork ? esc(roomyActivityLabel(t) || 'Asking another agent') : 'Subagent'}</span>`
           + (role ? `<span class="tool-sep">·</span> <span class="tool-subagent-role">${esc(role)}</span>` : '')
           + metaHtml
           + childLinkHtml
@@ -2402,7 +2491,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
         + `<span class="drag-handle" title="Drag tool call"></span>`
         + `<span class="tool-linenum">${num}</span>`
         + `${countHtml}`
-        + `<span class="tool-name">${esc(displayName)}</span>`
+        + `<span class="tool-name">${esc(roomyWork ? roomyActivityLabel(t) || 'Thinking' : displayName)}</span>`
         + bashSummaryHtml
         + (showArg ? `<span class="tool-sep">:</span> <span class="tool-arg">${arg}</span>` : '')
         + waitingBadgeHtml
@@ -2494,7 +2583,7 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
   const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">
       <span class="activity-expand" aria-hidden="true"></span>
       ${roomyWork ? '' : '<span class="activity-expand-label">Expand activity</span>'}
-      <span class="activity-latest-prose">${esc(foldSummary)}</span>
+      <span class="activity-latest-prose${liveWork ? ' roomy-live' : ''}">${esc(foldSummary)}</span>
     </button>` : ''
   return `<div class="chat-activity-card${foldClass}"${foldAttrs} data-agent="${esc(m.from)}" data-ts="${esc(group[0].timestamp || '')}" data-msg-id="${esc(String(m._dbId || ''))}"${latencyAttrs}>
     ${foldSummary ? foldCollapseShell('activity-prose') : ''}

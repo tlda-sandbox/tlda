@@ -10,6 +10,7 @@ import {
   formatReadableAgentTitle,
   getRoomyFocus,
   roomyConversation,
+  workLineAt,
   setRoomyFocus,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
@@ -101,6 +102,65 @@ test('work opens live, ends on idle or stop, and after quiet an answer stays vis
   const incoming = { ...words, _liveActivityReceivedAt: time }
   assert.equal(roomyConversation([incoming], 'discussion', { now: time + 100 }).revisitAt, time + 4000)
   assert.equal(roomyConversation([incoming], 'discussion', { now: time + 4000 }).lines[0].text, words._text)
+})
+
+test('the work line holds through bursts, incomplete sentences and repeats, then clears on idle', () => {
+  const reading = (n: number) => ({ ...tool, _toolName: 'Read', _toolInput: { file_path: `notes/section-${n}.tex` } })
+  const first = workLineAt('a', reading(0), undefined, 0)
+  assert.equal(first.line.label, 'Reading section-0.tex')
+  const quick = workLineAt('a', reading(1), first.line, 300)
+  assert.equal(quick.line, first.line)
+  assert.equal(quick.revisitAt, 2000)
+  let { line } = workLineAt('a', reading(2), quick.line, 2000)
+  assert.equal(line.label, 'Reading section-2.tex')
+  assert.equal(workLineAt('a', reading(0), line, 4100).line, line)
+  const unfinished = { ...words, _text: 'Just a fragment' }
+  assert.equal(workLineAt('a', unfinished, line, 4300).line, line)
+  assert.equal(workLineAt('b', unfinished, line, 4300).line.label, 'Writing')
+  const sentence = workLineAt('a', { ...words, _text: 'It is ready; there are two versions.' }, line, 5000)
+  assert.equal(sentence.line.label, 'It is ready')
+  assert.equal(workLineAt('a', reading(5), sentence.line, 7600).revisitAt, 10000)
+  for (let n = 3; n <= 11; n++) line = workLineAt('a', reading(n), line, n * 2100).line
+  assert.equal(line.recent.length, 10)
+  assert.equal(workLineAt('a', reading(0), line, 26000).line.label, first.line.label)
+  const live = roomyConversation([reading(0)], 'discussion-thinking', { working: new Map([['gardener', Date.parse(tool.timestamp)]]) })
+  assert.equal(live.live.get('gardener')?.label, first.line.label)
+  const idle = roomyConversation([reading(0)], 'discussion-thinking', { previousLines: live.live })
+  assert.equal(idle.live.size, 0)
+  assert.equal(idle.lines[0]._roomyWork, 'Worked')
+})
+
+test('a new busy time within a turn does not add a second disclosure that disappears on idle', () => {
+  const second = { ...tool, timestamp: words.timestamp }
+  const working = new Map([['gardener', Date.parse(second.timestamp)]])
+  const project = (events: any[], busy = true) => roomyConversation(events, 'discussion-thinking', { reader, working: busy ? working : undefined })
+  assert.deepEqual([...project([prompt]).thinking], ['gardener'])
+  const burst = project([prompt, tool, second])
+  assert.equal(burst.thinking.size, 0)
+  assert.deepEqual(burst.lines.map(m => m._roomyWork), [undefined, 'Working', 'Working'])
+  const idle = project([prompt, tool, second], false)
+  assert.deepEqual(idle.lines.map(m => m._roomyWork), [undefined, 'Worked for 3 minutes', 'Worked for 3 minutes'])
+  const direct = project([prompt, thought, reply])
+  assert.equal(direct.thinking.size, 0)
+  assert.deepEqual(direct.lines, [prompt, reply])
+})
+
+test('the next sentence appears after five seconds only if the same turn is still live', () => {
+  const now = Date.parse(words.timestamp)
+  const working = new Map([['gardener', now]])
+  const first = roomyConversation([words], 'discussion-thinking', { now, working })
+  const events = [words, { ...thought, timestamp: words.timestamp, _toolArg: 'Checking the other bed.' }]
+  const queued = roomyConversation(events, 'discussion-thinking', { now: now + 300, working, previousLines: first.live })
+  assert.equal(queued.live.get('gardener')?.label, words._text)
+  assert.equal(queued.revisitAt, now + 5000)
+  const due = { now: queued.revisitAt, previousLines: queued.live }
+  const ongoing = roomyConversation(events, 'discussion-thinking', { ...due, working })
+  assert.equal(ongoing.live.get('gardener')?.label, 'Checking the other bed.')
+  const ended = roomyConversation(events, 'discussion-thinking', { ...due, now: now + 1000, ended: new Set(['gardener']) })
+  assert.equal(ended.live.size, 0)
+  assert.equal(ended.revisitAt, Infinity)
+  assert.equal(roomyConversation(events, 'discussion-thinking', due).lines[0]._roomyWork, 'Worked')
+  assert.equal(roomyConversation([{ ...reply, from: 'helper' }], 'discussion-thinking', due).live.size, 0)
 })
 
 test('isConversationalTrialEnabled is off by default and strictly opt-in/reversible', () => {

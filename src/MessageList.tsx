@@ -188,6 +188,21 @@ const anchoredGeometryFromEntry = (
 
 type MessageListItem = { key: string | number }
 
+type ReplySpace = { key: string; height: number }
+
+// Space below a sent message belongs to the transcript. Subsequent rows
+// consume it in place. It never changes their starts or adds a footer row.
+function contentHeight(keys: readonly string[], heights: Map<string, number>, space?: ReplySpace, starts?: Map<string, number>) {
+  let total = 0
+  let minimum = 0
+  for (const key of keys) {
+    starts?.set(key, total)
+    total += heights.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+    if (key === space?.key) minimum = total + space.height
+  }
+  return Math.max(total, minimum)
+}
+
 export type MessageListWheelIntent = (
   deltaY: number, deltaMode: number, deltaX: number, owner?: 'chat', clampedDown?: boolean
 ) => void
@@ -222,6 +237,7 @@ export type MessageListHandle = {
 type MessageListProps<T extends MessageListItem> = {
   ref?: React.Ref<MessageListHandle>
   items: readonly T[]
+  replySpace?: ReplySpace
   maximized?: boolean
   className?: string
   style?: React.CSSProperties
@@ -269,6 +285,7 @@ function browserLocalStorage(): Storage | null {
 export function MessageList<T extends MessageListItem>({
   ref,
   items,
+  replySpace,
   maximized = false,
   className,
   style,
@@ -387,14 +404,9 @@ export function MessageList<T extends MessageListItem>({
 
   const geometry = useMemo(() => {
     const starts = new Map<string, number>()
-    let total = 0
-    for (const item of items) {
-      const key = String(item.key)
-      starts.set(key, total)
-      total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
-    }
+    const total = contentHeight(itemKeys, heightByKeyRef.current, replySpace, starts)
     return { starts, total }
-  }, [heightVersion, items, itemKeySignature])
+  }, [heightVersion, itemKeys, replySpace])
   const geometryStartsRef = useRef(geometry.starts)
   geometryStartsRef.current = geometry.starts
 
@@ -533,13 +545,20 @@ export function MessageList<T extends MessageListItem>({
         }
       }
     }
+    // The first paint uses the mounted rows before their heights enter
+    // the model. Apply the same minimum there, in unscaled CSS pixels.
+    const sent = lastRow && replySpace && rowElsRef.current.get(replySpace.key)
+    if (sent && replySpace && sent.offsetHeight) {
+      renderedLastRowHeight = Math.max(renderedLastRowHeight,
+        sent.offsetTop + sent.offsetHeight + replySpace.height - renderedLastRowTop)
+    }
     return anchoredTailTop({
       renderedLastRowTop,
       renderedLastRowHeight,
       viewportHeight: nextViewportHeight,
       fallbackTotal: geometry.total,
     })
-  }, [geometry.total, lastItemKey, topSpacerHeight, viewportHeight, visibleItemKeySignature])
+  }, [geometry.total, lastItemKey, topSpacerHeight, viewportHeight, visibleItemKeySignature, replySpace])
 
   const lastReportedAtBottomRef = useRef<{ fn: (atBottom: boolean) => void, value: boolean } | null>(null)
   const syncAtBottom = useCallback((tail?: number) => {
@@ -808,11 +827,10 @@ export function MessageList<T extends MessageListItem>({
   const syncSlice = useCallback((nextViewportHeight = viewportHeight) => {
     const slice = sliceRef.current
     if (!slice) return
-    let total = 0
-    for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+    const total = contentHeight(itemKeys, heightByKeyRef.current, replySpace)
     slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, nextViewportHeight - total)}px)`
     onLayoutChange?.(scrollerRef.current)
-  }, [itemKeys, viewportHeight, onLayoutChange])
+  }, [itemKeys, viewportHeight, onLayoutChange, replySpace])
 
   const sensorInputsRef = useRef<unknown[] | null>(null)
   const inCommitPhaseRef = useRef(false)
@@ -849,13 +867,12 @@ export function MessageList<T extends MessageListItem>({
     }
     const slice = sliceRef.current
     if (slice) {
-      let total = 0
-      for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+      const total = contentHeight(itemKeys, heightByKeyRef.current, replySpace)
       slice.style.transform = `translateY(${ANCHORED_SENSOR_MID - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
     }
     onLayoutChange?.(el)
     return tail
-  }, [itemKeys, syncSensorExtent, syncSlice, viewportHeight, onLayoutChange])
+  }, [itemKeys, syncSensorExtent, syncSlice, viewportHeight, onLayoutChange, replySpace])
 
   const recenterSensor = useCallback((el: HTMLDivElement) => {
     if (inCommitPhaseRef.current) {
@@ -1615,8 +1632,7 @@ export function MessageList<T extends MessageListItem>({
     } else {
       const slice = sliceRef.current
       if (slice) {
-        let total = 0
-        for (const key of itemKeys) total += heightByKeyRef.current.get(key) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
+        const total = contentHeight(itemKeys, heightByKeyRef.current, replySpace)
         slice.style.transform = `translateY(${sensorTopRef.current - modelTopRef.current + Math.max(0, viewportHeight - total)}px)`
       }
       const tail = syncSensorExtent()
@@ -1644,7 +1660,7 @@ export function MessageList<T extends MessageListItem>({
     setHeightVersion(version => version + 1)
     // clampTop is deliberately no longer a dependency: this path no longer
     // clamps. It is still the right thing on scroll and on viewport resize.
-  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent, onLayoutChange, landReaderShrink, undrawnRowInView])
+  }, [tailTop, viewportHeight, setTailMode, scrollSnapshot, itemKeys, syncAtBottom, syncSensorExtent, onLayoutChange, landReaderShrink, undrawnRowInView, replySpace])
 
   // A render changes a row's height only through a row that is new (marked in
   // its ref callback), an item that changed, or a new viewport height. Items

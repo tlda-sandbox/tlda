@@ -10,6 +10,7 @@
 
 import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
 import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
+import { roomyActivityLabel } from './activity-render.mjs'
 
 export type ChatPresentation = 'conversational' | 'working'
 export type ChatSurface = 'index' | 'canvas'
@@ -338,21 +339,39 @@ export function classifyConversationalEvent(
   return 'detail'
 }
 
+type WorkLine = { start: string; label: string; until: number; recent: string[] }
+
+// Keep just the last ten distinct lines for the current, open turn. The
+// existing quiet timer picks up the newest event after a burst.
+export function workLineAt(start: string, item: any, prior: WorkLine | undefined, now: number) {
+  const next = roomyActivityLabel(item)
+  const until = now + (next && item._isText ? 5000 : 2000)
+  if (!prior || prior.start !== start) {
+    const label = next || (item._isText ? 'Writing' : 'Thinking')
+    return { line: { start, label, until, recent: [label] }, revisitAt: Infinity }
+  }
+  if (!next || prior.recent.includes(next)) return { line: prior, revisitAt: Infinity }
+  if (now < prior.until) return { line: prior, revisitAt: prior.until }
+  return { line: { start, label: next, until, recent: [...prior.recent.slice(-9), next] }, revisitAt: Infinity }
+}
+
 // A turn runs to the next message addressed to that speaker. History has
 // no idle events. Only the open end of each speaker's conversation needs
 // the live status or a short wait for more words.
 export function roomyConversation(events: any[], focus: FocusSalience, {
-  reader, working = new Map(), ended = new Set(), shown = new Set(), now = Date.now(),
+  reader, working = new Map(), ended = new Set(), shown = new Set(), previousLines, now = Date.now(),
 }: {
   reader?: string | null
   working?: ReadonlyMap<string, number>
   ended?: ReadonlySet<string>
   shown?: ReadonlySet<number>
+  previousLines?: ReadonlyMap<string, WorkLine>
   now?: number
 } = {}) {
-  const live = new Set<string>()
+  const live = new Map<string, WorkLine>()
+  const thinking = new Set(working.keys())
   let revisitAt = Infinity
-  if (focus === 'everything') return { lines: events, live, revisitAt }
+  if (focus === 'everything') return { lines: events, live, thinking, revisitAt }
 
   type Turn = { work: any[]; reply?: any }
   const turns = new Map<string, Turn>()
@@ -366,11 +385,12 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     if (!turn) return
     turns.delete(from)
     const { work, reply } = turn
+    const since = working.get(from)
+    if (reply && (atEnd || (since != null && Date.parse(reply.timestamp) >= since))) thinking.delete(from)
     const last = work.at(-1)
     if (!last) return
-    const since = working.get(from)
-    const current = atEnd && !ended.has(from) && !reply
-    const running = current && since != null && Date.parse(last.timestamp) >= since
+    const current = atEnd && !ended.has(from)
+    const running = current && since != null && !reply
     let answer
     if (last._isText && !reply) {
       const received = last._liveActivityReceivedAt ?? (running ? Date.parse(last.timestamp) : 0)
@@ -380,14 +400,21 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
       } else {
         answer = work.pop()
         answers.add(answer)
+        if (since != null && Date.parse(answer.timestamp) >= since) thinking.delete(from)
       }
     }
     if (focus !== 'discussion-thinking' || !work.length) return
     const start = work[0]
     const elapsed = Date.parse((answer || reply || last).timestamp) - Date.parse(start.timestamp)
     const minutes = Math.round(elapsed / 60_000)
-    const active = !answer && (running || (current && last._isText))
-    if (active) live.add(from)
+    const active = !answer && !reply && (running || (current && last._isText))
+    if (active) {
+      thinking.delete(from)
+      const next = workLineAt(String(start._dbId ?? start.timestamp), last, previousLines?.get(from), now)
+      live.set(from, next.line)
+      revisitAt = Math.min(revisitAt, next.revisitAt)
+    }
+    if ((answer || reply) && work.every(item => item._isReasoning || item._toolName === '_reasoning')) return
     const label = active ? 'Working' : elapsed >= 60_000
       ? `Worked for ${minutes} minute${minutes === 1 ? '' : 's'}` : 'Worked'
     before.set(reply || answer || start, work.map(item => ({ ...item, _roomyWork: label })))
@@ -414,10 +441,8 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
       continue
     }
     if (event._isText && (!event._text?.trim() || isFullyMarked(event._text))) continue
-    const since = working.get(from)
-    const previous = turns.get(from)
-    if (previous && since != null && Date.parse(event.timestamp) >= since &&
-      Date.parse((previous.reply || previous.work.at(-1)).timestamp) < since) finish(from)
+    // A new busy timestamp can be another burst in the very same turn.
+    // Splitting here created an extra work card that vanished on idle.
     const turn: Turn = turns.get(from) ?? { work: [] }
     turn.work.push(event)
     turns.set(from, turn)
@@ -436,7 +461,7 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     if (answers.has(event)) lines.push({ ...event, _activity: false, text: event._text })
     else if (talk.has(event)) lines.push(event)
   }
-  return { lines, live, revisitAt }
+  return { lines, live, thinking, revisitAt }
 }
 
 export function partitionConversationalEvents<T>(

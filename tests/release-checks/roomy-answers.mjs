@@ -45,7 +45,9 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     await reader.waitToArrive(question.mark)
     people.helperAlive(true)
     people.helperStatus('thinking')
-    await wait(chat.locator('.conv-status').getByText('is working'))
+    await wait(log.locator('.roomy-thinking'))
+    assert.equal(await log.locator('[data-chat-item-key="__status__"]').count(), 0)
+    return question.mark
   }
   const write = async () => {
     const line = people.passage(1)
@@ -55,13 +57,19 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
   }
 
   await step('words arrive inside one work line, then the terminal answer becomes ordinary talk', async () => {
-    await begin()
+    const question = await begin()
+    await reader.settle()
+    const before = await reader.position(question)
     const note = await write()
     const group = work(note)
     const header = group.locator('.activity-header')
     await wait(header)
-    assert.match(await header.innerText(), /is working/)
-    assert.equal(await chat.locator('.conv-status').getByText('is working').count(), 0)
+    await reader.settle()
+    const after = await reader.position(question)
+    assert.ok(before !== null && after !== null && Math.abs(before - after) <= 1,
+      `The first activity moved the question from ${before} to ${after}`)
+    assert.ok((await header.innerText()).includes(note))
+    assert.equal(await log.locator('.roomy-thinking').count(), 0)
     assert.equal(await reader.position(note), null)
     await press(header)
     await wait(group.locator('.activity-detail'))
@@ -140,6 +148,37 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     return judge(frames, { restingGap: reader.restingGap })
   })
 
+  await step('ending a turn cancels the next work sentence without moving the reader', async () => {
+    await begin()
+    const note = await write()
+    const header = work(note).locator('.activity-header')
+    await wait(header.locator('.roomy-live'))
+    const next = people.passage(1)
+    people.helperThinks(next.text)
+    await reader.waitToArrive(next.mark)
+    await wait(work(next.mark).locator('.roomy-live'))
+    const mark = await reader.readNearNewest()
+    const frames = await reader.record(mark, async () => {
+      assert.ok((await header.innerText()).includes(note), 'the first sentence should still be showing')
+      people.helperStatus('idle')
+      await wait(header.filter({ hasText: /^\s*Worked/ }))
+      // Check every paint past the five-second deadline, including a brief revival.
+      await log.evaluate((root, note) => new Promise((resolve, reject) => {
+        const end = performance.now() + 5500
+        const check = () => {
+          const group = [...root.querySelectorAll('.roomy-work')].find(el => el.textContent.includes(note))
+          const label = group?.querySelector('.activity-header')?.innerText.trim()
+          if (!label?.startsWith('Worked') || root.querySelector('.roomy-live')) {
+            reject(new Error('Work after idle was ' + (label || 'missing')))
+          } else if (performance.now() >= end) resolve()
+          else requestAnimationFrame(check)
+        }
+        check()
+      }), note)
+    })
+    return judge(frames, { restingGap: reader.restingGap })
+  })
+
   for (const fraction of [0.12, 0.82]) await step('the same work line opens and closes near the ' + (fraction < 0.5 ? 'top' : 'bottom'), async () => {
     await begin()
     const note = people.passagesOf(10)
@@ -167,6 +206,58 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
       const after = await y()
       assert.ok(Math.abs(start - after) <= 1, `work line moved from ${start} to ${after}`)
     }
+  })
+
+  await step('a sent question holds still through repeated starts, stops and a short answer', async () => {
+    const question = people.passage(1)
+    await chat.locator('textarea').last().fill(question.mark + ' How many seedlings came up?')
+    await press(chat.locator('.conv-send-btn'))
+    await reader.waitToArrive(question.mark)
+    await reader.settle()
+    const prompt = await talk(question.mark).boundingBox()
+    const box = await log.boundingBox()
+    const room = box.y + box.height - prompt.y - prompt.height
+    assert.ok(room > 90 && room < box.height / 3 + 30, `Room below question was ${room}px`)
+    const start = reader.notes.length
+    const frames = await reader.record(question.mark, async () => {
+      for (let i = 0; i < 3; i++) {
+        people.helperStatus('thinking')
+        if (!i) await wait(log.locator('.roomy-thinking'))
+        const cmd = 'cat rows-' + i
+        const step = people.startTool(cmd, { command: cmd, description: 'Check row ' + i })
+        await wait(log.locator('.roomy-live'))
+        step.finish({ line: 'Six seedlings.' })
+        await reader.settle(350)
+        people.helperStatus('idle')
+        await wait(log.locator('.roomy-work').filter({ hasText: cmd }).locator('.activity-header').filter({ hasText: 'Worked' }))
+        await reader.settle(350)
+      }
+      await people.helperSays('Six in each row.')
+      await wait(talk('Six in each row.'))
+      await reader.settle()
+    })
+    assert.ok(frames.length > 10)
+    for (const frame of frames) {
+      assert.ok(frame.following && frame.top != null && Math.abs(frame.top - frames[0].top) <= 1,
+        `Question moved from ${frames[0].top} to ${frame.top} at ${frame.at}`)
+    }
+    assert.deepEqual(reader.notes.slice(start).filter(line => line.includes('arrival-reversal')), [])
+    const long = people.passagesOf(10)
+    const follow = await reader.record(question.mark, async () => {
+      await people.helperSays(long.text)
+      await reader.waitToArrive(long.marks.at(-1))
+      await reader.settle(650)
+    })
+    const last = follow.at(-1)
+    assert.ok(last.following && last.underLastLine != null && Math.abs(last.underLastLine - reader.restingGap) <= 2)
+    const mark = await reader.readNearNewest()
+    const read = await reader.record(mark, async () => {
+      const next = people.passagesOf(10)
+      await people.helperSays(next.text)
+      await reader.waitToArrive(next.marks.at(-1))
+      await reader.settle(650)
+    })
+    return judge(read, { restingGap: reader.restingGap })
   })
 
   await step('Just talk shows the answer without the work', async () => {

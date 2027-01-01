@@ -37,6 +37,7 @@
 
 .fleet-chat-shape--roomy {
   --conv-gutter: 32px;
+  --conv-work-line: 32px;
   --conv-header: 54px;
   --conv-column: min(700px, 100% - 2 * var(--conv-gutter));
   background: transparent;
@@ -234,7 +235,6 @@
 
 .conv-popover-divider {
   height: 1px;
-  background: var(--conv-border);
   margin: 5px 6px;
 }
 
@@ -280,6 +280,18 @@
 .fleet-chat-shape--roomy .conv-turn { padding-top: 12px; }
 .fleet-chat-shape--roomy .conv-gap { padding-top: 24px; }
 
+/* With no work to fold, center the first line of the answer where
+   Thinking stood, halfway down the work line after its 3px margin. */
+.fleet-chat-shape--roomy .chat-row-wrap:has(.chat-line.from-user) + .conv-turn:not(.conv-gap) {
+  padding-top: calc(3px + var(--conv-work-line) / 2 - var(--fleet-font-body) * 0.81);
+}
+
+/* Terminal text has no addressee. Once it is the answer it reads like
+   a direct reply, without changing who the event went to. */
+.fleet-chat-shape--roomy .conv-answer .chat-line.ambient {
+  opacity: var(--fleet-content-alpha, 1);
+}
+
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) {
   padding: 0 !important;
   font-size: var(--fleet-font-body);
@@ -302,6 +314,28 @@
   border-radius: 0;
 }
 
+/* Space, including the space already reserved for the queue boundary,
+   separates turns, reports and the rows of open cards. Preserve the strokes
+   inside equations, disclosure arrows and inline controls. */
+.fleet-chat-shape--roomy .fleet-chat-log .queue-divider,
+.fleet-chat-shape--roomy .fleet-chat-log .chat-row-wrap :is(
+  article, section, header, footer, div, blockquote, p, ul, ol, li, pre, code,
+  table, thead, tbody, tfoot, tr, th, td
+):not(.katex *) {
+  border-block-color: transparent !important;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log hr {
+  height: 0;
+  border: 0 !important;
+  background: transparent !important;
+  margin-block: 1em;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log :is(table, tr, th, td):not(.katex *) {
+  border-inline-color: transparent !important;
+}
+
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *):is(.from-user, .from-human, [data-sender-human="true"]) {
   width: calc(var(--conv-column) * 5 / 6);
   margin-right: max(var(--conv-gutter), (100% - 700px) / 2) !important;
@@ -316,11 +350,13 @@
   display: none !important;
 }
 
-.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) {
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *),
+.fleet-chat-shape--roomy .chat-line.from-user:not(.semantic-operation-body *) {
   position: relative;
 }
 
-.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) > .chat-ts {
+.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) > .chat-ts,
+.fleet-chat-shape--roomy .chat-line.from-user:not(.semantic-operation-body *) > .chat-ts {
   position: absolute;
   bottom: 100%;
   left: 0;
@@ -329,7 +365,8 @@
   color: var(--conv-text-faint);
 }
 
-.fleet-chat-shape--two-people .chat-row-wrap:not(.conv-gap) .chat-line:not(:active, .semantic-operation-body *) > .chat-ts {
+.fleet-chat-shape--two-people .chat-row-wrap:not(.conv-gap) .chat-line:not(:active, .semantic-operation-body *) > .chat-ts,
+.fleet-chat-shape--roomy .chat-row-wrap:not(.conv-gap) .chat-line.from-user:not(:active, .semantic-operation-body *) > .chat-ts {
   opacity: 0;
 }
 
@@ -368,9 +405,39 @@
 .fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work > .activity-header {
   display: grid;
   grid-template-columns: minmax(0, max-content) 18px;
-  min-height: 32px;
+  height: var(--conv-work-line);
   padding: 0;
   opacity: var(--fleet-tool-alpha, 1);
+}
+
+.fleet-chat-shape--roomy .roomy-work .activity-latest-prose {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes roomy-breathe {
+  50% { opacity: 0.72; }
+}
+
+@keyframes roomy-fade {
+  from { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .fleet-chat-shape--roomy .roomy-thinking,
+  .fleet-chat-shape--roomy .roomy-live {
+    animation: roomy-breathe 5s ease-in-out infinite;
+  }
+
+  .fleet-chat-shape--roomy .roomy-updated {
+    animation: roomy-fade 240ms ease-out;
+  }
+
+  .fleet-chat-shape--roomy .roomy-updated.roomy-live {
+    animation: roomy-fade 240ms ease-out, roomy-breathe 5s ease-in-out 240ms infinite;
+  }
 }
 
 .fleet-chat-shape--roomy .roomy-work:not(.collapsed) .activity-expand {
@@ -418,7 +485,8 @@
 
 /* The command and its output already follow the tool heading. Keep any
    disclosure on a long command, and leave copy controls on chat messages. */
-.fleet-chat-shape--roomy .chat-activity-card :is(.tool-line-bash, .tool-copy, .code-block-copy, .reasoning-header) {
+.fleet-chat-shape--roomy .chat-activity-card:not(.roomy-work) .tool-line-bash,
+.fleet-chat-shape--roomy .chat-activity-card :is(.tool-copy, .code-block-copy, .reasoning-header) {
   display: none;
 }
 
@@ -430,45 +498,90 @@
   color: var(--conv-text-muted) !important;
 }
 
-/* Status and choices share the existing reserved row, outside message spacing. */
-.fleet-chat-shape--roomy .conv-status {
-  display: flex;
-  flex-direction: column;
+.fleet-chat-shape--roomy .roomy-work .tool-run-card .tool-line:not(.tool-line-expanded) {
+  padding-inline: 0;
+}
+
+.fleet-chat-shape--roomy .roomy-work .tool-line > .drag-handle {
+  position: absolute;
+  right: 100%;
+  height: 100%;
+}
+
+.fleet-chat-shape--roomy .roomy-work .tool-waiting-badge {
+  display: none;
+}
+
+.fleet-chat-shape--roomy .roomy-work .tool-run-body > .tool-line:not(:first-child) {
+  margin-top: 1em;
+}
+
+.fleet-chat-shape--roomy .roomy-work .tool-run-body > .code-card-bash {
+  margin-block: 0;
+}
+
+.fleet-chat-shape--roomy .roomy-work .tool-run-body > .code-card-bash pre {
+  padding-block: 0;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .roomy-work .code-card-bash pre code {
+  font-size: calc(var(--fleet-font-activity) * 0.8);
+  opacity: 0.8;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .build-result-card {
+  box-sizing: border-box;
   width: var(--conv-column);
   margin-inline: auto;
 }
 
-.fleet-chat-shape--roomy .conv-status .chat-line.chat-thinking {
-  margin: 0 !important;
-  width: 100%;
-  line-height: 1.5;
-  font-style: normal;
-  font-size: var(--fleet-font-secondary);
-  min-height: calc(var(--fleet-base-font) * 1.5 + 4px);
+.fleet-chat-shape--roomy .build-result-card .build-result-header {
+  padding-inline: 0;
+  font-size: calc(var(--fleet-font-activity) * 0.9);
 }
 
-.fleet-chat-shape--roomy .conv-status .chat-thinking:has(.suggestion-group) {
-  order: -1;
-  opacity: var(--fleet-content-alpha, 1);
+.fleet-chat-shape--roomy .build-result-card:not(.build-result-failed) .build-result-header {
+  opacity: var(--fleet-tool-alpha, 1);
 }
 
-.fleet-chat-shape--roomy .conv-status .thinking-text {
+.fleet-chat-shape--roomy .build-result-card:not(.build-result-failed) .build-result-title {
   color: var(--conv-text-muted);
-  font-size: var(--fleet-font-micro);
 }
 
-.fleet-chat-shape--roomy .conv-status .suggestion-group {
+.fleet-chat-shape--roomy .build-result-icon {
+  display: none;
+}
+
+/* Wrap the routing below the title before separating the check from it. */
+.fleet-chat-shape--roomy .lifecycle-card:is(.lc-done, .lc-delegate, .lc-bounced) .lc-header {
+  align-items: baseline;
+}
+
+.fleet-chat-shape--roomy .lifecycle-card:is(.lc-done, .lc-delegate, .lc-bounced) .lc-title {
+  flex: 1 1 min(18em, 80%);
+  font-size: var(--fleet-font-body);
+}
+
+/* Choices belong to the question that offered them. */
+.fleet-chat-shape--roomy .roomy-choices {
+  display: flex;
+  flex-direction: column;
+  width: var(--conv-column);
+  margin: 0 auto 12px;
+}
+
+.fleet-chat-shape--roomy .roomy-choices .suggestion-group {
   position: relative;
   white-space: normal;
 }
 
-.fleet-chat-shape--roomy .conv-status .suggestion-chip-label {
+.fleet-chat-shape--roomy .roomy-choices .suggestion-chip-label {
   color: var(--accent);
   opacity: 1;
   max-width: 100%;
 }
 
-.fleet-chat-shape--roomy .conv-status .suggestion-chip-x {
+.fleet-chat-shape--roomy .roomy-choices .suggestion-chip-x {
   position: absolute;
   right: 100%;
   padding-inline: 5px;
@@ -688,7 +801,7 @@ body.conv-chat-active #voice-hud {
 @media (pointer: coarse), (max-width: 520px) {
   /* Use the space around the line for the tap without moving its text. */
   .fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work > .activity-header {
-    min-height: 44px;
+    height: 44px;
     margin-block: -6px;
     position: relative;
     touch-action: manipulation;
@@ -784,7 +897,7 @@ body.conv-chat-active #voice-hud {
   box-shadow: none !important; /* the microphone shows it is listening, not the box */
   padding: 7px 2px 5px !important;
   line-height: 1.4 !important;
-  min-height: 36px !important;
+  min-height: var(--conv-draft-height, 36px) !important;
   max-height: 168px !important;
   field-sizing: content;
   background: transparent !important;
@@ -868,7 +981,8 @@ body.conv-chat-active #voice-hud {
 }
 
 /* In the space under the row, so it moves nothing. */
-.conv-mic-failure {
+.conv-mic-failure,
+.conv-composer-capsule > .fleet-voice-strip {
   position: absolute;
   left: 52px;
   right: 92px;
@@ -880,6 +994,10 @@ body.conv-chat-active #voice-hud {
   line-height: 12px;
   color: var(--conv-text-faint);
   pointer-events: none;
+}
+
+.conv-composer-capsule > button.fleet-voice-strip {
+  pointer-events: auto;
 }
 
 @media (max-width: 520px) {

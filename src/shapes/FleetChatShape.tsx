@@ -1669,6 +1669,34 @@ function ContextBadge({ percent }: { percent?: number }) {
   )
 }
 
+type VoiceStripStatus = { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null }
+
+function VoiceStrip({ voiceStatus }: { voiceStatus: VoiceStripStatus }) {
+  const VoiceStatusElement = voiceStatus?.action ? 'button' : 'span'
+  return (
+    <VoiceStatusElement
+      className="fleet-voice-strip"
+      data-voice-strip={voiceStatus.action ?? 'info'}
+      title={voiceStatus.title ?? undefined}
+      type={voiceStatus.action ? 'button' : undefined}
+      onPointerDown={voiceStatus.action ? (e: React.PointerEvent<HTMLElement>) => e.stopPropagation() : undefined}
+      onMouseDown={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
+        // Keep focus off the textarea so tapping resume/details never opens a
+        // mobile keyboard. Cancelling touch pointerdown also loses the tap in WebKit.
+        e.preventDefault()
+      } : undefined}
+      onClick={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
+        e.stopPropagation()
+        e.preventDefault()
+        activateVoiceIndicatorStatus()
+      } : undefined}
+      style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
+    >
+      {voiceStatus.text}
+    </VoiceStatusElement>
+  )
+}
+
 /**
  * ThinkingStatus — one status line per agent (thinking / compacting /
  * hibernating). The slot reserves one row of height unconditionally so the line
@@ -1677,9 +1705,7 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
-  roomy: boolean
-  inlineWork?: ReadonlySet<string>
+function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
   usage: ReturnType<typeof useUsageLimitStatus>
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
@@ -1690,13 +1716,13 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
   itemCount: number
   escalationState?: Record<string, { level: number; confirmed: number }>
   suggestions: Suggestion[]
-  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null } | null
+  voiceStatus?: VoiceStripStatus | null
 }) {
   // Build status display from server-authoritative agent status field.
   // thinkingAgents/compactingAgents are pre-filtered to chat targets and provide elapsed timestamps.
   // hibernatingAgents is pre-filtered to chat targets.
   const statusAgents = useMemo(() => {
-    const isRelevant = (id: string) => !inlineWork?.has(id) && (!statusTargetIds || statusTargetIds.has(id))
+    const isRelevant = (id: string) => !statusTargetIds || statusTargetIds.has(id)
     const merged = new Map<string, { status: 'thinking' | 'compacting' | 'hibernating' | 'waking', startTs: number }>()
     for (const [id, ts] of thinkingAgents) {
       if (!isRelevant(id)) continue
@@ -1706,14 +1732,12 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
       if (!isRelevant(id)) continue
       if (!merged.has(id)) merged.set(id, { status: 'compacting', startTs: ts })
     }
-    if (!roomy) {
-      for (const id of hibernatingAgents) {
-        if (!isRelevant(id)) continue
-        if (!merged.has(id)) merged.set(id, { status: 'hibernating', startTs: 0 })
-      }
+    for (const id of hibernatingAgents) {
+      if (!isRelevant(id)) continue
+      if (!merged.has(id)) merged.set(id, { status: 'hibernating', startTs: 0 })
     }
     return merged
-  }, [thinkingAgents, compactingAgents, hibernatingAgents, statusTargetIds, roomy, inlineWork])
+  }, [thinkingAgents, compactingAgents, hibernatingAgents, statusTargetIds])
 
   // Suggestions live in the per-agent status row, keyed by the agent that
   // posted them. An agent with no thinking/compacting status (e.g. a bot like
@@ -1759,33 +1783,11 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
     })
   }, [statusKeysStr])
 
-  const VoiceStatusElement = voiceStatus?.action ? 'button' : 'span'
-  const voiceStatusEl = voiceStatus ? (
-    <VoiceStatusElement
-      className="fleet-voice-strip"
-      data-voice-strip={voiceStatus.action ?? 'info'}
-      title={voiceStatus.title ?? undefined}
-      type={voiceStatus.action ? 'button' : undefined}
-      onPointerDown={voiceStatus.action ? (e: React.PointerEvent<HTMLElement>) => e.stopPropagation() : undefined}
-      onMouseDown={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
-        // Keep focus off the textarea so tapping resume/details never opens a
-        // mobile keyboard. Cancelling touch pointerdown also loses the tap in WebKit.
-        e.preventDefault()
-      } : undefined}
-      onClick={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
-        e.stopPropagation()
-        e.preventDefault()
-        activateVoiceIndicatorStatus()
-      } : undefined}
-      style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
-    >
-      {voiceStatus.text}
-    </VoiceStatusElement>
-  ) : null
+  const voiceStatusEl = voiceStatus ? <VoiceStrip voiceStatus={voiceStatus} /> : null
 
   return (
-    <div className={roomy ? 'conv-status' : undefined} style={{
-      padding: roomy ? 0 : '0 8px',
+    <div style={{
+      padding: '0 8px',
       fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
       flexShrink: 0,
       // One row of reserved height, always — the anti-bounce floor. One
@@ -1805,7 +1807,7 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
         const status = statusEntry?.status
         const startTs = statusEntry?.startTs ?? 0
         const chips = suggestionsByAgent.get(agentId) || []
-        const esc = roomy && !status ? undefined : escalationState?.[agentId]
+        const esc = escalationState?.[agentId]
         const escLevel = esc?.level || 0
         const escConfirmed = esc?.confirmed || 0
         function tierOpacity(tier: number) {
@@ -1813,8 +1815,7 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
           if (escConfirmed >= tier) return 1
           return 0.55
         }
-        const statusText = roomy && status ? 'is working'
-          : status === 'hibernating' ? (ctx.agentNotStarted(agentId) ? 'has not started yet' : 'is hibernating')
+        const statusText = status === 'hibernating' ? (ctx.agentNotStarted(agentId) ? 'has not started yet' : 'is hibernating')
           : status === 'waking' ? 'waking up…'
           : status === 'compacting' ? 'compacting…'
           : status === 'thinking' ? 'thinking…'
@@ -1824,13 +1825,11 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
           <div key={agentId} className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
             {/* left: agent + status */}
             {usage?.id === agentId ? usage.notice : <span style={{ justifySelf: 'start', minWidth: 0 }}>
-              {(!roomy || statusText) && (
-                <span className="thinking-text">
-                  <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
-                </span>
-              )}
+              <span className="thinking-text">
+                <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
+              </span>
               {statusText && <>{' '}<span className="thinking-text">{statusText}</span></>}
-              {!roomy && status && status !== 'hibernating' && status !== 'waking' && <>{' '}<ElapsedTime startMs={startTs} /></>}
+              {status && status !== 'hibernating' && status !== 'waking' && <>{' '}<ElapsedTime startMs={startTs} /></>}
               {escLevel > 0 && (
                 <span className="escalation-meter" style={{ marginLeft: 6, letterSpacing: 2, fontSize: '0.9em' }}>
                   <span style={{ opacity: tierOpacity(1), transition: 'opacity 0.15s' }}>↑</span>
@@ -1842,7 +1841,7 @@ function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, c
             {/* right: voice status (composer mode) + context info */}
             <span style={{ justifySelf: 'end', display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
               {showVoiceOnRow && voiceStatusEl}
-              {!roomy && <ContextBadge percent={contextPercent.get(agentId)} />}
+              <ContextBadge percent={contextPercent.get(agentId)} />
             </span>
           </div>,
           // suggestion groups: own line(s) below the status line, one line per group
@@ -3264,6 +3263,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     return addCompareContext(divRef.current!, itemKey, (text, macros) => renderMarkdownUtil(esc(text), macros, { breaks: false }))
   }, [processed, itemKey])
 
+  const lastWorkText = useRef('')
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {
     const t0 = probe.isEnabled('chat') ? performance.now() : 0
@@ -3273,6 +3273,14 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     const reportedIds = reportedActivityIdsRef.current
     const newlyRendered: Array<{ from?: string; _dbId?: string; timestamp?: string }> = []
     el.querySelectorAll<HTMLElement>('.chat-activity-card').forEach(card => {
+      if (card.classList.contains('roomy-work')) {
+        const summary = card.querySelector<HTMLElement>('.activity-latest-prose')
+        const text = summary?.textContent || ''
+        if (summary && (lastWorkText.current || summary.classList.contains('roomy-live')) && lastWorkText.current !== text) {
+          summary.classList.add('roomy-updated')
+        }
+        lastWorkText.current = text
+      }
       if (!card.dataset.browserMountedAtMs) {
         card.dataset.browserMountedAtMs = String(mountedAtMs)
       }
@@ -4065,18 +4073,29 @@ function FleetChatInner({
   }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
   // Keep a quiet reply on screen if work resumes. Only remember answers
   // still in this chat's window, and only for this visit.
-  const visit = useMemo(() => ({ shown: new Set<number>(), working: new Map<string, number>() }), [focusKey])
+  const visit = useMemo(() => ({
+    shown: new Set<number>(), working: new Map<string, number>(),
+    lines: new Map() as ReturnType<typeof roomyConversation>['live'],
+    sent: null as { id: string; height: number } | null,
+  }), [focusKey])
   const [quietTick, checkQuiet] = useState(0)
   const working = useMemo(() => new Map([...thinkingAgents, ...compactingAgents]), [thinkingAgents, compactingAgents])
   const transcript = useMemo(() => {
-    if (!roomyFocus || roomyFocus === 'everything') return null
+    if (!roomyFocus) return null
     const ended = new Set(hibernatingAgents)
     for (const id of visit.working.keys()) if (!working.has(id)) ended.add(id)
-    return roomyConversation(messages, roomyFocus, { reader: getHumanId(), working, ended, shown: visit.shown })
+    return roomyConversation(messages, roomyFocus, {
+      reader: getHumanId(), working, ended, shown: visit.shown, previousLines: visit.lines, now: historyNow(),
+    })
   }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
   const chatMessages = transcript?.lines ?? messages
+  const sent = roomy && visit.sent
+  const sentItem = sent && chatMessages.find(m => m._tempId === sent.id && !m._failed)
+  const sentKey = sentItem && String(sentItem._dbId || sentItem._tempId)
+  const replySpace = useMemo(() => sent && sentKey ? { key: sentKey, height: sent.height } : undefined, [sent, sentKey])
   useLayoutEffect(() => {
     visit.working = working
+    visit.lines = transcript?.live ?? new Map()
     if (transcript) visit.shown = new Set(transcript.lines
       .filter(m => m._isText && !m._activity && m._dbId != null)
       .map(m => m._dbId))
@@ -4084,7 +4103,7 @@ function FleetChatInner({
   const revisitAt = transcript?.revisitAt
   useEffect(() => {
     if (revisitAt == null || !Number.isFinite(revisitAt)) return
-    const timer = window.setTimeout(() => checkQuiet(tick => tick + 1), Math.max(0, revisitAt - Date.now()))
+    const timer = window.setTimeout(() => checkQuiet(tick => tick + 1), Math.max(0, revisitAt - historyNow()))
     return () => window.clearTimeout(timer)
   }, [revisitAt, quietTick])
   const chatMessagesRef = useRef(chatMessages)
@@ -4216,7 +4235,10 @@ function FleetChatInner({
   // render between the indicator and the queue (they "jump the line"). The
   // status row is a real measured item so the anchored list remains the scroll
   // authority when status/suggestions change height.
-  type RawItem = { key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean; turn?: boolean; afterGap?: boolean }
+  type RawItem = {
+    key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean
+    turn?: boolean; afterGap?: boolean; own?: boolean; answer?: boolean; thinking?: string; choices?: Suggestion[]
+  }
   const msgLineCacheLimit = useMemo(
     () => Math.min(20_000, Math.max(1_000, chatMessages.length + 500)),
     [chatMessages.length],
@@ -4278,9 +4300,9 @@ function FleetChatInner({
       const aid = a0._dbId != null ? `db${a0._dbId}` : a0._tempId ? `tmp${a0._tempId}` : `${a0.from}:${a0.timestamp}`
       const key = `activity:${aid}`
       const groupSize = activityGroup.length
-      const roomyWork = !roomy ? null : a0._roomyWork === 'Working'
-        ? `${ctx.agentLabel(a0.from)} is working` : a0._roomyWork || ''
-      const cacheKey = activityGroupCacheKey(roomy ? 'roomy:' + roomyWork + ':' + contentRenderKey : contentRenderKey, activityPreamble, activityMacros, activityGroup)
+      const active = a0._roomyWork === 'Working' ? transcript?.live.get(a0.from) : null
+      const roomyWork = !roomy ? null : active?.label || a0._roomyWork || ''
+      const cacheKey = activityGroupCacheKey(roomy ? `roomy:${!!active}:${roomyWork}:${contentRenderKey}` : contentRenderKey, activityPreamble, activityMacros, activityGroup)
       let html = activityGroupCache.current.get(cacheKey)
       const cached = html !== undefined
       if (html === undefined) {
@@ -4297,6 +4319,7 @@ function FleetChatInner({
           proseFoldId: aid,
           foldReasoningOnly: activityAutoFoldSeconds > 0,
           roomyWork,
+          liveWork: !!active,
         })
         html = card ? `<div class="chat-activity-inline-wrap">${card}</div>` : ''
         activityGroupCache.current.set(cacheKey, html)
@@ -4591,6 +4614,8 @@ function FleetChatInner({
         if (html) {
           const item: RawItem = { key: itemKey, html }
           if (roomy) {
+            item.own = m.from === ctx.viewerId
+            item.answer = !!m._isText
             const followsWork = !!chatMessages[i - 1]?._roomyWork
             item.turn = !followsWork && !!previousSpeaker && previousSpeaker !== m.from
             item.afterGap = !followsWork && !!previousChatLineTimestamp && Date.parse(renderM.timestamp) - Date.parse(previousChatLineTimestamp) >= 5 * 60_000
@@ -4635,7 +4660,7 @@ function FleetChatInner({
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary, roomy])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary, roomy, transcript])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only
@@ -4751,14 +4776,25 @@ function FleetChatInner({
     if (firstQueuedIdx > 0) {
       items[firstQueuedIdx - 1] = { ...items[firstQueuedIdx - 1], _divider: true }
     }
-    items.push({ key: ANCHORED_STATUS_ITEM_KEY, html: '', _status: true })
+    if (!roomy) {
+      items.push({ key: ANCHORED_STATUS_ITEM_KEY, html: '', _status: true })
+    } else {
+      // A choice travels with its question. Standalone actions have no
+      // parent and stay available until resolved.
+      const lastQuestion = suggestionsPending.length ? items.map(item => item.own).lastIndexOf(true) : -1
+      for (const chip of suggestionsPending) {
+        const parent = chip.messageId == null ? items.length - 1 : items.findIndex(item => String(item.key) === String(chip.messageId))
+        if (parent < 0 || parent < lastQuestion) continue
+        const item = items[parent]
+        items[parent] = { ...item, choices: [...(item.choices || []), chip] }
+      }
+      for (const id of transcript?.thinking || []) {
+        if (statusTargetIds && !statusTargetIds.has(id)) continue
+        items.push({ key: 'thinking:' + id, html: '', thinking: id })
+      }
+    }
     return items
-  }, [rawItems])
-  // The measured status row follows the last message. Keep a question's
-  // choices there only while it is still that message. Standalone actions
-  // have no parent message and stay available until resolved.
-  const statusSuggestions = roomy ? suggestionsPending.filter(s =>
-    s.messageId == null || String(s.messageId) === String(rawItems.at(-1)?.key)) : suggestionsPending
+  }, [rawItems, roomy, suggestionsPending, transcript, statusTargetIds])
   const rawActivityItemKeys = useMemo(
     () => rawItems
       .filter(item => String(item.key).startsWith('activity:'))
@@ -6906,6 +6942,10 @@ function FleetChatInner({
       clearComposerUploadFailures()
       expireClearedComposerDraft()
       const tempId = `opt-${Date.now()}-${Math.random().toString(36).slice(2)}`
+      if (roomy && chatLogEl) {
+        const line = parseFloat(getComputedStyle(chatLogEl).fontSize) * 1.62
+        visit.sent = { id: tempId, height: Math.round(Math.min(chatLogEl.clientHeight / 3, 6 * line)) }
+      }
       injectOptimisticEvent({
         _tempId: tempId,
         type: 'chat',
@@ -7245,6 +7285,9 @@ function FleetChatInner({
   const [composerRecording, setComposerRecording] = useState(() => isRecording())
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
+  const voiceStatus = voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
+    text: voiceIndicator.stripText, title: voiceIndicator.stripTitle, action: voiceIndicator.stripAction,
+  } : null
 
   // Dictation begun by the shortcut: its words appear in the box as you speak.
   const convLiveVoice = composerRecording && voiceIndicator.isTarget
@@ -7266,7 +7309,7 @@ function FleetChatInner({
   const [convDictRetry, setConvDictRetry] = useState(false)
   const [convDictCapturing, setConvDictCapturing] = useState(false)
   const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
-  const convMicFailure = convDictFailure || (convMicNeedsTap ? voiceIndicator.stripText : null)
+  const convMicFailure = convDictFailure || voiceStatus?.text
   const showWave = convDictating && convDictCapturing && !convMicFailure
   const convMicListening = convDictCapturing || (convLiveVoice && (voiceIndicator.glyphLabel === 'mic live' || voiceIndicator.glyph === 'waves'))
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
@@ -7500,8 +7543,15 @@ function FleetChatInner({
     }
     const ta = inputRef.current
     if (!ta) return
-    const syncMultiline = () => {
+    const syncMultiline = (event?: Event) => {
       const val = ta.value || ''
+      // Live speech can retract the last few words. Keep the height those
+      // words occupied until the reader deletes text or sends the draft.
+      if (!val || (event instanceof InputEvent && event.inputType.startsWith('delete'))) {
+        ta.style.removeProperty('--conv-draft-height')
+      } else if (convLiveVoice) {
+        ta.style.setProperty('--conv-draft-height', ta.offsetHeight + 'px')
+      }
       if (!val.trim()) {
         setConvComposerMultiline(false)
         return
@@ -7515,13 +7565,13 @@ function FleetChatInner({
     }
     syncMultiline()
     ta.addEventListener('input', syncMultiline)
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMultiline) : null
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncMultiline()) : null
     ro?.observe(ta)
     return () => {
       ta.removeEventListener('input', syncMultiline)
       ro?.disconnect()
     }
-  }, [roomy, composerHasText, primaryAgentId])
+  }, [roomy, composerHasText, primaryAgentId, convLiveVoice])
 
   useEffect(() => {
     if (!convPendingMint) return
@@ -8915,8 +8965,9 @@ function FleetChatInner({
               <MessageList
                 ref={anchoredListRef}
                 items={allItems}
+                replySpace={replySpace}
                 maximized={maximize?.maximized}
-                itemClassName={item => [item._divider && 'queue-divider', item.turn && 'conv-turn', item.afterGap && 'conv-gap'].filter(Boolean).join(' ')}
+                itemClassName={item => [item._divider && 'queue-divider', item.turn && 'conv-turn', item.afterGap && 'conv-gap', item.answer && 'conv-answer'].filter(Boolean).join(' ')}
                 isRowAction={roomy ? (el, tail) => !!el.closest('.roomy-work > .activity-header') || isChatRowAction(el, tail) : isChatRowAction}
                 prepareRow={fitKatexDisplayEquations}
                 onLayoutChange={scheduleFloatingCollapseForScroller}
@@ -8942,7 +8993,19 @@ function FleetChatInner({
                     ...detail,
                   })
                 }}
-                renderItem={(item) => item?._empty ? (
+                renderItem={(item) => <>
+                {item.thinking ? (
+                  <div className="chat-activity-inline-wrap">
+                    <div className="chat-activity-card roomy-work collapsed">
+                      <div className="activity-header">
+                        <span className="activity-latest-prose roomy-thinking">
+                          {statusTargetIds?.size !== 1 && <>{ctx.agentLabel(item.thinking)} </>}
+                          {compactingAgents.has(item.thinking) ? 'Summarizing the conversation' : 'Thinking'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : item?._empty ? (
                   (isConversational && !isImpossibleFilter && !emptyAfterFailedRead && emptyState?.status !== 'loading' && emptyState?.status !== 'limit') ? null : (
                   <div
                     style={{
@@ -8965,8 +9028,6 @@ function FleetChatInner({
                 ) : item?._status ? (
                   isConversational ? null : (
                   <ThinkingStatus
-                    roomy={roomy}
-                    inlineWork={transcript?.live}
                     usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
                     compactingAgents={compactingAgents}
@@ -8976,12 +9037,8 @@ function FleetChatInner({
                     ctx={ctx}
                     itemCount={rawItems.length}
                     escalationState={escalationState}
-                    suggestions={statusSuggestions}
-                    voiceStatus={voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
-                      text: voiceIndicator.stripText,
-                      title: voiceIndicator.stripTitle,
-                      action: voiceIndicator.stripAction,
-                    } : null}
+                    suggestions={suggestionsPending}
+                    voiceStatus={voiceStatus}
                   />
                   )
                 ) : (
@@ -8998,6 +9055,11 @@ function FleetChatInner({
                     editor={editor}
                   />
                 )}
+                {item.choices && <div className="roomy-choices">
+                  {[...groupChips(item.choices)].map(([key, chips]) =>
+                    <SuggestionGroup key={key} chips={chips} agentName={ctx.agentLabel(suggestionTargetId(chips[0]))} />)}
+                </div>}
+                </>}
               />
             </>
           {roomy && !atBottom && !filterOpen && (
@@ -9117,7 +9179,7 @@ function FleetChatInner({
               {reanimateStatus?.message && <span className="fleet-dead-reanimate-status">{reanimateStatus.message}</span>}
             </div>
           )}
-          {!deadTargetAgent && isConversational && usage?.notice}
+          {!deadTargetAgent && (isConversational || roomy) && usage?.notice}
           <input
             ref={imageFileInputRef}
             type="file"
@@ -9132,7 +9194,7 @@ function FleetChatInner({
           />
           {roomy ? (
             <div className="conv-composer-capsule">
-              {convMicFailure && (
+              {voiceStatus && !convDictFailure ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
                 <span className="conv-mic-failure" role="status">{convMicFailure}</span>
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
@@ -9769,8 +9831,7 @@ type VoiceComposerIndicator = {
 // This composer's slice of the voice indicator: only the voice target shows
 // anything, and only in composer mode. The store emits on real transitions,
 // so keystrokes and mic frames never re-render through here. Voice status
-// always renders in the shared footer status row (ThinkingStatus) rather than
-// switching between textarea ghost text and a separate strip row.
+// sits inside the capsule in Roomy and beside the status in Compact.
 function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement | null>): VoiceComposerIndicator {
   // What this composer shows. A change it does not show — the glyph flipping
   // between "mic live" and "hearing you" on another composer — keeps the same
