@@ -9,6 +9,7 @@ import { createDocument, drawChats } from './app-copy.mjs'
 import { openPeople, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
+import { IOS_USER_AGENT, checkMutedMicRecovery } from './muted-mic.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -75,18 +76,20 @@ export function watchChat({ panel, mic, paint }) {
 
 export async function run({ browser, origin: server, browserOrigin: origin, project, screen, people, report, only = '' }) {
   const { context: contextOptions, engine } = SCREENS[screen], touch = engine === 'webkit'
-  const places = [
-    ...[false, true].flatMap(roomy => [
-      ['the front page', '/?name=reader', roomy], ['a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, roomy],
-      ['the inbox in a paper', `/?project=${project}&name=reader&fleetLayout=2x2`, roomy],
-    ]),
-  ]
-  for (const [place, address, roomy] of places) {
-    const name = `the microphone in ${place}, ${roomy ? 'Roomy' : 'Compact'}`
+  const paper = `/?project=${project}&name=reader&fleetLayout=2x2`
+  const places = [false, true].flatMap(roomy => [
+    ['the front page', '/?name=reader', roomy],
+    ['a paper', paper, roomy],
+    ['the inbox in a paper', paper, roomy],
+    ...(touch ? [['a paper', paper, roomy, true]] : []),
+  ])
+  for (const [place, address, roomy, checkMute] of places) {
+    const look = roomy ? 'Roomy' : 'Compact'
+    const name = checkMute ? `an iOS mute in a paper, ${look}` : `the microphone in ${place}, ${look}`
     if (!name.includes(only)) continue
     const outcome = { name, places: [] }
     await drawChats(server, READER.id, roomy ? 'roomy' : 'compact')
-    const context = await browser.newContext(contextOptions)
+    const context = await browser.newContext(checkMute ? { ...contextOptions, userAgent: IOS_USER_AGENT[screen] } : contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
     await addMicrophone(context)
     const page = await context.newPage()
@@ -118,51 +121,58 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       }, { inbox: place.includes('inbox'), front: place.includes('front') })
       if (!panel) throw new Error('no chat was there to speak into')
       const field = page.locator(`${panel} textarea`).last(), mic = page.locator(`${panel} :is(${MIC})`).first()
-      const problems = []
-      // In Compact the words go into the box as you speak, and the first of them
-      // would bring up what any typing does (the scissors), so it starts with one.
-      for (const [when, draft] of [roomy ? ['the first press, with nothing written', ''] : ['the first press, with a word written', 'So'], ['the second press, with three lines written', 'The north bed is dry.\nThe south bed is not.\nOn']]) {
-        await field.fill(draft); await sleep(1500)
-        const micLooks = () => mic.evaluate(item => { const style = getComputedStyle(item); return `${style.color} on ${style.backgroundColor}` })
-        const before = await micLooks()
-        await page.evaluate(watchChat, { panel, mic: MIC, paint: roomy })
-        await press(mic)
-        await sleep(700)
-        await speech.say([VOCABULARY[3], VOCABULARY[7]])
-        await sleep(1500)
-        const { changes, frames } = await page.evaluate(() => window.__micWatch.stop())
-        if (frames < 20) problems.push(`${when}: only ${frames} frames were seen, too few to tell`)
-        problems.push(...changes.slice(0, 8).map(change => `${when}, after ${change}`), ...changes.length > 8 ? [`${when}: and ${changes.length - 8} more`] : [])
-        await press(page.locator(`${panel} :is(${MIC}, .conv-dict-finish-btn):visible`).last())
-        if (!await until(async () => (await field.inputValue()).includes(VOCABULARY[7]), 6000)) problems.push(`${when}: after stopping, the box holds “${await field.inputValue()}”, without the words said`)
-        await sleep(800)
-        // A finger leaves nothing behind it; a mouse is still over the button.
-        if (touch && await micLooks() !== before) problems.push(`${when}: after stopping, the microphone was ${await micLooks()}, not ${before} as at first`)
-      }
-      outcome.places.push({ where: 'outside the microphone', problems, ok: !problems.length })
-      // The words are held back until you stop, so every way of stopping has to bring them.
-      if (roomy) {
-        const lost = [], word = i => VOCABULARY[i]
-        await field.fill('North  south'); await field.evaluate(box => { box.focus(); box.setSelectionRange(6, 6) })
-        await press(mic); await sleep(700); await speech.say([word(1), word(2)]); await press(mic)
-        const wanted = `North ${word(1)} ${word(2)} south`
-        if (!await until(async () => await field.inputValue() === wanted, 5000)) lost.push(`stopping left “${await field.inputValue()}”, not “${wanted}”`)
-        await page.keyboard.press(engine === 'webkit' ? 'Meta+z' : 'Control+z')
-        if (!await until(async () => await field.inputValue() === 'North  south', 2000)) { await page.keyboard.press('Control+z'); if (!await until(async () => await field.inputValue() === 'North  south', 2000)) lost.push(`one Undo left “${await field.inputValue()}”`) }
-        const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ...touch ? [] : [['Enter', () => page.keyboard.press('Enter')]]]
-        for (const [i, [way, send]] of ways.entries()) {
-          await field.fill(''); await sleep(400)
-          await press(mic); await sleep(900)
-          await speech.say([word(10 + i)])
-          if (way === 'Enter') await field.focus()
-          await send()
-          if (!await until(async () => (await people.storedFromReader(word(10 + i))).length > 0, 8000)) lost.push(`${way} while listening did not send “${word(10 + i)}”`)
+      if (checkMute) {
+        await checkMutedMicRecovery({ page, field, mic, press, speech, roomy })
+        outcome.places.push({ where: 'recovering from an iOS mute', problems: [], ok: true })
+      } else {
+        const problems = []
+        // In Compact the words go into the box as you speak, and the first of them
+        // would bring up what any typing does (the scissors), so it starts with one.
+        for (const [when, draft] of [roomy ? ['the first press, with nothing written', ''] : ['the first press, with a word written', 'So'], ['the second press, with three lines written', 'The north bed is dry.\nThe south bed is not.\nOn']]) {
+          await field.fill(draft); await sleep(1500)
+          const micLooks = () => mic.evaluate(item => { const style = getComputedStyle(item); return `${style.color} on ${style.backgroundColor}` })
+          const before = await micLooks()
+          await page.evaluate(watchChat, { panel, mic: MIC, paint: roomy })
+          await press(mic)
+          await sleep(700)
+          await speech.say([VOCABULARY[3], VOCABULARY[7]])
+          await sleep(1500)
+          const { changes, frames } = await page.evaluate(() => window.__micWatch.stop())
+          if (frames < 20) problems.push(`${when}: only ${frames} frames were seen, too few to tell`)
+          problems.push(...changes.slice(0, 8).map(change => `${when}, after ${change}`), ...changes.length > 8 ? [`${when}: and ${changes.length - 8} more`] : [])
+          await press(page.locator(`${panel} :is(${MIC}, .conv-dict-finish-btn):visible`).last())
+          if (!await until(async () => (await field.inputValue()).includes(VOCABULARY[7]), 6000)) problems.push(`${when}: after stopping, the box holds “${await field.inputValue()}”, without the words said`)
+          await sleep(800)
+          // A finger leaves nothing behind it; a mouse is still over the button.
+          if (touch && await micLooks() !== before) problems.push(`${when}: after stopping, the microphone was ${await micLooks()}, not ${before} as at first`)
         }
-        outcome.places.push({ where: 'what was said', problems: lost, ok: !lost.length })
+        outcome.places.push({ where: 'outside the microphone', problems, ok: !problems.length })
+        // The words are held back until you stop, so every way of stopping has to bring them.
+        if (roomy) {
+          const lost = [], word = i => VOCABULARY[i]
+          await field.fill('North  south'); await field.evaluate(box => { box.focus(); box.setSelectionRange(6, 6) })
+          await press(mic); await sleep(700); await speech.say([word(1), word(2)]); await press(mic)
+          const wanted = `North ${word(1)} ${word(2)} south`
+          if (!await until(async () => await field.inputValue() === wanted, 5000)) lost.push(`stopping left “${await field.inputValue()}”, not “${wanted}”`)
+          await page.keyboard.press(engine === 'webkit' ? 'Meta+z' : 'Control+z')
+          if (!await until(async () => await field.inputValue() === 'North  south', 2000)) { await page.keyboard.press('Control+z'); if (!await until(async () => await field.inputValue() === 'North  south', 2000)) lost.push(`one Undo left “${await field.inputValue()}”`) }
+          const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ...touch ? [] : [['Enter', () => page.keyboard.press('Enter')]]]
+          for (const [i, [way, send]] of ways.entries()) {
+            await field.fill(''); await sleep(400)
+            await press(mic); await sleep(900)
+            await speech.say([word(10 + i)])
+            if (way === 'Enter') await field.focus()
+            await send()
+            if (!await until(async () => (await people.storedFromReader(word(10 + i))).length > 0, 8000)) lost.push(`${way} while listening did not send “${word(10 + i)}”`)
+          }
+          outcome.places.push({ where: 'what was said', problems: lost, ok: !lost.length })
+        }
       }
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
     outcome.ok = !outcome.error && outcome.places.every(item => item.ok)
-    if (!outcome.ok) await report.evidence(name, { page }, null)
+    if (!outcome.ok) await report.evidence(name, { page }, checkMute
+      ? await page.evaluate(() => window.__voiceLogs?.slice()).catch(() => null)
+      : null)
     report.step(outcome)
     await context.close()
   }
