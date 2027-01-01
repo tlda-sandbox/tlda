@@ -41,7 +41,11 @@ db "insert into courses(id,title,preferred_name) values('zz-rehearsal','made up'
 db "insert into courses(id,title,preferred_name) values('realcourse','pretend real','Nobody'); insert into students(id,course_id,display_name,enrollment_token_hash) values('realcourse:b','realcourse','Pretend Real','y')" && ok "pretend-real student added" || no "could not add the pretend-real student"
 echo delete | sudo sh $LIB/setup.sh --undo; sudo test -d $CLASS_ROOT && ok "undo refused with a student in a real course" || no "undo removed a real student"
 db "delete from students where course_id='realcourse'; delete from courses where id='realcourse'"
+db "insert into instructors(id,course_id,display_name,token_hash) values('zz-rehearsal:i','zz-rehearsal','Made Up','oldhash')" && ok "made-up instructor added" || no "could not add an instructor"
+sudo sh $LIB/setup.sh --new-key && no "new key with no instructor passkey" || ok "new key refused while no instructor has a passkey"
+db "insert into classroom_passkeys(id,course_id,principal_type,principal_id,user_handle,credential_id,rp_id,public_key_jwk,alg,label,created_at) values('k','zz-rehearsal','instructor','zz-rehearsal:i','u','c','r','{}',-7,'made up','2027-01-01')" || no "could not add a passkey"
 before=$(sudo cat $CLASS_ROOT/config/token | shasum); sudo sh $LIB/setup.sh --new-key && [ "$(sudo cat $CLASS_ROOT/config/token | shasum)" != "$before" ] && [ ! -f "$HOME/.config/tlda/class-server.token" ] && wait_up && ok "new key, agents' copy gone" || no "new key"
+[ "$(db "select token_hash from instructors where id='zz-rehearsal:i'")" != oldhash ] && ok "instructor credential replaced" || no "instructor credential unchanged"
 echo delete | sudo sh $LIB/setup.sh --undo; sudo test -d $CLASS_ROOT && ok "undo refused once the key was replaced" || no "undo ran after the key was replaced"
 sudo rm $CLASS_ROOT/config/key-private
 echo delete | sudo sh $LIB/setup.sh --undo && ok "undo ran" || no "undo failed"

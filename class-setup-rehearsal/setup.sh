@@ -197,11 +197,23 @@ undo() {
 newkey() {
   [ "$(id -u)" = 0 ] || stop "run it with sudo:  sudo sh $0 --new-key"
   /bin/sh "$HERE/unlock.sh" >/dev/null 2>&1; mounted || stop "the class disk cannot be opened"
+  db=$CLASS_ROOT/$TERM_NAME/classroom.db
+  asclass() { sudo -u "$CLASS_USER" sqlite3 -cmd '.timeout 10000' "$db" "$1"; }
+  if [ -f "$db" ]; then
+    # Without an instructor passkey, replacing the instructor credentials would lock everyone out.
+    have=$(asclass "select count(*) from instructors") || stop "the class database cannot be read; nothing changed"
+    keys=$(asclass "select count(*) from classroom_passkeys where principal_type='instructor' and revoked_at is null") || stop "the class database cannot be read; nothing changed"
+    [ "$have" = 0 ] || [ "$keys" -ge 1 ] || stop "no instructor has a passkey yet, so this would lock you out. Tell the agents. Nothing changed."
+  fi
   (umask 077; openssl rand -hex 32 > "$CLASS_ROOT/config/token.new") && chown "$CLASS_USER:staff" "$CLASS_ROOT/config/token.new" && mv -f "$CLASS_ROOT/config/token.new" "$CLASS_ROOT/config/token" || stop "could not write the new key"
   touch "$CLASS_ROOT/config/key-private"
   [ -n "${SUDO_USER:-}" ] && rm -f "$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')/.config/tlda/class-server.token"
+  # The instructor credentials the agents made stop working; passkeys are untouched.
+  if [ -f "$db" ]; then
+    asclass "update instructors set token_hash=lower(hex(randomblob(32))); update instructor_browser_sessions set revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where revoked_at is null;" || stop "could not replace the instructor credentials; run this again"
+  fi
   launchctl kickstart -k system/com.tlda.class.server >/dev/null 2>&1 || stop "the server did not restart"
-  say "New key in place, and the agents' copy is gone."
+  say "New admin key and instructor credentials in place, and the agents' copy is gone. Sign in with your passkey."
 }
 
 case "${1:-}" in

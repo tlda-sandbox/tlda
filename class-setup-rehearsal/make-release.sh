@@ -5,7 +5,7 @@
 # Layout follows Dockerfile.live: server manifest at app/, the files it COPYs, the built client in app/dist.
 set -eu
 src=$(cd "$1" && pwd); out=$2; patches=${3:-}
-export PATH="${NODE_BIN:-/usr/local/opt/node@24/bin}:$PATH"
+export PATH="${NODE_BIN:-/opt/homebrew/opt/node@24/bin}:$PATH"
 node --version | grep -q '^v24\.' || { echo "needs Node 24 first on PATH (NODE_BIN)" >&2; exit 1; }
 cd "$src"
 commit=$(git rev-parse HEAD)
@@ -21,7 +21,10 @@ if [ -n "${STUB_CLIENT:-}" ]; then mkdir -p dist && echo stub > dist/classroom.h
 else npm ci --no-audit --no-fund; npm run build; fi
 mkdir -p "$out"; out=$(cd "$out" && pwd); app=$out/app; rm -rf "$app"; mkdir -p "$app/server"
 cp server/package.json server/package-lock.json "$app/"
-printf '{"sha":"%s","ref":"main","branch":"main","builtAt":"%s","dirty":%s}\n' "$commit" "$(date -u +%FT%TZ)" "$([ -n "$patches" ] && echo true || echo false)" > server/build-info.json
+# Which private patches are in, by fingerprint. build-info.json is inside the signed release.
+in=; if [ -n "$patches" ]; then for p in snapshot-tokens solutions-private classroom-client-log; do
+  in="$in${in:+,}\"$p\":\"$(shasum -a 256 "$patches/$p.patch" | awk '{print $1}')\""; done; fi
+printf '{"sha":"%s","ref":"main","branch":"main","builtAt":"%s","dirty":%s,"patches":{%s}}\n' "$commit" "$(date -u +%FT%TZ)" "$([ -n "$patches" ] && echo true || echo false)" "$in" > server/build-info.json
 # Every COPY in Dockerfile.live that takes source from the checkout, at the same place under app/.
 grep -E '^COPY [^-]' Dockerfile.live | grep -vE 'package(-lock)?\.json' | while read -r _ rest; do
   set -f; set -- $rest; set +f
