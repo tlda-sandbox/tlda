@@ -8,6 +8,7 @@ registerHooks({
   load(url, context, next) {
     if (url.endsWith('/src/fleet/fleet-data.mjs')) {
       return moduleSource(`
+        export function getDeviceId() { return '' }
         export function fleetEphemeral(type, body = {}) {
           return globalThis.__voicePrefTransport.ephemeral(type, body)
         }

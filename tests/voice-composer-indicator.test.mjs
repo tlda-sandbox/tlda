@@ -356,6 +356,7 @@ test('status taps resume when paused, clear transients, and stay quiet when idle
     assert.equal(__test.activateIndicator(), 'resumed')
     assert.equal(__test.micPausedForTap(), false)
     await new Promise(resolve => setTimeout(resolve, 20))
+    __test.workletMessage({ pcm: new Int16Array(320).buffer })
     // A direct status line becomes the strip's transient toast, and the tap
     // dismisses it back to the live reason.
     voice.clearLastInterim()

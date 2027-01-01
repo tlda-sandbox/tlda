@@ -14,6 +14,8 @@ import { JSDOM } from 'jsdom'
 let mockGetUserMedia = async () => ({ getAudioTracks: () => [], getTracks: () => [] })
 let mockPermissionState = 'granted'
 let mockAddModuleError = null
+let mockResumeError = null
+const mockContexts = []
 
 function installBrowserGlobals() {
   const dom = new JSDOM('<!doctype html><body></body>', {
@@ -63,7 +65,8 @@ function installBrowserGlobals() {
   globalThis.WebSocket = { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 }
   globalThis.AudioContext = class {
     constructor() {
-      this.state = 'running'
+      this.state = mockResumeError ? 'suspended' : 'running'
+      mockContexts.push(this)
       this.currentTime = 0
       this.audioWorklet = {
         addModule: async () => {
@@ -72,6 +75,7 @@ function installBrowserGlobals() {
       }
     }
     async resume() {
+      if (mockResumeError) throw mockResumeError
       this.state = 'running'
     }
     createMediaStreamSource() {
@@ -141,6 +145,63 @@ function attachTarget() {
 function overconstrained() {
   return Object.assign(new Error('Requested device not found'), { name: 'OverconstrainedError' })
 }
+
+test('an audio-device startup rejection recovers on unmute, a visible page, or the next tap', async t => {
+  for (const trigger of ['unmute', 'page visible', 'tap']) {
+    await t.test(trigger, async () => {
+      __test.resetForVoiceTest()
+      __test.forceDeepgram()
+      __test.setRecording(true)
+      const input = attachTarget()
+      input.value = 'Keep this draft'
+      __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+      const failedTrack = makeMockTrack({ label: 'Wireless Mic Rx', muted: true })
+      const newTrack = makeMockTrack()
+      let requests = 0
+      mockGetUserMedia = async () => {
+        if (++requests === 1) return makeMockStream([failedTrack])
+        assert.equal(failedTrack.stopped, true, 'release the failed track before asking for another')
+        return makeMockStream([newTrack])
+      }
+      mockResumeError = new DOMException('Failed to start the audio device', 'NotReadableError')
+      try {
+        await __test.startDeepgramMic()
+        const failedContext = mockContexts.at(-1)
+        assert.equal(failedContext.state, 'closed')
+        assert.equal(__test.statusLabel(), 'mic dead')
+        assert.equal(voice.getVoiceStatusSnapshot().retryMic, true)
+        assert.match(__test.reasonShort(), /mic unavailable.*tap to retry/)
+
+        mockResumeError = null
+        if (trigger === 'unmute') {
+          failedTrack.muted = false
+          failedTrack.onunmute()
+        } else if (trigger === 'page visible') {
+          Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+          __test.visibilityChange()
+          Object.defineProperty(document, 'hidden', { configurable: true, value: false })
+          __test.visibilityChange()
+        } else {
+          toggleRecording()
+          toggleRecording() // A second tap during the retry must not reopen again.
+        }
+        await new Promise(resolve => setImmediate(resolve))
+        assert.equal(requests, 2)
+        assert.equal(voice.getVoiceStatusSnapshot().retryMic, false)
+        assert.equal(__test.livenessStatus(), 'no-input')
+        assert.notEqual(mockContexts.at(-1), failedContext)
+        __test.workletMessage({ pcm: new Int16Array(320).buffer })
+        assert.equal(__test.livenessStatus(), 'live')
+        assert.equal(input.value, 'Keep this draft')
+      } finally {
+        delete document.hidden
+        mockResumeError = null
+        input.remove()
+        __test.resetForVoiceTest()
+      }
+    })
+  }
+})
 
 test('a saved microphone that is not connected gives way to the default mic, with a note, never "mic dead"', async () => {
   __test.resetForVoiceTest()
