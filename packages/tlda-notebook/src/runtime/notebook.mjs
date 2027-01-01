@@ -875,7 +875,7 @@ export async function mountNotebook({
   /** Each answer as it reads, with the results of the code as it is now. */
   async function readAnswers(source) {
     const found = new Map()
-    let unrun = 0, empty = 0, twice = 0
+    const unrun = new Set(), empty = new Set(), twice = new Set()
     const footnotes = []
     async function draw(children, scope) {
       const nodes = []
@@ -885,7 +885,7 @@ export async function mountNotebook({
           const saved = await lastRun(scope, block.label || runKeyOf(block.code), block.code)
           if (saved?.source === block.code) nodes.push(...drawResults(scope, saved.results, { buttons: false }))
           else if (block.code.trim()) {
-            unrun++
+            unrun.add(scope)
             nodes.push(element('p', { className: 'tlda-hand-in-note' }, 'This code was not run on the website before it was handed in.'))
           }
         } else if (block.kind === 'footnote') {
@@ -902,31 +902,16 @@ export async function mountNotebook({
       if (!box) throw new Error(`The homework has no answer box for ${id}. Reload the page and try again.`)
       const answer = element('div', {}, ...await draw(box.children, id))
       for (const { number, text } of footnotes.splice(0)) answer.append(element('p', { innerHTML: `<sup>${number}</sup> ${renderer.inline(text.replace(/\s*\n\s*/g, ' '))}` }))
-      if (!box.children.length) empty++
-      if (box.raw.includes('**This answer was changed in two places.')) twice++
+      if (!box.children.length) empty.add(id)
+      if (box.raw.includes('**This answer was changed in two places.')) twice.add(id)
       found.set(id, answer)
     }
-    const look = []
-    if (empty) look.push(`${empty} of the ${questions.length} questions ${empty === 1 ? 'has' : 'have'} no answer yet.`)
-    if (twice) look.push(`${twice} ${twice === 1 ? 'answer still holds' : 'answers still hold'} two versions. Keep the one you want and delete the other.`)
-    if (unrun) look.push(unrun === 1 ? 'One piece of code has not been run on this device, so its result will be missing. Run it first if you want it shown.'
-      : `${unrun} pieces of code have not been run on this device, so their results will be missing. Run them first if you want them shown.`)
+    const look = [
+      [empty, empty.size === 1 ? '1 question has no answer' : `${empty.size} questions have no answer`],
+      [unrun, 'Code that hasn’t been run, so its result is missing'],
+      [twice, 'Two versions of an answer, and only one should stay'],
+    ].filter(([ids]) => ids.size).map(([ids, words]) => ({ words, ids: [...ids] }))
     return { answers: found, look }
-  }
-
-  function askFirst(look) {
-    if (!look.length) return Promise.resolve(true)
-    const own = { doc: host.ownerDocument }
-    const choice = (label, value) => element('button', { ...own, value, className: 'nb-button nb-text-button' }, label)
-    const dialog = element('dialog', { ...own, className: 'nb-ui nb-dialog' },
-      element('p', own, 'Before you hand in:'),
-      element('ul', own, ...look.map(line => element('li', own, line))),
-      element('form', { ...own, method: 'dialog' }, choice('Go back', ''), choice('Hand in anyway', 'yes')))
-    host.append(dialog)
-    return new Promise(resolve => {
-      dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'yes') }, { once: true })
-      dialog.showModal()
-    })
   }
 
   // ---- Review: the page with what goes in where the answers are written.
@@ -941,6 +926,13 @@ export async function mountNotebook({
     return (question || entry.element).getBoundingClientRect().top - visiblePart().top
   }
 
+  const titleOf = ({ question } = {}) => (question?.querySelector('.theorem-title') || question?.querySelector('.callout-title-container'))?.textContent.trim() || ''
+  /** What a question is called in the homework, by its number where it has one. */
+  function numberOf(id) {
+    const index = questions.findIndex(other => other.id === id)
+    const title = titleOf(questions[index])
+    return /\d+(?:\.\d+)*[a-z]?$/.exec(title)?.[0] || title || `question ${index + 1}`
+  }
   /** The exercise the reader is at. */
   const reading = () => { const { top } = visiblePart(); return (questions.find(({ entry }) => entry.element.getBoundingClientRect().bottom > top + 60) || questions.at(-1)).id }
   /** Change something above what is being looked at, and leave that where it is. */
@@ -952,7 +944,7 @@ export async function mountNotebook({
   }
 
   /** Show `view` in place of the answers as they are written, with the reader at the same exercise. */
-  function showReview(view) {
+  function showReview(view, look) {
     const here = reading(), top = topOf(here)
     const old = review
     if (!review) {
@@ -962,7 +954,10 @@ export async function mountNotebook({
       const title = element('span', { ...own, className: 'nb-status nb-receipt', role: 'status' }, 'What you’ll hand in')
       const press = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
       const back = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button', onclick: closeReview }, 'Back')
-      review = { here, top, title, press, bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press) }
+      const notes = element('div', { ...own, className: 'nb-review-notes' })
+      review = { here, top, title, press, notes, bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press, notes) }
+      const link = body.querySelector('.callout-exercise a[href], p a[href]')
+      if (link) review.bar.style.setProperty('--nb-link', getComputedStyle(link).color)
       host.append(review.bar)
       handInButtons.push(press)
       handInReceipts.push(title)
@@ -974,8 +969,15 @@ export async function mountNotebook({
     }
     for (const { id, entry } of questions) {
       entry.body.querySelectorAll(':scope > .nb-reviewed').forEach(node => node.remove())
-      entry.body.append(view.answers.get(id))
+      const answer = view.answers.get(id)
+      if (!answer.textContent.trim() && !answer.querySelector('img, embed, svg, video, audio, iframe')) answer.append(element('p', { className: 'nb-no-answer' }, 'No answer'))
+      entry.body.append(answer)
     }
+    const own = { doc: host.ownerDocument }
+    review.notes.replaceChildren(...look.map(({ words, ids }) => element('p', own, `${words}: `, ...ids.flatMap((id, at) => [
+      ...(at ? [', '] : []),
+      element('a', { ...own, href: `#${id}`, onclick(event) { event.preventDefault(); scrollPage(topOf(id) - (review.bar.offsetHeight + 12) / drawnAt()) } }, numberOf(id)),
+    ]))))
     review.urls = view.urls
     old?.urls?.forEach(url => view.urls.includes(url) || URL.revokeObjectURL(url))
     scrollPage(topOf(here) - top)
@@ -1007,22 +1009,27 @@ export async function mountNotebook({
     try {
       close()
       const ids = questions.map(({ id }) => id)
-      let view, words = 'What you’ll hand in'
+      let view, look, words = 'What you’ll hand in'
       try {
         await draft.settle()
         const late = await lateDrawings(), { revision } = draft
-        const { answers: found } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
+        const { answers: found, look: seen } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
         view = answersIn(await buildHandIn({ answers: found, own: await adapter.ownFiles(revision), late, answersOnly: true }), ids)
+        look = seen
       } catch (error) {
         // Out of reach of the class server it is what this device has, and says where that is.
         console.warn(`The review is from this device: ${error.message}`)
         const strokes = drawing.strokes ? [...answerDrawings(drawing.strokes()).values()].filter(({ path }) => path) : []
         const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map(drawing.strokes ? [...answerDrawings(drawing.strokes())].filter(([, { path }]) => path).map(([id, { path }]) => [id, path]) : []))
-        view = answersHere((await readAnswers(source)).answers, new Map(strokes.map(({ path, svg }) => [path, svg])))
+        const read = await readAnswers(source)
+        look = read.look
+        view = answersHere(read.answers, new Map(strokes.map(({ path, svg }) => [path, svg])))
         words = `What you’ll hand in. Saved on this ${onPhone() ? 'phone' : 'device'}.`
       }
-      showReview(view)
+      showReview(view, look)
       review.title.textContent = words
+      review.press.textContent = 'Hand in'
+      review.sent = false
     } finally { for (const button of reviewButtons) button.disabled = false }
   }
 
@@ -1031,7 +1038,6 @@ export async function mountNotebook({
     handInPressed = true
     const busy = is => buttons.forEach(button => { button.disabled = is })
     busy(true)
-    const before = receipts.map(receipt => [...receipt.childNodes])
     const say = text => still(() => receipts.forEach(receipt => { receipt.textContent = text }))
     let built = null, lost = false
     try {
@@ -1041,7 +1047,6 @@ export async function mountNotebook({
       const late = await lateDrawings()
       const { revision } = draft
       const { answers: found, look } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
-      if (!await askFirst(look)) { receipts.forEach((receipt, at) => receipt.replaceChildren(...before[at])); return }
       say('Handing in…')
       // Refused if anything was typed since, here or on another device.
       const own = await adapter.ownFiles(revision)
@@ -1055,9 +1060,12 @@ export async function mountNotebook({
         sent = await adapter.handIn(built)
       }
       // What went in is there to see, in the same place.
-      showReview(answersIn(built, questions.map(({ id }) => id)))
-      review.sent = true
+      showReview(answersIn(built, questions.map(({ id }) => id)), look)
       still(() => showReceipt(receipts, sent))
+      const at = new Date(sent.submittedAt), today = at.toDateString() === new Date().toDateString()
+      review.sent = true
+      review.title.textContent = `Handed in ${at.toLocaleString([], { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' })}`
+      review.press.textContent = 'Hand in again'
     } catch (error) {
       say(built && (lost || !error.refused)
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
@@ -1391,7 +1399,7 @@ export async function mountNotebook({
     const added = doc.all().find(other => pieces.has(other) && other.start >= at)
     if (added) last = pieces.get(added)
     const index = questions.findIndex(({ id }) => id === scope)
-    const title = questions[index]?.question?.querySelector('.callout-title-container')?.textContent.trim()
+    const title = titleOf(questions[index])
     const where = index < 0 ? `${name} is on the page.` : `${name} is in your answer to ${title || `question ${index + 1}`}.`
     if (there) notices.say(where)
     else notices.tell(where)

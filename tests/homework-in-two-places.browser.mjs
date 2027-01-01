@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 1.2</strong></span></p><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 1.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -415,7 +415,6 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   const photo = files[qmd.slice(0, qmd.lastIndexOf('/') + 1) + decodeURI(name)]
   assert.ok(photo?.length, `${name} is not in the ZIP: ${Object.keys(files)}`)
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
   const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
@@ -437,7 +436,7 @@ test('a plot goes into its answer at a press, and into the Library with it', { t
   await on(page).locator('#ans-exr-two .nb-image img').waitFor()
 })
 
-test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
+test('handing in says what is missing and asks nothing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
   const button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
@@ -446,11 +445,19 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.ok(here.x + here.width <= width && Math.abs(here.y + here.height / 2 - saved.y - saved.height / 2) < 4, 'Hand in is not on the screen beside how the work is saved')
   assert.equal(await on(page).getByRole('button', { name: 'Vim keys' }).count(), width > 600 ? 1 : 0)
   await press(button)
-  const dialog = page.locator('dialog')
-  await dialog.waitFor()
-  assert.match(await dialog.innerText(), /1 of the 3 questions has no answer yet[^]*has not been run/)
-  await dialog.getByRole('button', { name: 'Go back' }).click()
-  assert.equal(await one.handIns(), 0)
+  // It asks nothing: it hands in, and says what it noticed.
+  const notes = page.locator('.nb-review-notes')
+  assert.ok(await until(async () => await one.handIns() === 1), 'it was not handed in')
+  assert.ok(await until(async () => /1 question has no answer: question 1\s+Code that hasn’t been run, so its result is missing: 1\.2/.test(await notes.innerText())), await notes.innerText())
+  assert.match(await page.locator('.nb-review-bar').innerText(), /Handed in \d+:\d\d [AP]M\s+Hand in again/)
+  assert.equal(await on(page).locator('#ans-exr-one .callout-body').innerText(), 'No answer')
+  await backToWork(page)
+  // Review says the same before, and its links go there.
+  await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-review'))
+  await notes.getByRole('link', { name: '1.2' }).click()
+  const below = async () => (await on(page).locator('#exr-two').boundingBox()).y - (await page.locator('.nb-review-bar').boundingBox()).height
+  if (!plain) assert.ok(await until(async () => Math.abs(await below() - 12) < 6), `question 2 is at ${await below()}`)
+  await backToWork(page)
 
   let uploads = 0
   await page.route('**/mine/upload**', async route => {
@@ -459,9 +466,8 @@ test('handing in says first what is missing, and a lost answer is not a second h
     return route.abort()
   })
   await press(button)
-  await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())), await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())
-  assert.deepEqual([uploads, await one.handIns()], [2, 1])
+  assert.ok(await until(async () => uploads === 2 && /^Handed in/.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())), await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())
+  assert.equal(await one.handIns(), 2)
   // The bar after the last answer says the same, and its button hands in as well.
   const end = on(page).locator('.nb-end-bar')
   await backToWork(page)
@@ -469,8 +475,7 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.ok(await end.evaluate(node => Boolean(document.querySelector('#ans-exr-three').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
   await write(page, 'Changed since.')
   await press(end.getByRole('button', { name: 'Hand in' }))
-  await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => await one.handIns() === 2), 'the button at the end did nothing')
+  assert.ok(await until(async () => await one.handIns() === 3), 'the button at the end did nothing')
 })
 
 test('a hand-in repeated after its answer was lost does not take the place of a later one, or of its mark', { timeout: 60_000 }, async () => {
@@ -493,7 +498,6 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
     return route.abort()
   })
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
   const now = backend.store.getSubmission('hw', later.studentId)
@@ -505,7 +509,6 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
   // Pressing it again is a new hand-in.
   await backToWork(page)
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => await one.handIns() === 3), 'handing in again on purpose did nothing')
 })
 
@@ -515,7 +518,6 @@ test('a hand-in sent again by itself after its answer was lost does not come bac
   const receipt = page => on(page).locator('.nb-receipt').first()
   const handIn = async page => {
     await press(on(page).getByRole('button', { name: 'Hand in', exact: true }).first())
-    await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   }
   await write(first, 'The older answer.')
   assert.ok(await until(async () => /The older answer/.test(await shown(second))))
@@ -849,7 +851,6 @@ test('a stroke that starts in an answer belongs to it, and is handed in with eve
   const spot = await on(page).locator('#ans-exr-one .nb-image').boundingBox()
   await stroke(page, [[spot.x + 60, spot.y + 14], [spot.x + 100, spot.y + 34]])
   await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in').evaluate(button => button.click())
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText()), 20_000), await receipt.innerText())
   const [handedIn] = await Promise.all([page.context().waitForEvent('page'), receipt.locator('a').evaluate(link => link.click())])
