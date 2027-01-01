@@ -53,6 +53,7 @@ body {
   --ui-tone-hidden: 0;
   --ui-tone-dormant: 0.2;
   --ui-tone-rest: 0.55;
+  --menu-button-color: rgba(0, 0, 0, 0.5);
   --ui-tone-active: 0.85;
   --ui-tone-full: 1;
   /* Reading/content secondary tones: steady across all Focus tiers so prose,
@@ -76,6 +77,7 @@ body {
    paper canvas). index.html and the classroom set data-theme before render. */
 :where(html[data-theme="dark"]) body {
   color-scheme: dark;
+  --menu-button-color: rgba(255, 255, 255, 0.5);
   --tlda-canvas-background: #0f0f1a;
   --text-bright: #c0c0d4;
   --bg: #0f0f1a;

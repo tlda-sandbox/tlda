@@ -33,6 +33,7 @@ const skip = ['pointing a chat at someone else', 'a name dropped on a chat', 'yo
 const until = async (check, ms = 5000) => { for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) if (await check()) return true; return false }
 
 export async function run(options) {
+  await topMenus(options)
   await doubleTapZoom.run(options)
   await drawnEachWay(options)
   await drawChats(options.origin, READER.id, 'compact')
@@ -41,6 +42,70 @@ export async function run(options) {
   for (const check of [dictation, settingsStayPut]) await check.run({ ...options, place: 'the front page', skip })
   if (options.screen === 'laptop') await scrolling(options)
   if (options.screen === 'iphone') await textFieldsKeepUnzoomedFloorOnIphone(options)
+}
+
+// #13054230: “the menus you get clicking buttons like tgat stsrt under them vs popping over them”
+// Record the button before pressing it. The table-of-contents button goes
+// away when the panel opens, so its absence alone proves nothing.
+async function topMenus({ browser, browserOrigin: origin, origin: server, project, screen, report, only = '' }) {
+  const name = 'the menus at the top cover the buttons that opened them'
+  if (!name.includes(only)) return
+  const outcome = { name, places: [] }
+  await drawChats(server, READER.id, 'roomy')
+  try {
+    for (const place of ['the front page', 'a document']) {
+      const reader = await Reader.open({ browser, origin, project, screen, seat: 'menus', mode: 'quiet', place })
+      const { page, touch } = reader
+      const problems = []
+      try {
+        const covers = async (label, button, menu) => {
+          const before = await page.locator(button).first().boundingBox()
+          if (!before) throw new Error(`${label} had no visible button in ${place}`)
+          await reader.press(button)
+          const opened = page.locator(menu).first()
+          await opened.waitFor()
+          const { x, y, width, height } = before
+          const after = await opened.boundingBox()
+          const hit = await opened.evaluate((el, [x, y]) => el.contains(document.elementFromPoint(x, y)), [x + width / 2, y + height / 2])
+          if (!hit || after.x > x + 1 || after.y > y + 1 || after.x + after.width < x + width - 1 || after.y + after.height < y + height - 1) {
+            problems.push(`${label} opened at ${JSON.stringify(after)} over a button at ${JSON.stringify(before)}, hit at center: ${hit}`)
+          }
+          return opened
+        }
+        const chat = page.locator('.fleet-chat-shape--roomy:visible').first()
+        const gap = await chat.evaluate(el => el.querySelector('.fleet-chat-log-anchored').getBoundingClientRect().top - el.getBoundingClientRect().top)
+        if (Math.abs(gap) > 1) problems.push(`The log starts ${gap}px below the chat`)
+        const button = '.fleet-chat-shape--roomy:visible .conv-picker-trigger'
+        await chat.evaluate(el => {
+          const first = new MutationObserver(() => {
+            const list = el.querySelector('.conv-agent-list')
+            if (!list) return
+            first.disconnect()
+            requestAnimationFrame(() => { window.firstPickerNames = list.querySelectorAll('button').length })
+          })
+          first.observe(el, { childList: true, subtree: true })
+        })
+        const menu = await covers('Conversations', button, '.conv-agent-popover')
+        if (await menu.locator('input:focus').count()) problems.push('Find took focus on opening')
+        await page.waitForFunction(() => window.firstPickerNames != null, null, { timeout: 3000 })
+        if (!await page.evaluate(() => window.firstPickerNames)) problems.push('Conversations opened without names')
+        await page.keyboard.press('Escape')
+        await menu.waitFor({ state: 'hidden' })
+        await reader.press(button)
+        await menu.waitFor()
+        const { width, height } = page.viewportSize()
+        if (touch) await page.touchscreen.tap(width - 12, height / 2)
+        else await page.mouse.click(width - 12, height / 2)
+        await menu.waitFor({ state: 'hidden' })
+        await covers('☰', '.phone-toc-btn:visible', '.doc-panel-open')
+      } catch (error) { problems.push(error.message.slice(0, 700)) }
+      if (problems.length) await report.evidence(name + ' in ' + place, reader, problems)
+      outcome.places.push({ where: place, problems, ok: !problems.length })
+      await reader.close()
+    }
+  } finally { await drawChats(server, READER.id, null) }
+  outcome.ok = outcome.places.every(place => place.ok)
+  report.step(outcome)
 }
 
 async function textFieldsKeepUnzoomedFloorOnIphone({ browser, origin: server, browserOrigin: origin, project, screen, report, only = '' }) {

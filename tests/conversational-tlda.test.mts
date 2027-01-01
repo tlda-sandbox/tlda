@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { fleetChatTargetForMode, retargetChatMode } from '../src/shapes/fleet-agent-filter-choices.ts'
 import {
   applyConversationalModeSetting,
   applyDeferredDictationEdit,
@@ -31,15 +32,38 @@ function memoryStorage() {
   }
 }
 
-test('Roomy remembers focus for one chat without changing the trial presentation', () => {
+test('Roomy keeps the scope on a change of recipient', () => {
+  for (const mode of ['dm-chat', 'dm-quiet', 'dm', 'agent'] as const) {
+    const chat = fleetChatTargetForMode('reader', 'first', mode)
+    assert.equal(retargetChatMode(chat, mode === 'agent' ? 'dm' : 'agent'), mode)
+  }
+  assert.equal(retargetChatMode({ filter: [] }, 'dm-chat'), 'dm-chat')
+})
+
+test('earlier chats keep their Roomy choice or stay folded, and only new chats use the captured default', () => {
   const storage = memoryStorage()
-  assert.equal(getRoomyFocus('garden', storage), 'discussion-thinking')
-  setRoomyFocus('garden', 'discussion', storage)
+  const conversation = JSON.stringify(['canvas', 'garden'])
+  const old = { panel: 'left', conversation }
+  assert.equal(getRoomyFocus(old, storage), 'discussion-thinking')
+  assert.equal(getRoomyFocus({ ...old, initial: 'everything' }, storage), 'everything')
+  setRoomyFocus(conversation, 'everything', storage)
+  assert.equal(getRoomyFocus(old, storage), 'everything')
+  setRoomyFocus('left', 'discussion', storage)
   setChatPresentationOverride({ surface: 'index', agentId: 'garden', presentation: 'working', storage })
-  assert.equal(getRoomyFocus('garden', storage), 'discussion')
-  assert.equal(getRoomyFocus('other', storage), 'discussion-thinking')
-  setRoomyFocus('garden', 'everything', storage)
+  assert.equal(getRoomyFocus(old, storage), 'discussion')
+  assert.equal(getRoomyFocus({ panel: 'left', conversation: 'other' }, storage), 'discussion')
+  assert.equal(getRoomyFocus({ panel: 'right', conversation }, storage), 'everything')
+  setRoomyFocus('left', null, storage)
+  assert.equal(getRoomyFocus({ panel: 'left', conversation: 'new', initial: 'everything' }, storage), 'everything')
   assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
+})
+
+test('a fresh front page reads the saved choice for this person only', () => {
+  const storage = memoryStorage()
+  const conversation = JSON.stringify(['index', 'garden'])
+  setRoomyFocus(conversation, 'discussion', storage)
+  assert.equal(getRoomyFocus({ conversation, initial: 'everything' }, storage), 'discussion')
+  assert.equal(getRoomyFocus({ conversation: JSON.stringify(['index', 'bees']), initial: 'everything' }, storage), 'everything')
 })
 
 const reader = 'reader'
@@ -49,6 +73,48 @@ const words = { from: 'gardener', type: 'activity', _activity: true, _isText: tr
 const answer = { ...words, _activity: false, text: words._text }
 const reply = { from: 'gardener', type: 'chat', recipients: [reader], timestamp: words.timestamp }
 const prompt = { from: reader, type: 'chat', recipients: ['gardener'] }
+
+test('a reply keeps work on its own side, through a burst, idle, a second message and a reload', () => {
+  const first = { ...reply, _dbId: 10 }
+  const later = { ...tool, _dbId: 11, timestamp: first.timestamp }
+  const second = { ...reply, _dbId: 13 }
+  const busy = new Map([['gardener', Date.parse(first.timestamp)]])
+  for (const early of [[], [tool]]) {
+    const prefix = [prompt, ...early, first]
+    const start = roomyConversation(prefix, 'discussion-thinking', { reader, working: busy })
+    const project = (tail: any[], running = false) => roomyConversation([...prefix, ...tail], 'discussion-thinking', {
+      reader, working: running ? busy : undefined, repliesWithoutWork: start.repliesWithoutWork,
+    })
+    assert.deepEqual(project([later], true).lines, [...start.lines, { ...later, _roomyWork: 'Working' }])
+    const burst = [later, { ...later, _dbId: 12 }]
+    const live = project(burst, true)
+    assert.ok(live.live.has('gardener') && !live.thinking.has('gardener'))
+    const folded = [...start.lines, ...burst.map(item => ({ ...item, _roomyWork: 'Worked' }))]
+    assert.deepEqual(project(burst).lines, folded)
+    assert.deepEqual(project([...burst, second]).lines, [...folded, second])
+    assert.deepEqual(roomyConversation([...prefix, ...burst, second], 'discussion-thinking', { reader }).lines, [...folded, second])
+    assert.deepEqual(project([thought]).lines, start.lines)
+    assert.deepEqual(project([words]).lines, [...start.lines, { ...words, _roomyWork: 'Worked' }])
+  }
+})
+
+test('a delayed event joins a fold above a seen reply only if that fold already existed', () => {
+  const sent = { ...reply, _dbId: 10 }
+  const late = { ...tool, _dbId: 9, timestamp: sent.timestamp }
+  for (const early of [[], [tool]]) {
+    const events = [prompt, ...early, sent]
+    const { repliesWithoutWork } = roomyConversation(events, 'discussion-thinking', { reader })
+    const merged = roomyConversation([prompt, ...early, late, sent], 'discussion-thinking', { reader, repliesWithoutWork })
+    assert.equal(merged.lines.indexOf(sent), events.indexOf(sent) + (early.length ? 1 : 0))
+    assert.equal(merged.lines.findIndex(m => m._dbId === 9), 2)
+    assert.equal(merged.lines.at(2)._roomyWork, early.length ? 'Worked for 3 minutes' : 'Worked')
+    const second = { ...sent, _dbId: 11 }
+    const both = [prompt, ...early, late, sent, second]
+    const more = roomyConversation(both, 'discussion-thinking', { reader, repliesWithoutWork: merged.repliesWithoutWork })
+    assert.deepEqual(more.lines, [...merged.lines, second])
+    assert.deepEqual(roomyConversation(both, 'discussion-thinking', { reader, repliesWithoutWork: more.repliesWithoutWork }).lines, more.lines)
+  }
+})
 
 test('a reply collects only its own work, with questions, edits and requests still in the conversation', () => {
   const request = { ...tool, _toolName: 'request_user_input' }

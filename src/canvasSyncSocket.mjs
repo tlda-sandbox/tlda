@@ -42,9 +42,10 @@ export async function canvasSyncUrl(uri, { sessionId, storeId }) {
 }
 
 export class ObservedClientWebSocketAdapter extends ClientWebSocketAdapter {
-  constructor(getUri, tracker) {
+  constructor(getUri, tracker, onReconnect) {
     super(getUri)
     this._transitions = tracker
+    this._onReconnect = onReconnect
     this._closingByOwner = false
     this._unsubscribeRecovery = onBackendRecovered(() => {
       this.nudgeReconnect()
@@ -66,7 +67,8 @@ export class ObservedClientWebSocketAdapter extends ClientWebSocketAdapter {
     const tracker = this._transitions
     ws.addEventListener('open', () => {
       if (this._observedSocket === ws) {
-        tracker.opened()
+        const transition = tracker.opened()
+        if (!transition.firstOpen) this._onReconnect?.()
         reportBackendTransportConnected('canvas-sync')
       }
     })
@@ -108,11 +110,13 @@ export class ObservedClientWebSocketAdapter extends ClientWebSocketAdapter {
  * @param {object} [options]
  * @param {string} [options.room]
  * @param {(kind: string, options: object) => object} [options.createTracker]
+ * @param {() => void} [options.onReconnect]
  * @returns {(query: {sessionId: string, storeId: string}) => import('@tldraw/sync-core').ClientWebSocketAdapter}
  */
-export function observedSyncConnect(uri, { room = null, createTracker = createSocketTransitionTracker } = {}) {
+export function observedSyncConnect(uri, { room = null, createTracker = createSocketTransitionTracker, onReconnect } = {}) {
   return ({ sessionId, storeId }) => new ObservedClientWebSocketAdapter(
     () => canvasSyncUrl(uri, { sessionId, storeId }),
     createTracker('canvas', { fields: { room } }),
+    onReconnect,
   )
 }

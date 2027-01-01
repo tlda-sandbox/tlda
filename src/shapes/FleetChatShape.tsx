@@ -30,7 +30,7 @@ import { beginJump } from '../canvasJump'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars, type FocusSalience } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
@@ -64,7 +64,6 @@ import {
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
   isConversationalTrialEnabled,
-  isHostedNonDaemonSeat,
   insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
@@ -80,7 +79,7 @@ import {
 import {
   ConversationalActivityBar,
   ConversationalHeader,
-  type ConversationalAgentChoice,
+  type RoomyPickerProps,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
 // @ts-ignore — vanilla JS module
@@ -144,7 +143,7 @@ import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-c
 import type { Suggestion } from '../fleet-data-adapter'
 import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
-import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
+import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget, agentTargetInChat } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
 import { applyFilterPreviewWithIntent, type FleetChatShapeRecord, type FleetFilterIntentEditor } from './fleet-filter-intent-telemetry'
 import {
@@ -219,7 +218,7 @@ import { openChatRecordReference, openChatFileCard, openChatPlaceLink, prefetchC
 import { MINI_CHAT_TYPE, miniChatClassName } from './miniChatType'
 import { consumeBulletContexts, subscribeBulletContext, getBulletContexts } from '../stores/bulletContextStore'
 import { chatDraftKey, clearComposerDraft, getComposerDraft, saveComposerDraft, peekClearedComposerDraft, stashClearedComposerDraft, takeClearedComposerDraft, dropClearedComposerDraft } from '../stores/composerDraftStore'
-import { getPref, subscribePref } from '../preferences'
+import { getPref, newChatRoomyFocus, subscribePref } from '../preferences'
 import { beginUiIntent, hashUiIntentState } from '../uiIntentTelemetry'
 import { DATABASE_HTTP } from '../activeConfig'
 import {
@@ -3463,6 +3462,7 @@ function showYankToast(toasts: Pick<ReturnType<typeof useToasts>, 'addToast' | '
 export type FleetChatDragCanvas = { editor: Editor; frame: FleetInteractionFrame }
 type FleetChatMountedProps = {
   shape: any
+  standalone?: boolean
   surface?: ChatSurface
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
@@ -3478,6 +3478,7 @@ let activeConversationalChatCount = 0
 
 function FleetChatInner({
   shape,
+  standalone,
   surface = 'canvas',
   maximize,
   senderDragCanvas,
@@ -3623,8 +3624,16 @@ function FleetChatInner({
     panelKey: String(shape.id),
   })
   const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
-  const focusKey = JSON.stringify([surface, sendTargets.length === 1 ? primaryAgentId : filterKey])
-  const roomyFocus = useMemo(() => roomy ? getRoomyFocus(focusKey) : null, [roomy, focusKey, convStoreTick])
+  const visitKey = sendTargets.length === 1 ? primaryAgentId : filterKey
+  const conversationKey = JSON.stringify([surface, visitKey])
+  const panelKey = standalone ? undefined : JSON.stringify([surface, doc?.projectName, shape.id])
+  // Carry a menu choice across a change of recipient on the front page.
+  // On a fresh visit only the choice for that person survives.
+  const [visitFocus, setVisitFocus] = useState<FocusSalience>()
+  const initialFocus = standalone ? visitFocus ?? newChatRoomyFocus() : shape.meta?.roomyDefault
+  const roomyFocus = useMemo(() => roomy ? getRoomyFocus({
+    panel: panelKey, conversation: conversationKey, initial: initialFocus,
+  }) : null, [roomy, panelKey, conversationKey, initialFocus, convStoreTick])
   const isConversational = !roomy && surface === 'index' && trialEnabled && presentation === 'conversational'
   useEffect(() => {
     if (!roomy) return
@@ -4075,10 +4084,10 @@ function FleetChatInner({
   // Keep a quiet reply on screen if work resumes. Only remember answers
   // still in this chat's window, and only for this visit.
   const visit = useMemo(() => ({
-    shown: new Set<number>(), working: new Map<string, number>(),
+    shown: new Set<number>(), repliesWithoutWork: new Set<number>(), working: new Map<string, number>(),
     lines: new Map() as ReturnType<typeof roomyConversation>['live'],
     sent: null as { id: string; height: number; event: { _tempId?: string; _dbId?: number | string } } | null,
-  }), [focusKey])
+  }), [visitKey])
   const [quietTick, checkQuiet] = useState(0)
   const working = useMemo(() => new Map([...thinkingAgents, ...compactingAgents]), [thinkingAgents, compactingAgents])
   const transcript = useMemo(() => {
@@ -4086,7 +4095,8 @@ function FleetChatInner({
     const ended = new Set(hibernatingAgents)
     for (const id of visit.working.keys()) if (!working.has(id)) ended.add(id)
     return roomyConversation(messages, roomyFocus, {
-      reader: getHumanId(), working, ended, shown: visit.shown, previousLines: visit.lines, now: historyNow(),
+      reader: getHumanId(), working, ended, shown: visit.shown, repliesWithoutWork: visit.repliesWithoutWork,
+      previousLines: visit.lines, now: historyNow(),
     })
   }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
   const chatMessages = transcript?.lines ?? messages
@@ -4101,6 +4111,7 @@ function FleetChatInner({
   useLayoutEffect(() => {
     visit.working = working
     visit.lines = transcript?.live ?? new Map()
+    visit.repliesWithoutWork = transcript?.repliesWithoutWork ?? new Set()
     if (transcript) visit.shown = new Set(transcript.lines
       .filter(m => m._isText && !m._activity && m._dbId != null)
       .map(m => m._dbId))
@@ -5828,6 +5839,15 @@ function FleetChatInner({
   const panelPointerIdsRef = useRef<Set<number>>(new Set())
   const deferredGeometryReconcileRef = useRef(false)
   const [atBottom, setAtBottom] = useState(true)
+  const [showRoomyArrow, setShowRoomyArrow] = useState(false)
+  useEffect(() => {
+    if (!roomy || atBottom) {
+      setShowRoomyArrow(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowRoomyArrow(true), 200)
+    return () => window.clearTimeout(timer)
+  }, [roomy, atBottom])
   const [termHoverVisible, setTermHoverVisible] = useState(false)
   const [termHoverPinned, setTermHoverPinned] = useState(false)
   // An explicit pick — an icon click or hover, a transcript terminal card, or
@@ -5931,6 +5951,10 @@ function FleetChatInner({
   }, [shape.id, chatEventBufferKey])
 
   const goToTail = useCallback((reason: 'open' | 'filter-change' | 'jump-button', detail?: { filterKey?: string }) => {
+    // The list restores its saved anchor as messages arrive. An automatic
+    // tail jump must yield even when it was scheduled before the restore.
+    const preserveScroll = () => reason !== 'jump-button' && anchoredListRef.current?.shouldPreserveScroll()
+    if (preserveScroll()) return
     const prev = goToTailActiveRef.current
     if (prev) {
       // A new run supersedes the old one mid-flight; the old step aborts
@@ -5990,6 +6014,10 @@ function FleetChatInner({
 
     const step = () => {
       if (goToTailRunRef.current !== run) return
+      if (preserveScroll()) {
+        goToTailActiveRef.current = null
+        return
+      }
 
       try {
         anchoredListRef.current?.scrollToTail()
@@ -7537,24 +7565,6 @@ function FleetChatInner({
     }
   }, [convAddMenuOpen])
 
-  const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
-    const out: ConversationalAgentChoice[] = []
-    for (const a of agents) {
-      if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
-      const labels: string[] = Array.isArray(a.labels) ? a.labels : []
-      const projLabel = labels.find(l => typeof l === 'string' && l.startsWith('project:'))
-      const id = String(a.id)
-      out.push({
-        id,
-        name: String(a.friendly_name || a.name || id),
-        project: projLabel ? projLabel.slice('project:'.length) : null,
-        hosted: isHostedNonDaemonSeat(a),
-        hasUnread: otherUnreadSenderIds.has(id),
-      })
-    }
-    return out
-  }, [agents, otherUnreadSenderIds])
-
   useEffect(() => {
     if (!roomy) {
       setConvComposerMultiline(false)
@@ -7608,20 +7618,12 @@ function FleetChatInner({
     return () => window.clearTimeout(timer)
   }, [convPendingMint, agents])
 
-  const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
+  const selectConversationalAgent = useCallback((name: string, id: string) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
-    pendingFilterVoiceClaimRef.current = true
-    editor.updateShape({
-      id: shape.id,
-      type: shape.type,
-      props: {
-        filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, agentChoice.name),
-        trafficMode: 'normal',
-      },
-    })
-    onSelectConversationalAgent?.({ id: agentChoice.id, name: agentChoice.name })
-  }, [editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
+    moveChatToAgent(name)
+    onSelectConversationalAgent?.({ id, name })
+  }, [moveChatToAgent, onSelectConversationalAgent])
 
   const handleConversationalNewChat = useCallback(async (): Promise<boolean> => {
     if (convCreatingChat) return false
@@ -7635,13 +7637,13 @@ function FleetChatInner({
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
       setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
+      if (panelKey) setRoomyFocus(panelKey, null)
+      else setVisitFocus(undefined)
       editor.updateShape({
         id: shape.id,
         type: shape.type,
-        props: {
-          filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, result.name),
-          trafficMode: 'normal',
-        },
+        props: defaultAgentChatTarget(result.name),
+        meta: { sendTargets: null, roomyDefault: newChatRoomyFocus() },
       })
       onSelectConversationalAgent?.({ id: result.id, name: result.name })
       return true
@@ -7651,7 +7653,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
+  }, [agents, convCreatingChat, editor, panelKey, onSelectConversationalAgent, shape.id, shape.type, surface])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
     const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
@@ -7832,6 +7834,24 @@ function FleetChatInner({
   const emptyState = emptyChatOnly && chatEventBufferKey ? emptyChatOnlyState(chatEventBufferKey, historyBoundary) : null
   const emptyAfterFailedRead = !rawItems.length && !!chatEventBufferKey && filter.length > 0
     && chatHistoryStatus(chatEventBufferKey, historyBoundary) === 'error'
+
+  // Switching between All and Direct empties the subscription buffer before
+  // its first page arrives. Keep only the displayed rows for that interval,
+  // including their speaker labels, scroll position and space below a send.
+  const rows = { filterKey, allItems, replySpace, twoPeople, visit, reader: railIdentity.id, agent: composerAgentLabel }
+  const previousRows = useRef<(typeof rows & { waiting: boolean }) | null>(null)
+  const previous = previousRows.current
+  const canKeepRows = roomy && sendTargets.length === 1 && composerTrafficMode !== 'custom'
+    && !!composerAgentLabel && !isImpossibleFilter && !homeMessage
+  const held = canKeepRows && previous && previous.visit === visit && previous.reader === rows.reader
+    && previous.agent === rows.agent && (previous.filterKey !== filterKey || previous.waiting)
+    && !rawItems.length && chatHistoryStatus(chatEventBufferKey, historyBoundary, filterKey) === 'loading'
+    ? previous : null
+  const displayed = held ?? rows
+  useLayoutEffect(() => {
+    previousRows.current = held ? { ...held, waiting: true }
+      : canKeepRows && rawItems.length ? { ...rows, waiting: false } : null
+  })
 
   // Attach click/tap handlers to the chat scroll container.
   // Listener-based (not JSX prop) because the handlers need delegated access to
@@ -8880,7 +8900,7 @@ function FleetChatInner({
           }
         }}
         onContextMenu={allowNativeLinkContextMenu}
-        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
+        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${displayed.twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
         data-chat-presentation={presentation}
         data-focus={roomyFocus ?? undefined}
         style={{
@@ -8936,18 +8956,27 @@ function FleetChatInner({
           className={filterOpen ? 'fleet-chat-body fleet-chat-body-filtering' : 'fleet-chat-body'}
           style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}
         >
-          {roomyFocus && (
-            <ConversationalHeader
-              agentId={primaryAgentId}
+          {(roomyFocus || showUnreadRail) && (
+            <FleetUnreadAgentRail
+              unreadCounts={unreadRailCounts}
+              displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
               chatAgent={moveTarget}
-              agentOptions={conversationalAgentOptions}
-              focus={roomyFocus}
-              onFocusChange={value => setRoomyFocus(focusKey, value)}
-              hasOtherUnread={otherUnreadSenderIds.size > 0}
-              isCreatingChat={convCreatingChat}
-              newChatError={convNewChatError}
-              onSelectAgent={selectConversationalAgent}
-              onNewChat={() => handleConversationalNewChat()}
+              startDrag={startUnreadRailDrag}
+              onSelectAgent={roomyFocus ? selectConversationalAgent : moveChatToAgent}
+              grabbing={unreadRailGrabbing}
+              roomy={roomyFocus ? {
+                agentId: primaryAgentId,
+                agents,
+                focus: roomyFocus,
+                onFocusChange: value => {
+                  if (standalone) setVisitFocus(value)
+                  setRoomyFocus(panelKey ?? conversationKey, value)
+                },
+                hasOtherUnread: otherUnreadSenderIds.size > 0,
+                isCreatingChat: convCreatingChat,
+                newChatError: convNewChatError,
+                onNewChat: handleConversationalNewChat,
+              } : undefined}
             />
           )}
           {/* Filter editing covers the durable reader without replacing it. */}
@@ -8971,20 +9000,10 @@ function FleetChatInner({
                 <AgentMoveReview key={moveReview.id} agent={agentById.get(moveReview.id)}
                   project={moveReview.project} close={() => setMoveReview(null)} />
               )}
-              {showUnreadRail && !roomy && (
-                <FleetUnreadAgentRail
-                  unreadCounts={unreadRailCounts}
-                  displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
-                  startDrag={startUnreadRailDrag}
-                  onSelectAgent={moveChatToAgent}
-                  chatAgent={moveTarget}
-                  grabbing={unreadRailGrabbing}
-                />
-              )}
               <MessageList
                 ref={anchoredListRef}
-                items={allItems}
-                replySpace={replySpace}
+                items={displayed.allItems}
+                replySpace={displayed.replySpace}
                 maximized={maximize?.maximized}
                 itemClassName={item => [item._divider && 'queue-divider', item.turn && 'conv-turn', item.afterGap && 'conv-gap', item.answer && 'conv-answer'].filter(Boolean).join(' ')}
                 isRowAction={roomy ? (el, tail) => !!el.closest('.roomy-work > .activity-header') || isChatRowAction(el, tail) : isChatRowAction}
@@ -8992,16 +9011,17 @@ function FleetChatInner({
                 onLayoutChange={scheduleFloatingCollapseForScroller}
                 onPaint={reportPaint}
                 onScrollAnomaly={reportScrollAnomaly}
-                resetKey={filterKey}
+                resetKey={displayed.filterKey}
                 persistKey={shape.id}
                 homeKey={homeMessage || null}
                 style={{ flex: 1, minHeight: 0 }}
                 setScroller={setAnchoredChatScroller}
                 initialHistoryWindow={CHAT_FIRST_PAGE}
                 historyBoundary={emptyState ? emptyState.historyBoundary : historyBoundary}
-                onTailWindowChange={onTailWindowChange}
+                onTailWindowChange={held ? undefined : onTailWindowChange}
                 onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
                 onAtBottomChange={onAtBottomChange}
+                reportLastRow={roomy}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail
                   if (followingTail) viewportAnchorRef.current = null
@@ -9081,7 +9101,7 @@ function FleetChatInner({
                 </>}
               />
             </>
-          {roomy && !atBottom && !filterOpen && (
+          {roomy && showRoomyArrow && !atBottom && !filterOpen && (
             <button
               type="button"
               className="fleet-go-bottom conv-to-bottom"
@@ -9348,21 +9368,17 @@ function FleetChatInner({
                       </svg>
                     ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
                   </button>
-                  <button
-                    type="button"
-                    className={`conv-slot-btn conv-send-btn${composerHasText && sendTargets.length ? '' : ' is-empty'}`}
-                    disabled={sendTargets.length === 0 || !(composerHasText || convDictating)}
-                    aria-label="Send"
-                    title="Send"
-                    onClick={() => {
+                  <RoomySendButton
+                    inputRef={inputRef}
+                    hasTargets={sendTargets.length > 0}
+                    hasText={composerHasText}
+                    dictating={convDictating}
+                    onInterruptTier={tier => runInterruptTierRef.current(tier, 'rail')}
+                    onSubmit={() => {
                       if (convDictating) finishConversationalDictation(submitComposer)
                       else submitComposer()
                     }}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
-                    </svg>
-                  </button>
+                  />
                 </div>
               </div>
             </div>
@@ -9751,6 +9767,7 @@ function useUnreadRailSubscription(enabled: boolean) {
  */
 export function FleetChatMounted({
   shape,
+  standalone,
   surface = 'canvas',
   maximize,
   senderDragCanvas,
@@ -9786,6 +9803,7 @@ export function FleetChatMounted({
   return (
     <FleetChatInner
       shape={shape}
+      standalone={standalone}
       surface={surface}
       maximize={maximize}
       senderDragCanvas={senderDragCanvas}
@@ -9922,30 +9940,13 @@ function sendTapLog(msg: string, data?: Record<string, unknown>) {
   log.metric('send-tap', msg, data)
 }
 
-function SendHint({
-  sendTargets,
-  inputRef,
-  recording,
-  onToggleMic,
-  onSubmit,
-  onInterruptTier,
-  onActivateVoice,
-  voiceGlyph,
-  retryMic,
-}: {
-  sendTargets: string[]
-  inputRef: React.RefObject<HTMLTextAreaElement | null>
-  recording: boolean
-  onToggleMic: () => void
-  onSubmit: () => void
-  onInterruptTier: (tier: number) => void
-  onActivateVoice?: () => void
-  voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
-  retryMic?: boolean
-}) {
-  // kind: '' (hidden) | 'empty' (no text, show target) | 'newline' | 'enter'
-  const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
-  const [hasText, setHasText] = useState(false)
+function useSendGesture(
+  inputRef: React.RefObject<HTMLTextAreaElement | null>,
+  hasTargets: boolean,
+  activate: () => void,
+  onInterruptTier: (tier: number) => void,
+  controls: { roomy: true } | { roomy: false; onToggleMic: () => void },
+) {
   // Tier under the finger while dragging up; 0 = not dragging or below the
   // first detent.
   const [dragTier, setDragTier] = useState(0)
@@ -9957,8 +9958,6 @@ function SendHint({
     tier: number; moved: boolean; chatTop: number | null; armedAt: number
     axis?: 'slide' | 'pull'
   } | null>(null)
-
-  const hasTargets = sendTargets.length > 0
 
   // Drag up on the hint to interrupt, one detent per line: soft, then hard.
   // That makes the interrupt controls available on touch devices without a
@@ -10017,6 +10016,14 @@ function SendHint({
     return hit === micRef.current ? 'mic' : hit === sendRef.current ? 'send' : null
   }, [])
 
+  // Roomy's first label can be more than 16px up. A thumb drifting up
+  // short of that line still counts as a press. Compact keeps its limit.
+  const pastTap = useCallback((d: NonNullable<typeof dragRef.current>, e: React.PointerEvent, distance: number) => {
+    const up = d.startY - e.clientY
+    if (controls.roomy && up > 0 && up < d.step && Math.abs(e.clientX - d.startX) <= 16) return false
+    return distance > 16
+  }, [controls.roomy])
+
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
@@ -10035,18 +10042,9 @@ function SendHint({
       step: d.step,
       chatTop: d.chatTop,
     }) : 0
-    if (tier > 0 || Math.hypot(dx, dy) > 16) d.moved = true
+    if (tier > 0 || pastTap(d, e, Math.hypot(dx, dy))) d.moved = true
     if (tier !== d.tier) { d.tier = tier; setDragTier(tier) }
-  }, [buttonAt, hasTargets])
-
-  const activate = () => {
-    const ta = inputRef.current
-    onActivateVoice?.()
-    const hasDraft = Boolean(ta?.value.trim())
-    sendTapLog('activate', { hasTargets, hasDraft, hasField: Boolean(ta) })
-    if (hasTargets && hasDraft) onSubmit()
-    else ta?.focus()
-  }
+  }, [buttonAt, hasTargets, pastTap])
 
   const endDrag = (e: React.PointerEvent) => {
     const d = dragRef.current
@@ -10065,11 +10063,93 @@ function SendHint({
       onInterruptTier(d.tier)
       return
     }
-    if (d.axis !== 'slide' && (d.moved || distance > 16)) return
+    if (d.axis !== 'slide' && (d.moved || pastTap(d, e, distance))) return
     const action = d.axis === 'slide' ? buttonAt(e) : e.currentTarget === micRef.current ? 'mic' : 'send'
-    if (action === 'mic') onToggleMic()
+    if (action === 'mic' && !controls.roomy) controls.onToggleMic()
     if (action === 'send') activate()
   }
+
+  const gestures = {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    onLostPointerCapture: endDrag,
+  }
+  const onSendClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    stopEventPropagation(e)
+    sendTapLog('click', { detail: e.detail })
+    if (e.detail === 0) activate() // Pointers already acted on release.
+  }
+  return { micRef, sendRef, pointed, dragTier, gestures, onSendClick }
+}
+
+function RoomySendButton({ inputRef, hasTargets, hasText, dictating, onSubmit, onInterruptTier }: {
+  inputRef: React.RefObject<HTMLTextAreaElement | null>
+  hasTargets: boolean
+  hasText: boolean
+  dictating: boolean
+  onSubmit: () => void
+  onInterruptTier: (tier: number) => void
+}) {
+  // An empty field still lets the user pull to interrupt. Only a tap can
+  // finish dictation, and the microphone is a separate control in Roomy.
+  const activate = () => {
+    if (hasTargets && (hasText || dictating)) onSubmit()
+  }
+  const { sendRef, dragTier, gestures, onSendClick } = useSendGesture(inputRef, hasTargets, activate, onInterruptTier, { roomy: true })
+  return (
+    <button
+      type="button"
+      ref={sendRef}
+      className={`conv-slot-btn conv-send-btn${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : hasText && hasTargets ? '' : ' is-empty'}`}
+      disabled={!hasTargets}
+      aria-label="Send"
+      title="Send"
+      {...gestures}
+      onClick={onSendClick}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
+      </svg>
+      {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
+    </button>
+  )
+}
+
+function SendHint({
+  sendTargets,
+  inputRef,
+  recording,
+  onToggleMic,
+  onSubmit,
+  onInterruptTier,
+  onActivateVoice,
+  voiceGlyph,
+  retryMic,
+}: {
+  sendTargets: string[]
+  inputRef: React.RefObject<HTMLTextAreaElement | null>
+  recording: boolean
+  onToggleMic: () => void
+  onSubmit: () => void
+  onInterruptTier: (tier: number) => void
+  onActivateVoice?: () => void
+  voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
+  retryMic?: boolean
+}) {
+  const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
+  const [hasText, setHasText] = useState(false)
+  const hasTargets = sendTargets.length > 0
+  const activate = () => {
+    const ta = inputRef.current
+    onActivateVoice?.()
+    const hasDraft = Boolean(ta?.value.trim())
+    sendTapLog('activate', { hasTargets, hasDraft, hasField: Boolean(ta) })
+    if (hasTargets && hasDraft) onSubmit()
+    else ta?.focus()
+  }
+  const { micRef, sendRef, pointed, dragTier, gestures, onSendClick } = useSendGesture(inputRef, hasTargets, activate, onInterruptTier, { roomy: false, onToggleMic })
 
   const update = useCallback(() => {
     const el = inputRef.current as HTMLTextAreaElement | null
@@ -10107,13 +10187,6 @@ function SendHint({
 
   const mic = composerMicAppearance(recording)
   const paused = voiceGlyph?.glyph === 'paused'
-  const gestures = {
-    onPointerDown,
-    onPointerMove,
-    onPointerUp: endDrag,
-    onPointerCancel: endDrag,
-    onLostPointerCapture: endDrag,
-  }
 
   return (
     <div className="fleet-composer-actions">
@@ -10141,11 +10214,7 @@ function SendHint({
         aria-hidden={kind === ''}
         data-pointed={pointed === 'send'}
         {...gestures}
-        onClick={e => {
-          stopEventPropagation(e)
-          sendTapLog('click', { detail: e.detail })
-          if (e.detail === 0) activate() // Pointers already acted on release.
-        }}
+        onClick={onSendClick}
       >
         {/* Both choices size the same grid cell, even while hidden. */}
         <span>↵</span>
@@ -10221,11 +10290,13 @@ const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }
 }
 
 type UnreadRailRow = ReturnType<typeof getUnreadAgentRailRows>[number]
+type RoomyRailProps = RoomyPickerProps & { agents: any[] }
 const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
 const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
 
 export function FleetUnreadAgentRailView({
   rows,
+  roomy,
   startDrag,
   onSelectAgent,
   loadPeople,
@@ -10234,8 +10305,9 @@ export function FleetUnreadAgentRailView({
   grabbing = false,
 }: {
   rows: UnreadRailRow[]
+  roomy?: RoomyRailProps
   startDrag: UnreadRailStartDrag
-  onSelectAgent: (name: string) => void
+  onSelectAgent: (name: string, id: string) => void
   /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
   loadPeople: () => Promise<any[]>
   /** Anybody whose name contains this text. */
@@ -10253,6 +10325,9 @@ export function FleetUnreadAgentRailView({
   const findRef = useRef<HTMLInputElement>(null)
   const { mode } = railState
   const enlarged = mode === 'enlarged'
+  const setPickerOpen = useCallback((open: boolean) => {
+    setRailState(prev => sizeUnreadRail(prev, open ? 'enlarged' : 'folded'))
+  }, [])
   const move = useAgentProjectMove(chatAgent, mode !== 'folded')
   const choosing = enlarged && move.choosing
   const typed = enlarged ? findText.trim().toLowerCase() : ''
@@ -10300,14 +10375,16 @@ export function FleetUnreadAgentRailView({
     return () => { live = false; clearTimeout(timer) }
   }, [finding, findPeople])
 
+  const focusFind = !roomy || choosing
   // Escape closes the list. Without this the chat takes it as an interrupt.
   useEffect(() => {
     if (!enlarged) return
-    if (!_isTouchDevice) findRef.current?.focus()
+    if (focusFind && !_isTouchDevice) findRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       const focus = document.activeElement
-      if (focus && focus !== document.body && !railRef.current?.closest('.fleet-chat-shape')?.contains(focus)) return
+      const host = railRef.current || findRef.current
+      if (focus && focus !== document.body && !host?.closest('.fleet-chat-shape')?.contains(focus)) return
       e.preventDefault()
       e.stopImmediatePropagation()
       if (choosing) move.setChoosing(false)
@@ -10315,16 +10392,25 @@ export function FleetUnreadAgentRailView({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [enlarged, choosing, move.setChoosing])
+  }, [enlarged, choosing, move.setChoosing, focusFind])
 
   // Unread first, then everybody else. While a pointer is on the list, or it's
   // enlarged, names keep their places: one that's read stays, and new ones go
   // at the end.
+  const chatAgents = roomy?.agents
   const everybody = useMemo(() => {
     if (!enlarged) return rows
-    const unread = new Set(rows.map(unreadRailRowId))
-    return [...rows, ...people.rows.filter(row => !unread.has(unreadRailRowId(row)))]
-  }, [enlarged, rows, people.rows])
+    const ids = new Set(rows.map(unreadRailRowId))
+    // Keep Roomy's first screen of names available on the opening tap.
+    // The complete month of correspondents follows, without a cutoff.
+    const local = chatAgents && rows.length < 20
+      ? getFleetAgentDirectoryRows(chatAgents.filter(a =>
+        a?.id && !a.human && fleetAgentListed(a) && a.id !== 'fleet:tlda' && !ids.has(a.id),
+      ).slice(0, 20 - rows.length))
+      : NO_RAIL_ROWS
+    for (const row of local) ids.add(unreadRailRowId(row))
+    return [...rows, ...local, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, chatAgents, people.rows])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
   const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
   // Names in the list match as you type; the rest follow from the server.
@@ -10351,9 +10437,54 @@ export function FleetUnreadAgentRailView({
     setRailState((prev) => sizeUnreadRail(prev, next))
   }
   const pick = (row: UnreadRailRow) => {
-    onSelectAgent(row.exactName)
+    onSelectAgent(row.exactName, unreadRailRowId(row))
     // Found who they wanted: the full list goes. The compact one stays for the next unread.
     setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
+  }
+  const find = enlarged && (
+    <input
+      ref={findRef}
+      type="search"
+      className="fleet-unread-rail-find"
+      placeholder="Find"
+      aria-label={roomy && choosing ? 'Find a project' : 'Find by name'}
+      autoComplete="off"
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
+      value={findText}
+      onPointerDown={stopEventPropagation}
+      onChange={(e) => setFindText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || !typed) return
+        if (choosing) {
+          // Roomy requires a tap on the destination to move a chat.
+          if (roomy) return
+          const project = moveProjectRows(move.options, typed).find(p => p.canStart)
+          if (project) void move.pick(project)
+        } else if (shownRows[0]) pick(shownRows[0])
+      }}
+    />
+  )
+  if (roomy) {
+    const emptyText = failed ? 'Couldn’t load' : finding
+      ? found.text === finding ? 'No matches' : ''
+      : people.rows === NO_RAIL_ROWS ? '' : 'No conversations yet.'
+    return (
+      <ConversationalHeader
+        {...roomy}
+        pickerOpen={enlarged}
+        setPickerOpen={setPickerOpen}
+        rows={shownRows}
+        unreadIds={unreadIds}
+        move={move}
+        projectQuery={typed}
+        onChooseProject={chooseProject}
+        find={find}
+        emptyText={emptyText}
+        onSelectAgent={pick}
+      />
+    )
   }
   return (
     <div
@@ -10396,27 +10527,7 @@ export function FleetUnreadAgentRailView({
           ))}
         </span>}
         {choosing && <AgentMoveHeading move={move} />}
-        {enlarged && (
-          <input
-            ref={findRef}
-            type="search"
-            className="fleet-unread-rail-find"
-            placeholder="Find"
-            aria-label="Find by name"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            value={findText}
-            onChange={(e) => setFindText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !typed) return
-              const project = choosing && moveProjectRows(move.options, typed).find(p => p.canStart)
-              if (project) void move.pick(project)
-              else if (!choosing && shownRows[0]) pick(shownRows[0])
-            }}
-          />
-        )}
+        {find}
       </div>
       {mode !== 'folded' && (
         <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
@@ -10447,6 +10558,7 @@ export function FleetUnreadAgentRailView({
 
 function FleetUnreadAgentRail({
   unreadCounts,
+  roomy,
   displayedUnreadSenderIds,
   startDrag,
   onSelectAgent,
@@ -10454,9 +10566,10 @@ function FleetUnreadAgentRail({
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
+  roomy?: RoomyRailProps
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
-  onSelectAgent: (name: string) => void
+  onSelectAgent: (name: string, id: string) => void
   chatAgent: any
   grabbing?: boolean
 }) {
@@ -10473,6 +10586,7 @@ function FleetUnreadAgentRail({
   return (
     <FleetUnreadAgentRailView
       rows={unreadRows}
+      roomy={roomy}
       startDrag={startDrag}
       onSelectAgent={onSelectAgent}
       loadPeople={fetchRecentCorrespondents}
@@ -10731,9 +10845,9 @@ export function FleetChatFilterMode({
 
   const replacement = useMemo(() => {
     if (!pillOver) return null
-    if (pillOver.pillType === 'agent') return defaultAgentChatTarget(pillOver.value)
+    if (pillOver.pillType === 'agent') return agentTargetInChat(pillOver.value, editor.getShape(shapeId))
     return { filter: fleetFilterForPillDrop(pillOver.pillType, pillOver.value), trafficMode: undefined }
-  }, [pillOver])
+  }, [pillOver, editor, shapeId])
   const replacePreview = replacement?.filter ?? null
 
   // The SEND display and the SEND commit share one memo, so the previewed
@@ -11127,7 +11241,7 @@ export function FleetChatFilterMode({
                 getTasksForAgent={getTasksForAgent}
                 onTeamPointerDown={(e, row, cycle) => startDrag(e, 'team', row.id, `${row.displayName} + team`, row.color, cycle)}
                 onAgentPointerDown={(e, agentRow) => startDrag(e, 'agent', agentRow.exactName, agentRow.displayName, agentRow.color, () => {
-                  updateChatProps(defaultAgentChatTarget(agentRow.exactName))
+                  updateChatProps(agentTargetInChat(agentRow.exactName, editor.getShape(shapeId)))
                   onClose?.()
                   chatInsertBus.dispatchEvent(new CustomEvent('focus-input', { detail: { chatId: shapeId } }))
                 })}

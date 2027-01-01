@@ -90,6 +90,7 @@ export const CORNER_CONTROL_SELECTORS = [
   '.chrome-condition-stack',
   '.chrome-condition-detail',
   '.phone-toc-btn',
+  '.new-version-notice',
   '.fleet-composer-gutter',
 ] as const
 

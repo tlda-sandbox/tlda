@@ -5,7 +5,7 @@ import { checkOtherRecipient } from './roomy-other-recipient.mjs'
 // The same document as the Compact card checks, in a fresh browser so the
 // choice of look has taken effect and the chat starts with work folded.
 export async function checkRoomy({ browser, origin, project, screen, people, report, only }) {
-  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode: 'normal' })
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode: 'quiet' })
   const { page, touch } = reader
   const chat = page.locator('.fleet-chat-shape--roomy:visible').first()
   const log = chat.locator('.fleet-chat-log-anchored')
@@ -88,6 +88,18 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     assert.equal(await work(answer).count(), 0)
     assert.match(await header.innerText(), /^Worked/)
     assert.equal(await reader.position(note), null)
+    // A mounted answer can be clipped below the panel. Check before the
+    // next step scrolls back to the end and hides a missed return.
+    await reader.settle()
+    const end = await talk(answer).evaluate(line => {
+      const panel = line.closest('.fleet-chat-log-anchored')
+      return {
+        following: panel.hasAttribute('data-chat-tail-pinned'),
+        gap: panel.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom,
+      }
+    })
+    assert.ok(end.following && end.gap >= -1,
+      `After closing work the answer ended ${end.gap}px above the panel bottom, following=${end.following}`)
   })
 
   for (const stop of [false, true]) await step(stop ? 'stopping halfway still shows the last words' : 'an answer without tools stays after reload', async () => {
@@ -134,6 +146,74 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     assert.notEqual(await reader.position(closing), null)
   })
   await step('a chat to someone else leaves the terminal answer visible', () => checkOtherRecipient({ reader, people }))
+
+  // #13055762: “a worked row just appeared above text that rxisted causing a shift”
+  // Agents often answer first, then finish up. The work stays below that
+  // answer, in the space reserved on Send, including after idle and reload.
+  for (const distance of [0, 160, 1800]) await step('work after an answer stays below it, ' +
+    (distance ? distance + 'px up' : 'at the end'), async () => {
+    const question = people.passage().mark, first = people.passage().mark, second = people.passage().mark
+    await chat.locator('textarea').last().fill(question + ' Ready?')
+    await press(chat.locator('.conv-send-btn'))
+    await reader.waitToArrive(question)
+    await people.helperSays(first + ' Yes.')
+    await wait(talk(first))
+    await reader.settle()
+    const mark = distance ? await reader.readNearNewest(distance) : first
+    const initial = await reader.position(mark)
+    assert.ok(initial != null && initial > 0 && initial < (await log.boundingBox()).height)
+    const command = 'cat beds-' + first, burst = people.passage().mark
+    const group = work(command)
+    const header = group.locator('.activity-header')
+    const below = async () => {
+      const answer = await talk(first).boundingBox()
+      const line = await header.boundingBox()
+      assert.ok(line && answer && line.y >= answer.y + answer.height - 1,
+        `Later work at ${line?.y} appeared above the answer ending at ${answer && answer.y + answer.height}`)
+    }
+    const frames = await reader.record(mark, async () => {
+      people.helperAlive(true)
+      people.helperStatus('thinking')
+      const one = people.startTool(command, { command, description: 'Check the beds' })
+      if (!distance) {
+        await wait(header.locator('.roomy-live'))
+        assert.match(await header.innerText(), /beds/i)
+        await below()
+      }
+      one.finish({ line: 'ready' })
+      for (let i = 0; i < 4; i++) people.startTool('ls ' + burst + '-' + i).finish({ line: 'clear' })
+      await reader.waitToArrive(burst)
+      await reader.settle()
+      people.helperStatus('idle')
+      if (!distance) {
+        await wait(header.filter({ hasText: 'Worked' }))
+        await below()
+      }
+      await reader.settle()
+      await people.helperSays(second + ' Done.')
+      await reader.waitToArrive(second)
+      await reader.settle()
+    })
+    assert.ok(frames.length > 10)
+    const moved = Math.max(...frames.map(frame => frame.top == null ? Infinity : Math.abs(frame.top - initial)))
+    assert.ok(moved <= 1 && frames.every(frame => frame.following === !distance),
+      `Reading ${mark} at ${initial}, moved ${moved}px or changed follow state`)
+    if (distance) await reader.toNewest()
+    for (const reload of [false, true]) {
+      if (reload) await reader.load()
+      await wait(talk(second))
+      await wait(header.filter({ hasText: 'Worked' }))
+      await below()
+      const line = await header.boundingBox()
+      assert.ok((await talk(second).boundingBox()).y >= line.y + line.height - 8)
+      assert.ok((await group.textContent()).includes('ls ' + burst + '-3'))
+    }
+    await press(header)
+    await wait(group.locator('.activity-detail'))
+    assert.ok((await group.innerText()).includes(command))
+    await press(header)
+    return { moved, frames: frames.length }
+  })
 
   await step('the answer arrives without moving the words being read', async () => {
     await begin()

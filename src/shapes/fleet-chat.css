@@ -682,14 +682,14 @@ button.fleet-voice-strip {
 }
 /* Armed: the hint says which tier will fire on release, so letting go is never
    a guess. Escalating weight, and the kill tier is the only loud one. */
-.fleet-chat-send-hint.send-hint-arming {
+:is(.fleet-chat-send-hint, .conv-send-btn).send-hint-arming {
   opacity: 1;
   cursor: grabbing;
   font-weight: 600;
 }
-.fleet-chat-send-hint.send-hint-arming-1 { color: var(--accent, #7a9ec8); }
-.fleet-chat-send-hint.send-hint-arming-2 { color: var(--yellow, #c8b060); }
-.fleet-chat-send-hint.send-hint-arming-3 { color: #d06a6a; }
+.send-hint-arming.send-hint-arming-1 { color: var(--accent, #7a9ec8); }
+.send-hint-arming.send-hint-arming-2 { color: var(--yellow, #c8b060); }
+.send-hint-arming.send-hint-arming-3 { color: #d06a6a; }
 
 /* --- Button group (close, layout, filter) --- */
 .fleet-shape .fleet-btn-group {

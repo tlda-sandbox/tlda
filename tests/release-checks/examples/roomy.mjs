@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as pause } from 'node:timers/promises'
-import { createProject, drawChats } from './app-copy.mjs'
+import { createProject, drawChats, saveSettings } from './app-copy.mjs'
 import { HELPER, READER } from './people.mjs'
 import { addMicrophone, addSpeechService } from './speech.mjs'
 import { installRecorder, Reader } from './reader.mjs'
@@ -80,6 +80,7 @@ export async function conversation({ copy, people }) {
 export default async function check(options) {
   const { page, context, screen, copy, people, origin, shot } = options
   await conversation(options)
+  await saveSettings(copy.origin, READER.id, { 'fleet-chat-default-mode': 'dm-quiet' })
   await addMicrophone(context)
   const words = ['apples', 'baskets', 'carrots', 'daisies']
   // Let a tone stand for a phrase so the microphone can dictate a whole message.
@@ -139,7 +140,8 @@ export default async function check(options) {
     const modes = await chat.getByRole('group', { name: 'Show in this chat' }).boundingBox()
     assert.ok(names.y + names.height <= modes.y && modes.y + modes.height <= page.viewportSize().height)
     await shot('picker-' + scheme)
-    await press(chat.getByRole('button', { name: 'Conversations' }))
+    await page.keyboard.press('Escape')
+    await chat.locator('.conv-agent-popover').waitFor({ state: 'hidden' })
     assert.equal(await chat.locator('[data-chat-item-key="__status__"]').count(), 0)
     await shot('asleep-' + scheme)
     people.helperAlive(true)

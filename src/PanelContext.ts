@@ -37,6 +37,7 @@ export interface ProjectContextValue {
 
 /** Volatile panel state — toggles, loading flags, history slider, etc. */
 export interface PanelContextValue {
+  canvasReloadState?: () => { connected: boolean; settlingAfterReconnect: boolean; settleMs: number; pointing: boolean }
   previewUpdatesPaused?: boolean
   pendingPreviewVersion?: string | null
   onTogglePreviewUpdates?: () => void

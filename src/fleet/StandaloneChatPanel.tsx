@@ -505,6 +505,7 @@ export function StandaloneChatPanel({
           <TldrawUiToastsProvider>
             <FleetChatMounted
               shape={shape}
+              standalone
               surface={surface}
               maximize={maximize}
               senderDragCanvas={senderDragCanvas}

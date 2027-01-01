@@ -139,6 +139,7 @@ export function carryFleetLayoutToEditor(editor: Editor, snapshot: FleetCarrySna
       x: move ? move.x : panel.x,
       y: move ? move.y : panel.y,
       meta: {
+        ...(panel.type === 'fleet-chat' && panel.meta.roomyDefault ? { roomyDefault: panel.meta.roomyDefault } : {}),
         ...(panel.meta.fleetLayout ? { fleetLayout: panel.meta.fleetLayout } : {}),
         ...(panel.meta.fleetLayoutOffset ? { fleetLayoutOffset: panel.meta.fleetLayoutOffset } : {}),
         ...(panel.side ? { fleetMargin: panel.side } : {}),

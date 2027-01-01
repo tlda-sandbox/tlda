@@ -111,13 +111,13 @@ export async function openPeople({ origin, appDir, dir }) {
   let extras = 0
   return {
     passage, passagesOf, picture,
-    /** One more agent. `says` sends another agent a chat, which counts as being active. */
-    addAgent: async name => {
-      const agent = { id: `fleet:0c4ed${String(++extras).padStart(3, '0')}`, name }
+    /** One more agent. By default it talks to the gardener, outside the reader's inbox. */
+    addAgent: async (name, id = `fleet:0c4ed${String(++extras).padStart(3, '0')}`) => {
+      const agent = { id, name }
       const line = await openLine({ origin, appDir })
       extraLines.push(line)
       await seatAgent(line, agent)
-      return { ...agent, says: () => chatFrom(line, agent.id, HELPER.name, passage(1).text) }
+      return { ...agent, says: (to = HELPER.name) => chatFrom(line, agent.id, to, passage(1).text) }
     },
     /** A subagent of `parent`, made known the way a machine does when one of its agents starts one. `works` counts as being active. */
     addSubagent: async (parent, name) => {

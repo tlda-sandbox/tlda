@@ -70,6 +70,16 @@ async function setup(t, fleetRead = true) {
   }
 }
 
+test('search marks a result from a web chat, and no other', async t => {
+  const f = await setup(t), chat = `fleet:gemini-${'b'.repeat(24)}`
+  await f.store.upsertAgent({ id: chat, friendly_name: 'gemini-bbbbbbbb', last_seen: stamp })
+  const marked = await f.event({ from: chat, to: peer, text: 'needle from a web chat' })
+  const plain = await f.event({ from: peer, to: recipientId, text: 'needle from a peer' })
+  const { results } = await f.call('search', { query: 'needle', agent_id: peer })
+  assert.match(results.find(row => row.id === marked.id).tlda_note, /^\[from Skip's Gemini chat on the web\./)
+  assert.equal(results.find(row => row.id === plain.id).tlda_note, undefined)
+})
+
 test('fleet reads are opt-in and cannot be granted or retargeted by tool arguments', async t => {
   const f = await setup(t, false)
   assert.equal(f.service.tools(f.binding).some(tool => tool.name === 'tasks'), false)
