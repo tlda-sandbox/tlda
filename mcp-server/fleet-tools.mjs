@@ -34,6 +34,7 @@ import { compactPrettyResult, indentPrettyResult } from '../shared/activity-pret
 import { observedTerminalReport } from '../shared/observed-terminal.mjs';
 import { canonicalEventReference, parseCanonicalEventReference } from '../shared/canonical-references.mjs';
 import { markLines, oneLine } from '../shared/quoted-message.mjs';
+import { webChatNote } from '../shared/hosted-events-config.mjs';
 import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs';
 import { eventBodyMarkdown } from '../src/fleet/thread-markdown.mjs';
 import { formatTaskThreadPage, normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs';
@@ -3213,9 +3214,11 @@ export async function resolveInboxMessage(message, resolvers) {
   const taskOpenHint = taskId ? ` · open \`thread({ task_id: "${taskId}" })\`` : '';
   const kind = inboxMessageKind(message, readerId);
   const addressed = message.metadata?.addressed_to || message.recipients || [];
+  const note = webChatNote(message.from);
+  const noteMark = note ? ` ${note}` : '';
   const headerLine = kind === 'watch'
-    ? `**[Subscription · not addressed to you] ${fromLabel} → ${formatAddressees(addressed)}**${idHint}${docHint}${message.id ? `  ·  open \`thread({ message_id: ${message.id} })\`` : ''}${taskOpenHint}`
-    : `**${fromLabel}**${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}`;
+    ? `**[Subscription · not addressed to you] ${fromLabel} → ${formatAddressees(addressed)}**${noteMark}${idHint}${docHint}${message.id ? `  ·  open \`thread({ message_id: ${message.id} })\`` : ''}${taskOpenHint}`
+    : `**${fromLabel}**${noteMark}${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}`;
   return {
     id: message.id,
     task_id: taskId,
@@ -7196,7 +7199,8 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const viewMark = (m.type === 'chat' || m.type === 'amend')
         ? formatViewingHint(m.metadata?.context)
         : '';
-      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
+      const note = webChatNote(m.from);
+      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${note ? `  ${note}` : ''}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
       if (isTaskRead) {
         taskRows.push({ id: m.id, timestamp: m.timestamp, text: line });
         continue;

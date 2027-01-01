@@ -2,7 +2,7 @@ import { WORKERS_TOOL } from './hosted-workers.mjs'
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, ownerLabelDigest, ownerLabelRecipientId, validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
+import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, ownerLabelDigest, ownerLabelRecipientId, validateHostedEventsConfig, webChatNote } from '../../shared/hosted-events-config.mjs'
 import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-event-webhook.mjs'
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
@@ -143,6 +143,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     catch (error) { return { ok: false, delivered: false, channel: 'claude-cloud-cli', reason: error.message } }
     return { ok: dispatch.state === 'queued', delivered: false, channel: 'claude-cloud-cli', status: dispatch.state, reason: dispatch.reason || null, dispatch }
   }
+  const noted = row => webChatNote(row.from) ? { ...row, tlda_note: webChatNote(row.from) } : row
   const publicBinding = binding => ({ recipient_id: binding.recipientId, hosted_thread_id: binding.hostedThreadId })
   async function allowed(binding) {
     if (!binding || !equal(environment[binding.tokenEnv], binding.token)) return false
@@ -447,7 +448,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
         : isOutsideChat(binding) ? await chatPolicy.readInbox(binding, { limit, view })
         : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
           unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
-      return { ...publicBinding(binding), messages, view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
+      return { ...publicBinding(binding), messages: messages.map(noted), view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {
       exact(args, ['fetched_receipt', 'event_ids'])
