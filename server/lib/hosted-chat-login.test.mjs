@@ -267,3 +267,26 @@ test('Claude and Gemini chatLogin bindings stay isolated with separate prefixes 
   assert.equal(geminiTools.find(t => t.name === 'chat').annotations.readOnlyHint, false)
   assert.equal(geminiTools.some(t => t.name === 'search' || t.name === 'tasks'), false)
 })
+
+test('a chat can wait in inbox for an answer, and gets it when it comes', async t => {
+  const f = await setup(t)
+  const tool = (await f.client.listTools()).tools.find(row => row.name === 'inbox')
+  assert.equal(tool.inputSchema.properties.wait_seconds.maximum, 40)
+  const { session_key, recipient_id } = await f.login({ name: 'waiter' })
+  const inbox = args => f.call('inbox', { session_key, ...args })
+  const timed = async run => { const start = Date.now(), value = (await run()).structuredContent; return { value, ms: Date.now() - start } }
+
+  setTimeout(() => f.mail(recipient_id, 'it builds'), 1200)
+  const came = await timed(() => inbox({ wait_seconds: 20 }))
+  assert.deepEqual(came.value.messages.map(row => row.text), ['it builds'])
+  assert.ok(came.ms >= 1000 && came.ms < 6000, `${came.ms} ms`)
+
+  // Mail already there is answered at once; none at all, when the time is up.
+  assert.ok((await timed(() => inbox({ wait_seconds: 20 }))).ms < 1000)
+  await f.call('ack_inbox', { session_key, fetched_receipt: came.value.fetched_receipt, event_ids: came.value.messages.map(row => row.id) })
+  const nothing = await timed(() => inbox({ wait_seconds: 2 }))
+  assert.deepEqual(nothing.value.messages, [])
+  assert.ok(nothing.ms >= 1900 && nothing.ms < 4000, `${nothing.ms} ms`)
+  assert.ok((await timed(() => inbox())).ms < 1000)
+  for (const wait_seconds of [41, -1, 1.5, '5']) refused(await inbox({ wait_seconds }), /wait_seconds/)
+})
