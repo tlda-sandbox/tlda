@@ -5,6 +5,7 @@ import type { FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel'
 
 export interface RoomyPickerProps {
   agentId: string | null
+  recipients: readonly string[]
   focus: FocusSalience
   onFocusChange: (value: FocusSalience) => void
   hasOtherUnread: boolean
@@ -26,6 +27,7 @@ export interface ConversationalDetailItem {
  */
 export function ConversationalHeader({
   agentId,
+  recipients,
   rows,
   unreadIds,
   find,
@@ -55,8 +57,10 @@ export function ConversationalHeader({
   onSelectAgent: (row: FleetAgentDirectoryRowModel) => void
 }) {
   const headerRef = useRef<HTMLDivElement>(null)
+  const triggerRef = useRef<HTMLButtonElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const namesRef = useRef<HTMLDivElement>(null)
+  const title = recipients.length ? `Conversations — ${recipients.join(', ')}` : 'Conversations'
 
   // Fit the names as they arrive. Keep this space when Find narrows the
   // list so the buttons underneath stay where the reader saw them.
@@ -68,20 +72,26 @@ export function ConversationalHeader({
   }, [pickerOpen, move.choosing, projectQuery, rows.length])
 
   // The keyboard can resize and pan the visual viewport without resizing
-  // the page. Limit the menu to the visible part of this particular panel.
+  // the page. Keep the recipient and menu together in the visible part
+  // of this particular panel.
   useLayoutEffect(() => {
+    const header = headerRef.current
     const menu = menuRef.current
-    const body = menu?.offsetParent
+    const body = triggerRef.current?.offsetParent
     const viewport = window.visualViewport
-    if (!menu || !viewport || !(body instanceof HTMLElement)) return
+    if (!header || !viewport || !(body instanceof HTMLElement)) return
     const fit = () => {
+      if (!menu && !viewport.offsetTop) {
+        header.style.removeProperty('--picker-inset')
+        return
+      }
       const box = body.getBoundingClientRect()
       if (!box.height || !body.offsetHeight) return
       const scale = box.height / body.offsetHeight
       const inset = Math.max(0, (viewport.offsetTop - box.top) / scale)
       const bottom = (viewport.offsetTop + viewport.height - box.top) / scale
-      menu.style.setProperty('--picker-inset', inset + 'px')
-      menu.style.setProperty('--picker-bottom', bottom + 'px')
+      header.style.setProperty('--picker-inset', inset + 'px')
+      menu?.style.setProperty('--picker-bottom', bottom + 'px')
     }
     fit()
     viewport.addEventListener('resize', fit)
@@ -109,11 +119,12 @@ export function ConversationalHeader({
     <div ref={headerRef} className="conv-top-overlay">
       <div className="conv-top-left">
         <button
+          ref={triggerRef}
           type="button"
           className={`conv-circle-btn conv-picker-trigger${pickerOpen ? ' is-open' : ''}`}
           aria-expanded={pickerOpen}
-          aria-label="Conversations"
-          title="Conversations"
+          aria-label={title}
+          title={title}
           onClick={() => setPickerOpen(!pickerOpen)}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -122,6 +133,12 @@ export function ConversationalHeader({
           </svg>
           {hasOtherUnread && (
             <span className="conv-unread-dot" data-conv-unread-dot="1" aria-hidden="true" />
+          )}
+          {recipients.length > 0 && (
+            <span className="conv-recipients">
+              <span className="conv-recipient-name">{recipients[0]}</span>
+              {recipients.length > 1 && <span>+{recipients.length - 1}</span>}
+            </span>
           )}
         </button>
         {pickerOpen && (

@@ -6,7 +6,7 @@ import * as holdsStill from './chat-holds-still.mjs'
 import * as staysAtTheEnd from './chat-stays-at-the-end.mjs'
 import * as dictation from './dictation.mjs'
 import * as doubleTapZoom from './double-tap-zoom.mjs'
-import { READER } from './people.mjs'
+import { HELPER, OTHER_HELPER, READER } from './people.mjs'
 import { Reader } from './reader.mjs'
 import * as settingsStayPut from './settings-stay-put.mjs'
 
@@ -47,7 +47,7 @@ export async function run(options) {
 // #13054230: “the menus you get clicking buttons like tgat stsrt under them vs popping over them”
 // Record the button before pressing it. The table-of-contents button goes
 // away when the panel opens, so its absence alone proves nothing.
-async function topMenus({ browser, browserOrigin: origin, origin: server, project, screen, report, only = '' }) {
+async function topMenus({ browser, browserOrigin: origin, origin: server, project, people, screen, report, only = '' }) {
   const name = 'the menus at the top cover the buttons that opened them'
   if (!name.includes(only)) return
   const outcome = { name, places: [] }
@@ -76,6 +76,15 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
         const gap = await chat.evaluate(el => el.querySelector('.fleet-chat-log-anchored').getBoundingClientRect().top - el.getBoundingClientRect().top)
         if (Math.abs(gap) > 1) problems.push(`The log starts ${gap}px below the chat`)
         const button = '.fleet-chat-shape--roomy:visible .conv-picker-trigger'
+        const recipient = chat.locator('.conv-picker-trigger .conv-recipient-name')
+        const checkName = async expected => {
+          const seen = await recipient.evaluate(el => {
+            const box = el.getBoundingClientRect()
+            return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) ? el.innerText : null
+          }, null, { timeout: 3000 })
+          if (seen !== expected) problems.push(`The recipient was ${seen || 'hidden'} while addressing ${expected}`)
+        }
+        await checkName(HELPER.name)
         await chat.evaluate(el => {
           const first = new MutationObserver(() => {
             const list = el.querySelector('.conv-agent-list')
@@ -91,12 +100,37 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
         if (!await page.evaluate(() => window.firstPickerNames)) problems.push('Conversations opened without names')
         await page.keyboard.press('Escape')
         await menu.waitFor({ state: 'hidden' })
-        await reader.press(button)
+        await reader.press(button + ' .conv-recipient-name')
         await menu.waitFor()
         const { width, height } = page.viewportSize()
         if (touch) await page.touchscreen.tap(width - 12, height / 2)
         else await page.mouse.click(width - 12, height / 2)
         await menu.waitFor({ state: 'hidden' })
+        if (place === 'a document') {
+          // Keep reading the gardener, but change where Send goes.
+          const start = await people.helperSays('How are the hives?')
+          await page.evaluate(id => {
+            const editor = window.__tldraw_editor__
+            const chat = editor.getShape(window.__checksPanel.id)
+            editor.updateShape({ id: chat.id, type: chat.type, meta: { sendTargets: [id] } })
+            if (editor.getShape(chat.id).meta.sendTargets?.[0] !== id) throw new Error('The panel did not take the new Send address')
+          }, OTHER_HELPER.id)
+          await reader.settle()
+          const field = chat.locator('textarea:visible').last()
+          const message = 'Honey from the south hives'
+          await field.fill(message)
+          await checkName(OTHER_HELPER.name)
+          await reader.press('.fleet-chat-shape--roomy:visible .conv-send-btn')
+          await until(async () => (await people.storedFromReader(message)).length > 0)
+          const end = await people.helperSays('The flowers are open.')
+          const response = await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)
+          const { events } = await response.json()
+          const sent = events.filter(event => event.from === READER.id && event.text === message)
+          if (sent.length !== 1 || sent[0].recipients?.length !== 1 || sent[0].recipients[0] !== OTHER_HELPER.id) {
+            problems.push(`Expected one message to ${OTHER_HELPER.id}, the server recorded ${JSON.stringify(sent.map(event => event.recipients))}`)
+          }
+          await field.blur()
+        }
         await covers('☰', '.phone-toc-btn:visible', '.doc-panel-open')
       } catch (error) { problems.push(error.message.slice(0, 700)) }
       if (problems.length) await report.evidence(name + ' in ' + place, reader, problems)
