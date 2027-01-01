@@ -196,22 +196,32 @@ undo() {
 
 newkey() {
   [ "$(id -u)" = 0 ] || stop "run it with sudo:  sudo sh $0 --new-key"
+  STEP="replacing the keys"
   /bin/sh "$HERE/unlock.sh" >/dev/null 2>&1; mounted || stop "the class disk cannot be opened"
   db=$CLASS_ROOT/$TERM_NAME/classroom.db
-  asclass() { sudo -u "$CLASS_USER" sqlite3 -cmd '.timeout 10000' "$db" "$1"; }
-  if [ -f "$db" ]; then
-    # Without an instructor passkey, replacing the instructor credentials would lock everyone out.
-    have=$(asclass "select count(*) from instructors") || stop "the class database cannot be read; nothing changed"
-    keys=$(asclass "select count(*) from classroom_passkeys where principal_type='instructor' and revoked_at is null") || stop "the class database cannot be read; nothing changed"
-    [ "$have" = 0 ] || [ "$keys" -ge 1 ] || stop "no instructor has a passkey yet, so this would lock you out. Tell the agents. Nothing changed."
-  fi
+  [ -f "$db" ] || stop "there is no class database yet; nothing changed"
+  asclass() { sudo -u "$CLASS_USER" sqlite3 -bail -cmd '.timeout 10000' "$db" "$1"; }
+  # Afterwards the instructor signs in by passkey only, so every real course needs one that works.
+  real=$(asclass "select distinct course_id from instructors where active=1 and course_id not like 'zz-%' order by 1") || stop "the class database cannot be read; nothing changed"
+  [ -n "$real" ] || stop "the real courses have not been made yet; nothing changed. Tell the agents."
+  without=$(asclass "select i.course_id from instructors i where i.active=1 and i.course_id not like 'zz-%' group by i.course_id having sum(exists(select 1 from classroom_passkeys p where p.course_id=i.course_id and p.principal_type='instructor' and p.principal_id=i.id and p.revoked_at is null))=0") || stop "the class database cannot be read; nothing changed"
+  [ -z "$without" ] || stop "no instructor passkey yet for: $(echo $without). Nothing changed. Tell the agents."
+  say "After this you get in with your passkey only. Courses: $(echo $real)"
+  printf 'Have you signed in with your passkey to each of them? Type  yes  to go on: '; read -r a; [ "$a" = yes ] || stop "not confirmed; nothing changed"
+  # The marker goes first: from here --undo refuses and no key is copied for the agents again.
+  touch "$CLASS_ROOT/config/key-private" && [ -f "$CLASS_ROOT/config/key-private" ] || stop "could not record that real people have started; nothing changed"
   (umask 077; openssl rand -hex 32 > "$CLASS_ROOT/config/token.new") && chown "$CLASS_USER:staff" "$CLASS_ROOT/config/token.new" && mv -f "$CLASS_ROOT/config/token.new" "$CLASS_ROOT/config/token" || stop "could not write the new key"
-  touch "$CLASS_ROOT/config/key-private"
-  [ -n "${SUDO_USER:-}" ] && rm -f "$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')/.config/tlda/class-server.token"
-  # The instructor credentials the agents made stop working; passkeys are untouched.
-  if [ -f "$db" ]; then
-    asclass "update instructors set token_hash=lower(hex(randomblob(32))); update instructor_browser_sessions set revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') where revoked_at is null;" || stop "could not replace the instructor credentials; run this again"
+  if [ -n "${SUDO_USER:-}" ]; then
+    copy=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')/.config/tlda/class-server.token
+    rm -f "$copy"; [ ! -e "$copy" ] || stop "could not remove the agents' copy of the key"
   fi
+  # The instructor credentials, browser sessions and unused sign-in links the agents made stop working, all at once.
+  now="strftime('%Y-%m-%dT%H:%M:%fZ','now')"
+  asclass "begin immediate;
+    update instructors set token_hash=lower(hex(randomblob(32)));
+    update instructor_browser_sessions set revoked_at=$now where revoked_at is null;
+    update instructor_browser_handoffs set expires_at=$now where redeemed_at is null;
+    commit;" || stop "could not replace the instructor credentials; run this again"
   launchctl kickstart -k system/com.tlda.class.server >/dev/null 2>&1 || stop "the server did not restart"
   say "New admin key and instructor credentials in place, and the agents' copy is gone. Sign in with your passkey."
 }
