@@ -1,5 +1,15 @@
+import { gitDaemonNamespace } from '../../shared/history-seed-ref.mjs'
 import { renamedToMessage } from '../../shared/project-renamed.mjs'
 import { requireSourceOperation } from '../../shared/teaching-guard.mjs'
+
+// The queue knows the Git namespace, the broker the original daemon key.
+export function notifyProposalRefused(connections, { name: project, id: submissionId, sourceRevision: revision, daemonId }) {
+  for (const [key, ws] of connections) {
+    if (ws.readyState === 1 && gitDaemonNamespace(key) === daemonId) {
+      ws.send(JSON.stringify({ type: 'source-proposal-refused', project, revision, submissionId }))
+    }
+  }
+}
 
 export function createSourceProposalAdmissionHandler({
   parseDaemonProposalRef, sourceLifecycleStore, listProposalRefs, admitProposal,

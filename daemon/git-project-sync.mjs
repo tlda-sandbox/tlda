@@ -131,6 +131,10 @@ export function describeProposalPushTimeout({ project, revision, proposalRef, el
   return `${base}: could not determine whether the server responded because incremental capture was unavailable (push ran under a test runner; post-exit stdout ${outBytes} bytes, stderr ${errBytes} bytes, no "remote:" lines). Post-exit output does not prove the server was silent because a killed client's buffered output is discarded before it is reported.${tail}`
 }
 
+export function proposalNeedsRebase(reply) {
+  return reply?.state === 'killed' && reply.startedOnce === false && reply.terminalReason === 'needs-rebase'
+}
+
 export function safeRefPart(value) {
   const part = String(value || '').replace(/[^A-Za-z0-9._-]+/g, '-')
   if (!part || part.startsWith('.') || part.endsWith('.')) throw new Error(`invalid ref component: ${value}`)
@@ -226,6 +230,8 @@ export function createGitProjectSync({
   // recovery settle can both be queued for one save and both run through this
   // chain; the second yields the same revision and must not push it again.
   let lastSubmittedRevision = null
+  // At most the current proposal can still be refused before its build starts.
+  let pendingProposal = null
   let pendingRevisionAttribution = null
   // Phase marks of the room submit in flight (see the submitRoomFiles export).
   let roomSubmitPhases = null
@@ -428,13 +434,16 @@ export function createGitProjectSync({
       try { return (await git(['cat-file', 'blob', `${treeish}:${member}`])).stdout } catch { return null }
     }
   }
-  async function resolveAttribution(members, treeish, revisionActor = null) {
+  async function resolveAttribution(members, treeish, revisionActor = null, fallbackActor = null) {
     try {
       const resolved = revisionActor || (typeof resolveActor === 'function'
         ? await resolveActor(Array.isArray(members) ? members : [], committedReader(treeish))
         : { unknown: 'actor-unresolved' })
-      const body = resolved?.actor
-        ? formatActorTrailers({ actor: resolved.actor, daemon: daemonId })
+      // A pending admission consumed the original observations. On a late
+      // refusal, credit any newer edit first, then fall back to that saver.
+      const actor = resolved?.actor || (resolved?.unknown === 'no-observed-edit' && fallbackActor)
+      const body = actor
+        ? formatActorTrailers({ actor, daemon: daemonId })
         : formatActorTrailers({ daemon: daemonId, unknown: resolved?.unknown || 'no-observed-edit' })
       return { body, consume: revisionActor ? null : resolved?.consume ?? null }
     } catch (error) {
@@ -946,7 +955,7 @@ export function createGitProjectSync({
     return (await git(['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean)
   }
 
-  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, requireSourceCommit = false, markPhase } = {}) {
+  async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, fallbackActor = null, requireSourceCommit = false, markPhase } = {}) {
     // A pinned overlay changes files within the accepted project. Reuse its
     // recorded roots so a dependency on disk cannot become a new document.
     const pinnedRoots = acceptedOverlayPaths
@@ -1751,7 +1760,7 @@ export function createGitProjectSync({
           attribution = { unknown: 'record-failed' }
         }
       }
-      const { body, consume } = await resolveAttribution(actorMembers, actorTree, attribution)
+      const { body, consume } = await resolveAttribution(actorMembers, actorTree, attribution, fallbackActor)
       markPhase?.('revision-commit')
       const trailers = [body]
       if (buildTreeTrailer) trailers.push(buildTreeTrailer)
@@ -1989,7 +1998,7 @@ export function createGitProjectSync({
     return dropped.filter(file => changed.has(file))
   }
 
-  async function commitSettledTree({ sourceOperation = null, requireSourceCommit = false, markPhase } = {}) {
+  async function commitSettledTree({ sourceOperation = null, requireSourceCommit = false, markPhase, fallbackActor = null } = {}) {
     const conflicts = await unresolved()
     if (conflicts.length) return { ok: false, status: 'conflicted', conflicted: conflicts }
     // A merge the PERSON started is theirs to finish, and MERGE_HEAD is theirs too.
@@ -2078,7 +2087,7 @@ export function createGitProjectSync({
     // the library, and would make one library edit trigger rebuilds across every book root,
     // which the spec forbids by name.
     markPhase?.('revision-tree-read')
-    const filtered = await filteredProjectCommit(settled, { namesBuildTree: true, buildTreeCommit, acceptedParent, sourceOperation, requireSourceCommit, markPhase })
+    const filtered = await filteredProjectCommit(settled, { namesBuildTree: true, buildTreeCommit, acceptedParent, sourceOperation, requireSourceCommit, markPhase, fallbackActor })
     markPhase?.('local-ref-and-index')
     // The branch CAS also needs Git's index lock through index publication.
     // Otherwise a merge can start after the CAS and lose its staged result to
@@ -2304,6 +2313,14 @@ export function createGitProjectSync({
     const pinInCommit = parseGuardedSourcePinTrailer(commitMessage)
     if (pinInCommit.error) throw new Error(`${project}: proposal ${revision.slice(0, 12)} carries ${pinInCommit.error}`)
     const hasGuardedPin = pinInCommit.present
+    const actor = parseActorTrailers(commitMessage).actor
+    async function confirm(submitted) {
+      const admitted = await onSubmitted({ ...submitted, forceRebuild, members, actor, ...(explicitOperation ? { explicitOperation, teaching } : {}) })
+      pendingProposal = admitted?.state === 'pending' ? { revision, submissionId: admitted.submissionId, wrongHead: () => wrongHead(null, actor) } : null
+      if (proposalNeedsRebase(admitted)) return false
+      await settleActorRecords(revision)
+      return true
+    }
     try {
       const result = await pushProposalRef()
       // THE BUILD TREE NEEDS NO PUSH OF ITS OWN. `filteredProjectCommit` parents this
@@ -2314,10 +2331,7 @@ export function createGitProjectSync({
       // object git already delivered — and `git-proposals.mjs` would have rejected it, because
       // a proposal push may only write the authenticated daemon namespace.
       const submitted = { status: 'SubmittedToBuildQueue', revision, proposalRef, buildTree, output: `${result.stdout || ''}${result.stderr || ''}` }
-      if (onSubmitted) {
-        await onSubmitted({ ...submitted, forceRebuild, members, actor: parseActorTrailers(commitMessage).actor, ...(explicitOperation ? { explicitOperation, teaching } : {}) })
-        await settleActorRecords(revision)
-      }
+      if (onSubmitted && !await confirm(submitted)) return wrongHead()
       return { ok: true, ...submitted }
     } catch (error) {
       const output = `${error.stdout || ''}\n${error.stderr || ''}\n${error.message || ''}`
@@ -2337,8 +2351,7 @@ export function createGitProjectSync({
         // unproven queued success.
         try {
           if (!onSubmitted) throw new Error(`${project}: proposal push failed and no admission confirmation callback is wired`)
-          await onSubmitted({ status: 'SubmittedToBuildQueue', revision, proposalRef, output, forceRebuild, members, actor: parseActorTrailers(commitMessage).actor, ...(explicitOperation ? { explicitOperation, teaching } : {}) })
-          await settleActorRecords(revision)
+          if (!await confirm({ status: 'SubmittedToBuildQueue', revision, proposalRef, output })) return wrongHead()
           log.warn?.(`${project}: proposal push reported failure but revision ${revision.slice(0, 12)} is admitted; continuing`)
           return { ok: true, status: 'SubmittedToBuildQueue', revision, proposalRef, output }
         } catch (reconcileError) {
@@ -2355,20 +2368,25 @@ export function createGitProjectSync({
         }
       }
 
+      return wrongHead(match[1])
+    }
+
+    async function wrongHead(head = null, fallbackActor = null) {
       // Before anything else, because `exact` must leave no trace: parking the
       // accepted head is a ref write, and a call that published nothing should
       // not have moved a ref either. Guarded behaves like exact: the pin is
       // fixed, and merging with a newly observed head would publish bytes the
       // caller never reviewed while discarding the condition it reviewed.
       if (exact || hasGuardedPin) {
-        return { ok: false, status: 'WrongHead', head: match[1], revision, ...(exact ? { exact: true } : { guarded: true }) }
+        return { ok: false, status: 'WrongHead', head, revision, ...(exact ? { exact: true } : { guarded: true }) }
       }
 
       // Bring the accepted head in: fetched to fetchedRef, and fast-forwarded
       // or MERGED into the checkout when this is a native checkout whose tree
       // is clean (it is, right after a settle). A conflict comes back named.
-      const brought = await headChanged(match[1])
-      if (brought?.ok === false) return { ...brought, head: match[1], proposal: revision }
+      const brought = await headChanged(head)
+      if (brought?.ok === false) return { ...brought, revision, proposal: revision }
+      head = brought.revision || head
       if ((brought?.status === 'advanced' || brought?.status === 'merged') && !afterHead) {
         // The checkout now descends from the accepted head, so the edit that
         // was just refused can go through NOW, as a fresh settle of the merged
@@ -2376,11 +2394,11 @@ export function createGitProjectSync({
         // such rather than looped on. Without this the person waits for their
         // own next save, which on 2026-10-20 was two and a half hours of
         // refusals on a deck.
-        const resettled = await commitSettledTree({ sourceOperation: explicitOperation })
+        const resettled = await commitSettledTree({ sourceOperation: explicitOperation, fallbackActor })
         if (resettled.ok) {
           return pushRevision(resettled.revision, { forceRebuild, members: resettled.members, pushTarget, buildTree: resettled.buildTree, afterHead: true, explicitOperation, teaching })
         }
-        return { ...resettled, head: match[1] }
+        return { ...resettled, head, revision }
       }
 
       // ONE attempt, never a loop. If a proposal built on the accepted head is
@@ -2399,7 +2417,7 @@ export function createGitProjectSync({
       // the queue admits it, and the failure arrives under the wrong subject. Returning WrongHead
       // leaves the caller to settle again against the accepted head, which is what the person's
       // own next save does anyway.
-      return { ok: false, status: 'WrongHead', head: match[1], revision }
+      return { ok: false, status: 'WrongHead', head, revision }
     }
   }
 
@@ -2419,7 +2437,19 @@ export function createGitProjectSync({
     return `${project} is not syncing because this checkout is on ${head || 'a detached HEAD'} rather than its work branch ${shortBranch}. Run \`git checkout ${shortBranch}\` to sync.`
   }
 
-  async function settle({ explicitOperation = 'unknown' } = {}, queuedAt = performance.now()) {
+  async function settle({ explicitOperation = 'unknown', refusal = null } = {}, queuedAt = performance.now()) {
+    // Serialized with the push, even if the notice raced its admission reply.
+    // A newer edit or a previous merge may already have replaced this proposal.
+    if (refusal) {
+      if (pendingProposal?.revision !== refusal.revision || pendingProposal.submissionId !== refusal.submissionId
+        || await rev(localRef) !== refusal.revision) return
+      const { wrongHead } = pendingProposal
+      pendingProposal = null
+      lastSubmittedRevision = null
+      const result = await wrongHead()
+      if (result.ok) lastSubmittedRevision = result.revision
+      return result
+    }
     const cycle = ++settleCycle
     const settleT0 = Date.now()
     const startedAt = performance.now()
@@ -3232,7 +3262,7 @@ export function createGitProjectSync({
       return { ok: true, status: 'already-submitted', revision: committed.revision, dropped: committed.dropped }
     }
     const submitted = await pushRevision(committed.revision, { ...options, buildTree: committed.buildTree })
-    if (submitted?.ok) lastSubmittedRevision = committed.revision
+    if (submitted?.ok) lastSubmittedRevision = submitted.revision || committed.revision
     return { ...submitted, dropped: committed.dropped }
   }
 

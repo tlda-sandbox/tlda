@@ -165,7 +165,7 @@ import { createAttendedExecutorGitApp } from './lib/attended-executor-git.mjs'
 import { parseHistorySeedRef } from '../shared/history-seed-ref.mjs'
 import { selfBaseUrl } from '../shared/self-base-url.mjs'
 import { listProposalRefs, parseDaemonProposalRef } from './lib/git-proposals.mjs'
-import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposalAdmissionHandler } from './lib/source-proposal-admission.mjs'
+import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposalAdmissionHandler, notifyProposalRefused } from './lib/source-proposal-admission.mjs'
 import { admitDaemonHeartbeat } from './lib/daemon-heartbeat-admission.mjs'
 import { annotateIdleFreshness } from './lib/trusted-idle-freshness.mjs'
 import { trustedIdleEntry } from './lib/trusted-idle.mjs'
@@ -563,7 +563,7 @@ initSyncRooms(PROJECTS_DIR, {
   onShapeChanged: emitShapeChangedDebounced,
   assertRoomAvailable: assertProjectRoomRestored,
 })
-initBuildDispatcher()
+initBuildDispatcher({ onRebaseRequired: job => notifyProposalRefused(daemonConnections, job) })
 
 // Fleet store (SQLite-backed agent registry + chat).
 // TLDA_FLEET_DB overrides the default path — used by integration tests

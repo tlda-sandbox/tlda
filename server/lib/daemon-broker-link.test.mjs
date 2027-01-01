@@ -12,6 +12,7 @@ import { randomBytes } from 'node:crypto'
 import { connect } from '@nats-io/transport-node'
 import { jetstream, jetstreamManager } from '@nats-io/jetstream'
 
+import { notifyProposalRefused } from './source-proposal-admission.mjs'
 import { brokerHealthState, createDaemonConnection, startDaemonBrokerLink } from './daemon-broker-link.mjs'
 import { createDaemonBrokerTransport } from '../../daemon/broker-transport.mjs'
 import { daemonRoute } from '../../daemon/delivery-policy.mjs'
@@ -98,6 +99,22 @@ test('routes: records durable, verdict states keyed by agent, the rest live', ()
   assert.deepEqual(daemonRoute({ type: 'daemon-hello' }), { kind: 'live' })
   assert.deepEqual(daemonRoute({ type: 'source-proposal-admit', id: 'r1' }), { kind: 'live' })
   assert.deepEqual(daemonRoute({ type: 'terminal-data' }), { kind: 'live' })
+})
+
+test('a stale pending proposal reaches its own daemon over the broker', NEED_NATS, async t => {
+  const broker = await startBroker(t)
+  const server = await startServerSide(t, broker)
+  const frames = []
+  const daemon = daemonSide(broker, { onFrame: msg => frames.push(msg) })
+  t.after(() => daemon.close())
+  await daemon.start()
+  daemon.send({ type: 'daemon-hello' })
+  await waitUntil(() => server.handled.some(h => h.msg.type === 'daemon-hello'), 'the daemon hello')
+  const job = { id: 17, name: 'paper', sourceRevision: 'a'.repeat(40) }
+  notifyProposalRefused(server.link.connections, { ...job, daemonId: 'other-testing' })
+  notifyProposalRefused(server.link.connections, { ...job, daemonId: 'mini-testing' })
+  await waitUntil(() => frames.length, 'the stale proposal')
+  assert.deepEqual(frames, [{ type: 'source-proposal-refused', project: 'paper', revision: job.sourceRevision, submissionId: job.id }])
 })
 
 // The daemon's handler for one frame can wait on a later one: reconciling a

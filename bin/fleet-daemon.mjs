@@ -110,7 +110,7 @@ import {
 } from '../agent-runtime/daemon-guards.mjs'
 import { createGitSyncManager, syncRefusalIsCritical } from '../daemon/git-sync-manager.mjs'
 import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem, auditServerSourceHead } from '../daemon/completed-book-item.mjs'
-import { createGitProjectSync } from '../daemon/git-project-sync.mjs'
+import { createGitProjectSync, proposalNeedsRebase } from '../daemon/git-project-sync.mjs'
 import { createDaemonGitExecutor } from '../daemon/git-executor.mjs'
 import { rebuildLinkedProject } from '../daemon/project-rebuild.mjs'
 import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
@@ -783,8 +783,9 @@ const sourceSync = createGitSyncManager({
       recordSourceTiming('source-proposal-confirmation', { phase: 'start', project, revision, proposalRef, startedAt })
       const admitted = await sendMsgWithReply({ type: 'source-proposal-admit', project, revision, ref: proposalRef, retry_terminal: forceRebuild, ...(editedBy ? { editedBy } : {}), ...(explicitOperation ? { explicitOperation, teaching } : {}) }, { timeoutMs: PROPOSAL_ADMIT_CONFIRM_TIMEOUT_MS })
       if (!admitted?.ok) throw new Error(`${project}: server did not confirm proposal admission`)
-      log.info(`${project}: proposal admission confirmed id=${admitted.submissionId} state=${admitted.state} started_once=${admitted.startedOnce} lifecycle_present=${admitted.lifecyclePresent} reason=${admitted.terminalReason || 'none'}`)
-      outcome = 'confirmed'
+      outcome = proposalNeedsRebase(admitted) ? 'refused' : 'confirmed'
+      log.info(`${project}: proposal admission ${outcome} id=${admitted.submissionId} state=${admitted.state} started_once=${admitted.startedOnce} lifecycle_present=${admitted.lifecyclePresent} reason=${admitted.terminalReason || 'none'}`)
+      return admitted
     } catch (error) {
       outcome = error?.name === 'AbortError' || error?.code === 'ABORT_ERR' || error?.code === 'ERR_SOURCE_START_CANCELLED' ? 'cancelled' : 'error'
       errorText = redactUrlCredentials(error?.message || String(error))
@@ -3469,6 +3470,9 @@ async function handleServerMessage(msg) {
   if (shutdownStarted) {
     if (msg.type === 'rpc') return handleRpc(msg)
     return
+  }
+  if (msg.type === 'source-proposal-refused') {
+    return sourceSync.proposalRefused(msg)
   }
   if (msg.type === 'head-changed' || msg.type === 'HeadChanged') {
     try {

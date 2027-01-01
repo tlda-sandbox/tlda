@@ -5,7 +5,7 @@ import { createBuildQueue } from './build-queue.mjs'
 
 function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMessage = () => {}, exitOnCancel = true, getIsViewed } = {}) {
   const started = []
-  const dispositions = []
+  const dispositions = [], rebase = []
   const signals = []
   let drawIndex = 0
   const queue = createBuildQueue({
@@ -24,6 +24,7 @@ function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMe
     getProjectsDir: () => '/projects',
     getIsViewed,
     relayMessage,
+    onRebaseRequired: job => rebase.push(job.sourceRevision),
     recordDisposition(job, state, result) { dispositions.push({ revision: job.sourceRevision, state, result }) },
     getCurrentHead: async name => heads[name] ?? null,
     isAncestor: async (a, b, name) => Object.prototype.hasOwnProperty.call(ancestors, `${a}>${b}`)
@@ -47,7 +48,7 @@ function harness({ slots = 1, draws = [0.5], heads = {}, ancestors = {}, relayMe
       await run.handlers.onExit(0)
     }
   }
-  return { queue, submit, started, dispositions, signals, flush, finishAll, drawsUsed: () => drawIndex }
+  return { queue, submit, started, dispositions, rebase, signals, flush, finishAll, drawsUsed: () => drawIndex }
 }
 
 test('queue inspection and project status never load the full submission history', () => {
@@ -321,6 +322,7 @@ test('published head kills pending and running work that needs a rebase', async 
   assert.deepEqual(h.signals, ['r1'])
   assert.deepEqual(h.dispositions.map(x => [x.revision, x.state]).sort(), [['r1', 'killed'], ['r2', 'killed']])
   assert.equal(h.dispositions.find(x => x.revision === 'r1').result.reason, 'needs-rebase')
+  assert.deepEqual(h.rebase, ['r2'], 'only the row that never started asks its daemon to resubmit')
 })
 
 test('a failed ancestor releases its slot and a surviving descendant starts', async () => {

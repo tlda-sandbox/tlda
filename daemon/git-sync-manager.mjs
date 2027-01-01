@@ -1026,7 +1026,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // `fromEdit` says whether a PERSON's edit is what reached here. The watcher
     // path sets it; the startup sweep does not, and that distinction is the
     // difference between a useful warning and a flood.
-    const settleEditCluster = async ({ fromEdit = false, trigger = 'watch', triggerFile = null } = {}) => {
+    const settleEditCluster = async ({ fromEdit = false, trigger = 'watch', triggerFile = null, refusal = null } = {}) => {
       if (!runtimeIsActive(runtime)) return
       const rel = triggerFile ? path.relative(item.sourceDir, triggerFile).split(path.sep).join('/') : null
       log.info?.(`${item.project}: settle via ${trigger}${rel && !rel.startsWith('..') ? ` (${rel})` : ''}`)
@@ -1050,7 +1050,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         // a restart stayed unpublished until someone edited again (2026-11-10,
         // a 125-line deck change from 23:01 UTC reached the server at 03:18
         // only by a manual rebuild; ~40 projects carried one).
-        const result = await sync.editClusterSettled({ explicitOperation: 'edit' })
+        const result = await sync.editClusterSettled({ explicitOperation: 'edit', refusal })
         if (!runtimeIsActive(runtime)) return
         if (result && result.ok === false) {
           if (result.status === 'not-on-work-branch') watchBranchRefusal()
@@ -1117,7 +1117,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           log.info?.(`${item.project}: settle stopped by shutdown; the next start settles this edit`)
         } else if (fromEdit) {
           try {
-            await reportSyncRefusal({ status: 'failed', reason: `${item.project}: your save was not published: ${error.message}` })
+            await reportSyncRefusal({ status: 'failed', revision: refusal?.revision, reason: `${item.project}: your save was not published: ${error.message}` })
           } catch (reportError) {
             // Reporting is best effort: the save already failed and is logged
             // above; a broken report channel must not also stop the watcher.
@@ -1223,7 +1223,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
     // The refusal reporter and the sync notice ride on the runtime so the
     // recovery sweep can use the same paths a settle does.
-    runtime = { item, sync, cluster, watcher, indexWatcher, remoteBridge, remoteTimer: null, remotePollInFlight: false, refreshWatchedMembers, settleInFlight: false, headConflictTold: null, reportSyncRefusal, noticeSyncChanged, cancelBranchRefusal, startRemotePolling, recoverStartup }
+    runtime = { item, sync, cluster, watcher, indexWatcher, remoteBridge, remoteTimer: null, remotePollInFlight: false, refreshWatchedMembers, settleEditCluster, settleInFlight: false, headConflictTold: null, reportSyncRefusal, noticeSyncChanged, cancelBranchRefusal, startRemotePolling, recoverStartup }
     runtimes.set(item.project, runtime)
     const readyAt = performance.now()
     const durationMs = Math.round(readyAt - startedAt)
@@ -2372,6 +2372,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     renameProjectName,
     runInteractive,
     sync,
+    proposalRefused: ({ project, revision, submissionId }) => withProjectOperation(project, () => {
+      if (revision && submissionId) return runtimes.get(project)?.settleEditCluster({
+        fromEdit: true, trigger: 'needs-rebase', refusal: { revision, submissionId },
+      })
+    }),
     headChanged: (project, ...args) => withProjectOperation(project, () => headChanged(project, ...args)),
     pollRemote: (project, ...args) => withProjectOperation(project, () => pollRemote(project, ...args)),
     reline: (project, ...args) => runInteractive([project], () => reline(project, ...args)),
