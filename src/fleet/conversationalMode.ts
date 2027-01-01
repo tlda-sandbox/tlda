@@ -9,6 +9,7 @@
  */
 
 import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
+import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 
 export type ChatPresentation = 'conversational' | 'working'
 export type ChatSurface = 'index' | 'canvas'
@@ -337,40 +338,105 @@ export function classifyConversationalEvent(
   return 'detail'
 }
 
-// Activity records already have completions paired with starts. Collect a
-// speaker's work until their reply so an interleaved chat cannot split a turn.
-export function roomyConversation(events: any[], focus: FocusSalience): any[] {
-  if (focus === 'everything') return events
-  const work = new Map<string, any[]>()
-  const lines = []
+// A turn runs to the next message addressed to that speaker. History has
+// no idle events. Only the open end of each speaker's conversation needs
+// the live status or a short wait for more words.
+export function roomyConversation(events: any[], focus: FocusSalience, {
+  reader, working = new Map(), ended = new Set(), shown = new Set(), now = Date.now(),
+}: {
+  reader?: string | null
+  working?: ReadonlyMap<string, number>
+  ended?: ReadonlySet<string>
+  shown?: ReadonlySet<number>
+  now?: number
+} = {}) {
+  const live = new Set<string>()
+  let revisitAt = Infinity
+  if (focus === 'everything') return { lines: events, live, revisitAt }
+
+  type Turn = { work: any[]; reply?: any }
+  const turns = new Map<string, Turn>()
+  // Insert the work together, just above the reply, without reordering
+  // interleaved messages from other people.
+  const before = new Map<any, any[]>()
+  const answers = new Set<any>()
+  const talk = new Set<any>()
+  function finish(from: string, atEnd = false) {
+    const turn = turns.get(from)
+    if (!turn) return
+    turns.delete(from)
+    const { work, reply } = turn
+    const last = work.at(-1)
+    if (!last) return
+    const since = working.get(from)
+    const current = atEnd && !ended.has(from) && !reply
+    const running = current && since != null && Date.parse(last.timestamp) >= since
+    let answer
+    if (last._isText && !reply) {
+      const received = last._liveActivityReceivedAt ?? (running ? Date.parse(last.timestamp) : 0)
+      const due = received + 4000
+      if (current && received && now < due && !shown.has(last._dbId)) {
+        revisitAt = Math.min(revisitAt, due)
+      } else {
+        answer = work.pop()
+        answers.add(answer)
+      }
+    }
+    if (focus !== 'discussion-thinking' || !work.length) return
+    const start = work[0]
+    const elapsed = Date.parse((answer || reply || last).timestamp) - Date.parse(start.timestamp)
+    const minutes = Math.round(elapsed / 60_000)
+    const active = !answer && (running || (current && last._isText))
+    if (active) live.add(from)
+    const label = active ? 'Working' : elapsed >= 60_000
+      ? `Worked for ${minutes} minute${minutes === 1 ? '' : 's'}` : 'Worked'
+    before.set(reply || answer || start, work.map(item => ({ ...item, _roomyWork: label })))
+  }
+
   for (const event of events) {
-    const from = event.from
-    if (event._activity) {
-      const input = eventIsInputRequest(event, parseEventMeta(event)) ||
-        /ask.?user|request.?user.?input/i.test(event._toolName || '') ||
-        (event._isText && /[?？]/.test(event._text || ''))
-      if (input || event._failed || event._viewCompletion?.status === 'failed') {
-        lines.push(event)
-      } else if (focus === 'discussion-thinking') {
-        if (!work.has(from)) work.set(from, [])
-        work.get(from)!.push(event)
+    const { from, recipients, type } = event
+    if (type === 'timer' || type === 'terminal_card') continue
+    if (type === 'chat' || type === 'delegate' || type === 'interrupt' || type === 'kill-session') {
+      for (const id of recipients || []) if (id !== from) finish(id)
+    }
+    if (!event._activity) {
+      talk.add(event)
+      if (type === 'chat' && reader && recipients?.includes(reader) && !event._failed) {
+        const turn: Turn = turns.get(from) ?? { work: [] }
+        turn.reply ??= event
+        turns.set(from, turn)
       }
       continue
     }
-    if (event.type === 'timer' || event.type === 'terminal_card') continue
-    if (event.type === 'chat' || event.type === 'report' || event.type === 'task_done') {
-      const group = work.get(from)
-      work.delete(from)
-      if (group?.some(item => item._toolName && item._toolName !== '_reasoning' && !item._isReasoning)) {
-        const elapsed = Date.parse(event.timestamp) - Date.parse(group[0].timestamp)
-        const minutes = Math.round(elapsed / 60_000)
-        const label = elapsed >= 60_000 ? `Worked for ${minutes} minute${minutes === 1 ? '' : 's'}` : 'Worked'
-        for (const item of group) lines.push({ ...item, _roomyWork: label })
-      }
+    if (eventIsInputRequest(event, parseEventMeta(event)) || /ask.?user|request.?user.?input/i.test(event._toolName || '') ||
+      event._failed || event._viewCompletion?.status === 'failed') {
+      talk.add(event)
+      continue
     }
-    lines.push(event)
+    if (event._isText && (!event._text?.trim() || isFullyMarked(event._text))) continue
+    const since = working.get(from)
+    const previous = turns.get(from)
+    if (previous && since != null && Date.parse(event.timestamp) >= since &&
+      Date.parse((previous.reply || previous.work.at(-1)).timestamp) < since) finish(from)
+    const turn: Turn = turns.get(from) ?? { work: [] }
+    turn.work.push(event)
+    turns.set(from, turn)
+    // Quiet can end before the turn does. Never take a line back once
+    // the reader has seen it on this visit.
+    if (event._isText && shown.has(event._dbId)) {
+      turn.reply = undefined
+      finish(from)
+    }
   }
-  return lines
+  for (const from of turns.keys()) finish(from, true)
+  const lines = []
+  for (const event of events) {
+    const group = before.get(event)
+    if (group) lines.push(...group)
+    if (answers.has(event)) lines.push({ ...event, _activity: false, text: event._text })
+    else if (talk.has(event)) lines.push(event)
+  }
+  return { lines, live, revisitAt }
 }
 
 export function partitionConversationalEvents<T>(

@@ -37,6 +37,7 @@
 
 .fleet-chat-shape--roomy {
   --conv-gutter: 32px;
+  --conv-header: 54px;
   --conv-column: min(700px, 100% - 2 * var(--conv-gutter));
   background: transparent;
   color: var(--conv-text) !important;
@@ -77,23 +78,10 @@
 
 /* --- 2. SPARSE FLOATING CORNER CONTROLS (familiar TLDA single-chat slots) --- */
 
-.conv-top-overlay {
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  padding: 12px 16px 28px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  pointer-events: none;
-  z-index: 30;
-}
-
-.conv-top-left,
-.conv-top-right {
-  position: relative;
-  pointer-events: auto;
+/* Only the button and open menu can take a tap over the transcript. */
+.conv-top-overlay,
+.conv-top-left {
+  display: contents;
 }
 
 .conv-circle-btn {
@@ -112,6 +100,13 @@
 
 .conv-circle-btn.is-open {
   color: var(--conv-accent);
+}
+
+.conv-picker-trigger {
+  position: absolute;
+  top: calc(12px - var(--conv-header));
+  left: 16px;
+  z-index: 30;
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -144,7 +139,8 @@
 }
 
 .conv-agent-popover {
-  left: 0;
+  top: 4px;
+  left: 16px;
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - 78px);
@@ -272,7 +268,7 @@
    The log keeps its native scroll padding. The right margin is always there,
    so the arrow never covers a word or changes the line breaks. */
 .fleet-chat-shape--roomy .fleet-chat-body {
-  margin-top: 54px;
+  margin-top: var(--conv-header);
 }
 
 .fleet-chat-shape--roomy :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
@@ -702,10 +698,22 @@ body.conv-chat-active #voice-hud {
 @media (max-width: 520px) {
   .fleet-chat-shape--roomy {
     --conv-gutter: 20px;
+    --conv-arrow-space: 32px;
   }
 
   .fleet-chat-shape--roomy .fleet-chat-body {
-    margin-bottom: 32px;
+    margin-bottom: var(--conv-arrow-space);
+  }
+
+  /* Use the actual space above the composer, even with a multiline draft.
+     The names scroll between New Chat and the three fixed choices. */
+  .conv-agent-popover {
+    box-sizing: border-box;
+    max-height: calc(100% + var(--conv-arrow-space) - 8px);
+  }
+
+  .conv-agent-list {
+    max-height: none;
   }
 
   .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {

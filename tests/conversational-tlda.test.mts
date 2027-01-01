@@ -41,24 +41,66 @@ test('Roomy remembers focus for one chat without changing the trial presentation
   assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
 })
 
+const reader = 'reader'
+const tool = { from: 'gardener', _activity: true, _toolName: 'Bash', timestamp: '2026-12-09T20:00:00Z' }
+const thought = { ...tool, _toolName: '_reasoning' }
+const words = { from: 'gardener', type: 'activity', _activity: true, _isText: true, _text: 'The soil is dry.', _dbId: 4, timestamp: '2026-12-09T20:03:00Z' }
+const answer = { ...words, _activity: false, text: words._text }
+const reply = { from: 'gardener', type: 'chat', recipients: [reader], timestamp: words.timestamp }
+const prompt = { from: reader, type: 'chat', recipients: ['gardener'] }
+
 test('a reply collects only its own work, with questions, edits and requests still in the conversation', () => {
-  const tool = { from: 'gardener', _activity: true, _toolName: 'Bash', timestamp: '2026-12-09T20:00:00Z' }
-  const thought = { ...tool, _toolName: '_reasoning' }
   const request = { ...tool, _toolName: 'request_user_input' }
   const error = { ...tool, _toolStatus: 'error', _toolResult: { error: 'missing' } }
-  const question = { from: 'helper', _activity: true, _isText: true, _text: 'Which bed?' }
+  const question = { ...words, from: 'helper', _text: 'Which bed?' }
   const edit = { from: 'helper', type: 'chat', metadata: { compare: {} } }
-  const reply = { from: 'gardener', type: 'chat', timestamp: '2026-12-09T20:03:00Z' }
-  const events = [tool, thought, error, question, request, edit]
-  assert.deepEqual(roomyConversation(events, 'discussion-thinking'), [question, request, edit])
-  events.push(reply)
-  assert.deepEqual(roomyConversation(events, 'discussion'), [question, request, edit, reply])
-  assert.deepEqual(roomyConversation(events, 'discussion-thinking'), [question, request, edit,
+  const events = [tool, thought, error, question, request, edit, reply]
+  const talk = [{ ...question, _activity: false, text: question._text }, request, edit]
+  assert.deepEqual(roomyConversation(events, 'discussion', { reader }).lines, [...talk, reply])
+  assert.deepEqual(roomyConversation(events, 'discussion-thinking', { reader }).lines, [...talk,
     ...[tool, thought, error].map(item => ({ ...item, _roomyWork: 'Worked for 3 minutes' })), reply])
-  assert.deepEqual(roomyConversation([thought, reply], 'discussion-thinking'), [reply])
   const brief = { ...reply, timestamp: '2026-12-09T20:00:59Z' }
-  assert.equal(roomyConversation([tool, brief], 'discussion-thinking')[0]._roomyWork, 'Worked')
-  assert.equal(roomyConversation(events, 'everything'), events)
+  assert.equal(roomyConversation([tool, brief], 'discussion-thinking', { reader }).lines[0]._roomyWork, 'Worked')
+  assert.equal(roomyConversation(events, 'everything').lines, events)
+})
+
+test('only a chat to this reader in this turn replaces terminal answers, including after reload', () => {
+  for (const recipients of [[reader], ['helper', reader], ['helper'], []]) {
+    const chat = { ...reply, recipients }
+    const events = [prompt, tool, chat, words, { ...prompt }, { ...words, _dbId: 6 }]
+    const nextAnswer = { ...answer, _dbId: 6 }
+    const expected = recipients.includes(reader) ? [prompt, chat, prompt, nextAnswer] : [prompt, chat, answer, prompt, nextAnswer]
+    assert.deepEqual(roomyConversation(events, 'discussion', { reader }).lines, expected)
+    const folded = roomyConversation(events, 'discussion-thinking', { reader }).lines
+    assert.deepEqual(folded.filter(row => !row._activity), expected)
+    assert.equal(folded.filter(row => row._roomyWork).length, recipients.includes(reader) ? 2 : 1)
+  }
+  assert.deepEqual(roomyConversation([reply, words], 'discussion').lines, [reply, answer])
+})
+
+test('only final words become talk, including a turn without tools, leaving marked notifications out', () => {
+  const other = { ...prompt, recipients: ['helper'] }
+  const note = { ...words, _dbId: 2, _text: 'I wonder why?' }
+  const events = [note, other, thought, tool, words, { ...words, _text: '📬 Check your inbox' }]
+  assert.deepEqual(roomyConversation(events, 'discussion', { reader }).lines, [other, answer])
+  assert.deepEqual(roomyConversation([words], 'discussion-thinking', { reader }).lines, [answer])
+  assert.deepEqual(roomyConversation([words, tool], 'discussion', { reader }).lines, [])
+})
+
+test('work opens live, ends on idle or stop, and after quiet an answer stays visible through later work', () => {
+  const time = Date.parse(words.timestamp)
+  const live = { reader, now: time + 100, working: new Map([['gardener', time - 100]]) }
+  const waiting = roomyConversation([words], 'discussion-thinking', live)
+  assert.equal(waiting.lines[0]._roomyWork, 'Working')
+  assert.ok(waiting.live.has('gardener'))
+  assert.equal(waiting.revisitAt, time + 4000)
+  assert.deepEqual(roomyConversation([words], 'discussion', live).lines, [])
+  assert.deepEqual(roomyConversation([words], 'discussion', { ...live, ended: new Set(['gardener']) }).lines, [answer])
+  assert.deepEqual(roomyConversation([words], 'discussion', { ...live, now: waiting.revisitAt }).lines, [answer])
+  assert.deepEqual(roomyConversation([words, tool, reply], 'discussion', { reader, shown: new Set([4]) }).lines, [answer, reply])
+  const incoming = { ...words, _liveActivityReceivedAt: time }
+  assert.equal(roomyConversation([incoming], 'discussion', { now: time + 100 }).revisitAt, time + 4000)
+  assert.equal(roomyConversation([incoming], 'discussion', { now: time + 4000 }).lines[0].text, words._text)
 })
 
 test('isConversationalTrialEnabled is off by default and strictly opt-in/reversible', () => {

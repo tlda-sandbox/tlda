@@ -30,6 +30,13 @@ export const SETTINGS = {
   standard: { label: 'standard settings', mode: 'normal', autoFoldSeconds: 0, prefs: {} },
 }
 
+// These steps exercise Compact's card controls and normal/quiet traffic.
+// Keep the reader's other settings, including the changed type size on phones.
+export function compactPrefs(prefs) {
+  const profile = prefs['readability-profiles']?.default
+  return { ...prefs, 'readability-profiles': { default: { ...profile, chatLook: 'compact' } } }
+}
+
 /** Enough conversation that a chat opens with older messages still to load. */
 export async function writeHistory(people) {
   for (let turn = 0; turn < 60; turn++) {
@@ -47,7 +54,7 @@ export async function writeHistory(people) {
 export async function prepare({ copy, appDir, dir, settings }) {
   const project = await createDocument(copy.origin)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
-  await saveSettings(copy.origin, READER.id, SETTINGS[settings].prefs)
+  await saveSettings(copy.origin, READER.id, compactPrefs(SETTINGS[settings].prefs))
   await writeHistory(people)
   return { project, people, close: () => people.close() }
 }

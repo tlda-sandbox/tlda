@@ -2,7 +2,7 @@
 // target sends on every tap, a chat pointed at someone else keeps its settings,
 // and things dragged into a chat land where they should.
 import { createDocument, saveSettings } from './app-copy.mjs'
-import { SETTINGS as CHAT_SETTINGS, writeHistory } from './chat-holds-still.mjs'
+import { SETTINGS as CHAT_SETTINGS, compactPrefs, writeHistory } from './chat-holds-still.mjs'
 import { openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { Reader } from './reader.mjs'
 
@@ -23,7 +23,7 @@ export async function prepare({ copy, appDir, dir, settings }) {
   const project = await createDocument(copy.origin)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   // Every agent, whatever project it is in: these two are in none.
-  await saveSettings(copy.origin, READER.id, { ...SETTINGS[settings].prefs, 'fleet-agents-default-scope': 'all' })
+  await saveSettings(copy.origin, READER.id, { ...compactPrefs(SETTINGS[settings].prefs), 'fleet-agents-default-scope': 'all' })
   const oldest = people.passage()
   await people.helperSays(oldest.text)
   for (let i = 0; i < 3; i++) await writeHistory(people)

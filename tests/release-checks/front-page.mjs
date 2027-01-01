@@ -35,7 +35,10 @@ const until = async (check, ms = 5000) => { for (const end = Date.now() + ms; Da
 export async function run(options) {
   await doubleTapZoom.run(options)
   await drawnEachWay(options)
-  for (const check of [doesWhatYouAsk, staysAtTheEnd, holdsStill, dictation, settingsStayPut]) await check.run({ ...options, place: 'the front page', skip })
+  await drawChats(options.origin, READER.id, 'compact')
+  for (const check of [doesWhatYouAsk, staysAtTheEnd, holdsStill]) await check.run({ ...options, place: 'the front page', skip })
+  await drawChats(options.origin, READER.id, null)
+  for (const check of [dictation, settingsStayPut]) await check.run({ ...options, place: 'the front page', skip })
   if (options.screen === 'laptop') await scrolling(options)
   if (options.screen === 'iphone') await textFieldsKeepUnzoomedFloorOnIphone(options)
 }

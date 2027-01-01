@@ -1676,8 +1676,9 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
+function ThinkingStatus({ roomy, inlineWork, thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
   roomy: boolean
+  inlineWork?: ReadonlySet<string>
   usage: ReturnType<typeof useUsageLimitStatus>
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
@@ -1694,7 +1695,7 @@ function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercen
   // thinkingAgents/compactingAgents are pre-filtered to chat targets and provide elapsed timestamps.
   // hibernatingAgents is pre-filtered to chat targets.
   const statusAgents = useMemo(() => {
-    const isRelevant = (id: string) => !statusTargetIds || statusTargetIds.has(id)
+    const isRelevant = (id: string) => !inlineWork?.has(id) && (!statusTargetIds || statusTargetIds.has(id))
     const merged = new Map<string, { status: 'thinking' | 'compacting' | 'hibernating' | 'waking', startTs: number }>()
     for (const [id, ts] of thinkingAgents) {
       if (!isRelevant(id)) continue
@@ -1711,7 +1712,7 @@ function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercen
       }
     }
     return merged
-  }, [thinkingAgents, compactingAgents, hibernatingAgents, statusTargetIds, roomy])
+  }, [thinkingAgents, compactingAgents, hibernatingAgents, statusTargetIds, roomy, inlineWork])
 
   // Suggestions live in the per-agent status row, keyed by the agent that
   // posted them. An agent with no thinking/compacting status (e.g. a bot like
@@ -3992,7 +3993,7 @@ function FleetChatInner({
     activityGroupCache.current.clear()
   }
 
-  const { chatMessages, conversationalDetails, convHasRunningTool } = useMemo(() => {
+  const { chatMessages: messages, conversationalDetails, convHasRunningTool } = useMemo(() => {
     const chatSortTimer = probe.start('chat', 'chat-sort')
     const visible = visibleChatEvents(events, viewerIsHuman)
       .filter((m: any) => {
@@ -4023,7 +4024,7 @@ function FleetChatInner({
       agents: ctxAgents,
     })
     if (!isConversational) {
-      return { chatMessages: roomyFocus ? roomyConversation(reconciled, roomyFocus) : reconciled, conversationalDetails: [] as ConversationalDetailItem[], convHasRunningTool: false }
+      return { chatMessages: reconciled, conversationalDetails: [] as ConversationalDetailItem[], convHasRunningTool: false }
     }
     const humanId = getHumanId()
     const { primary, details } = partitionConversationalEvents(
@@ -4057,6 +4058,30 @@ function FleetChatInner({
     })
     return { chatMessages: primary, conversationalDetails: mappedDetails, convHasRunningTool: hasRunningTool }
   }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
+  // Keep a quiet reply on screen if work resumes. Only remember answers
+  // still in this chat's window, and only for this visit.
+  const visit = useMemo(() => ({ shown: new Set<number>(), working: new Map<string, number>() }), [focusKey])
+  const [quietTick, checkQuiet] = useState(0)
+  const working = useMemo(() => new Map([...thinkingAgents, ...compactingAgents]), [thinkingAgents, compactingAgents])
+  const transcript = useMemo(() => {
+    if (!roomyFocus || roomyFocus === 'everything') return null
+    const ended = new Set(hibernatingAgents)
+    for (const id of visit.working.keys()) if (!working.has(id)) ended.add(id)
+    return roomyConversation(messages, roomyFocus, { reader: getHumanId(), working, ended, shown: visit.shown })
+  }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
+  const chatMessages = transcript?.lines ?? messages
+  useLayoutEffect(() => {
+    visit.working = working
+    if (transcript) visit.shown = new Set(transcript.lines
+      .filter(m => m._isText && !m._activity && m._dbId != null)
+      .map(m => m._dbId))
+  }, [visit, working, transcript])
+  const revisitAt = transcript?.revisitAt
+  useEffect(() => {
+    if (revisitAt == null || !Number.isFinite(revisitAt)) return
+    const timer = window.setTimeout(() => checkQuiet(tick => tick + 1), Math.max(0, revisitAt - Date.now()))
+    return () => window.clearTimeout(timer)
+  }, [revisitAt, quietTick])
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
 
@@ -4248,7 +4273,8 @@ function FleetChatInner({
       const aid = a0._dbId != null ? `db${a0._dbId}` : a0._tempId ? `tmp${a0._tempId}` : `${a0.from}:${a0.timestamp}`
       const key = `activity:${aid}`
       const groupSize = activityGroup.length
-      const roomyWork = roomy ? a0._roomyWork || '' : null
+      const roomyWork = !roomy ? null : a0._roomyWork === 'Working'
+        ? `${ctx.agentLabel(a0.from)} is working` : a0._roomyWork || ''
       const cacheKey = activityGroupCacheKey(roomy ? 'roomy:' + roomyWork + ':' + contentRenderKey : contentRenderKey, activityPreamble, activityMacros, activityGroup)
       let html = activityGroupCache.current.get(cacheKey)
       const cached = html !== undefined
@@ -7224,6 +7250,8 @@ function FleetChatInner({
   const [convDictRetry, setConvDictRetry] = useState(false)
   const [convDictCapturing, setConvDictCapturing] = useState(false)
   const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
+  const convMicFailure = convDictFailure || (convMicNeedsTap ? voiceIndicator.stripText : null)
+  const showWave = convDictating && convDictCapturing && !convMicFailure
   const convMicListening = convDictCapturing || (convLiveVoice && (voiceIndicator.glyphLabel === 'mic live' || voiceIndicator.glyph === 'waves'))
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
     : convMicListening ? 'Stop recording'
@@ -7242,6 +7270,7 @@ function FleetChatInner({
     setConvDictating(false)
     setConvDictRetry(false)
     setConvDictCapturing(false)
+    setConvDictFailure(null)
     const putIn = () => {
       convDictStoppingRef.current = false
       // Always stop/flush so any buffered trickle words land in convDictBufferRef
@@ -7304,7 +7333,7 @@ function FleetChatInner({
   }, [])
 
   useEffect(() => {
-    if (!convDictating) return
+    if (!showWave) return
     const bars = Array.from(convWaveRef.current?.children ?? []) as HTMLElement[]
     const levels = bars.map(() => 0)
     let sum = 0, samples = 0
@@ -7323,6 +7352,14 @@ function FleetChatInner({
         bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(levels[i])).toFixed(2)})`
       })
     }, 250)
+    return () => {
+      unsubLevel()
+      window.clearInterval(paint)
+    }
+  }, [showWave])
+
+  useEffect(() => {
+    if (!convDictating) return
     let failingSince = 0
     const checkFailure = () => {
       const voice = getVoiceStatusSnapshot()
@@ -7339,8 +7376,8 @@ function FleetChatInner({
       if (!failingSince) failingSince = Date.now()
       // Starting up is not failing.
       if (voice.backend !== 'none' && Date.now() - failingSince < 3000) return
-      setConvDictFailure(voice.backend === 'none' ? 'Voice is off in Settings' : voice.reason || 'The microphone isn’t working')
       finishConversationalDictation()
+      setConvDictFailure(voice.backend === 'none' ? 'Voice is off in Settings' : voice.reason || 'The microphone isn’t working')
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
     const unsubRecording = onRecordingChange((active: boolean) => {
@@ -7349,10 +7386,8 @@ function FleetChatInner({
     checkFailure()
     const watch = window.setInterval(checkFailure, 400)
     return () => {
-      unsubLevel()
       unsubInput()
       unsubRecording()
-      window.clearInterval(paint)
       window.clearInterval(watch)
     }
   }, [convDictating, finishConversationalDictation])
@@ -8812,24 +8847,23 @@ function FleetChatInner({
           </button>}
         </FleetPanelButtonGroup>
 
-        {roomyFocus && (
-          <ConversationalHeader
-            agentId={primaryAgentId}
-            agentOptions={conversationalAgentOptions}
-            focus={roomyFocus}
-            onFocusChange={value => setRoomyFocus(focusKey, value)}
-            hasOtherUnread={otherUnreadSenderIds.size > 0}
-            isCreatingChat={convCreatingChat}
-            newChatError={convNewChatError}
-            onSelectAgent={selectConversationalAgent}
-            onNewChat={() => handleConversationalNewChat()}
-          />
-        )}
-
         <div
           className={filterOpen ? 'fleet-chat-body fleet-chat-body-filtering' : 'fleet-chat-body'}
           style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}
         >
+          {roomyFocus && (
+            <ConversationalHeader
+              agentId={primaryAgentId}
+              agentOptions={conversationalAgentOptions}
+              focus={roomyFocus}
+              onFocusChange={value => setRoomyFocus(focusKey, value)}
+              hasOtherUnread={otherUnreadSenderIds.size > 0}
+              isCreatingChat={convCreatingChat}
+              newChatError={convNewChatError}
+              onSelectAgent={selectConversationalAgent}
+              onNewChat={() => handleConversationalNewChat()}
+            />
+          )}
           {/* Filter editing covers the durable reader without replacing it. */}
           {filterOpen && (
             <div className="fleet-filter-mode-overlay" style={{ flexDirection: 'column' }}>
@@ -8910,6 +8944,7 @@ function FleetChatInner({
                   isConversational ? null : (
                   <ThinkingStatus
                     roomy={roomy}
+                    inlineWork={transcript?.live}
                     usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
                     compactingAgents={compactingAgents}
@@ -9075,8 +9110,8 @@ function FleetChatInner({
           />
           {roomy ? (
             <div className="conv-composer-capsule">
-              {(convDictFailure || (convMicNeedsTap && voiceIndicator.stripText)) && (
-                <span className="conv-mic-failure" role="status">{convDictFailure || voiceIndicator.stripText}</span>
+              {convMicFailure && (
+                <span className="conv-mic-failure" role="status">{convMicFailure}</span>
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
@@ -9147,7 +9182,7 @@ function FleetChatInner({
 
                 <div className="conv-composer-field-slot">
                   {dropGhost}
-                  {convDictating && (
+                  {showWave && (
                     <span ref={convWaveRef} className="conv-wave" aria-hidden="true">
                       {Array.from({ length: 32 }, (_, i) => <span key={i} />)}
                     </span>
