@@ -156,7 +156,7 @@ async function isAncestor(repository, revision, of) {
 }
 
 /** `parents[0]`'s files with these ones written over them, committed. Moves no branch. */
-async function commitFiles(repository, { parents, files, message }) {
+async function commitFiles(repository, { parents, files, remove = [], message }) {
   const directory = await mkdtemp(join(tmpdir(), 'classroom-draft-index-'))
   const env = gitCommitEnv(join(directory, 'index'))
   try {
@@ -165,6 +165,8 @@ async function commitFiles(repository, { parents, files, message }) {
       const blob = (await git(repository, ['hash-object', '-w', '--stdin'], { input: bytes })).trim()
       await git(repository, ['update-index', '--add', '--cacheinfo', `100644,${blob},${path}`], { env })
     }
+    // A mode of 0 takes a path out, without the work tree a bare repository lacks.
+    if (remove.length) await git(repository, ['update-index', '--index-info'], { env, input: remove.map(path => `0 ${'0'.repeat(40)}\t${path}\n`).join('') })
     const tree = (await git(repository, ['write-tree'], { env })).trim()
     return (await git(repository, ['commit-tree', tree, ...parents.flatMap(parent => ['-p', parent]), '-m', message], { env })).trim()
   } finally {
@@ -187,9 +189,9 @@ async function missingAttachments(repository, revision, attachments) {
  * the history. The answer then carries the merged `source`, the `base` their
  * own text was committed as (what they go on typing from), and `keptBoth`, the
  * answers that now hold two versions. `conflict` is left for a revision this
- * draft never had.
+ * draft never had. Files in `remove` are ones this version no longer shows.
  */
-export async function saveClassroomDraftSource(repository, file, { expectedRevision, source, attachments = [], changeId = null }) {
+export async function saveClassroomDraftSource(repository, file, { expectedRevision, source, attachments = [], remove = [], changeId = null }) {
   checkQmd(file)
   if (typeof expectedRevision !== 'string' || !oid.test(expectedRevision) || typeof source !== 'string') {
     throw new Error('Expected a Git revision and QMD text.')
@@ -211,7 +213,7 @@ export async function saveClassroomDraftSource(repository, file, { expectedRevis
 
     let revision, merged = null
     if (current.revision === expectedRevision || current.source === source) {
-      revision = await commitFiles(repository, { parents: [current.revision], files: [{ path: file, bytes: source }, ...missing], message })
+      revision = await commitFiles(repository, { parents: [current.revision], files: [{ path: file, bytes: source }, ...missing], remove, message })
     } else {
       if (!await isAncestor(repository, expectedRevision, current.revision)) return { conflict: true, revision: current.revision }
       const base = await git(repository, ['show', `${expectedRevision}:${file}`])

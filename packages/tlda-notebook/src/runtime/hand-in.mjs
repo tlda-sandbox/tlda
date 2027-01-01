@@ -73,8 +73,9 @@ function settle(answer) {
  * The hand-in: the homework page as posted with this student's answers in its
  * boxes, beside their document and their own files. `answers` holds each
  * question's rendered answer and `own` the ZIP of what the student wrote.
+ * `late` has pictures of handwriting that did not reach that ZIP in time.
  */
-export async function buildHandIn({ answers, own }) {
+export async function buildHandIn({ answers, own, late = new Map() }) {
   const address = new URL(location.pathname, location.origin)
   const root = address.href.slice(0, address.href.indexOf('/draft/page/') + '/draft/page/'.length)
   const pagePath = decodeURIComponent(address.href.slice(root.length))
@@ -89,6 +90,10 @@ export async function buildHandIn({ answers, own }) {
     if (!box) throw new Error(`The homework page has no box for ${question}. Reload it and try again.`)
     const body = box.querySelector('.callout-body') || box
     const filled = page.importNode(settle(answer), true)
+    if (late.has(question)) {
+      filled.querySelectorAll('img[src*="-drawing-"]').forEach(image => image.remove())
+      filled.append(Object.assign(page.createElement('img'), { src: late.get(question).path, alt: '' }))
+    }
     filled.className = 'tlda-hand-in'
     body.replaceChildren(filled)
     // A box posted folded away would hide the answer from whoever marks it.
@@ -102,6 +107,7 @@ export async function buildHandIn({ answers, own }) {
   for (const [name, bytes] of Object.entries(unzipSync(own))) {
     if (!name.endsWith('/')) files[folder + name.slice(name.indexOf('/') + 1)] = bytes
   }
+  for (const { path, svg } of late.values()) files[folder + path] = strToU8(svg)
   Object.assign(files, await pageFiles(page, address, root, files))
   files[pagePath] = strToU8(`<!DOCTYPE html>\n${page.documentElement.outerHTML}`)
   return { pagePath, bytes: zipSync(files) }

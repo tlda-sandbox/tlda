@@ -115,6 +115,30 @@ function updateInside(larger, older, newer) {
   return null
 }
 
+// An answer's handwriting is one picture, made from the strokes, and its name
+// changes with them. It is carried over beside the words: whichever version has
+// the newer one, it is never something a person has to choose between.
+const DRAWING = /!\[[^\]]*\]\((photos\/[\w-]+-drawing-(\w+)\.svg)\)(\{[^}]*\})?/g
+
+function liftDrawing(body) {
+  if (body === undefined) return { words: body }
+  const [found] = body.matchAll(DRAWING)
+  return found ? { words: body.replace(DRAWING, ''), path: found[1], size: found[3] || '' } : { words: body }
+}
+
+const newer = (was, mine, other) => (mine === was ? other : other === was ? mine : other ?? mine)
+
+function mergeDrawing(body, versions, drawings) {
+  const [b, m, o] = drawings
+  // A page names its first stroke's picture before the class server has made it.
+  const path = o.path && /-drawing-new\.svg$/.test(m.path || '') ? o.path : newer(b.path, m.path, o.path)
+  if (!path) return body
+  const reference = `![](${path})${newer(b.size, m.size, o.size) || ''}`
+  const at = [o, m].findIndex(({ path: has, words }) => has && words === body)
+  if (at >= 0) return versions[at].replace(DRAWING, () => reference)
+  return `${body.replace(/(?:\n[ \t]*)+$/, '')}\n\n${reference}\n`
+}
+
 /**
  * Merge two versions of a homework that both started from `base`: `theirs` was
  * saved first, `ours` arrives now. `keptBoth` lists the answers that now hold
@@ -127,7 +151,9 @@ function mergeHomework({ base, ours, theirs }) {
   const answers = new Map()
   const keptBoth = []
   for (const id of new Set([...mine.answers.keys(), ...other.answers.keys()])) {
-    const [b, m, o] = [was, mine, other].map(version => version.answers.get(id))
+    const whole = [was, mine, other].map(version => version.answers.get(id))
+    const drawings = whole.map(liftDrawing)
+    const [b, m, o] = drawings.map(({ words }) => words)
     if (m === undefined || o === undefined) answers.set(id, m ?? o)
     else if (typed(m) === typed(o)) answers.set(id, o)
     else if (b !== undefined && typed(m) === typed(b)) answers.set(id, o)
@@ -137,6 +163,7 @@ function mergeHomework({ base, ours, theirs }) {
       if (merged === null) keptBoth.push(id)
       answers.set(id, merged ?? keepBoth(o, m))
     }
+    if (drawings.some(({ path }) => path)) answers.set(id, mergeDrawing(answers.get(id), [whole[2], whole[1]], drawings))
   }
   const outside = mine.outside === other.outside || other.outside === was.outside ? mine.outside
     : mine.outside === was.outside ? other.outside

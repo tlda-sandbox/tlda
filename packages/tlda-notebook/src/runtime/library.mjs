@@ -230,6 +230,14 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   sync()
   return {
     refresh, close, copy, addFile,
+    /** Drawings saved from the canvas, each with the answer it is kept under. */
+    drawings: () => [...scopes].flatMap(([scope, { photos: list = [] }]) => list.filter(item => item.meta?.ink && !item.removed).map(item => ({ scope, ...item }))),
+    addDrawing: (scope, data, ink) => add(scope, { id: crypto.randomUUID(), kind: 'photo', name: null, data, meta: { ink } }),
+    /** A drawing that a newer one has taken the place of. */
+    async retire({ scope, id }) {
+      scopes.set(scope, await adapter.removeMedia(scope, 'image', id, { source: getSource() }))
+      draw()
+    },
     redraw: draw,
     /** On a phone the button sits in the open piece's spare line, not over the text. */
     dock(line, screen = null) {

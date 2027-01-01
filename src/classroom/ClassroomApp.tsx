@@ -20,6 +20,7 @@ import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { canvasIsLicensed } from './homeworkNotebook'
+import { HomeworkDrawing, HomeworkQuickActions, useAnswerInk } from './homeworkDrawing'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -78,6 +79,7 @@ const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-
 const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
   Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
+const homeworkComponents = { ...readerComponents, QuickActions: HomeworkQuickActions }
 const toolsAwayComponents = { ...readerComponents, Toolbar: null }
 
 /**
@@ -515,6 +517,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const commonActive = !!identity && !!classAccess && commonEnabled
   const writeTarget = commonActive && classAccess === 'write' && target === 'common' ? 'common' : 'mine'
   const shapeId = useMemo(() => createShapeId(`classroom-${encodeURIComponent(page.file)}`), [page.file])
+  const homeworkDrawing = useMemo(() => page.notebook ? { layer: mine, book: editor, page: shapeId } : null, [page.notebook, mine, editor, shapeId])
+  useAnswerInk(page.notebook ? mine : null, editor, shapeId)
   const besideShapeId = useMemo(() => createShapeId(`classroom-beside-${encodeURIComponent(page.file)}`), [page.file])
   const besideUrl = beside && !media ? appendToken(documentUrl(beside)) : ''
   const besideWidth = beside?.width || 800
@@ -680,7 +684,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // further out than that: the page would never load, and the camera fit that
   // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
-    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : readerComponents} forceMobile
+    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><HomeworkDrawing.Provider value={homeworkDrawing}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : page.notebook ? homeworkComponents : readerComponents} forceMobile
       persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
@@ -703,7 +707,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         assignments={status?.assignments} signedIn={!!identity}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
-    </Tldraw></VisibilityViewportProvider></PublishedBookContext.Provider>
+    </Tldraw></VisibilityViewportProvider></HomeworkDrawing.Provider></PublishedBookContext.Provider>
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}
