@@ -38,8 +38,10 @@ export const NOTEBOOK_STYLES = `
 .nb-dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
 .nb-dialog .nb-button { font-size: 14px; opacity: 1; }
 /* On the canvas the strokes themselves are shown, over the room this leaves for them. */
-.nb-canvas .nb-image:has(> img[data-nb-image*="-drawing-"]) { display: block; height: max(1px, var(--nb-ink, 0px)); pointer-events: none; }
-.nb-canvas .nb-image:has(> img[data-nb-image*="-drawing-"]) > * { display: none; }
+.nb-canvas .callout-answer:not(.nb-ink-picture) .nb-image:has(> img[data-nb-image*="-drawing-"]) { display: block; height: max(1px, var(--nb-ink, 0px)); pointer-events: none; }
+.nb-canvas .callout-answer:not(.nb-ink-picture) .nb-image:has(> img[data-nb-image*="-drawing-"]) > * { display: none; }
+/* Handwriting is as tall as it was written. */
+.nb-image > img[data-nb-image*="-drawing-"] { max-height: none !important; }
 /* Ink held over an answer that it would go into. */
 .nb-drop { outline: 2px solid var(--nb-accent); outline-offset: 2px; }
 /* A posted homework that is done on the class server. */

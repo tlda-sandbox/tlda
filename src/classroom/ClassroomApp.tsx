@@ -20,7 +20,7 @@ import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { canvasIsLicensed } from './homeworkNotebook'
-import { HomeworkDrawing, HomeworkQuickActions, useAnswerInk } from './homeworkDrawing'
+import { HomeworkDrawing, HomeworkQuickActions, useAnswerInk, shownInPictures } from './homeworkDrawing'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -72,7 +72,7 @@ const documentUrl = (page: ClassroomPage) => page.notebook
   : page.sourceUrl || `${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/${page.file.split('/').map(encodeURIComponent).join('/')}`
 /** The width a page has on opening: the side panel stands beside it, except on a phone, where it opens over it. */
 const roomBesidePanel = (editor: Editor) => editor.getViewportScreenBounds().w - (isPhoneViewport() ? 0 : 220)
-const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
+const annotationVisibility = (shape: TLShape) => shownInPictures.get().has(shape.id) || ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
 // Testing's presentation chrome (SvgDocument): no page, main or share menus, no
 // cursor chat, and the compact layout that folds the style panel into the toolbar.
 // The toolbar is testing's, limited to presenting and annotating tools.

@@ -21,6 +21,8 @@ import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
 import { joinCanvas, onCanvas, scrollPage } from './canvas.mjs'
 import { copyButton } from './copy.mjs'
+import { findWords, wordKeys } from '../core/drawing-words.mjs'
+import { readWords, touches } from './ink-words.mjs'
 import { answerDrawings, firstDrawingPath, isDrawing, placeDrawings, placedDrawings } from '../core/drawings.mjs'
 import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
@@ -292,6 +294,7 @@ export async function mountNotebook({
       if (ink ? entry.empty.nextElementSibling !== ink : !entry.empty.isConnected) ink ? ink.before(entry.empty) : entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
+    window.tldaNotebook?.drawing?.onLayout?.()
   }
 
   // ---- Chunk controls.
@@ -1319,6 +1322,14 @@ export async function mountNotebook({
     draft.update(currentText())
     refresh()
   }
+  /** An answer's paragraphs as they stand on the page, without its chunks and its ink. */
+  function paragraphs(id) {
+    const [box] = [...containers].find(([, { answer }]) => answer === id) || []
+    const found = (box?.children || []).filter(child => child.kind !== 'cell' && !isInk(child) && !pieces.get(child)?.hidden)
+      .map(block => ({ block, node: nodeOf(block) })).filter(({ node }) => node?.isConnected)
+    return { nodes: found.map(({ node }) => node), keys: wordKeys(found.map(({ block }) => block.raw)) }
+  }
+  const pinned = new Set(), inPicture = new Map()
   const drawing = {
     /** Set by the canvas: the strokes as they are, and what to do when the page has moved about. */
     strokes: null,
@@ -1332,6 +1343,62 @@ export async function mountNotebook({
       const box = inkIn(id)?.parentElement.getBoundingClientRect()
       return box ? { x: box.left, y: box.top } : null
     },
+    /** The typed words that ink at `box` is on, if any, for a stroke from `start` to carry with it. */
+    words(id, box, start, scale) {
+      if (active) close()
+      const { nodes, keys } = paragraphs(id)
+      const on = nodes.flatMap((node, index) => touches(box, node) ? [index] : [])
+      if (!on.length) return null
+      const [first, end] = [on[0], on.at(-1) + 1], corner = nodes[first].getBoundingClientRect()
+      return { key: keys[first], n: first, all: keys, x: (start.x - corner.left) * scale, y: (start.y - corner.top) * scale,
+        at: Date.now(), words: readWords(nodes.slice(first, end), keys.slice(first, end), scale) }
+    },
+    /**
+     * Where the words a stroke is on are now: `{ x, y }`, with `on` when they
+     * read differently since; null when they are gone, and undefined while
+     * somebody is writing in them.
+     */
+    follow(id, on, scale) {
+      const { nodes, keys } = paragraphs(id)
+      const said = on.words.runs.map(({ t = '' }) => t).join(' ')
+      const index = findWords(on.all, on.all.indexOf(on.key), keys, said, nodes.map(node => node.textContent))
+      if (index < 0) return null
+      const span = Math.min(on.words.keys.length, nodes.length - index)
+      if (nodes.slice(index, index + span).some(node => node.classList.contains('nb-away'))) return undefined
+      // Wider than there is room for here.
+      if (on.words.w / scale > nodes[index].parentElement.clientWidth + 8) return { wide: true }
+      // The same width as where it was drawn, so that the lines break in the same places.
+      for (const node of nodes.slice(index, index + span)) {
+        const width = `${on.words.w / scale}px`
+        if (!node.style.width && Math.abs(node.offsetWidth - on.words.w / scale) < 1) continue
+        if (node.style.width !== width) node.style.width = width
+        pinned.add(node)
+      }
+      const { left, top } = nodes[index].getBoundingClientRect()
+      const same = on.words.keys.every(([key], at) => keys[index + at] === key)
+      return { x: left, y: top, nodes: nodes.slice(index, index + span), ...(same ? {} : { on: { ...on, key: keys[index], n: index, all: keys, at: Date.now(),
+        words: readWords(nodes.slice(index, index + span), keys.slice(index, index + span), scale) } }) }
+    },
+    /**
+     * Answers whose ink is wider than this screen show its picture instead, made
+     * to fit. Returns the strokes that are in the pictures shown.
+     */
+    pictures(wide) {
+      const shown = []
+      const placed = wide.length ? placedDrawings(currentText()) : null, made = wide.length ? answerDrawings(drawing.strokes()) : null
+      for (const { answer, element: box } of containers.values()) {
+        if (!answer) continue
+        const path = wide.includes(answer) ? placed.get(answer) : null
+        const ready = Boolean(path) && path !== firstDrawingPath(answer)
+        box.classList.toggle('nb-ink-picture', ready)
+        // One that was drawn since stays as it is until the picture has it.
+        if (ready && made.get(answer)?.path === path) inPicture.set(answer, made.get(answer).shapes)
+        if (ready) shown.push(...inPicture.get(answer) || [])
+      }
+      return shown
+    },
+    /** Words nothing is written on any more go back to the page's own width. */
+    unpin(held) { for (const node of pinned) if (!held.has(node)) { node.style.width = ''; pinned.delete(node) } },
     /** How tall each answer's strokes are. An answer that is not named has none, and a place nobody has drawn in goes. */
     room(heights) {
       const css = Object.entries(heights).map(([id, height]) => `#${CSS.escape(`ans-${id}`)} .nb-image { --nb-ink: ${Math.ceil(height)}px; }`).join('\n')
