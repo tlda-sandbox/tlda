@@ -367,16 +367,21 @@ test('chatMessagesSince: a chat reads everybody from that moment on, and nothing
   const add = async (timestamp, text, metadata = {}) => Number((await store.insertEventRecord({ type: 'chat', from: 'fleet:writer', to: 'fleet:reader', timestamp, text, metadata }, { notify: false })).id)
   const old = [await add('2026-09-01T12:00:00.000Z', 'proof from the fall'), await add('2026-12-22T04:59:59.999Z', 'proof just before', { inline_attachments })]
   const fresh = [await add('2026-12-22T05:00:00.000Z', 'proof at midnight', { inline_attachments }), await add('2027-01-01T05:00:00.000Z', 'proof last night')]
+  // An amendment repeats what the original said, whenever it is made.
+  const amendment = async (timestamp, amends) => Number((await store.insertEventRecord({ type: 'amend', from: 'fleet:writer', to: 'fleet:reader', timestamp, text: 'proof just before', metadata: { amends, inline_attachments } }, { notify: false })).id)
+  old.push(await amendment('2027-01-01T05:30:00.000Z', old[1]))
+  const amended = await amendment('2027-01-01T05:31:00.000Z', fresh[0])
   const handIn = await add('2027-01-01T06:00:00.000Z', 'finished', { type: 'mailbox_complete', mailbox_kind: 'build', detail: { project: HAND_IN } })
   await store.upsertTask({ id: 'fleet:old-task', agent: 'fleet:writer', status: 'pending', delegated_at: '2026-12-01T00:00:00.000Z', description: 'from the fall' })
   await store.upsertTask({ id: 'fleet:new-task', agent: 'fleet:writer', status: 'pending', delegated_at: '2026-12-30T00:00:00.000Z', description: 'from this week' })
 
   const token = 'e'.repeat(64)
+  const searched = []
   const service = createHostedEvents({ namespace: 'since-test', callbackOrigins: [], bindings: [
     { recipientId: 'fleet:connector', hostedThreadId: 'web', tokenEnv: 'TOK', initializeClient: true, chatLogin: {}, chatProjects: LISTED, chatMessages: 'all', chatMessagesSince: since, fleetRead: true, fleetChat: { mode: 'local' } },
   ] }, { fleetStore: store, studentProject, environment: { TOK: token }, attachmentFiles: { uploadsDir: dir, serverOrigins: ['https://app.example'] }, sendChat: async () => ({ ok: true }),
     fleetSearchStore: { getFleetEventsPage: async options => store.getFleetEventsPage(options),
-      searchAll: async (_query, options) => store.getFleetEventsPage({ agent: options.agent, limit: options.limit }).map(event => ({ ...event, source: 'fleet' })) } })
+      searchAll: async (_query, options) => searched.push(options) && store.getFleetEventsPage({ agent: options.agent, limit: options.limit }).map(event => ({ ...event, source: 'fleet' })) } })
   const [holder] = await service.authenticateOwner(`Bearer ${token}`)
   const { session_key } = (await service.toolResult(holder, 'login', { name: 'web-chat' })).structuredContent
   const { binding } = await service.resolveRequest([holder], null, 'tools/call', { name: 'hosted_binding', arguments: { session_key } })
@@ -388,14 +393,27 @@ test('chatMessagesSince: a chat reads everybody from that moment on, and nothing
     await assert.rejects(call('chat', { to: 'fleet:writer', message: 'about that', reply_to: id }), /not readable/)
   }
   await assert.rejects(call('thread', { message_id: handIn }), /student's work/)
+  assert.ok((await call('thread', { message_id: amended })).event)
+  assert.deepEqual((await call('thread', { agent_id: 'fleet:writer', types: ['amend'] })).messages.map(row => row.id), [amended])
   const all = await call('thread', { agent_id: 'fleet:writer', types: ['chat'] })
   assert.deepEqual(all.messages.map(row => row.id), fresh)
-  const page = await call('thread', { agent_id: 'fleet:writer', types: ['chat'], limit: 4 })
-  assert.deepEqual([page.messages.map(row => row.id), page.reads_only_from], [fresh, since])
+  assert.equal(all.reads_only_from, since)
+  // A backfilled old record among new ones neither shows nor ends the history.
+  const backfilled = await add('2026-09-02T12:00:00.000Z', 'proof filled in later'), latest = await add('2027-01-01T07:00:00.000Z', 'proof just now')
+  const first = await call('thread', { agent_id: 'fleet:writer', types: ['chat'], limit: 2 })
+  assert.deepEqual([first.messages.map(row => row.id), first.has_more, first.next_before_id], [[latest], true, backfilled])
+  const second = await call('thread', { agent_id: 'fleet:writer', types: ['chat'], limit: 2, before_id: first.next_before_id })
+  assert.deepEqual(second.messages.map(row => row.id), [fresh[1]])
+  fresh.push(latest)
   assert.deepEqual((await call('search', { query: 'proof', agent_id: 'fleet:writer' })).results.filter(row => row.type === 'chat').map(row => row.id).sort((a, b) => a - b), fresh)
   assert.deepEqual((await call('attachment', { event_id: fresh[0], attachment_id: 0 })).bytes, bytes)
-  await assert.rejects(call('attachment', { event_id: old[1], attachment_id: 0 }), /not readable/)
-  assert.deepEqual((await call('tasks', {})).tasks.map(task => task.id), ['fleet:new-task'])
+  for (const id of old.slice(1)) await assert.rejects(call('attachment', { event_id: id, attachment_id: 0 }), /not readable/)
+  assert.equal(searched[0].since, '2026-12-22T05:00:00.000Z', 'older matches take none of the results')
+  const tasks = await call('tasks', {})
+  assert.deepEqual([tasks.tasks.map(task => task.id), 'total' in tasks], [['fleet:new-task'], false])
+  await store.upsertTask({ id: 'fleet:older-task', agent: 'fleet:writer', status: 'pending', delegated_at: '2026-11-01T00:00:00.000Z', description: 'older still' })
+  const some = await call('tasks', { limit: 2 })
+  assert.deepEqual([some.tasks.map(task => task.id), some.next_cursor, some.has_more], [['fleet:new-task'], null, false])
   await assert.rejects(call('tasks', { task_id: 'fleet:old-task' }), /only what was said from/)
   assert.ok((await call('tasks', { task_id: 'fleet:new-task' })).task)
 

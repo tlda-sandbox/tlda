@@ -69,7 +69,8 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     if (name === 'search') {
       if (mode === 'own') invalid('Search is not readable from a chat: only this connector\'s own conversations are readable')
       if (typeof args.query !== 'string' || args.query.length < 2 || args.query.length > 500 || typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id)) invalid('Search requires query and canonical agent_id')
-      const rows = await historyWorker().searchAll(args.query, { agent: args.agent_id, eventOnly: true, limit,
+      const since = outside && binding.chatMessagesSince ? new Date(binding.chatMessagesSince).toISOString() : undefined
+      const rows = await historyWorker().searchAll(args.query, { agent: args.agent_id, eventOnly: true, limit, ...(since ? { since } : {}),
         _requestContext: { source: 'hosted-fleet', tool: name, agent: args.agent_id, queryLength: args.query.length, limit } })
         .catch(error => { if (/filter parse error|fts5/i.test(error?.message)) invalid('Search query could not be parsed; use plain words'); throw error })
       // Recheck the returned identity boundary before releasing snippets; no
@@ -77,7 +78,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
       // Search rows carry no metadata, so each is judged by its own record.
       const kept = outside ? (await Promise.all(rows.map(async row => {
         const event = row.source === 'fleet' && await fleetStore.getEventById(row.id)
-        return event && !withheld(event) ? row : null
+        return event && !withheld(event) && !await policy.beforeSince(binding, event) ? row : null
       }))).filter(Boolean) : rows
       return { observed_at, results: kept.filter(row => row.source === 'fleet' && (row.from === args.agent_id || row.agentId === args.agent_id || row.recipients?.includes(args.agent_id)))
         .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...preview(row.text), detail: { message_id: row.id } })) }
@@ -96,10 +97,14 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
       let page
       try { page = await fleetStore.getActiveTasksPage({ limit, cursor: args.cursor }) }
       catch (error) { if (error.code === 'INVALID_CURSOR') invalid('Invalid tasks cursor'); throw error }
-      return { observed_at, tasks: page.tasks.filter(task => !beforeChatMessagesSince(binding, task.delegated_at)).map(task => ({ id: task.id, agent: task.agent, delegated_by: task.delegated_by,
+      // Newest first, so the first task from before the chat's date ends the list.
+      const tasks = page.tasks.filter(task => !beforeChatMessagesSince(binding, task.delegated_at))
+      const ended = tasks.length < page.tasks.length
+      return { observed_at, tasks: tasks.map(task => ({ id: task.id, agent: task.agent, delegated_by: task.delegated_by,
         description: preview(task.description), status: task.status, delegated_at: task.delegated_at, updated_at: task.updated_at,
         last_checked: task.last_checked, blocked: !!task.blockedBy?.length, detail: { task_id: task.id } })),
-      total: await fleetStore.getActiveTaskCount(), next_cursor: page.nextCursor, has_more: !!page.nextCursor }
+      ...(outside && binding.chatMessagesSince ? { reads_only_from: binding.chatMessagesSince } : { total: await fleetStore.getActiveTaskCount() }),
+      next_cursor: ended ? null : page.nextCursor, has_more: !ended && !!page.nextCursor }
     }
     if (['agent_id', 'task_id', 'message_id'].filter(key => args[key] !== undefined).length !== 1) invalid('Select exactly one agent_id, task_id, or message_id')
     if (args.message_id !== undefined) {
@@ -109,7 +114,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         if (!event || !await policy.mayReadEvent(binding, event)) invalid('This record is not readable from a chat: only this connector\'s own conversations are readable')
       } else {
         if (!event) invalid('Message not found')
-        if (beforeChatMessagesSince(binding, event.timestamp)) invalid(tooOld(binding))
+        if (await policy.beforeSince(binding, event)) invalid(tooOld(binding))
         if (withheld(event)) invalid('This record is not readable from a chat: it holds what an agent ran, or a student\'s work')
       }
       return { observed_at, event: window(event, args.offset, args.revision) }
@@ -133,7 +138,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     const ordered = selected.reverse()
     const visible = mode === 'own'
       ? (await Promise.all(ordered.map(async event => (await policy.mayReadEvent(binding, event)) ? event : null))).filter(Boolean)
-      : ordered.filter(event => !withheld(event))
+      : (await Promise.all(ordered.map(async event => withheld(event) || await policy.beforeSince(binding, event) ? null : event))).filter(Boolean)
     return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: rows.length > limit,
       next_before_id: rows.length > limit ? oldest.id : null,
       ...(outside && binding.chatMessagesSince ? { reads_only_from: binding.chatMessagesSince } : {}),

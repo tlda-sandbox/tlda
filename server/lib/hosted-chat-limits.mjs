@@ -209,8 +209,19 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
     return (await checkAgentForOwn(binding, agentId, opts)).allowed
   }
 
+  /** From a set date on: is this record, or the one it amends, from before? An
+   * amendment carries the original's text, so its own date is not enough. */
+  async function beforeSince(binding, event) {
+    if (binding?.chatMessagesSince === undefined) return false
+    if (beforeChatMessagesSince(binding, event.timestamp)) return true
+    const original = metadataOf(event).amends
+    return original !== undefined && original !== null
+      && beforeChatMessagesSince(binding, (await fleetStore.getEventById(Number(original)))?.timestamp)
+  }
+
   return {
     mode: chatMessagesMode,
+    beforeSince,
 
     /** Detailed check for whether this binding may send a message to `agentId`. */
     async checkMessageAgent(binding, agentId, cached = {}) {
@@ -237,7 +248,7 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
       if (m === null) return true
       if (m === 'none') return false
       if (typeof studentProject !== 'function') return false
-      if (withheldFromOutsideChat(event, studentProject, binding)) return false
+      if (withheldFromOutsideChat(event, studentProject, binding) || await beforeSince(binding, event)) return false
       if (m === 'all') return true
       const own = await resolveOwn(binding)
       if (!isOwnConversationEvent(event, own)) return false
@@ -256,7 +267,7 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
       if (m === null) return true
       if (m === 'none') return false
       if (typeof studentProject !== 'function') return false
-      if (attachmentWithheld(event, studentProject, binding)) return false
+      if (attachmentWithheld(event, studentProject, binding) || await beforeSince(binding, event)) return false
       if (m === 'all') return true
       return this.mayReadEvent(binding, event)
     },
