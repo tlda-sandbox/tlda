@@ -5883,7 +5883,7 @@ function FleetChatInner({
     return () => clearFleetEventsLiveTailPinned(shape.id, chatEventBufferKey)
   }, [shape.id, chatEventBufferKey])
 
-  const goToTail = useCallback((reason: string, detail?: { filterKey?: string }) => {
+  const goToTail = useCallback((reason: 'open' | 'filter-change' | 'jump-button', detail?: { filterKey?: string }) => {
     const prev = goToTailActiveRef.current
     if (prev) {
       // A new run supersedes the old one mid-flight; the old step aborts
@@ -5907,6 +5907,10 @@ function FleetChatInner({
     userScrolledUpRef.current = false
     viewportAnchorRef.current = null
     setFleetEventsLiveTailPinned(shape.id, true, chatEventBufferKey)
+    // MessageList already jumped once in its resetKey layout effect. The new
+    // run number cancels any older jump. Leave subsequent frames to the list
+    // so a drag during measurement stays where the reader left it.
+    if (reason === 'filter-change') return
     goToTailActiveRef.current = {
       run,
       reason,
@@ -6048,7 +6052,7 @@ function FleetChatInner({
       filterKey,
       bufferKey: chatEventBufferKey,
     })
-    goToTail('filter-change', { filterKey })
+    goToTail(first ? 'open' : 'filter-change', { filterKey })
   }, [filterKey, shape.id, goToTail, chatEventBufferKey])
 
   // Terminal card hover — mouseover on .lc-terminal-card shows the terminal overlay.
