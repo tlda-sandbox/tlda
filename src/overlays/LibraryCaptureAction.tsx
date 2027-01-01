@@ -300,7 +300,8 @@ export function LibraryCaptureAction() {
           onPointerUp={stopEventPropagation}
         >
           <span className="tlda-lib-cap-toast-text">
-            {errorMsg || savedNotice?.status}
+            <span className="tlda-lib-cap-toast-text--full">{errorMsg || savedNotice?.status}</span>
+            <span className="tlda-lib-cap-toast-text--short">{errorMsg || 'Saved'}</span>
           </span>
           {savedNotice && !errorMsg && (
             <span className="tlda-lib-cap-toast-actions">
@@ -323,7 +324,7 @@ export function LibraryCaptureAction() {
               {savedNotice.item.editable && (
                 <button
                   type="button"
-                  className="tlda-lib-cap-btn"
+                  className="tlda-lib-cap-btn tlda-lib-cap-btn--wide-only"
                   onClick={() => { void handleReopenSaved() }}
                   title="Reopen native editable drawing on canvas"
                 >
@@ -378,6 +379,8 @@ export function LibrarySaveQuickAction() {
 export function PhoneSelectionRow() {
   const editor = useEditor()
   const doc = useContext(ProjectContext)
+  // The edge arrow and the saved line lift clear while this row is showing.
+  useEffect(() => () => document.body.classList.remove('phone-selection-row-visible'), [])
   const state = useValue('phone-selection-row', () => {
     const idle = editor.isIn('select.idle') || editor.isIn('browse.idle')
     const selected = idle ? editor.getSelectedShapeIds() : []
@@ -387,6 +390,9 @@ export function PhoneSelectionRow() {
       canUndo: editor.getCanUndo(),
     }
   }, [editor])
+  useEffect(() => {
+    document.body.classList.toggle('phone-selection-row-visible', state.show)
+  }, [state.show])
   if (!state.show) return null
   const selectedIds = () => editor.getSelectedShapeIds()
   const item = (label: string, icon: string, onPress: () => void, disabled = false) => (

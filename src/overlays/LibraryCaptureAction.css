@@ -9,7 +9,27 @@
 
 .tl-theme__dark .tlda-lib-cap-toast,
 .tl-theme__dark .tlda-lib-cap-region-banner {
-  color: #e6edf3;
+  color: var(--text, #e6edf3);
+}
+
+.tlda-lib-cap-toast-text--short {
+  display: none;
+}
+
+/* On a phone the saved line is short, quiet, and sits just above the
+ * selection row — clear of the menu button and every other control. */
+body.phone-mode .tlda-lib-cap-toast {
+  top: auto;
+  bottom: calc(66px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
+  opacity: 0.85;
+}
+body.phone-mode .tlda-lib-cap-toast-text--full,
+body.phone-mode .tlda-lib-cap-btn--wide-only,
+body.phone-mode .tlda-lib-cap-btn--close {
+  display: none;
+}
+body.phone-mode .tlda-lib-cap-toast-text--short {
+  display: inline;
 }
 
 .tlda-lib-cap-btn {
@@ -96,7 +116,8 @@
   gap: 6px;
   max-width: calc(100vw - 24px);
   padding: 5px 8px 5px 12px;
-  color: #1f2328;
+  color: var(--text, #1f2328);
+  opacity: 0.85;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   font-size: 12px;
   pointer-events: auto;

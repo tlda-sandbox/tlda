@@ -25,3 +25,9 @@
   .document-edge-button:hover { opacity: var(--ui-tone-full, 1); }
 }
 .document-edge-button:focus-visible { opacity: var(--ui-tone-full, 1); }
+
+/* While the phone selection row is showing along the bottom, the down
+ * arrow sits just above it; their 44px press areas never touch. */
+body.phone-mode.phone-selection-row-visible .document-edge-button[data-document-edge-button="down"] {
+  bottom: calc(66px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px)) !important;
+}
