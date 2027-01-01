@@ -7294,7 +7294,7 @@ function FleetChatInner({
       finishConversationalDictation()
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
-    const unsubRecording = onRecordingChange(active => {
+    const unsubRecording = onRecordingChange((active: boolean) => {
       if (!active) finishConversationalDictation()
     })
     checkFailure()
