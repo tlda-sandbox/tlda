@@ -51,6 +51,9 @@ export const onWords = at => {
   return on && typeof on.key === 'string' && Number.isFinite(on.x) && Number.isFinite(on.y) && wellFormed(on.words) ? on : null
 }
 
+/** How far to the right a piece of text or a line goes. */
+const reach = ({ x, w, r, k }) => { const [from, , long] = r || k || [x, 0, w]; return Number.isFinite(from + long) ? from + long : 0 }
+
 function drawRun(run) {
   if (numbers(run.r, 4)) return `<rect x="${num(run.r[0])}" y="${num(run.r[1])}" width="${num(run.r[2])}" height="${num(Math.max(run.r[3], 0.6))}"/>`
   // A root's bar is drawn far longer than it is, and cut off where it ends.
@@ -92,7 +95,8 @@ export function layOut(strokes) {
     for (const { stroke, x, y } of own) placed.push({ stroke, x, y: y + top })
     top += under + GAP
   }
-  return { placed, loose, markup: markup.join(''), width: Math.max(120, ...groups.map(({ words }) => words.w)), height: top }
+  return { placed, loose, markup: markup.join(''), // A formula longer than its line is there to its end.
+    width: Math.max(120, ...groups.flatMap(({ words }) => [words.w, ...words.runs.map(reach)])), height: top }
 }
 
 /** The typesetting fonts a picture's words are in, for whoever stores it to put inside. */

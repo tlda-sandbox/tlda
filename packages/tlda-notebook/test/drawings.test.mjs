@@ -51,6 +51,8 @@ test('ink on typed words comes with the words, in their order, and other ink bel
   assert.doesNotMatch(answerDrawings([stroke(3, 'exr-a', [0, 5])]).get('exr-a').svg, /With handwriting/)
   assert.ok(top(svg, 'Second') > top(svg, 'First'))
   assert.equal(svg.match(/<path d="M/g).length, 3)
+  const long = answerDrawings([over(1, 'k1', 'Long', { runs: [{ t: 'end', x: 480, y: 17, w: 40, s: 17, f: 'KaTeX_Main' }] })]).get('exr-a').svg
+  assert.ok(Number(/width="(\d+)"/.exec(long)[1]) >= 520, 'the end of a long formula is cut off')
   // All of it is inside the picture.
   const [, , width, height] = /viewBox="(\S+) (\S+) (\S+) (\S+)"/.exec(svg).slice(1).map(Number)
   assert.ok(width >= 300 && height > 24 * 2 + 20, `${width} by ${height}`)
