@@ -23,6 +23,10 @@ body.phone-mode .tlda-lib-cap-toast {
   bottom: calc(66px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
   opacity: 0.85;
 }
+/* With the row (and its lifted arrow) showing, the saved line sits above both. */
+body.phone-mode.phone-selection-row-visible .tlda-lib-cap-toast {
+  bottom: calc(118px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
+}
 body.phone-mode .tlda-lib-cap-toast-text--full,
 body.phone-mode .tlda-lib-cap-btn--wide-only,
 body.phone-mode .tlda-lib-cap-btn--close {
