@@ -80,8 +80,9 @@ export function layOut(strokes) {
     group.strokes.push({ stroke, x, y: y + group.words.keys.find(([held]) => held === key)[1] })
   }
   groups.sort((a, b) => a.n - b.n)
-  let top = 0
-  const markup = [], placed = []
+  // Somebody reading down the answer has just read these words without the ink.
+  let top = groups.length ? 30 : 0
+  const markup = groups.length ? ['<text x="0" y="14" font-family="sans-serif" font-size="13" fill="#5c6078">With handwriting:</text>'] : [], placed = []
   for (const { words, strokes: own } of groups) {
     // Ink that reaches over the top of its words needs room there.
     const over = Math.max(0, ...own.map(({ stroke, y }) => -(y + (stroke.reach?.top ?? 0))))
@@ -91,7 +92,7 @@ export function layOut(strokes) {
     for (const { stroke, x, y } of own) placed.push({ stroke, x, y: y + top })
     top += under + GAP
   }
-  return { placed, loose, markup: markup.join(''), width: Math.max(0, ...groups.map(({ words }) => words.w)), height: top }
+  return { placed, loose, markup: markup.join(''), width: Math.max(120, ...groups.map(({ words }) => words.w)), height: top }
 }
 
 /** The typesetting fonts a picture's words are in, for whoever stores it to put inside. */

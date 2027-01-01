@@ -111,6 +111,12 @@ html[data-theme="dark"] .classroom-account-popover{box-shadow:0 2px 8px rgb(0 0 
 .classroom-draw-tools { position: fixed; z-index: 1005; right: var(--classroom-corner-right); bottom: var(--classroom-corner-bottom);
   display: grid; place-items: center; width: var(--classroom-corner-size); height: var(--classroom-corner-size); padding: 0; border: 0; background: transparent; color: var(--text-muted, #5c6078); pointer-events: auto; }
 .classroom-draw-tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
+/* Their row leaves the corner to that button, and is big enough for a finger and dark enough to read. */
+@media (max-width: 600px) {
+  .classroom-app[data-notebook] .tlui-layout__bottom { zoom: .85; --tl-color-text-1: var(--text-muted, #5c6078); --tl-color-text: var(--text-muted, #5c6078); --tl-color-selected: color-mix(in srgb, currentColor 12%, transparent); --tl-color-selected-contrast: var(--nb-accent, #7c5cbf); --tl-color-low: var(--tlda-canvas-background); --tl-color-panel: var(--tlda-canvas-background); }
+  .classroom-app[data-notebook] .tlui-layout__bottom :is(.tlui-toolbar, .tlui-main-toolbar__tools, .tlui-main-toolbar__mobile-style-panel) { background: var(--tlda-canvas-background) !important; }
+  .classroom-app[data-notebook] .tlui-main-toolbar--horizontal { justify-content: flex-start; padding-right: 60px; }
+}
 /* On a phone the homework needs the room, so the account is a button like the others there. */
 @media (max-width: 600px) {
   .classroom-app[data-notebook] .classroom-account-chip { justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-muted, #5c6078); opacity: .55; }

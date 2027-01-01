@@ -12,10 +12,11 @@
  * papers have, or carried into an answer.
  */
 import { createContext, useContext, useEffect } from 'react'
-import { DefaultQuickActions, DefaultQuickActionsContent, DefaultSizeStyle, TldrawUiMenuItem, atom, react, useValue, type Editor, type TLShape, type TLShapeId } from 'tldraw'
+import { DefaultQuickActions, DefaultQuickActionsContent, DefaultSizeStyle, DefaultToolbar, TldrawUiButtonIcon, TldrawUiMenuItem, TldrawUiToolbarButton, atom, react, useTools, useValue, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import { captureTldrawToSvg } from '../../shared/library-capture.mjs'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { getCapturableSelectedShapes } from '../libraryCaptureClient'
+import { ToolbarButton } from '../toolbar/FormatToolbar'
 
 type Point = { x: number; y: number }
 type NotebookDrawing = {
@@ -81,6 +82,28 @@ export function HomeworkQuickActions() {
     {layer && book && page && canSave && <TldrawUiMenuItem id="library-save" label="Save to Library" icon="bookmark"
       onSelect={() => { void saveSelection(layer, book, page).catch(error => console.error('The drawing was not saved.', error)) }} />}
   </DefaultQuickActions>
+}
+
+/** On a phone: what is done with ink that is selected, over the row of tools, and nothing there otherwise. */
+export function PhoneQuickActions() {
+  const { layer = null } = useContext(HomeworkDrawing) ?? {}
+  const selected = useValue('homework ink selected', () => Boolean(layer?.isIn('select') && layer.getSelectedShapeIds().length), [layer])
+  return selected ? <HomeworkQuickActions /> : null
+}
+
+/** On a phone the tools are one row under the answer, those for writing first and the rest behind the last. */
+export function PhoneToolbar({ toolIds }: { toolIds: readonly string[] }) {
+  const tools = useTools(), { layer = null } = useContext(HomeworkDrawing) ?? {}
+  const canUndo = useValue('homework ink can undo', () => Boolean(layer?.getCanUndo()), [layer])
+  const first = ['draw', 'highlight', 'eraser']
+  const button = (id: string) => tools[id] && <ToolbarButton key={id} toolId={id} tool={tools[id]} />
+  return <DefaultToolbar orientation="horizontal" minItems={4} maxItems={4}>
+    {first.map(button)}
+    <TldrawUiToolbarButton type="tool" data-testid="phone-undo" data-value="undo" title="Undo" disabled={!canUndo} onClick={() => layer?.undo()}>
+      <TldrawUiButtonIcon icon="undo" />
+    </TldrawUiToolbarButton>
+    {toolIds.filter(id => !first.includes(id)).map(button)}
+  </DefaultToolbar>
 }
 
 /** Keep each answer's strokes with their answer, on every device, as the page changes around them. */

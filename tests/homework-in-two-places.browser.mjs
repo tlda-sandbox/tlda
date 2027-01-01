@@ -961,6 +961,19 @@ test('ink on typed words is handed in with the words, follows them, and fits a p
   // With the words gone, the ink is only ink.
   await one.editor(source => source.replace('Surely: This sentence is the wrong one.', ''))
   assert.ok(await until(async () => { const svg = await picture(); return /<path d="M/.test(svg) && !/wrong one/.test(svg) }), await picture())
+  // On a phone the tools leave the answer clear: one row at the bottom, with what writes in it first.
+  if (page.viewportSize().width <= 600) {
+    await pickPen(page)
+    const row = await page.locator('.tlui-main-toolbar').boundingBox(), all = page.viewportSize()
+    assert.ok(row.y > all.height - 110 && row.width >= 260, JSON.stringify(row))
+    assert.deepEqual(await page.locator('.tlui-main-toolbar [data-value][data-toolbar-visible="true"]').evaluateAll(nodes => nodes.map(node => node.dataset.value).slice(0, 4)), ['draw', 'highlight', 'eraser', 'undo'])
+    const count = await inkOn(page).count()
+    await stroke(page, [[200, 300], [240, 310]])
+    assert.ok(await until(async () => await inkOn(page).count() === count + 1))
+    await page.locator('[data-testid="phone-undo"]').click()
+    assert.ok(await until(async () => await inkOn(page).count() === count), 'undo did nothing')
+    await putPenAway(page)
+  }
   // Rubbed out, it is out of the Library as well.
   await pickPen(page)
   await bring(on(page).locator('#ans-exr-one'))

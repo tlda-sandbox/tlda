@@ -47,7 +47,8 @@ const top = (svg, text) => Number(new RegExp(`<g transform="translate\\(0 ([\\d.
 
 test('ink on typed words comes with the words, in their order, and other ink below', () => {
   const { svg } = answerDrawings([stroke(3, 'exr-a', [0, 5]), over(2, 'k2', 'Second line', { n: 1 }), over(1, 'k1', 'First <line>')]).get('exr-a')
-  assert.match(svg, />First &lt;line&gt;<\/text>/)
+  assert.match(svg, />With handwriting:<.*>First &lt;line&gt;<\/text>/)
+  assert.doesNotMatch(answerDrawings([stroke(3, 'exr-a', [0, 5])]).get('exr-a').svg, /With handwriting/)
   assert.ok(top(svg, 'Second') > top(svg, 'First'))
   assert.equal(svg.match(/<path d="M/g).length, 3)
   // All of it is inside the picture.

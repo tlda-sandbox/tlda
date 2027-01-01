@@ -20,7 +20,7 @@ import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { canvasIsLicensed } from './homeworkNotebook'
-import { HomeworkDrawing, HomeworkQuickActions, useAnswerInk, shownInPictures } from './homeworkDrawing'
+import { HomeworkDrawing, HomeworkQuickActions, PhoneQuickActions, PhoneToolbar, useAnswerInk, shownInPictures } from './homeworkDrawing'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -80,6 +80,7 @@ const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
   Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
 const homeworkComponents = { ...readerComponents, QuickActions: HomeworkQuickActions }
+const phoneHomeworkComponents = { ...readerComponents, ActionsMenu: null, Toolbar: () => <PhoneToolbar toolIds={CLASSROOM_TOOL_IDS} />, QuickActions: PhoneQuickActions }
 const toolsAwayComponents = { ...readerComponents, Toolbar: null }
 
 /**
@@ -684,7 +685,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // further out than that: the page would never load, and the camera fit that
   // follows its load would never happen.
   return <ClassroomNavigation.Provider value={navigation}><section className={`classroom-reader${page.notebook && !toolsAway ? ' classroom-ink-in-hand' : ''}`} aria-label={page.title || 'Homework reader'}>
-    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><HomeworkDrawing.Provider value={homeworkDrawing}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : page.notebook ? homeworkComponents : readerComponents} forceMobile
+    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><HomeworkDrawing.Provider value={homeworkDrawing}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : page.notebook && phoneHomework ? phoneHomeworkComponents : page.notebook ? homeworkComponents : readerComponents} forceMobile
       persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
