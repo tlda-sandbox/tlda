@@ -10,6 +10,10 @@ bundle="$stage/app.tar.gz"
 umask 077
 # A second launcher must never overwrite or clean up another round's bundle.
 (set -C; : > "$bundle")
-trap 'rm -f -- "$bundle"' EXIT
+cleanup() {
+  # A host's rm may move the archive to Trash and keep all its disk space.
+  node -e "require('node:fs').rmSync(process.argv[1], { force: true })" -- "$bundle"
+}
+trap cleanup EXIT
 git -C "$repo" archive --format=tar.gz "$revision" > "$bundle"
 "$@"
