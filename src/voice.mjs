@@ -2330,6 +2330,9 @@ export function getVoiceStatusSnapshot() {
     audible: _micAudible,
     capturing: _recording && !_micPausedForBackground && voiceLivenessStatus() === 'live',
     paused: _micPausedForBackground,
+    muted: iosMicMuted(),
+    micOpening: _deepgramMicStarting,
+    soundPending: _soundMsSinceFinal > 0,
     retryMic: iosMicMuted() || (_recording && _backend === 'deepgram' && _deepgramHardFailure === MIC_START_FAILED_LABEL),
     stopAfterRetry: _recording && _micRetryArmed,
   }
@@ -2953,6 +2956,18 @@ export function setVoiceAccumulator(sink) {
     showRecordingHud()
   } else if (wasRecording) startRecording()
   emitVoiceTargetChange()
+}
+
+export function ownsVoiceAccumulator(applyEdit) {
+  return !!applyEdit && _accumulator?.applyEdit === applyEdit
+}
+
+// Reopen only the silent input. Keep the recognizer, the words, and their owner.
+export function retryQuietMicrophone(applyEdit) {
+  if (!ownsVoiceAccumulator(applyEdit) || !_recording || _backend !== 'deepgram' ||
+      _micPausedForBackground || document.hidden || iosMicMuted()) return
+  stopDeepgramMic()
+  void startDeepgramMic()
 }
 
 export function clearVoiceAccumulator(applyEdit) {
@@ -6348,6 +6363,8 @@ function startRecording() {
     return
   }
 
+  _micLevel = _micLevelPending = 0
+  _micAudible = false
   _micChannel?.postMessage('mic-start')
 
   setRecordingFlag(true)
