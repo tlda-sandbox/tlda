@@ -366,6 +366,9 @@ export function MessageList<T extends MessageListItem>({
   // way it does on a page; everything else that changes size while following
   // keeps the newest message on the panel's bottom.
   const rowActedRef = useRef<{ key: string, at: number, prepend: boolean } | null>(null)
+  // Opening a row can take the list off the bottom without a scroll.
+  // Only closing that same row before the reader moves can undo it.
+  const openedAtTailRef = useRef<string | null>(null)
   // When the reader last shortened a row while scrolled up, until
   // landReaderShrink has checked whether that left the last line too high.
   const readerShrankAtRef = useRef(0)
@@ -687,6 +690,7 @@ export function MessageList<T extends MessageListItem>({
       setTailMode(true, getDetail)
       engageWatcher.reset()
     } else if (opts?.fromGesture) {
+      if (!opts.horizontalPan) openedAtTailRef.current = null
       reversalDetector.noteGesture()
       // Direction of motion decides follow intent, not distance. List-driven
       // moves (arrival anchors, measurement, restore) preserve intent; only
@@ -911,6 +915,7 @@ export function MessageList<T extends MessageListItem>({
     const heightOf = (k: string) => heightByKeyRef.current.get(k) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
     const start = chatScrollStartOf(itemKeys, heightOf, key)
     if (start === null || !Number.isFinite(start) || start < 0) return false
+    openedAtTailRef.current = null
     const top: number = start
     setModelTop(top)
     setTailMode(false, () => scrollSnapshot(top, modelTopRef.current, 'jump-to-message'))
@@ -1148,6 +1153,7 @@ export function MessageList<T extends MessageListItem>({
       departureScrollRef.current = null
       collapseLandingTopRef.current = null
       rowActedRef.current = null
+      openedAtTailRef.current = null
       readerShrankAtRef.current = 0
     }
     if (previousKeys.length && itemKeys[0] !== previousKeys[0]) didStartReachRef.current = false
@@ -2193,6 +2199,18 @@ export function MessageList<T extends MessageListItem>({
         // The remnant landing already positions this row. Keyboard activation
         // needs the same exemption from row-height compensation as a press.
         if (event.detail === 0) noteRowAction(event.target)
+        const toggle = (event.target as Element).closest('[data-follow-on-collapse]')
+        if (!toggle) return
+        const key = rowActedRef.current?.key
+        if (toggle.getAttribute('aria-expanded') === 'false') {
+          openedAtTailRef.current = tailModeRef.current && !pendingDepartureRef.current && key ? key : null
+        } else if (key && openedAtTailRef.current === key) {
+          // Restore intent before layout. An answer in the same commit can
+          // leave the folded row just short of the end, hiding the answer.
+          openedAtTailRef.current = null
+          rowActedRef.current = null
+          setTailMode(true, () => scrollSnapshot(modelTopRef.current, modelTopRef.current, 'row-collapsed'))
+        }
       }}
       onScroll={onScroll}
     >

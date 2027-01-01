@@ -88,6 +88,18 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     assert.equal(await work(answer).count(), 0)
     assert.match(await header.innerText(), /^Worked/)
     assert.equal(await reader.position(note), null)
+    // A mounted answer can be clipped below the panel. Check before the
+    // next step scrolls back to the end and hides a missed return.
+    await reader.settle()
+    const end = await talk(answer).evaluate(line => {
+      const panel = line.closest('.fleet-chat-log-anchored')
+      return {
+        following: panel.hasAttribute('data-chat-tail-pinned'),
+        gap: panel.getBoundingClientRect().bottom - line.getBoundingClientRect().bottom,
+      }
+    })
+    assert.ok(end.following && end.gap >= -1,
+      `After closing work the answer ended ${end.gap}px above the panel bottom, following=${end.following}`)
   })
 
   for (const stop of [false, true]) await step(stop ? 'stopping halfway still shows the last words' : 'an answer without tools stays after reload', async () => {
