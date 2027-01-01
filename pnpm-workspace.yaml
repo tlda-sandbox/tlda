@@ -15,6 +15,10 @@ overrides:
 # pinned to an exact commit above.
 blockExoticSubdeps: false
 
+# Patch before the native rebuild so the Mac daemons load the fixed addon.
+patchedDependencies:
+  'node-pty@1.1.0': patches/node-pty-1.1.0.diff
+
 # Packages allowed to run install scripts, written by `pnpm approve-builds`.
 # Same set npm's allow-scripts gates. The key is allowBuilds; setting
 # onlyBuiltDependencies is read into config but does not grant the approval.

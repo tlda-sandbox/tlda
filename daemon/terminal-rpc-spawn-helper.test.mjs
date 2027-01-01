@@ -11,9 +11,10 @@ import { ensureSpawnHelperExecutable, nodePtySpawnHelperPath } from './terminal-
 // every PTY spawn fails `posix_spawnp failed`, the terminal watch never
 // attaches, and hovers seed once via capture-pane and then never update.
 
-test('derived helper path is the real node-pty prebuild binary', () => {
+test('the Mac spawn helper belongs to the loaded node-pty addon', { skip: process.platform !== 'darwin' }, async () => {
+  await import('node-pty')
   const helper = nodePtySpawnHelperPath()
-  assert.match(helper, /node-pty\/prebuilds\/[a-z]+-[a-z0-9]+\/spawn-helper$/)
+  assert.ok(process.report.getReport().sharedObjects.includes(helper.replace(/spawn-helper$/, 'pty.node')))
   assert.ok(statSync(helper).isFile(), `expected a real file at ${helper}`)
 })
 

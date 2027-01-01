@@ -1,6 +1,6 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
-import { chmodSync, constants as fsConstants } from 'node:fs'
+import { chmodSync, constants as fsConstants, existsSync } from 'node:fs'
 import { access as accessCb } from 'node:fs/promises'
 import { arch as osArch, platform as osPlatform } from 'node:os'
 import { dirname, join as joinPath } from 'node:path'
@@ -42,7 +42,7 @@ function tmuxSessionAlreadyGone(error) {
     || /no session/i.test(text)
 }
 
-// node-pty shells process setup through a prebuilt spawn-helper binary, and
+// node-pty shells process setup through a spawn-helper binary, and
 // the bit must be set or every spawn fails `posix_spawnp failed` -- which is
 // exactly a terminal hover that seeds (capture-pane works) and then never
 // updates (the PTY attach dies). The repo postinstall chmods it, but deploy
@@ -54,6 +54,10 @@ function tmuxSessionAlreadyGone(error) {
 export function nodePtySpawnHelperPath() {
   const entryUrl = import.meta.resolve('node-pty')
   const pkgRoot = dirname(dirname(fileURLToPath(entryUrl)))
+  // The patched Mac addon and its helper are built together. node-pty
+  // loads build/Release before the binaries shipped in the package.
+  const built = joinPath(pkgRoot, 'build', 'Release')
+  if (osPlatform() === 'darwin' && existsSync(joinPath(built, 'pty.node'))) return joinPath(built, 'spawn-helper')
   return joinPath(pkgRoot, 'prebuilds', `${osPlatform()}-${osArch()}`, 'spawn-helper')
 }
 

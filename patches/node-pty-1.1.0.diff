@@ -1,0 +1,91 @@
+diff --git a/scripts/prebuild.js b/scripts/prebuild.js
+--- a/scripts/prebuild.js
++++ b/scripts/prebuild.js
+@@ -25,4 +25,7 @@
+ }
+
++// The macOS prebuild predates the PTY descriptor fix. Use node-gyp.
++if (process.platform === 'darwin') process.exit(1);
++
+ // Check whether the correct prebuilt files exist
+ console.log('\x1b[32m> Checking prebuilds...\x1b[0m');
+diff --git a/src/unix/pty.cc b/src/unix/pty.cc
+--- a/src/unix/pty.cc
++++ b/src/unix/pty.cc
+@@ -374,4 +374,5 @@
+   }
+   if (pty_nonblock(master) == -1) {
++    close(master);
+     throw Napi::Error::New(napiEnv, "Could not set master fd to nonblocking.");
+   }
+@@ -692,11 +693,25 @@
+                 pid_t* pid,
+                 int* err) {
+-  int low_fds[3];
+-  size_t count = 0;
+-
+-  for (; count < 3; count++) {
+-    low_fds[count] = posix_openpt(O_RDWR);
+-    if (low_fds[count] >= STDERR_FILENO)
++  // The parent owns all descriptors until spawn succeeds. Keep any
++  // vacant stdio slots occupied until the child has set up its streams.
++  struct SpawnFds {
++    int low[3] = {-1, -1, -1};
++    int slave = -1;
++    int master = -1;
++    ~SpawnFds() {
++      for (int fd : low) if (fd >= 0) close(fd);
++      if (slave >= 0) close(slave);
++      if (master >= 0) close(master);
++    }
++  } fds;
++
++  for (;;) {
++    int fd = posix_openpt(O_RDWR);
++    if (fd == -1) return;
++    if (fd > STDERR_FILENO) {
++      fds.master = fd;
+       break;
++    }
++    fds.low[fd] = fd;
+   }
+
+@@ -705,18 +720,12 @@
+               POSIX_SPAWN_SETSIGMASK |
+               POSIX_SPAWN_SETSID;
+-  *master = posix_openpt(O_RDWR);
+-  if (*master == -1) {
++  if (grantpt(fds.master) == -1 || unlockpt(fds.master) == -1) {
+     return;
+   }
+
+-  int res = grantpt(*master) || unlockpt(*master);
+-  if (res == -1) {
+-    return;
+-  }
+-
+   // Use TIOCPTYGNAME instead of ptsname() to avoid threading problems.
+-  int slave;
++  int& slave = fds.slave;
+   char slave_pty_name[128];
+-  res = ioctl(*master, TIOCPTYGNAME, slave_pty_name);
++  int res = ioctl(fds.master, TIOCPTYGNAME, slave_pty_name);
+   if (res == -1) {
+     return;
+@@ -748,5 +757,5 @@
+   posix_spawn_file_actions_adddup2(&acts, slave, STDERR_FILENO);
+   posix_spawn_file_actions_addclose(&acts, slave);
+-  posix_spawn_file_actions_addclose(&acts, *master);
++  posix_spawn_file_actions_addclose(&acts, fds.master);
+
+   posix_spawnattr_t attrs;
+@@ -779,6 +788,7 @@
+   posix_spawnattr_destroy(&attrs);
+
+-  for (; count > 0; count--) {
+-    close(low_fds[count]);
++  if (*err == 0) {
++    *master = fds.master;
++    fds.master = -1;
+   }
+ }
