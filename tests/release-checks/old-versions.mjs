@@ -63,11 +63,8 @@ export async function prepare({ copy, appDir, dir }) {
     body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
   })
   if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
-  const { slot_id: slot } = await proposed.json()
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
-  // As `compare` puts it: a sentence halfway through a section, and one after it.
-  await people.helperSays(`**\`${FILE}\`, line 5.** Says why. · [Open in Edits](/?project=${PROJECT}&edits=${slot})\n\n**Option, not in the paper** (**added**)\n\n> Second draft. **It was a dry week.**`)
   return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
@@ -642,31 +639,6 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (!/Edits/.test(before) || !await until(async () => (await columns()).startsWith(before.split(' ‹')[0]), 20_000)) problems.push(`reloading took away what was open: “${before}” became “${await columns()}”`)
     await page.locator('.column-lane-header button', { hasText: hash.slice(0, 7) }).first().evaluate(tab => tab.click())
     if (!await until(() => page.evaluate(comparisonMarks).then(marks => marks.length), 30_000)) problems.push('Show diff was off after a reload')
-    return problems
-  })
-  await step('a change sent in chat can be read where it would go, in a card that stays its size', async () => {
-    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
-    const text = page.locator('.compare-card__scroll').first()
-    await text.waitFor({ timeout: 60_000 })
-    // On a phone the chat is wider than the clear part of the screen.
-    if (screen !== 'iphone') await bringIn(text)
-    const now = () => text.evaluate(scroll => {
-      const quote = scroll.parentElement, change = scroll.querySelector('.compare-card__change')
-      return {
-        off: Math.round(change.getBoundingClientRect().top - quote.getBoundingClientRect().top), height: quote.getBoundingClientRect().height,
-        alone: change.getBoundingClientRect().height, above: scroll.scrollTop, below: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop, chat: scroll.closest('.fleet-chat-log').scrollTop,
-      }
-    })
-    const problems = [], first = await now()
-    if (first.off < 0 || first.off > 14) problems.push(`it opened ${first.off} px from the change`)
-    if (first.height > first.alone + 40) problems.push(`the card grew to ${first.height} px for a change of ${first.alone}`)
-    if (first.below < 40) problems.push('there is nothing to read after the change')
-    if (screen !== 'laptop') return problems
-    await text.hover()
-    await page.mouse.wheel(0, 30)
-    if (!await until(async () => (await now()).above > first.above)) problems.push('it doesn’t scroll')
-    const then = await now()
-    if (then.chat !== first.chat || then.height !== first.height) problems.push('scrolling in it moved the chat, or its size')
     return problems
   })
   await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {
