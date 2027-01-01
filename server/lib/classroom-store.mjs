@@ -241,14 +241,17 @@ export class ClassroomStore {
         -- instructor says where it belongs. 'sorted_into' is the row that made.
         problem TEXT, sorted_at TEXT, sorted_into TEXT,
         -- When the student pressed Submit, by their own computer's clock, if that was earlier.
-        pressed_at TEXT,
-        -- Which press of the button it was: sent again after a lost answer, it is the same one.
-        press TEXT
+        pressed_at TEXT
+      );
+      -- Which press of the button made each one, or found it here already: a
+      -- press sent again after a lost answer gets the same answer.
+      CREATE TABLE IF NOT EXISTS hand_in_presses (
+        press TEXT NOT NULL, student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        archive_file TEXT NOT NULL, PRIMARY KEY (student_id, press)
       );
       CREATE INDEX IF NOT EXISTS idx_hand_ins_student ON hand_ins(assignment_id, student_id, submitted_at);
       INSERT OR IGNORE INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title)
         SELECT archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title FROM submissions WHERE archive_file IS NOT NULL`)
-    if (!this.db.pragma('table_info(hand_ins)').some(column => column.name === 'press')) this.db.exec('ALTER TABLE hand_ins ADD COLUMN press TEXT')
     // Nothing here ever deletes a hand-in, so the database refuses to: not for a
     // script or a person at a prompt either, and not by way of a student or a
     // class. The table rebuild above drops whole tables, which this does not see.
@@ -1064,9 +1067,10 @@ export class ClassroomStore {
         // answer was lost: its receipt stands and nothing is reset, even when
         // another has come in since. So are the same bytes as the newest.
         const handIns = this.handIns(assignmentId, studentId), [latest] = handIns
-        const again = (press && handIns.find(handIn => handIn.press === press)) || (sha256 && latest?.sha256 === sha256 && latest)
+        const again = handIns.find(handIn => handIn.sha256 === sha256 && handIn.presses.includes(press)) || (sha256 && latest?.sha256 === sha256 && latest)
+        this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile)
         if (again) return { ...this.getSubmission(assignmentId, studentId), submittedAt: again.submittedAt, archiveFile: again.archiveFile, pagePath: again.pagePath, title: again.title }
-        this.#recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt, press })
+        this.#recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt })
         // One that began to arrive earlier but took longer is kept, and is not the newest.
         if (latest?.submittedAt > submittedAt) return { ...this.getSubmission(assignmentId, studentId), submittedAt, archiveFile, pagePath, title }
       }
@@ -1178,18 +1182,19 @@ export class ClassroomStore {
 
   /** Every hand-in of one student's in one homework, newest first. */
   handIns(assignmentId, studentId) {
-    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed,pressed_at AS pressedAt,press
+    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed,pressed_at AS pressedAt
       FROM hand_ins WHERE problem IS NULL AND assignment_id=? AND student_id=? ORDER BY submitted_at DESC, rowid DESC`)
-      .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed }))
+      .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed, presses: this.#pressesOf(row.archiveFile) }))
   }
 
   /**
    * Keep work that something was odd about, without touching what the student
    * has in that homework already. Sent again, it keeps its first receipt.
    */
-  keepOddHandIn({ archiveFile, assignmentId, studentId, contentRef, pagePath = null, title = null, sha256, problem, pressedAt = null, submittedAt = new Date().toISOString() }) {
+  keepOddHandIn({ archiveFile, assignmentId, studentId, contentRef, pagePath = null, title = null, sha256, problem, pressedAt = null, press = null, submittedAt = new Date().toISOString() }) {
     return this.db.transaction(() => {
       const again = this.db.prepare('SELECT archive_file AS archiveFile,submitted_at AS submittedAt FROM hand_ins WHERE student_id=? AND assignment_id=? AND sha256=? AND problem IS NOT NULL').get(studentId, assignmentId, sha256)
+      this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile)
       if (again) return again
       this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,problem,pressed_at)
         VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, problem, pressedAt)
@@ -1225,15 +1230,23 @@ export class ClassroomStore {
     })()
   }
 
-  #recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt, press = null }) {
-    this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,build_failed,pressed_at,press)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0, pressedAt, press)
+  #recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt }) {
+    this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,build_failed,pressed_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0, pressedAt)
+  }
+
+  #rememberPress(press, studentId, archiveFile) {
+    if (press) this.db.prepare('INSERT OR IGNORE INTO hand_in_presses(press,student_id,archive_file) VALUES (?,?,?)').run(press, studentId, archiveFile)
+  }
+
+  #pressesOf(archiveFile) {
+    return this.db.prepare('SELECT press FROM hand_in_presses WHERE archive_file=?').all(archiveFile).map(row => row.press)
   }
 
   /** Everything of one student's kept under a homework's name, odd or not, for somebody asking whether it arrived. */
   receipts(assignmentId, studentIds) {
-    const find = this.db.prepare('SELECT sha256,submitted_at AS submittedAt,problem FROM hand_ins WHERE assignment_id=? AND student_id=? ORDER BY submitted_at DESC')
-    return studentIds.flatMap(id => find.all(assignmentId, id))
+    const find = this.db.prepare('SELECT archive_file AS archiveFile,sha256,submitted_at AS submittedAt,problem FROM hand_ins WHERE assignment_id=? AND student_id=? ORDER BY submitted_at DESC')
+    return studentIds.flatMap(id => find.all(assignmentId, id)).map(({ archiveFile, ...row }) => ({ ...row, presses: this.#pressesOf(archiveFile) }))
   }
 
   submissionArtifact(contentRef) {

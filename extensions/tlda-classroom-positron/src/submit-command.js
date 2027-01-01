@@ -73,7 +73,7 @@ async function sendOne(work, waiting, newer) {
           detail: `The class server stopped answering. Your work is safe in ${work.file}. Check again in a minute, or submit again later: handing in twice does no harm.`,
         }, 'Check again')
         if (again !== 'Check again') return Boolean(newer())
-        const held = await askWhetherHandedIn({ ...homework, sha256: result.sha256 })
+        const held = await askWhetherHandedIn({ ...homework, sha256: result.sha256, press: result.press })
         if (held) result = { state: 'handed-in', submittedAt: held.submittedAt }
         else if (held === false) result = { ...result, state: 'not-handed-in' }
       }

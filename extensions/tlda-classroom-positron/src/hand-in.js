@@ -5,11 +5,15 @@ const { ClassroomUploadError, submitSubmissionArchive, latestHandIns } = require
 const NEVER_LEFT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ENETDOWN'])
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-/** Whether the server holds exactly these bytes: its receipt, `false` when it does not, or null when it cannot be asked. */
-async function askWhetherHandedIn({ server, assignmentId, classroomToken, sha256, list = latestHandIns }) {
+/**
+ * Whether these bytes, from this very press, arrived: the receipt, `false` when
+ * they did not, or null when the server cannot be asked. The same bytes from an
+ * earlier press say nothing about this one, when something else came in between.
+ */
+async function askWhetherHandedIn({ server, assignmentId, classroomToken, sha256, press, list = latestHandIns }) {
   try {
     const handIns = await list({ server, assignmentId, classroomToken })
-    return handIns && (handIns.find(handIn => handIn.sha256 === sha256) || false)
+    return handIns && (handIns.find(handIn => handIn.sha256 === sha256 && (!handIn.presses || handIn.presses.includes(press))) || false)
   } catch { return null }
 }
 
@@ -36,11 +40,11 @@ async function handIn({ archiveBytes, pagePath, pressedAt, press = randomUUID(),
       problem = error instanceof ClassroomUploadError ? error.message : null
       if (!NEVER_LEFT.has(error?.code)) anySent = true
       onDoubt()
-      held = await askWhetherHandedIn({ ...homework, sha256, list })
+      held = await askWhetherHandedIn({ ...homework, sha256, press, list })
       if (held) return { state: 'handed-in', submittedAt: held.submittedAt }
     }
   }
-  return { state: held === false || !anySent ? 'not-handed-in' : 'unknown', problem, sha256 }
+  return { state: held === false || !anySent ? 'not-handed-in' : 'unknown', problem, sha256, press }
 }
 
 module.exports = { handIn, askWhetherHandedIn }
