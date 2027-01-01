@@ -668,6 +668,11 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     const solutionsVersion = req.body?.solutionsVersion ? String(req.body.solutionsVersion) : row.solutionsVersion
     res.json(store.upsertAssignment({ ...row, solutionsDocKey, solutionsVersion, bookPageFile }))
   })
+  // Asked by the homework's posted page, which anybody can read.
+  router.get('/assignments/:assignmentId/place', (req, res) => {
+    res.set('Cache-Control', 'no-store').sendStatus(store.getAssignment(req.params.assignmentId) ? 204 : 404)
+  })
+
   router.use((req, res, next) => {
     const principal = resolvePrincipal(req, store)
     if (!principal) return res.status(401).json({ error: 'Unauthorized' })

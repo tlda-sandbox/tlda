@@ -37,6 +37,11 @@ export const NOTEBOOK_STYLES = `
 .nb-dialog ul { padding-inline-start: 1.25rem; }
 .nb-dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
 .nb-dialog .nb-button { font-size: 14px; opacity: 1; }
+/* A posted homework that is done on the class server. */
+.nb-place { margin: .6rem 0 1.4rem; font-size: 15px; }
+.nb-place .nb-hand-in { margin: 0; height: 34px; padding: 0 16px; font-size: 15px; opacity: 1; }
+.nb-place p { margin: .8rem 0 0; }
+.callout-answer[hidden] { display: none !important; }
 .nb-danger { color: var(--nb-red); opacity: .9; }
 @media (pointer: coarse) { .nb-button { min-width: 36px; height: 36px; } .nb-icon svg { width: 18px; height: 18px; } }
 

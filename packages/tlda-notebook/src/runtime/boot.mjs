@@ -4,7 +4,8 @@
 import { decodeEmbeddedQmdText, isTldaWorkspaceIframe } from '../core/standalone-notebook.mjs'
 import { createLocalStandaloneAdapter } from './local-standalone-adapter.mjs'
 import { createTldaClassroomAdapter } from './tlda-classroom-adapter.mjs'
-import { mountNotebook } from './notebook.mjs'
+import { hasPlace, homeworkPlace, showPlace } from './homework-place.mjs'
+import { addStyles, mountNotebook } from './notebook.mjs'
 
 export { mountNotebook, createLocalStandaloneAdapter, createTldaClassroomAdapter, decodeEmbeddedQmdText }
 
@@ -69,6 +70,13 @@ export async function start() {
         id: template.id.slice(4), template, question: document.getElementById(template.id.slice(4)),
       })),
     })
+  const place = homework && !apiBase ? homeworkPlace() : null
+  if (place && await hasPlace(place)) {
+    addStyles(document)
+    await showPlace(place, adapter)
+    root.dataset.tldaNotebook = 'posted'
+    return null
+  }
   const notebook = await mountNotebook({
     adapter,
     loadEditor: editorLoader(script),
