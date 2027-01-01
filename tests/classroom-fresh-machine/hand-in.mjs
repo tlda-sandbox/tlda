@@ -1,15 +1,18 @@
 // Hands in a made-up homework from a real, freshly installed editor, the way a
 // student does, against a private Classroom server on this machine. It prints
 // everything the editor says and exits 0 only when the server holds the work.
+// Given the folder the server reads its published homework from, it first works on
+// the homework in both places and presses Sync.
 //
-//   node hand-in.mjs <editor executable or .app> <homework.qmd> <evidence folder>
+//   node hand-in.mjs <editor executable or .app> <homework.qmd> <evidence folder> [publication folder]
 import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { strToU8, zipSync } from 'fflate'
 import { chromium } from 'playwright'
 
-const [app, sourceQmd, evidence] = process.argv.slice(2)
+const [app, sourceQmd, evidence, publication] = process.argv.slice(2)
 const API = 'http://127.0.0.1:7001/api/classroom', COURSE = 'gardening'
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const post = async (route, body, headers = {}) => (await fetch(API + route, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body: JSON.stringify(body) })).json()
@@ -22,6 +25,15 @@ const assignment = homeworkIn(sourceQmd)
 // The first run opens the class, and gives both homeworks their places in it.
 for (const id of instructor ? ['homework-plain', 'homework-with-r'].map(folder => homeworkIn(path.join(import.meta.dirname, folder, `${folder}.qmd`))) : []) {
   await post(`/courses/${COURSE}/assignments`, { id, title: id, dueAt: '2027-01-21T23:59:00-05:00' }, { 'x-tlda-student-token': instructor })
+}
+
+// The homework as the class site posts it: its page, and the files students download.
+if (publication) {
+  const stem = path.basename(sourceQmd, '.qmd'), handouts = path.join(publication, 'static', 'book', 'homework', 'handouts')
+  fs.mkdirSync(handouts, { recursive: true })
+  fs.writeFileSync(path.join(handouts, '..', `${stem}.html`), '<!doctype html><title>Homework</title><main></main>')
+  fs.writeFileSync(path.join(handouts, `${stem}-handout.zip`), zipSync({ [`${stem}/${stem}.qmd`]: strToU8(fs.readFileSync(sourceQmd, 'utf8')) }))
+  await post(`/courses/${COURSE}/assignments`, { id: assignment, title: 'Made-up homework', dueAt: '2099-01-21T23:59:00-05:00', bookPageFile: `homework/${stem}.html` }, { 'x-tlda-student-token': instructor })
 }
 
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'hand-in-'))
@@ -75,12 +87,34 @@ else spawn(app, ['--open-url', '--', link], { stdio: 'ignore' })
 if (await until(/open this URI|Connected to/i, 30_000)) await page.locator('.monaco-dialog-box').getByRole('button', { name: 'Open', exact: true }).click({ timeout: 3000 }).catch(() => {})
 await until(/Connected to/, 20_000)
 await page.screenshot({ path: path.join(evidence, `${name}-connected.png`) })
-const palette = process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P'
-await page.keyboard.press(palette)
-await page.waitForSelector('.quick-input-widget input')
-await page.keyboard.type('Homework: Submit', { delay: 20 }); await sleep(1500)
-await page.screenshot({ path: path.join(evidence, `${name}-command.png`) })
-await page.keyboard.press('Enter')
+const choose = async command => {
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P')
+  await page.waitForSelector('.quick-input-widget input')
+  await page.keyboard.type(command, { delay: 20 }); await sleep(1500)
+  await page.screenshot({ path: path.join(evidence, `${name}-${command.replace(/\W+/g, '-').toLowerCase()}.png`) })
+  await page.keyboard.press('Enter')
+}
+
+let synced = true
+if (publication) {
+  const draft = `${API}/assignments/${assignment}/draft/source`, headers = { 'content-type': 'application/json', 'x-tlda-student-token': enrollmentToken }
+  const website = async () => (await fetch(draft, { headers })).json()
+  const posted = await website()
+  // One answer is written on the website and the other in the editor's file.
+  const sent = await fetch(draft, { method: 'PUT', headers, body: JSON.stringify({ document: posted.document?.replace('Seven.', 'Seven, as the website says.'), revision: posted.revision, changeId: crypto.randomUUID() }) })
+  if (!sent.ok) console.log('the website did not save:', sent.status, posted.error || await sent.text())
+  fs.writeFileSync(qmd, fs.readFileSync(qmd, 'utf8').replace('Two.', 'Two, as the editor says.'))
+  await sleep(3000)
+  await choose('Homework: Sync')
+  await until(/Synced\.|could not|cannot|not synced|Git/i, 60_000)
+  const both = text => /Seven, as the website says\./.test(text) && /Two, as the editor says\./.test(text) && !/<{7}/.test(text)
+  const there = (await website()).document || '', here = fs.readFileSync(qmd, 'utf8')
+  synced = both(there) && both(here)
+  console.log(synced ? 'SYNCED BOTH WAYS' : `NOT SYNCED. The website has both answers: ${both(there)}. The file has both answers: ${both(here)}.`)
+  await page.screenshot({ path: path.join(evidence, `${name}-synced.png`) })
+}
+
+await choose('Homework: Submit')
 if (await until(/Handed in|Not handed in|didn’t build|Connect to your class/, 150_000) && said.some(line => /didn’t build/.test(line))) {
   await page.screenshot({ path: path.join(evidence, `${name}-not-built.png`) })
   await page.locator('.monaco-dialog-box').getByRole('button', { name: 'Submit anyway' }).click()
@@ -97,4 +131,4 @@ if (app.endsWith('.app')) {
   await sleep(2000)
 }
 else child.kill()
-process.exit(mine.ok ? 0 : 1)
+process.exit(mine.ok && synced ? 0 : 1)

@@ -12,3 +12,11 @@ How many beds are in the garden?
 ::: {#ans-beds .callout-answer}
 Seven.
 :::
+
+::: {#exr-gates .callout-exercise}
+How many gates does it have?
+:::
+
+::: {#ans-gates .callout-answer}
+Two.
+:::

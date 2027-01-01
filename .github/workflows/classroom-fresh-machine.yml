@@ -5,7 +5,7 @@ name: Classroom hand-in on a fresh machine
 on:
   workflow_dispatch:
   push:
-    branches: ['claude/admiring-planck-4l24rz']
+    branches: ['claude/admiring-planck-4l24rz', 'claude/admiring-planck-c55fxm']
     paths: ['extensions/tlda-classroom-positron/**', 'tests/classroom-fresh-machine/**', 'cli/lib/classroom-try*', '.github/workflows/classroom-fresh-machine.yml']
 
 permissions:
@@ -83,13 +83,15 @@ jobs:
           D="$RUNNER_TEMP/server"; mkdir -p "$D/files"
           if [ "$RUNNER_OS" = Windows ]; then D=$(cygpath -w "$D"); fi
           export TLDA_TOKEN_RW=made-up-operator TLDA_CLASSROOM_DB="$D/classroom.db" TLDA_CLASSROOM_FILES_DIR="$D/files" TLDA_CLASSROOM_ROOMS_DIR="$D/files"
+          mkdir -p "$RUNNER_TEMP/server/publication"; echo '{}' > "$RUNNER_TEMP/server/publication/manifest.json"
+          export TLDA_CLASSROOM_PUBLICATION_MANIFEST="$D/publication/manifest.json"
           export TLDA_CLASSROOM_CLIENT_LOG="$D/client.log" TLDA_CLASSROOM_PASSKEY_DEPLOYMENT=rehearsal PORT=7001 HOST=127.0.0.1
           nohup node --import tsx server/classroom-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
           for i in $(seq 40); do curl -fs http://127.0.0.1:7001/api/health && exit 0; sleep 1; done
           cat "$RUNNER_TEMP/server.log"; exit 1
-      - name: Editor only, homework without R
+      - name: Editor only, homework without R, synced with the website and handed in
         if: ${{ !cancelled() }}
-        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-plain/homework-plain.qmd "$RUNNER_TEMP/evidence"
+        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-plain/homework-plain.qmd "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/server/publication"
       - uses: quarto-dev/quarto-actions/setup@v2
         if: ${{ !cancelled() }}
       - uses: r-lib/actions/setup-r@v2
