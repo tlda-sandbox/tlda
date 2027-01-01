@@ -48,7 +48,7 @@ import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
-import { activeMintToken, applyMintCandidate, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
+import { activeMintToken, applyMintCandidate, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintActiveOptionKey, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
 import { getPref, setPref, subscribePref } from '../preferences'
 import { readabilityStyleVars } from '../readabilityProfile'
 import {
@@ -1127,12 +1127,15 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     accounts: seatAccounts.map(account => account.name),
     defaultAccount: selectedModelKind === 'agy' ? spawnModelInfo.defaultGeminiAccount : defaultClaudeAccount,
   }), [activeOptionSpecs, connectedDaemons, shownMintMachine, seatAccounts.map(account => account.name).join('\0'), selectedModelKind, spawnModelInfo.defaultGeminiAccount, defaultClaudeAccount])
-  const mintLabels = useMemo(() => mintOptionLabels(mintOptions, parsedSpawn.options || {}), [mintOptions, parsedSpawn.options])
+  const mintLabels = useMemo(() => {
+    const active = activeMintToken(spawnDoc)
+    return mintOptionLabels(mintOptions, parsedSpawn.options || {}, active.pos === 4 ? active.prefix : '')
+  }, [mintOptions, parsedSpawn.options, spawnDoc])
   const { pos: segPos, candidates: rawCandidates } = useMemo(() => {
     return getSegmentCandidates(spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels)
   }, [spawnDoc, projectList, spawnModels, mintOptions, primarySpawnModels])
   const activeOptionPrefix = segPos === 4 ? activeMintToken(spawnDoc).prefix : ''
-  const activeOptionKey = segPos === 4 ? (activeOptionPrefix.split(':')[0] || null) : null
+  const activeOptionKey = segPos === 4 ? mintActiveOptionKey(activeOptionPrefix, mintOptions) : null
   const accountUsage = (name: string) => claudeUsageForModel(
     spawnModelInfo.claudeAccounts.find(account => account.name === name)?.usage,
     selectedModelRow,

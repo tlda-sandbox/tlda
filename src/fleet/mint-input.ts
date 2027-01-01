@@ -167,11 +167,35 @@ export function splitMintOptions(options: Record<string, string>): { machine: st
   return { machine: machine || undefined, seat: seat || undefined, modelOptions }
 }
 
-/** The labelled row: each option with the value it will use, typed or default. */
-export function mintOptionLabels(specs: MintOptionSpecs, options: Record<string, string>): Array<{ key: string; value: string; typed: boolean }> {
+/**
+ * The option a pos-4 prefix is typing: the key before its colon, or — before
+ * any colon — the one option the prefix uniquely names (`eff` is effort).
+ */
+export function mintActiveOptionKey(prefix: string, specs: MintOptionSpecs): string | null {
+  if (!prefix) return null
+  const colon = prefix.indexOf(':')
+  if (colon >= 0) {
+    const key = prefix.slice(0, colon)
+    return Object.prototype.hasOwnProperty.call(specs, key) ? key : null
+  }
+  const lower = prefix.toLowerCase()
+  const keys = Object.keys(specs).filter(name => name.toLowerCase().startsWith(lower))
+  return keys.length === 1 ? keys[0] : null
+}
+
+/**
+ * The labelled row: each option with the value it will use, typed or default.
+ * An option being typed shows what is typed — including nothing yet after its
+ * colon — never its default: the default only reads as chosen once the token
+ * is left alone.
+ */
+export function mintOptionLabels(specs: MintOptionSpecs, options: Record<string, string>, activePrefix = ''): Array<{ key: string; value: string; typed: boolean }> {
+  const activeKey = mintActiveOptionKey(activePrefix, specs)
+  const activeValue = activePrefix.includes(':') ? activePrefix.slice(activePrefix.indexOf(':') + 1) : ''
   return Object.entries(specs).map(([key, spec]) => {
-    const typed = options[key]
-    return { key, value: typed || spec.default || '', typed: Boolean(typed) }
+    if (key === activeKey) return { key, value: activeValue, typed: true }
+    const present = Object.prototype.hasOwnProperty.call(options, key)
+    return { key, value: present ? options[key] : spec.default || '', typed: present }
   })
 }
 
