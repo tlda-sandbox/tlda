@@ -266,9 +266,17 @@ export function createGitProjectSync({
   // The manager's internal target may carry credentials. Both child-process
   // seams strip URL userinfo and pass the header in this invocation's env.
   // Retain error redaction for legacy configuration and server output.
+  function checkoutGitInvocation(args, options) {
+    // If the checkout's .git goes away while its watcher is alive, Git must
+    // fail here instead of finding a different repository above it.
+    const env = { ...process.env, ...options.env, GIT_DIR: path.resolve(sourceDir, '.git'), GIT_WORK_TREE: path.resolve(sourceDir) }
+    delete env.GIT_COMMON_DIR
+    return gitHttpInvocation(args, { ...options, cwd: sourceDir, env })
+  }
+
   async function git(args, options = {}) {
     try {
-      const invocation = gitHttpInvocation(args, { cwd: sourceDir, encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024, ...options })
+      const invocation = checkoutGitInvocation(args, { encoding: 'utf8', timeout: 120000, maxBuffer: 64 * 1024 * 1024, ...options })
       if (runGit) return await runGit(invocation.args, invocation.options)
       return await execFileImpl('git', invocation.args, invocation.options)
     } catch (error) {
@@ -322,7 +330,7 @@ export function createGitProjectSync({
       }
       let child
       try {
-        const invocation = gitHttpInvocation(args, { ...sourceOptions, cwd: sourceDir })
+        const invocation = checkoutGitInvocation(args, sourceOptions)
         child = spawn('git', invocation.args, invocation.options)
       } catch (spawnError) {
         reject(redactProcessError(spawnError))

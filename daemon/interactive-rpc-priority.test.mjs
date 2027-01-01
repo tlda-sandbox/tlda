@@ -250,7 +250,7 @@ test('interactive RPC on a project already queued in Phase 1 preparation promote
     server: 'http://unused.test',
     remoteUrlFor: () => 'remote.git',
     execFile: async (_cmd, args, options) => ({
-      stdout: args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n',
+      stdout: args.includes('--show-toplevel') || args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n',
     }),
     watch: () => fakeWatcher(),
     log: quietLog(),
@@ -320,7 +320,7 @@ test('same-project serialization is preserved: interactive RPC waits for in-flig
     server: 'http://unused.test',
     remoteUrlFor: () => 'remote.git',
     execFile: async (_cmd, args, options) => ({
-      stdout: args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n',
+      stdout: args.includes('--show-toplevel') || args.includes('--git-common-dir') ? options.cwd : args[0] === 'remote' && args.length === 1 ? 'tlda\n' : 'remote.git\n',
     }),
     watch: () => fakeWatcher(),
     log: quietLog(),

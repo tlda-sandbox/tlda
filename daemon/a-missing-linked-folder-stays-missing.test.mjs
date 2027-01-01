@@ -8,11 +8,12 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFile as execFileCb } from 'node:child_process'
-import { existsSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { createGitSyncManager } from './git-sync-manager.mjs'
+import { projectSyncHealth } from '../server/lib/source-sync-state.mjs'
 
 const execFile = promisify(execFileCb)
 const git = (cwd, ...args) => execFile('git', args, { cwd, encoding: 'utf8', timeout: 30_000 }).then(({ stdout }) => stdout.trim())
@@ -83,4 +84,57 @@ test("a source room's folder is still made for it", async t => {
   manager.bindSource('paper', working, { documentRoots: [] })
   await manager.sync([{ name: 'paper' }], { prepareOnly: true })
   assert.equal(existsSync(join(working, '.git')), true)
+})
+
+test('an existing link inside a checkout refuses before writing and only reports through project sync health', async t => {
+  const { root, folders, manager, told, watched } = await linkedProjects(t, 'outer')
+  const outer = realpathSync(folders.outer)
+  const nested = join(outer, 'nested')
+  mkdirSync(nested)
+  const bindings = join(root, 'bindings.json')
+  // Existing installations may already have linked a folder like this.
+  writeFileSync(bindings, JSON.stringify({ inner: { bindingId: 'legacy-inner', sourceDir: nested, documentRoots: ['main.md'] } }))
+  await git(outer, 'remote', 'add', 'tlda', join(root, 'outer.git'))
+  const hook = join(outer, '.git', 'hooks', 'post-commit')
+  const hookContent = '#!/bin/sh\nexit 0\n'
+  writeFileSync(hook, hookContent, { mode: 0o755 })
+  const refs = await git(outer, 'show-ref')
+  const head = await git(outer, 'symbolic-ref', 'HEAD')
+  const config = readFileSync(join(outer, '.git', 'config'), 'utf8')
+
+  await manager.sync([{ name: 'inner' }], { prepareOnly: true })
+  assert.deepEqual(watched, [])
+  assert.throws(() => manager.assertCanBindSource('new', nested), { code: 'ERR_SOURCE_DIR_INSIDE_REPO' })
+  await assert.rejects(manager.standOnWorkBranch('inner'), { code: 'ERR_SOURCE_DIR_INSIDE_REPO' })
+  await assert.rejects(manager.submit('inner'), { code: 'ERR_SOURCE_DIR_INSIDE_REPO' })
+  assert.equal((await manager.headChanged('inner')).reason, 'source-dir-inside-repo')
+  const state = (await manager.syncStates()).inner
+  const health = await projectSyncHealth('inner', { bindings: [{ daemonKey: 'test' }], connected: () => true, askDaemon: () => state })
+  assert.equal(health.ok, false)
+  assert.equal(health.sync, 'source-dir-inside-repo')
+  assert.ok(health.error.includes(nested) && health.error.includes(outer), health.error)
+  assert.deepEqual(told, [])
+  assert.equal(await git(outer, 'show-ref'), refs)
+  assert.equal(await git(outer, 'symbolic-ref', 'HEAD'), head)
+  assert.equal(readFileSync(hook, 'utf8'), hookContent)
+  assert.equal(readFileSync(join(outer, '.git', 'config'), 'utf8'), config)
+  assert.equal(existsSync(join(nested, '.git')), false)
+})
+
+test('a fresh source room inside a checkout initializes only its own Git root', async t => {
+  const { root, folders } = await linkedProjects(t, 'outer')
+  const outer = realpathSync(folders.outer)
+  const working = join(outer, 'data', 'paper', '.source-room', 'working')
+  const config = readFileSync(join(outer, '.git', 'config'), 'utf8')
+  const room = createGitSyncManager({
+    bindingsFile: join(root, 'room-bindings.json'), daemonId: 'source-room:paper', server: 'http://unused.test',
+    remoteUrlFor: () => join(root, 'server.git'), preserveAcceptedBuildTree: true, automaticEdits: false,
+    log: { info() {}, warn() {}, error() {} },
+  })
+  t.after(() => room.closeAll())
+  room.bindSource('paper', working)
+  await room.sync([{ name: 'paper' }], { prepareOnly: true })
+  assert.equal(await git(working, 'rev-parse', '--show-toplevel'), working)
+  assert.equal(await git(working, 'remote', 'get-url', 'tlda'), join(root, 'server.git'))
+  assert.equal(readFileSync(join(outer, '.git', 'config'), 'utf8'), config)
 })

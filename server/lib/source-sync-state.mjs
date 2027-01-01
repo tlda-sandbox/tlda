@@ -37,6 +37,7 @@ export async function projectSyncHealth(project, { bindings = [], connected, ask
       continue
     }
     if (state?.state === 'saving') continue
+    if (state?.state === 'source-dir-inside-repo') return { ok: false, sync: state.state, error: state.reason }
     if (state?.state !== 'read') {
       unknown.push(state?.reason || `${binding.daemonKey} gave no reading`)
       continue
