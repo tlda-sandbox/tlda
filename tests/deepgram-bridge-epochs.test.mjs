@@ -32,9 +32,9 @@ const MOCK_SDK = `import { EventEmitter } from 'node:events';
       }
       const c = new EventEmitter();
       let armed = false;
-      const result = (transcript, extra) => setTimeout(() => c.emit('message', {
+      const result = (transcript, extra, words = []) => setTimeout(() => c.emit('message', {
         type: 'Results', start: .1, duration: .2, ...extra,
-        channel: { alternatives: [{ transcript, words: [] }] },
+        channel: { alternatives: [{ transcript, words }] },
       }), 5);
       c.socket = { readyState: 1, send(data) {
         if (typeof data === 'string') {
@@ -45,6 +45,13 @@ const MOCK_SDK = `import { EventEmitter } from 'node:events';
           return;
         }
         c.heard = (c.heard ?? []).concat(data[0]);
+        if (data[0] === 81 && idx === 0) {
+          result('first', { is_final: false }, [{ word: 'first', start: 0, end: .15 }]);
+          result('', { is_final: true });
+        }
+        if (data[0] === 82 && idx === 1) {
+          result('second', { is_final: true }, [{ word: 'second', start: 0, end: .1 }]);
+        }
         if (data[0] === 5) result('heard ' + c.heard.join(' '), { is_final: false });
         if (data[0] === 1) result('held words', { is_final: false });
         if (data[0] === 2) result('Fresh words.', { is_final: true, speech_final: true, from_finalize: false });
@@ -252,6 +259,48 @@ test('when Deepgram drops, sound it never answered goes to the new session first
     assert.ok(messages.findLastIndex(m => m.type === 'epoch_ready') < messages.indexOf(words))
     assert.equal(messages.filter(m => m.type === 'epoch_ready' && m.epoch === 1).length, 2)
   })
+})
+
+test('a delayed word leaves later frames for the next recognizer on the same browser socket', async () => {
+  await withBridge(async ({ ws, waitFor }) => {
+    ws.send(JSON.stringify({ type: 'speech_epoch', epoch: 1 }))
+    await waitFor(m => m.type === 'epoch_ready')
+    ws.send(frame(80))
+    ws.send(JSON.stringify({ type: 'timed_audio', endMs: 1234, audio: frame(81).toString('base64') }))
+    ws.send(frame(83))
+    const first = await waitFor(m => m.text === 'first')
+    ws.send(frame(4))
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    ws.send(frame(82))
+    ws.send(frame(5))
+    const heard = await waitFor(m => m.text?.startsWith('heard'))
+    assert.equal(heard.text, 'heard 81 83 82 5', 'keep the frame crossing the last word, even after an empty result')
+    assert.equal(first.answeredPcmBytes, 3200)
+    const second = await waitFor(m => m.text === 'second')
+    assert.equal(second.answeredPcmBytes, 6400, 'the replayed frame keeps its original browser offset')
+  }, { connectScript: 'ok,ok' })
+})
+
+test('only a timed final retires sticky-only audio across an upstream drop', async () => {
+  await withBridge(async ({ ws, waitFor }) => {
+    ws.send(JSON.stringify({ type: 'speech_epoch', epoch: 1 }))
+    ws.send(JSON.stringify({ type: 'start', transcriptOnly: true }))
+    await waitFor(m => m.type === 'epoch_ready')
+    const timed = (tag, endMs) => ws.send(JSON.stringify({ type: 'timed_audio', endMs, audio: frame(tag).toString('base64') }))
+    timed(80, 1100)
+    timed(81, 1200)
+    const guess = await waitFor(m => m.text === 'first')
+    ws.send(frame(4))
+    await new Promise(resolve => setTimeout(resolve, 1100))
+    timed(82, 1300)
+    ws.send(frame(5))
+    const heard = await waitFor(m => m.text?.startsWith('heard'))
+    assert.equal(heard.text, 'heard 80 81 82 5')
+    assert.equal(guess.answeredPcmBytes, 0)
+    const final = await waitFor(m => m.text === 'second')
+    assert.equal(final.answeredPcmBytes, 3200)
+    assert.equal(final.words[0].endMs, 1100)
+  }, { connectScript: 'ok,ok' })
 })
 
 test('sound held through a drop is not sent after an explicit start', async () => {

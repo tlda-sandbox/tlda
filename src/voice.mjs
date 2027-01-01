@@ -681,16 +681,25 @@ function advanceSpeechEpoch(reason) {
   notifyBridgeOfSpeechEpoch({ edit: keep })
 }
 
-// Sound sent since the recognizer last answered. If its connection dies, the words in
-// it were never heard, so it is sent again on the next one. Sound from before the last
-// answer is not: its words can be on screen already. While someone talks an answer
-// comes every second or so, so a few seconds is plenty.
+// Count local PCM bytes on this browser socket, across edits, recognizer restarts
+// and replays. A delayed transcript can cover only part of what we already sent.
 const UNANSWERED_PCM_MAX_BYTES = 5 * PCM_BYTES_PER_SECOND
+let _sentPcmBytes = 0
 let _unansweredPcm = []
 function noteSentPcm(chunk) {
-  _unansweredPcm.push(chunk)
-  let bytes = _unansweredPcm.reduce((sum, sent) => sum + sent.byteLength, 0)
-  while (bytes > UNANSWERED_PCM_MAX_BYTES) bytes -= _unansweredPcm.shift().byteLength
+  _sentPcmBytes += chunk.byteLength
+  _unansweredPcm.push({ chunk, end: _sentPcmBytes })
+  while (_unansweredPcm.length) {
+    const first = _unansweredPcm[0]
+    if (_sentPcmBytes - first.end + first.chunk.byteLength <= UNANSWERED_PCM_MAX_BYTES) break
+    _unansweredPcm.shift()
+  }
+}
+
+function noteAnsweredPcm(through) {
+  // Older bridges send no offset. Keep their original replay boundary.
+  if (through === undefined) through = _sentPcmBytes
+  while (_unansweredPcm.length && _unansweredPcm[0].end <= through) _unansweredPcm.shift()
 }
 
 // Every discard of queued speech goes through here, with the boundary that caused
@@ -1439,6 +1448,7 @@ function hideDontSpeak() {
 function dgStartMsg() {
   return JSON.stringify({
     type: 'start',
+    transcriptOnly: _transcriptOnly,
     idleMs: getPref('voice-idle-cutoff-ms'),
     prerollMs: getPref('voice-preroll-ms'),
     resumeRms: getPref('voice-resume-rms'),
@@ -4214,7 +4224,7 @@ function showPendingTrickleWords(options = undefined) {
 
 function voiceConnectionLost(reason) {
   keepWordsWithNoFinalComing(reason)
-  const unanswered = _unansweredPcm
+  const unanswered = _unansweredPcm.map(frame => frame.chunk)
   _unansweredPcm = []
   if (!unanswered.length) return
   _deepgramAudioBacklog.putBack(_speechEpoch, unanswered)
@@ -4427,6 +4437,8 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     // Before composer epoch/content guards: these words belong to captured
     // audio, including a late final after Wrap, not to the current text field.
     if (relay === _deepgramWs) {
+      // Replay drains on epoch_ready, before the connected status arrives.
+      if (msg.type === 'hello' && msg.recordingTranscript === 1) _timedAudioSupported = true
       if (msg.type === 'hello' && msg.participantTranscripts === 1) {
         _participantTranscriptsSupported = true
         _collaboratorTranscriptCapture?.reconcile()
@@ -4478,7 +4490,13 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
             : msg.words
           for (const sink of _recordingTranscripts) sink.result({ final: !!msg.is_final, words })
         }
-        if (_transcriptOnly) return
+        // A sticky that opened the microphone stores only timed finals. A
+        // sticky observing dictation shares the composer's interim text.
+        if (_transcriptOnly) {
+          if (msg.is_final && msg.words?.length && Number.isSafeInteger(msg.answeredPcmBytes)
+              && _deepgramRecoveringEpoch !== msg.epoch) noteAnsweredPcm(msg.answeredPcmBytes)
+          return
+        }
       }
       if (msg.type === 'epoch_error' || msg.type === 'epoch_loss' || (msg.type === 'status' && msg.status === 'error')) {
         recordingTranscriptError('The voice service interrupted transcription; the recording is still available.')
@@ -4514,7 +4532,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         vlog('DROPPED transcript (from a lost session)', { text: vtail(msg.text, 60) })
         return
       }
-      _unansweredPcm = []
+      if (msg.text) noteAnsweredPcm(msg.answeredPcmBytes)
     }
 
     if (msg.type === 'epoch_ready') {
@@ -5253,6 +5271,7 @@ function connectDeepgramBridge(generation) {
     // The origin identifies the failing route without logging auth query params.
     vlog('bridge WS connecting', { origin: new URL(bridgeUrl).origin, timeoutMs: DEEPGRAM_CONNECT_TIMEOUT_MS })
     _timedAudioSupported = false
+    _sentPcmBytes = 0
     _deepgramWs = relay
     const timer = setTimeout(() => {
       if (_deepgramConnectDeadline?.timer !== timer || _deepgramWs !== relay ||
@@ -6806,6 +6825,7 @@ export const __test = {
   connectBridge() { connectDeepgramBridge(_deepgramRelayGeneration) },
   // A stand-in relay socket with the bridge already acknowledging the current epoch.
   setRelaySocket(ws) {
+    _sentPcmBytes = 0
     _deepgramWs = ws
     _deepgramRelayConnected = true
     _deepgramRecognizerRelay = ws
@@ -6881,6 +6901,8 @@ export const __test = {
   replaceDeepgramMicStream(opts) { return replaceDeepgramMicStream(opts) },
   noteDeepgramPcmFrameForTest(hasNonZero, atMs) { _deepgramSuppressionMonitor?.notePcmFrame(hasNonZero, atMs) },
   resetForVoiceTest() {
+    _sentPcmBytes = 0
+    _unansweredPcm = []
     _soundMsSinceFinal = 0
     _voiceFrames = newVoiceFrames()
     _voiceTransitions.reset()
