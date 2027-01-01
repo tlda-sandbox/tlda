@@ -4,7 +4,7 @@
 import { decodeEmbeddedQmdText, isTldaWorkspaceIframe } from '../core/standalone-notebook.mjs'
 import { createLocalStandaloneAdapter } from './local-standalone-adapter.mjs'
 import { createTldaClassroomAdapter } from './tlda-classroom-adapter.mjs'
-import { hasPlace, homeworkPlace, showPlace } from './homework-place.mjs'
+import { classIsOn, homeworkPlace, showPlace } from './homework-place.mjs'
 import { addStyles, mountNotebook } from './notebook.mjs'
 
 export { mountNotebook, createLocalStandaloneAdapter, createTldaClassroomAdapter, decodeEmbeddedQmdText }
@@ -63,6 +63,7 @@ export async function start() {
       qmdUrl: script?.dataset.qmdUrl || '',
       qmdFilename: script?.dataset.qmdFilename || '',
       handoutUrl: script?.dataset.handoutUrl || '',
+      repository: homework || preview ? undefined : script?.dataset.repository || '',
       rContext: document.getElementById('tlda-deck-r-context')?.textContent || '',
       documentTitle: document.title || '',
       editableScope: homework ? 'answers-only' : 'document',
@@ -71,7 +72,7 @@ export async function start() {
       })),
     })
   const place = homework && !apiBase ? homeworkPlace() : null
-  if (place && await hasPlace(place)) {
+  if (place && classIsOn(place)) {
     addStyles(document)
     await showPlace(place, adapter)
     root.dataset.tldaNotebook = 'posted'

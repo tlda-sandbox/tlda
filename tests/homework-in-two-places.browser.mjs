@@ -124,6 +124,8 @@ const until = async (check, ms = 12_000) => {
 }
 const times = (text, part) => text.split(part).length - 1
 
+const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+
 test('two devices slowly typing in one answer keep every word of both, once', { timeout: 60_000 }, async () => {
   const { open, saved } = student()
   const laptop = await open(await device()), tablet = await open(await device())
@@ -289,7 +291,6 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   // Beside the answer on a phone; in the corner of the screen, over the canvas, elsewhere.
   const over = size.viewport.width > 600 ? page : on(page)
   await over.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
-  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
   const [chooser] = await Promise.all([page.waitForEvent('filechooser'), over.getByRole('button', { name: 'Choose photo or PDF' }).click()])
   await chooser.setFiles({ name: 'beds on paper.png', mimeType: 'image/png', buffer: picture })
   assert.ok(await until(async () => /!\[[^\]]*\]\([^)]+\)/.test(await one.saved())), await one.saved())
@@ -593,31 +594,50 @@ test('where tldraw’s license does not cover the address, the homework is a pla
   assert.equal(await licensed.locator('.classroom-reader iframe').count(), 1)
 })
 
-test('the posted page takes answers only until the class server has the homework, and keeps the ones typed there', { timeout: 60_000, skip: plain && 'the same page either way' }, async () => {
-  const source = `---\ntitle: Homework\ntlda-classroom-server: "${origin}"\ntlda-classroom-assignment: "posted"\n---\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n:::\n`
-  const posted = '<!doctype html><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></main>'
-    + `<script type="application/x-quarto-qmd" data-hw-notebook-source>${source}</script><script src="classroom-notebook.js" data-hw-notebook></script>`
+test('the posted page takes answers until the class goes over to its server, and nothing typed there is lost', { timeout: 60_000, skip: plain && 'the same page either way' }, async () => {
+  const source = `---\ntitle: Homework\ntlda-classroom-server: "${origin}"\ntlda-classroom-assignment: "hw"\n---\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n:::\n`
+  // The publisher gives every page a link to the app, which says where the class is.
+  let app = '/app.html'
+  const posted = () => '<!doctype html><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></main>'
+    + `<a class="presentation-mode-switch" href="${app}" hidden>App</a><script type="application/x-quarto-qmd" data-hw-notebook-source>${source}</script><script src="classroom-notebook.js" data-hw-notebook></script>`
   const site = createServer((request, response) => request.url.startsWith('/classroom-notebook.js')
     ? response.writeHead(200, { 'content-type': 'text/javascript' }).end(readFileSync(built('classroom-notebook.js')))
-    : response.writeHead(200, { 'content-type': 'text/html' }).end(posted))
+    : response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(posted()))
   await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
   try {
     const page = await (await device()).newPage()
+    let down = true
+    await page.route(`${origin}/**`, route => down ? route.abort() : route.continue())
     const open = async state => { await page.goto(`http://127.0.0.1:${site.address().port}/hw.html`); await page.locator(`html[data-tlda-notebook="${state}"]`).waitFor() }
     await open('ready')
     await page.locator('#ans-exr-one .nb-empty, #ans-exr-one .nb-piece').first().click()
+    await page.locator('.cm-content').waitFor()
     await page.keyboard.type('Typed on the posted page.')
+    await page.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
+    const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose photo or PDF' }).click()])
+    await chooser.setFiles({ name: 'paper.png', mimeType: 'image/png', buffer: picture })
+    await page.locator('#ans-exr-one img').waitFor()
     assert.ok(await until(async () => /Saved locally/.test(await page.locator('.nb-bar > output').innerText())))
+    await open('ready')
+    assert.match(await page.locator('#ans-exr-one').innerText(), /Typed on the posted page/)
 
-    backend.store.upsertAssignment({ id: 'posted', courseId: 'gardening', title: 'Posted', dueAt: '2027-01-21', bookPageFile: 'homework/hw.html' })
+    // The class goes over, and its server is away for a moment.
+    app = `${origin}/app.html?location=hw.html`
     await open('posted')
     assert.match(await page.locator('#exr-one').innerText(), /Explain/)
     assert.equal(await page.locator('#ans-exr-one').isVisible(), false)
-    assert.match(await page.locator('.nb-place').innerText(), /You typed answers on this page before/)
-    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download them' }).click()])
-    assert.match(Object.entries(unzipSync(readFileSync(await download.path()))).filter(([name]) => name.endsWith('.qmd')).map(([, bytes]) => strFromU8(bytes)).join(), /Typed on the posted page/)
-    assert.equal(await page.getByRole('link', { name: 'Do this homework' }).getAttribute('href'), `${origin}/classroom/assignments/posted/draft`)
-    await page.route('**/posted/place', route => route.abort())
+    const place = page.locator('.nb-place')
+    assert.ok(await until(async () => /The class server isn’t answering\. Your work there is safe\. Try again in a few minutes\./.test(await place.innerText())), await place.innerText())
+    down = false
     await open('posted')
+    await sleep(500)
+    assert.doesNotMatch(await place.innerText(), /isn’t answering/)
+    assert.match(await place.innerText(), /You typed answers on this page before/)
+    assert.equal(await page.getByRole('link', { name: 'Do this homework' }).getAttribute('href'), `${origin}/classroom/assignments/hw/draft`)
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Download them' }).click()])
+    const files = unzipSync(readFileSync(await download.path())), names = Object.keys(files)
+    const text = strFromU8(files[names.find(name => name.endsWith('.qmd'))])
+    const [, photo] = /Typed on the posted page\.[^]*!\[[^\]]*\]\(<?([^)>]+)>?\)/.exec(text) || []
+    assert.ok(photo && files[names.find(name => name.endsWith(`/${photo}`))]?.length, `the photo did not come along: ${names}`)
   } finally { site.close() }
 })

@@ -571,6 +571,11 @@ function Meta(meta)
   if notebook_id and notebook_id ~= "" then
     attribs["data-notebook-id"] = notebook_id
   end
+  -- Only for a page published somewhere other than github.io, whose address says it.
+  local repository = stringify_meta(cfg["repository"])
+  if repository and repository ~= "" then
+    attribs["data-repository"] = repository
+  end
   if pdfjs_base and pdfjs_base ~= "" then
     attribs["data-pdfjs-base"] = pdfjs_base
   end

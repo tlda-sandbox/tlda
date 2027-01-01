@@ -218,6 +218,7 @@ export function createLocalStandaloneAdapter({
   qmdUrl = '',
   qmdFilename = '',
   handoutUrl = '',
+  repository = undefined,
   rContext = '',
   documentTitle = '',
   editableScope = 'document',
@@ -348,6 +349,7 @@ export function createLocalStandaloneAdapter({
 
   return {
     name: 'local-standalone',
+    repository,
     storageKey: key,
     qmdFilename: resolvedQmdFilename,
     cacheKey: `standalone:${key}`,

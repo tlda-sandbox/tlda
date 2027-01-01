@@ -14,17 +14,14 @@ export function homeworkPlace() {
 }
 
 /**
- * Whether that server has this homework. Once it has said so it is remembered,
- * so that the posted page does not take answers while the server is away.
+ * Whether the class has gone over to that server. The publisher decides, with
+ * the address it gives every page's App link: a server that does not answer is
+ * as likely to be down for ten minutes as not to be up yet, and a page that took
+ * answers in the meantime would leave a student with two halves of a homework.
  */
-export async function hasPlace({ server, id }) {
-  const key = `tlda-homework-place:${server}/${id}`
-  try {
-    const { status } = await fetch(`${server}/api/classroom/assignments/${id}/place`, { credentials: 'omit', signal: AbortSignal.timeout(5000) })
-    if (status === 204) { try { localStorage.setItem(key, '1') } catch { /* asked again next time */ } return true }
-    if (status === 404) return false
-  } catch { /* not answering */ }
-  try { return localStorage.getItem(key) === '1' } catch { return false }
+export function classIsOn({ server }) {
+  const app = document.querySelector('a.presentation-mode-switch')
+  return Boolean(app) && new URL(app.href).origin === server
 }
 
 /**
@@ -34,16 +31,21 @@ export async function hasPlace({ server, id }) {
 export async function showPlace({ server, id }, adapter) {
   const boxes = [...document.querySelectorAll('[id^="ans-"].callout-answer')]
   const draft = await adapter.openDraft(() => {}).catch(() => null)
-  const bar = element('div', { className: 'nb-ui nb-place' },
-    element('a', { className: 'nb-button nb-text-button nb-hand-in', href: `${server}/classroom/assignments/${id}/draft`, target: '_top' }, 'Do this homework'))
-  if (draft?.hasLocalEdits) {
-    const notice = element('span', { role: 'status' }, 'You typed answers on this page before. They’re still in this browser, and aren’t handed in. ')
-    const download = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in' }, 'Download them')
-    download.addEventListener('click', () => void adapter.downloadZip(draft.document).catch(error => { notice.textContent = `They could not be downloaded. ${error.message} ` }))
-    bar.append(element('p', {}, notice, download))
+  const button = { type: 'button', className: 'nb-button nb-text-button nb-hand-in' }
+  const line = (words, label) => {
+    const said = element('span', { role: 'status' }, `${words} `)
+    const download = element('button', { ...button, onclick: () => void adapter.downloadZip(draft?.document || '').catch(error => { said.textContent = `That could not be downloaded. ${error.message} ` }) }, label)
+    return element('p', {}, said, download)
   }
+  const bar = element('div', { className: 'nb-ui nb-place' },
+    element('a', { ...button, type: null, href: `${server}/classroom/assignments/${id}/draft`, target: '_top' }, 'Do this homework'))
+  if (draft?.hasLocalEdits) bar.append(line('You typed answers on this page before. They’re still in this browser, and aren’t handed in.', 'Download them'))
   const title = document.querySelector('#title-block-header')
   if (title) title.after(bar)
   else (document.querySelector('.callout-exercise') || boxes[0]).before(bar)
   for (const box of boxes) box.hidden = true
+
+  const answered = await fetch(`${server}/api/classroom/assignments/${id}/place`, { credentials: 'omit', signal: AbortSignal.timeout(8000) })
+    .then(response => response.ok, () => false)
+  if (!answered) bar.firstChild.after(line('The class server isn’t answering. Your work there is safe. Try again in a few minutes.', 'Download the homework'))
 }

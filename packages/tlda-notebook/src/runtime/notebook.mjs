@@ -20,6 +20,7 @@ import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
 import { joinCanvas, onCanvas, scrollPage } from './canvas.mjs'
+import { copyButton } from './copy.mjs'
 import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
 
@@ -61,7 +62,7 @@ function createNotices(host) {
   return {
     say(message) { said.textContent = ''; said.textContent = message },
     tell: message => show(message),
-    error: (message, { retry = null } = {}) => show(message, retry && { label: 'Retry', run: retry }),
+    error: (message, { retry = null, label = 'Retry' } = {}) => show(message, retry && { label, run: retry }),
     destroy: () => area.remove(),
   }
 }
@@ -477,6 +478,10 @@ export async function mountNotebook({
   // Without a keyboard Vim has no use, unless it is on and has to be turned off.
   if (!onPhone() || vimOn) tools.append(vimButton())
   if (download.items.childNodes.length) tools.append(download.root)
+  if (adapter.repository !== undefined) {
+    const get = () => void adapter.downloadZip(currentText()).catch(error => notices.error(`Download failed. ${error.message}`))
+    tools.append(copyButton({ named: adapter.repository, edited: () => currentText() !== draft.publishedDocument, download: get, notices, bar }))
+  }
   if (typeof adapter.handIn === 'function') {
     const receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
     const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
