@@ -64,7 +64,6 @@ function FleetAgentMachineIcon({ machine }: { machine: string }) {
         {kind === 'desktop' && <><rect x="2" y="2.5" width="12" height="8.5" rx="1" /><path d="M8 11v2.5M4.5 13.5h7" /></>}
         {kind === 'cloud' && <path d="M5 13a3 3 0 0 1-.5-5.95A4.5 4.5 0 0 1 13.3 8 2.75 2.75 0 0 1 11.5 13Z" />}
         {kind === 'server' && <><rect x="2.5" y="3" width="11" height="4" rx="1" /><rect x="2.5" y="9" width="11" height="4" rx="1" /><circle cx="5" cy="5" r="0.7" fill="currentColor" stroke="none" /><circle cx="5" cy="11" r="0.7" fill="currentColor" stroke="none" /></>}
-        {kind === 'box' && <><rect x="3" y="3" width="10" height="10" rx="1.5" /><circle cx="8" cy="8" r="0.8" fill="currentColor" stroke="none" /></>}
       </svg>
     </span>
   )

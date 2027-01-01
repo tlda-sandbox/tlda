@@ -70,6 +70,9 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
   if (!target && (!activeMove || activeMove.state === 'error')) return null
   const accounts = target && offer?.key === targetKey ? offer.accounts : []
   const single = accounts.length === 1 && accounts[0].available && accounts[0].limited === undefined && !accounts[0].owner ? accounts[0].name : null
+  // Only seats that can be used are named, one with room first.
+  const usableAccounts = accounts.filter(row => row.available)
+    .sort((a, b) => Number(Boolean(a.limited)) - Number(Boolean(b.limited)))
   const noOffer = target && offerError?.key === targetKey ? offerError.message : null
   const observed = target ? Date.parse(target.at) : NaN
   const period = target ? usageLimitPeriod(target.text) : null
@@ -131,32 +134,26 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
           {' '}now; remaining usage on {single} is unknown.
         </>
       )}
-      {!single && accounts.length > 0 && (!activeMove || activeMove.state === 'error') && (
-        <> Move to {accounts.map((row, index) => (
+      {!single && usableAccounts.length > 0 && (!activeMove || activeMove.state === 'error') && (
+        <> Move to {usableAccounts.map((row, index) => (
           <span key={row.name}>
             {index > 0 && ' · '}
-            {row.available ? (
-              <span
-                className="fleet-dead-reanimate fleet-usage-limit-choice"
-                role="button"
-                tabIndex={0}
-                aria-label={`Move to ${row.name}`}
-                onPointerUp={e => {
-                  e.stopPropagation()
-                  if (e.button === 0) void trigger(row.name)
-                }}
-                onKeyDown={e => {
-                  if (e.key !== 'Enter' && e.key !== ' ') return
-                  e.preventDefault()
-                  e.stopPropagation()
-                  if (!e.repeat) void trigger(row.name)
-                }}
-              >{row.name}{row.owner ? ` (${row.owner})` : ''}{row.limited ? ' — appears full' : ''}</span>
-            ) : (
-              <span className="fleet-usage-limit-choice is-unavailable" aria-disabled="true"
-                title={row.reason || `${row.name} is unavailable`}
-              >{row.name}{row.owner ? ` (${row.owner})` : ''} — unavailable</span>
-            )}
+            <span
+              className="fleet-dead-reanimate fleet-usage-limit-choice"
+              role="button"
+              tabIndex={0}
+              aria-label={`Move to ${row.name}`}
+              onPointerUp={e => {
+                e.stopPropagation()
+                if (e.button === 0) void trigger(row.name)
+              }}
+              onKeyDown={e => {
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                e.stopPropagation()
+                if (!e.repeat) void trigger(row.name)
+              }}
+            >{row.name}{row.owner || row.limited ? ` (${[row.owner, row.limited ? 'full' : ''].filter(Boolean).join(', ')})` : ''}</span>
           </span>
         ))}.</>
       )}

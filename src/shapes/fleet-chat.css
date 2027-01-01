@@ -7357,9 +7357,6 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
 .fleet-chat-shape .fleet-usage-limit-notice .fleet-dead-reanimate {
   pointer-events: auto;
 }
-.fleet-chat-shape .fleet-usage-limit-choice.is-unavailable {
-  opacity: var(--ui-tone-rest);
-}
 .fleet-chat-shape .fleet-dead-agent-notice-error {
   color: #d56a6a;
 }
