@@ -19,6 +19,11 @@ export function chatMessagesMode(binding) {
   return 'none'
 }
 
+/** With `chatMessagesSince`, a chat that reads everybody's messages reads none
+ * from before that moment. A record without a readable time is from before. */
+export const beforeChatMessagesSince = (binding, timestamp) => isOutsideChat(binding) && binding.chatMessagesSince !== undefined
+  && !(Date.parse(timestamp) >= Date.parse(binding.chatMessagesSince))
+
 /** Is this project on the chat's list? */
 export const listedForChat = (binding, project) => Array.isArray(binding?.chatProjects) && binding.chatProjects.includes(project)
 
@@ -80,10 +85,11 @@ function* projectsPointedAt(value) {
 }
 const metadataOf = event => typeof event?.metadata === 'string' ? JSON.parse(event.metadata) : event?.metadata || {}
 
-/** Records of an agent's commands, and finished views of a project the chat may
- * not read. A view that does not say which project it is of is withheld. */
+/** Records of an agent's commands, records from before `chatMessagesSince`, and
+ * finished views of a project the chat may not read. A view that does not say
+ * which project it is of is withheld. */
 export function withheldFromOutsideChat(event, studentProject, binding) {
-  if (event.type === 'activity') return true
+  if (event.type === 'activity' || beforeChatMessagesSince(binding, event.timestamp)) return true
   const metadata = metadataOf(event)
   if (metadata.type !== 'mailbox_complete') return false
   if (metadata.mailbox_kind === 'document-view' && !listedForChat(binding, metadata.detail?.project)) return true
@@ -94,7 +100,7 @@ export function withheldFromOutsideChat(event, studentProject, binding) {
  * or points at a project that is not on the chat's list. Withholding one too
  * many is fine here. */
 export function attachmentWithheld(event, studentProject, binding) {
-  if (event.type === 'activity') return true
+  if (event.type === 'activity' || beforeChatMessagesSince(binding, event.timestamp)) return true
   const metadata = metadataOf(event), said = [...strings([event.text, metadata])]
   if (metadata.context?.project && !listedForChat(binding, metadata.context.project)) return true
   for (const project of projectsPointedAt(said)) if (!listedForChat(binding, project)) return true
@@ -164,7 +170,8 @@ function eventParticipants(event) {
 }
 
 /** Per-binding message access and send-destination policy for outside chats.
- * - `chatMessages: 'all'` preserves full Claude access (minus withheld records).
+ * - `chatMessages: 'all'` preserves full Claude access (minus withheld records),
+ *   and reads nothing from before `chatMessagesSince` when that is set.
  * - `chatMessages: 'own'` limits reads to this connector's own conversations and
  *   refuses sending to (or reading from) excluded agents, class/student-project
  *   agents, and newer agents registered after `chatExcludedAgentsFile` was written.
@@ -202,8 +209,19 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
     return (await checkAgentForOwn(binding, agentId, opts)).allowed
   }
 
+  /** From a set date on: is this record, or the one it amends, from before? An
+   * amendment carries the original's text, so its own date is not enough. */
+  async function beforeSince(binding, event) {
+    if (binding?.chatMessagesSince === undefined) return false
+    if (beforeChatMessagesSince(binding, event.timestamp)) return true
+    const original = metadataOf(event).amends
+    return original !== undefined && original !== null
+      && beforeChatMessagesSince(binding, (await fleetStore.getEventById(Number(original)))?.timestamp)
+  }
+
   return {
     mode: chatMessagesMode,
+    beforeSince,
 
     /** Detailed check for whether this binding may send a message to `agentId`. */
     async checkMessageAgent(binding, agentId, cached = {}) {
@@ -230,7 +248,7 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
       if (m === null) return true
       if (m === 'none') return false
       if (typeof studentProject !== 'function') return false
-      if (withheldFromOutsideChat(event, studentProject, binding)) return false
+      if (withheldFromOutsideChat(event, studentProject, binding) || await beforeSince(binding, event)) return false
       if (m === 'all') return true
       const own = await resolveOwn(binding)
       if (!isOwnConversationEvent(event, own)) return false
@@ -249,7 +267,7 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
       if (m === null) return true
       if (m === 'none') return false
       if (typeof studentProject !== 'function') return false
-      if (attachmentWithheld(event, studentProject, binding)) return false
+      if (attachmentWithheld(event, studentProject, binding) || await beforeSince(binding, event)) return false
       if (m === 'all') return true
       return this.mayReadEvent(binding, event)
     },
@@ -268,13 +286,13 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
     async readInbox(binding, { limit, view }) {
       const m = chatMessagesMode(binding)
       if (m === 'none') return null
-      if (m !== 'own') {
+      if (m !== 'own' && binding.chatMessagesSince === undefined) {
         const messages = await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view })
         const unreadCount = await fleetStore.getInboxDeliveryCount(binding.recipientId)
         return { messages, unreadCount }
       }
-      // In `own` mode, filter out any withheld or blocked-participant unread
-      // deliveries before slicing so held-back rows never leak or distort counts.
+      // In `own` mode, or from a set date on, filter out any withheld or
+      // blocked-participant unread deliveries before slicing so held-back rows never leak or distort counts.
       const raw = await fleetStore.getInboxDeliveriesLimited(binding.recipientId, 200, 1_000_000, { view })
       const readable = []
       for (const row of raw) {
@@ -296,7 +314,7 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
     async countReadableUnread(binding) {
       const m = chatMessagesMode(binding)
       if (m === 'none') return 0
-      if (m !== 'own') return fleetStore.getInboxDeliveryCount(binding.recipientId)
+      if (m !== 'own' && binding.chatMessagesSince === undefined) return fleetStore.getInboxDeliveryCount(binding.recipientId)
       const result = await this.readInbox(binding, { limit: 1, view: 'default' })
       return result?.unreadCount ?? 0
     },

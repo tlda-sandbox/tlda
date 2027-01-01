@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtemp, mkdir, readFile, realpath, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises'
+import { lstat, mkdtemp, mkdir, readFile, realpath, readdir, rename, rm, rmdir, symlink, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -9,6 +9,7 @@ import express from 'express'
 import { readDaemonConfigForCwd } from '../agent-launch/permission-ledger.mjs'
 import { createGitHttpHandler } from '../server/lib/git-http.mjs'
 import { createGitSyncManager } from './git-sync-manager.mjs'
+import { resolveMintCwd } from './mint-cwd.mjs'
 import { checkoutDestination, linkMintCheckout } from './mint-checkout.mjs'
 
 function git(cwd, ...args) {
@@ -95,6 +96,17 @@ test('Mint fetches the shown source over daemon Git and links one watched checko
   await assert.rejects(attempt({ checkLaunch() { throw new Error('missing guidance') } }), /missing guidance/)
   assert.deepEqual(await readdir(dir), ['.tlda-daemon.yaml'])
   assert.equal(sourceSync.getSourceDir(project), null)
+  // Another writer wins the destination after staging, even with no files.
+  let winner
+  await assert.rejects(attempt({ async checkLaunch() {
+    await mkdir(sourceDir)
+    winner = await lstat(sourceDir)
+  } }), /appeared during the clone/)
+  assert.equal((await lstat(sourceDir)).ino, winner.ino)
+  assert.deepEqual(await readdir(sourceDir), [])
+  assert.deepEqual((await readdir(dir)).sort(), ['.tlda-daemon.yaml', project])
+  assert.equal(sourceSync.getSourceDir(project), null)
+  await rmdir(sourceDir)
   let replacement
   await assert.rejects(attempt({ async checkLaunch(staging) {
     // A replacement at the same pathname does not belong to this attempt.
@@ -116,6 +128,9 @@ test('Mint fetches the shown source over daemon Git and links one watched checko
   assert.equal(replay.reused, true)
   assert.ok(first.bindingId)
   assert.equal(first.bindingId, replay.bindingId)
+  const confirmed = { project, checkoutBindingId: first.bindingId, getProjectSourceDir: sourceSync.getSourceDir }
+  assert.equal(resolveMintCwd(confirmed), sourceDir)
+  assert.throws(() => resolveMintCwd({ ...confirmed, cwd: dir }), /cannot be overridden/)
   assert.deepEqual(sourceSync.watchedProjects(), [{ project, sourceDir }])
   assert.equal(git(sourceDir, 'remote', 'get-url', 'tlda'), origin + '/git/article')
   assert.equal(git(sourceDir, 'rev-parse', 'HEAD'), params.revision)
@@ -127,6 +142,15 @@ test('Mint fetches the shown source over daemon Git and links one watched checko
   await assert.rejects(attempt(), /private/)
   assert.equal(git(sourceDir, 'branch', '--show-current'), 'private')
   sourceSync.unbindSource(project, sourceDir)
+  assert.throws(() => resolveMintCwd(confirmed), /Choose the project again/)
+  const other = join(dir, 'other')
+  await mkdir(other)
+  sourceSync.bindSource(project, other)
+  assert.throws(() => resolveMintCwd(confirmed), /Choose the project again/)
+  assert.equal(resolveMintCwd({ project, getProjectSourceDir: sourceSync.getSourceDir }), other)
+  assert.deepEqual(await readdir(other), [])
+  sourceSync.unbindSource(project, other)
+  await rmdir(other)
   await rm(sourceDir, { recursive: true })
   await assert.rejects(attempt({ async linkSource() {
     await writeFile(join(sourceDir, 'new-notes'), 'keep')

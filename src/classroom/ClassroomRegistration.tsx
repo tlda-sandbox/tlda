@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react'
-import { classroomApi, type RegisteredStudent } from './api'
+import { classroomApi, classroomProfiles, type RegisteredStudent } from './api'
+import { ProfileFields } from './ClassroomPicture'
+import { cropPicture, type Crop } from './cropPicture'
 import { classroomCourseId, positronConnectUrl, readClassroomToken, rememberClassroomToken } from './classroomToken'
 import { ACTIVE_CONFIG } from '../activeConfig'
 import { classroomRegistrationHref } from './classroomRegistrationLink'
 import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
 import { SavePasskeyButton } from './ClassroomPasskeysSection'
 import './ClassroomWorkspace.css'
+import './ClassroomProfile.css'
 
 /** The class itself: the registration workspace dropped. */
 function classUrl(project: string): string {
@@ -18,6 +21,9 @@ export function ClassroomRegistration() {
   const project = params.get('project')
   const [preferredName, setPreferredName] = useState('')
   const [pronouns, setPronouns] = useState('')
+  const [names, setNames] = useState<string[] | null>()
+  const [crop, setCrop] = useState<Crop | null>(null)
+  const [pictureError, setPictureError] = useState(false)
   const [universityLogin, setUniversityLogin] = useState('')
   const [registration, setRegistration] = useState<RegisteredStudent | null>(null)
   const [error, setError] = useState('')
@@ -30,6 +36,10 @@ export function ClassroomRegistration() {
   // now, so the link means "go to class" from the second visit onward.
   const remembered = readClassroomToken(courseId)
   const returning = Boolean(remembered && project && !registration)
+  useEffect(() => {
+    if (returning) return
+    void classroomProfiles(courseId).instructors().then(result => setNames(result.names)).catch(() => setNames(null))
+  }, [courseId, returning])
   useEffect(() => {
     if (!returning || !project || !remembered) return
     window.location.replace(classUrl(project))
@@ -58,6 +68,10 @@ export function ClassroomRegistration() {
       // of a value the server will not print again.
       rememberClassroomToken(courseId, registered.enrollmentToken, { id: `student:${registered.student.id}`, displayName: registered.student.displayName })
       setRegistration(registered)
+      if (crop) {
+        void cropPicture(crop).then(blob => classroomProfiles(courseId).upload(blob, registered.enrollmentToken))
+          .catch(() => setPictureError(true))
+      }
     } catch (nextError) {
       setError((nextError as Error).message)
     } finally {
@@ -87,18 +101,21 @@ export function ClassroomRegistration() {
   </main>
 
   return <main className="classroomWorkspace classroomRegistration">
-    <header><div><h1>Register for {courseId}</h1><div>Enter the preferred name and university login you use for class.</div></div></header>
+    <header><h1>Register for {courseId}</h1></header>
     {!registration ? <form onSubmit={register}>
-      <label>Preferred name<input required value={preferredName} onChange={event => setPreferredName(event.target.value)} autoComplete="name" /></label>
-      <label>Pronouns <span>(optional)</span><input value={pronouns} onChange={event => setPronouns(event.target.value)} /></label>
       <label>University login<input required value={universityLogin} onChange={event => setUniversityLogin(event.target.value)} autoCapitalize="none" autoCorrect="off" /></label>
+      <label>Name you go by<input required value={preferredName} onChange={event => setPreferredName(event.target.value)} autoComplete="name" /></label>
+      {names !== null ? <ProfileFields course={courseId} names={names} pronouns={pronouns} setPronouns={setPronouns}
+        crop={crop} onChange={setCrop} /> :
+        <label>Pronouns (optional)<input value={pronouns} onChange={event => setPronouns(event.target.value)} /></label>}
       <button type="submit" disabled={submitting}>{submitting ? 'Registering…' : 'Register'}</button>
-      {passkeysSupported() && <div className="classroomPasskeyFallback">
-        <button type="button" disabled={submitting} onClick={() => void signInWithPasskey()}>Sign in with passkey</button>
+      {passkeysSupported() && <div className="classroomPasskeyFallback">Already registered?{' '}
+        <button type="button" disabled={submitting} onClick={() => void signInWithPasskey()}>Sign in</button>
       </div>}
       {error && <p className="classroomError">{error}</p>}
     </form> : <section className="classroomTokenResult">
       <h2>Registration complete</h2>
+      {pictureError && <p role="alert" className="classroomError">Your picture didn’t save. You can add it in your account.</p>}
       <p>This browser will remember you. The class link takes you straight in from now on.</p>
       <SavePasskeyButton courseId={courseId} />
       <a className="classroomContinueLink" href={positronConnectUrl(registration.enrollmentToken)}>Connect Positron</a>

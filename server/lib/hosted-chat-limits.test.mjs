@@ -353,3 +353,88 @@ test('chatMessages omitted fails closed; "all" preserves Claude; "own" isolates 
   assert.deepEqual((await service.tool(ownChatA.sessionBinding, 'inbox', {})).messages, [])
   await assert.rejects(service.tool(ownChatA.sessionBinding, 'thread', { message_id: ownClean.id }), /not readable/)
 })
+
+test('chatMessagesSince: a chat reads everybody from that moment on, and nothing from before', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-chat-since-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new FleetStore(join(dir, 'fleet.db'), { taskDoc: false })
+  t.after(() => store.close())
+  for (const name of ['writer', 'reader']) store.upsertAgent({ id: `fleet:${name}`, friendly_name: name, labels: [], dead: false, human: false })
+  const since = '2026-12-22T00:00:00-05:00'
+  const file = join(dir, 'note.txt'), bytes = Buffer.from('a note')
+  writeFileSync(file, bytes)
+  const inline_attachments = [{ id: 0, type: 'file', name: 'note.txt', url: `/api/file?path=${encodeURIComponent(file)}`, mimeType: 'text/plain', size: bytes.length, sha256: sha256Buffer(bytes) }]
+  const add = async (timestamp, text, metadata = {}) => Number((await store.insertEventRecord({ type: 'chat', from: 'fleet:writer', to: 'fleet:reader', timestamp, text, metadata }, { notify: false })).id)
+  const old = [await add('2026-09-01T12:00:00.000Z', 'proof from the fall'), await add('2026-12-22T04:59:59.999Z', 'proof just before', { inline_attachments })]
+  const fresh = [await add('2026-12-22T05:00:00.000Z', 'proof at midnight', { inline_attachments }), await add('2027-01-01T05:00:00.000Z', 'proof last night')]
+  // An amendment repeats what the original said, whenever it is made.
+  const amendment = async (timestamp, amends) => Number((await store.insertEventRecord({ type: 'amend', from: 'fleet:writer', to: 'fleet:reader', timestamp, text: 'proof just before', metadata: { amends, inline_attachments } }, { notify: false })).id)
+  old.push(await amendment('2027-01-01T05:30:00.000Z', old[1]))
+  const amended = await amendment('2027-01-01T05:31:00.000Z', fresh[0])
+  const handIn = await add('2027-01-01T06:00:00.000Z', 'finished', { type: 'mailbox_complete', mailbox_kind: 'build', detail: { project: HAND_IN } })
+  await store.upsertTask({ id: 'fleet:old-task', agent: 'fleet:writer', status: 'pending', delegated_at: '2026-12-01T00:00:00.000Z', description: 'from the fall' })
+  await store.upsertTask({ id: 'fleet:new-task', agent: 'fleet:writer', status: 'pending', delegated_at: '2026-12-30T00:00:00.000Z', description: 'from this week' })
+
+  const token = 'e'.repeat(64)
+  const searched = []
+  const service = createHostedEvents({ namespace: 'since-test', callbackOrigins: [], bindings: [
+    { recipientId: 'fleet:connector', hostedThreadId: 'web', tokenEnv: 'TOK', initializeClient: true, chatLogin: {}, chatProjects: LISTED, chatMessages: 'all', chatMessagesSince: since, fleetRead: true, fleetChat: { mode: 'local' } },
+  ] }, { fleetStore: store, studentProject, environment: { TOK: token }, attachmentFiles: { uploadsDir: dir, serverOrigins: ['https://app.example'] }, sendChat: async () => ({ ok: true }),
+    fleetSearchStore: { getFleetEventsPage: async options => store.getFleetEventsPage(options),
+      searchAll: async (_query, options) => searched.push(options) && store.getFleetEventsPage({ agent: options.agent, limit: options.limit }).map(event => ({ ...event, source: 'fleet' })) } })
+  const [holder] = await service.authenticateOwner(`Bearer ${token}`)
+  const { session_key } = (await service.toolResult(holder, 'login', { name: 'web-chat' })).structuredContent
+  const { binding } = await service.resolveRequest([holder], null, 'tools/call', { name: 'hosted_binding', arguments: { session_key } })
+  const call = (name, args) => service.tool(binding, name, args)
+
+  for (const id of fresh) assert.ok((await call('thread', { message_id: id })).event, 'reads what other agents said since')
+  for (const id of old) {
+    await assert.rejects(call('thread', { message_id: id }), /only what was said from 2026-12-22/)
+    await assert.rejects(call('chat', { to: 'fleet:writer', message: 'about that', reply_to: id }), /not readable/)
+  }
+  await assert.rejects(call('thread', { message_id: handIn }), /student's work/)
+  assert.ok((await call('thread', { message_id: amended })).event)
+  assert.deepEqual((await call('thread', { agent_id: 'fleet:writer', types: ['amend'] })).messages.map(row => row.id), [amended])
+  const all = await call('thread', { agent_id: 'fleet:writer', types: ['chat'] })
+  assert.deepEqual(all.messages.map(row => row.id), fresh)
+  assert.equal(all.reads_only_from, since)
+  // A backfilled old record among new ones neither shows nor ends the history.
+  const backfilled = await add('2026-09-02T12:00:00.000Z', 'proof filled in later'), latest = await add('2027-01-01T07:00:00.000Z', 'proof just now')
+  const first = await call('thread', { agent_id: 'fleet:writer', types: ['chat'], limit: 2 })
+  assert.deepEqual([first.messages.map(row => row.id), first.has_more, first.next_before_id], [[latest], true, backfilled])
+  const second = await call('thread', { agent_id: 'fleet:writer', types: ['chat'], limit: 2, before_id: first.next_before_id })
+  assert.deepEqual(second.messages.map(row => row.id), [fresh[1]])
+  fresh.push(latest)
+  assert.deepEqual((await call('search', { query: 'proof', agent_id: 'fleet:writer' })).results.filter(row => row.type === 'chat').map(row => row.id).sort((a, b) => a - b), fresh)
+  assert.deepEqual((await call('attachment', { event_id: fresh[0], attachment_id: 0 })).bytes, bytes)
+  for (const id of old.slice(1)) await assert.rejects(call('attachment', { event_id: id, attachment_id: 0 }), /not readable/)
+  assert.equal(searched[0].since, '2026-12-22T05:00:00.000Z', 'older matches take none of the results')
+  const tasks = await call('tasks', {})
+  assert.deepEqual([tasks.tasks.map(task => task.id), 'total' in tasks], [['fleet:new-task'], false])
+  await store.upsertTask({ id: 'fleet:older-task', agent: 'fleet:writer', status: 'pending', delegated_at: '2026-11-01T00:00:00.000Z', description: 'older still' })
+  const some = await call('tasks', { limit: 2 })
+  assert.deepEqual([some.tasks.map(task => task.id), some.next_cursor, some.has_more], [['fleet:new-task'], null, false])
+  await assert.rejects(call('tasks', { task_id: 'fleet:old-task' }), /only what was said from/)
+  assert.ok((await call('tasks', { task_id: 'fleet:new-task' })).task)
+
+  // Its own mail from before the date is neither shown nor counted.
+  const mail = async (timestamp, text) => Number((await store.insertEventRecord({ type: 'chat', from: 'fleet:writer', to: binding.recipientId, timestamp, text, unread: true, metadata: {} }, { notify: false })).id)
+  await mail('2026-10-01T12:00:00.000Z', 'old mail')
+  const newMail = await mail('2026-12-31T12:00:00.000Z', 'new mail')
+  for (const view of [undefined, 'recent']) {
+    const inbox = await call('inbox', view ? { view } : {})
+    assert.deepEqual([inbox.messages.map(row => row.id), inbox.unread_count], [[newMail], 1])
+  }
+  assert.equal((await service.toolResult(holder, 'login', { session_key })).structuredContent.unread_count, 1)
+
+  // A record whose time cannot be read counts as old. Other chats are unchanged.
+  assert.equal(withheldFromOutsideChat({ type: 'chat', metadata: {} }, studentProject, { ...chat, chatMessagesSince: since }), true)
+  assert.equal(withheldFromOutsideChat({ type: 'chat', metadata: {} }, studentProject, chat), false)
+
+  const { validateHostedEventsConfig } = await import('../../shared/hosted-events-config.mjs')
+  const config = extra => ({ namespace: 'n', callbackOrigins: [], bindings: [{ recipientId: 'fleet:c', hostedThreadId: 'w', tokenEnv: 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', initializeClient: true, chatLogin: { prefix: 'gemini' }, fleetRead: true, fleetChat: { mode: 'local' }, ...extra }] })
+  validateHostedEventsConfig(config({ chatMessages: 'all', chatMessagesSince: since }))
+  for (const extra of [{ chatMessages: 'own', chatExcludedAgentsFile: '/x', chatMessagesSince: since }, { chatMessagesSince: since }, { chatMessages: 'all', chatMessagesSince: '2026-12-22' }, { chatMessages: 'all', chatMessagesSince: new Date(since) }, { chatMessages: 'all', chatMessagesSince: '2026-13-45T00:00:00Z' }]) {
+    assert.throws(() => validateHostedEventsConfig(config(extra)), /chatMessagesSince/)
+  }
+})

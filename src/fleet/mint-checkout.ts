@@ -15,8 +15,8 @@ interface Preview extends MintCheckout {
 }
 
 // A response for one selection can never enable the button for another.
-export function useMintCheckout(project: string, user?: string | null, machine?: string | null) {
-  const key = JSON.stringify([project, user, machine])
+export function useMintCheckout(project: string, user?: string | null, machine?: string | null, generation = 0) {
+  const key = JSON.stringify([project, user, machine, generation])
   const [state, setState] = useState<{ key: string; preview?: Preview; error?: string }>()
   useEffect(() => {
     if (!project || !user) { setState(undefined); return }
@@ -45,7 +45,8 @@ export function checkoutWarnings(others: Preview['others'], names: Map<string, s
 
 export async function prepareMintCheckout({ user, project, revision, machine }: MintCheckout, operationId: string, model: string, claudeCenter?: string) {
   const result = await requestMintCheckout(user, { project, machine, revision, operationId, model, claudeCenter, apply: true })
-  if (!result.linked || result.machine !== machine || result.revision !== revision) {
+  if (!result.linked || !result.bindingId || result.machine !== machine || result.revision !== revision) {
     throw new Error(`Could not verify the link for ${project} at ${revision} on ${machine}.`)
   }
+  return result.bindingId as string
 }

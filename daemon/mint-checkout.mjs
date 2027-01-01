@@ -71,6 +71,37 @@ async function checkTree(dir, revision) {
   }
 }
 
+// Node's rename can replace even a directory that appeared after the last
+// lookup. Use the kernel's exclusive rename, or leave both paths alone.
+async function publishCheckout(staging, destination) {
+  const script = `
+import ctypes, errno, os, sys
+lib = ctypes.CDLL(None, use_errno=True)
+source, target = map(os.fsencode, sys.argv[1:])
+if sys.platform == 'darwin':
+    result = lib.renamex_np(source, target, 4)  # RENAME_EXCL
+elif sys.platform == 'linux' and hasattr(lib, 'renameat2'):
+    result = lib.renameat2(-100, source, -100, target, 1)  # AT_FDCWD, RENAME_NOREPLACE
+else:
+    sys.exit('Exclusive directory rename is unavailable on this system.')
+if result:
+    code = ctypes.get_errno()
+    if code in (errno.EEXIST, errno.ENOTEMPTY):
+        sys.exit(errno.EEXIST)
+    if code in (errno.ENOSYS, errno.ENOTSUP, errno.EOPNOTSUPP):
+        sys.exit('This filesystem does not support exclusive directory rename.')
+    sys.exit(os.strerror(code))
+`
+  try {
+    await exec('python3', ['-I', '-B', '-S', '-c', script, staging, destination], {
+      env: { PATH: process.env.PATH }, cwd: '/',
+    })
+  } catch (error) {
+    if (error.code === os.constants.errno.EEXIST) throw new Error(`${destination} appeared during the clone and was left alone.`)
+    throw new Error(`Could not install the checkout at ${destination}. ${error.stderr?.trim() || error.message}`, { cause: error })
+  }
+}
+
 // A repeat takes the same per-project lock, checks the same HEAD and returns
 // the same binding. Never seed, submit, reset or switch a pre-existing tree.
 export async function linkMintCheckout(params, { sourceSync, daemonConfigFile, linkSource, checkPermission, checkLaunch }) {
@@ -116,8 +147,7 @@ export async function linkMintCheckout(params, { sourceSync, daemonConfigFile, l
         }
         await validateProjectLinkRestore({ project, sourceDir: staging, documentRoots })
         await checkLaunch(staging)
-        if (await entry(sourceDir)) throw new Error(`${sourceDir} appeared during the clone and was left alone.`)
-        await fs.rename(staging, sourceDir)
+        await publishCheckout(staging, sourceDir)
         staging = null
       }
       const checkout = await validateProjectLinkRestore({ project, sourceDir, documentRoots })

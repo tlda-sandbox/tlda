@@ -3416,7 +3416,11 @@ async function performSpawnRelay(caller, msg) {
   const machineId = route.machine_id
   if (fresh && project) {
     const record = await readProject(project)
-    if (!record || !mintableProjects([record], Object.values(readSourceBindingRegistry().bindings || {}), route).length) {
+    const bindings = sourceBindingsForProject(project)
+    if (msg.checkoutUser && !bindings.some(b => b.daemonKey === machine && b.bindingId === msg.checkoutBindingId)) {
+      throw new Error(`The checkout for ${project} has changed. Choose the project again.`)
+    }
+    if (!record || !mintableProjects([record], bindings, route).length) {
       throw new Error(`Project "${project}" is not an active project bound on ${route.machine_id}:${route.env_name}`)
     }
   }
@@ -3603,6 +3607,7 @@ async function performSpawnRelay(caller, msg) {
   const spawnRequest = {
     agent_id: targetAgentId,
     ...(pendingAgentId && { mailbox_id: mailbox.id }),
+    ...(msg.checkoutUser && { checkoutBindingId: msg.checkoutBindingId }),
     friendly_name: reservedFriendlyName || undefined,
     pretty_name: pendingAgentId ? (requestedPrettyName ?? undefined) : undefined,
     name: resolved.name || undefined,
@@ -8077,7 +8082,10 @@ async function mintCheckout(caller, { machine = null, project, revision: selecte
   const git = await (await sourceLifecycleStore(project, { existingProject: metadata })).gitRepository()
   const revision = await git.head(project)
   if (!revision) throw new Error(`${project} has no hosted source revision.`)
-  if (apply && selected !== revision) throw new Error(`${project} now has revision ${revision}. Select the new revision before cloning.`)
+  const moved = head => Object.assign(new Error(`${project} now has revision ${head}. Confirm the new revision before cloning.`), {
+    code: 'checkout-revision-changed',
+  })
+  if (apply && selected !== revision) throw moved(revision)
   const route = machine === 'cloud' ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   if (!route) throw new Error('Cloud agents have no checkout.')
   const key = `${route.machine_id}:${route.env_name}`
@@ -8086,12 +8094,17 @@ async function mintCheckout(caller, { machine = null, project, revision: selecte
     const requester = { id: caller.id, human: !!caller.human, name: caller.friendly_name }
     const reply = await sendDaemonEphemeral(key, 'mint-checkout', {
       project, documentRoots, revision, model, claudeCenter, requester, operationId,
-    }, { timeoutMs: 120000 })
+    }, { timeoutMs: 120000 }).catch(async error => {
+      // The hosted head can also advance while the daemon fetches it.
+      const head = await git.head(project)
+      if (head && head !== revision) throw moved(head)
+      throw error
+    })
     if (!reply?.ok || reply.project !== project || reply.revision !== revision || !reply.bindingId ||
       !sourceBindingsForProject(project).some(b => b.daemonKey === key && b.bindingId === reply.bindingId)) {
       throw new Error(reply?.error || `${key} did not confirm a linked checkout for ${project} at ${revision}.`)
     }
-    return { machine: key, revision, linked: true }
+    return { machine: key, revision, linked: true, bindingId: reply.bindingId }
   }
   const { date } = await git.readCommitMeta(revision)
   if (!date) throw new Error(`Could not read the commit time for ${revision}.`)
@@ -9597,7 +9610,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   // A checkout and its subsequent durable spawn must belong to the same
   // signed-in person, including on replay. Check before storing a guest or
   // returning a result recorded on another connection.
-  if (type === 'mint-checkout' || (type === 'spawn' && msg.checkoutUser)) {
+  if (type === 'mint-checkout' || (type === 'spawn' && (msg.checkoutUser || msg.checkoutBindingId))) {
     const request = access?.request
     const humanId = ws._tldaHumanId
     if (!humanId || ws._tldaAgentId || ws._tldaGuest || msg.checkoutUser !== humanId ||
@@ -9613,6 +9626,10 @@ async function dispatchFleetWsMessage(ws, msg) {
     }
     if (type === 'mint-checkout') {
       try { reply(await mintCheckout(caller, msg)) } catch (e) { error(e) }
+      return
+    }
+    if (!msg.fresh || msg.cwd || !msg.machine || typeof msg.checkoutBindingId !== 'string' || !msg.checkoutBindingId) {
+      error('The confirmed checkout is missing. Choose the project again.')
       return
     }
   }

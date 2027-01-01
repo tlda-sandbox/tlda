@@ -81,6 +81,16 @@ test('unambiguous connected daemons use short host names and resolve back to exa
   assert.deepEqual(mintOptionCandidates('mac', multiSpecs), ['machine:', 'machine:mini:testing', 'machine:mini:stable'])
 })
 
+test('a disconnected machine stays selected and the sole remaining machine can be picked', () => {
+  const options = parseMintInput('paper kitty opus machine:air').options
+  const machines = ['mini:testing']
+  const specs = mintOptionSpecs({ machines, machineTyped: true })
+  assert.deepEqual(mintOptionLabels(specs, options), [{ key: 'machine', value: 'air', typed: true }])
+  assert.deepEqual(mintOptionCandidates('machine:', specs), ['mini'])
+  assert.equal(resolveMintMachineKey(options.machine, machines), null)
+  assert.equal(resolveMintMachineKey(options.machine, [...machines, 'air:testing']), 'air:testing')
+})
+
 test('colon-bearing option values stay prefixed with key: on apply and display intact', () => {
   const multiSpecs = mintOptionSpecs({ machines: ['mini:testing', 'mini:stable'], defaultMachine: 'mini:testing' })
 

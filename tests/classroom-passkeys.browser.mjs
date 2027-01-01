@@ -75,7 +75,7 @@ try {
 
   // 1. Student registers and saves a passkey on the completion screen.
   await page.goto(`${baseUrl}/classroom.html?workspace=classroom-register&course=qtm285`, { waitUntil: 'domcontentloaded' })
-  await page.getByLabel('Preferred name').fill('Ada Lovelace')
+  await page.getByLabel('Name you go by').fill('Ada Lovelace')
   await page.getByLabel('University login').fill('ada')
   await page.getByRole('button', { name: 'Register' }).click()
   await page.getByRole('heading', { name: 'Registration complete' }).waitFor()

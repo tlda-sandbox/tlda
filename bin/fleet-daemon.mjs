@@ -2463,7 +2463,8 @@ function resolveMintPlan(params = {}) {
   const cwd = resolveMintCwd({
     cwd: params.cwd,
     project: params.project,
-    getProjectSourceDir: project => sourceSync.getSourceDir(project),
+    checkoutBindingId: params.checkoutBindingId,
+    getProjectSourceDir: sourceSync.getSourceDir,
   })
   const daemonConfig = readDaemonConfigForCwd(cwd)
   const spawnConfig = withDaemonModelAliases(loadDaemonLaunchConfig(), daemonConfig)

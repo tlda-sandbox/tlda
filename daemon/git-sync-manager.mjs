@@ -2404,7 +2404,13 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     pushHistorySeed: (project, ...args) => withProjectOperation(project, () => pushHistorySeed(project, ...args)),
     queuePaths,
     sourceFileForAbsolutePath,
-    getSourceDir: project => record(project)?.sourceDir || null,
+    getSourceDir: (project, expectedBindingId) => {
+      const binding = record(project)
+      if (expectedBindingId && binding?.bindingId !== expectedBindingId) {
+        throw new Error(`The checkout for ${project} has changed. Choose the project again.`)
+      }
+      return binding?.sourceDir || null
+    },
     bindingStatus: (project, sourceDir) => {
       const existing = record(project)
       const alreadyLinked = Boolean(existing && checkoutIdentity(existing.sourceDir) === checkoutIdentity(sourceDir))

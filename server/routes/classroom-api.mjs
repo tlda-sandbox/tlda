@@ -893,6 +893,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     try {
       res.status(201).json(store.upsertStudent({ id, courseId: req.params.courseId, displayName, preferredName, pronouns, enrollmentToken, active, layerScope }))
     } catch (error) {
+      if (error.code === 'STUDENT_ID_UNAVAILABLE') return res.status(409).json({ error: error.message })
       if (error.message.startsWith('invalid student layer scope:')) return res.status(400).json({ error: error.message })
       throw error
     }

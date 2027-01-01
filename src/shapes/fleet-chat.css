@@ -3933,7 +3933,8 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
   cursor: default;
   pointer-events: none;
 }
-/* Error state: re-enable pointer events so hover/click works on the row */
+/* A launch awaiting confirmation can be dismissed but never retried. */
+.fleet-agents-shape .fleet-agents-opt-dismiss.is-visible,
 .fleet-agents-shape .fleet-agents-row--spawn-error .fleet-agents-row-main {
   pointer-events: all;
 }
