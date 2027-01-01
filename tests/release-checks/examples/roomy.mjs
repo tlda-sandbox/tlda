@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { setTimeout as pause } from 'node:timers/promises'
-import { createProject, drawChats } from './app-copy.mjs'
+import { createProject, drawChats, saveSettings } from './app-copy.mjs'
 import { HELPER, READER } from './people.mjs'
 import { addMicrophone, addSpeechService } from './speech.mjs'
 import { installRecorder, Reader } from './reader.mjs'
@@ -80,6 +80,7 @@ export async function conversation({ copy, people }) {
 export default async function check(options) {
   const { page, context, screen, copy, people, origin, shot } = options
   await conversation(options)
+  await saveSettings(copy.origin, READER.id, { 'fleet-chat-default-mode': 'dm-quiet' })
   await addMicrophone(context)
   const words = ['apples', 'baskets', 'carrots', 'daisies']
   // Let a tone stand for a phrase so the microphone can dictate a whole message.

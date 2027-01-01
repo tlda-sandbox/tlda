@@ -64,7 +64,6 @@ import {
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
   isConversationalTrialEnabled,
-  isHostedNonDaemonSeat,
   insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
@@ -80,7 +79,7 @@ import {
 import {
   ConversationalActivityBar,
   ConversationalHeader,
-  type ConversationalAgentChoice,
+  type RoomyPickerProps,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
 // @ts-ignore — vanilla JS module
@@ -144,7 +143,7 @@ import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-c
 import type { Suggestion } from '../fleet-data-adapter'
 import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
-import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
+import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget, agentTargetInChat } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
 import { applyFilterPreviewWithIntent, type FleetChatShapeRecord, type FleetFilterIntentEditor } from './fleet-filter-intent-telemetry'
 import {
@@ -3623,8 +3622,8 @@ function FleetChatInner({
     panelKey: String(shape.id),
   })
   const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
-  const focusKey = JSON.stringify([surface, sendTargets.length === 1 ? primaryAgentId : filterKey])
-  const roomyFocus = useMemo(() => roomy ? getRoomyFocus(focusKey) : null, [roomy, focusKey, convStoreTick])
+  const focusKey = JSON.stringify([surface, doc?.projectName, shape.id])
+  const roomyFocus = useMemo(() => roomy ? getRoomyFocus(focusKey, trafficMode) : null, [roomy, focusKey, trafficMode, convStoreTick])
   const isConversational = !roomy && surface === 'index' && trialEnabled && presentation === 'conversational'
   useEffect(() => {
     if (!roomy) return
@@ -4074,11 +4073,12 @@ function FleetChatInner({
   }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
   // Keep a quiet reply on screen if work resumes. Only remember answers
   // still in this chat's window, and only for this visit.
+  const visitKey = sendTargets.length === 1 ? primaryAgentId : filterKey
   const visit = useMemo(() => ({
     shown: new Set<number>(), working: new Map<string, number>(),
     lines: new Map() as ReturnType<typeof roomyConversation>['live'],
     sent: null as { id: string; height: number; event: { _tempId?: string; _dbId?: number | string } } | null,
-  }), [focusKey])
+  }), [visitKey])
   const [quietTick, checkQuiet] = useState(0)
   const working = useMemo(() => new Map([...thinkingAgents, ...compactingAgents]), [thinkingAgents, compactingAgents])
   const transcript = useMemo(() => {
@@ -7537,24 +7537,6 @@ function FleetChatInner({
     }
   }, [convAddMenuOpen])
 
-  const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
-    const out: ConversationalAgentChoice[] = []
-    for (const a of agents) {
-      if (!a?.id || a.human || a.dead || a.id === 'fleet:tlda') continue
-      const labels: string[] = Array.isArray(a.labels) ? a.labels : []
-      const projLabel = labels.find(l => typeof l === 'string' && l.startsWith('project:'))
-      const id = String(a.id)
-      out.push({
-        id,
-        name: String(a.friendly_name || a.name || id),
-        project: projLabel ? projLabel.slice('project:'.length) : null,
-        hosted: isHostedNonDaemonSeat(a),
-        hasUnread: otherUnreadSenderIds.has(id),
-      })
-    }
-    return out
-  }, [agents, otherUnreadSenderIds])
-
   useEffect(() => {
     if (!roomy) {
       setConvComposerMultiline(false)
@@ -7608,20 +7590,12 @@ function FleetChatInner({
     return () => window.clearTimeout(timer)
   }, [convPendingMint, agents])
 
-  const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
+  const selectConversationalAgent = useCallback((name: string, id: string) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
-    pendingFilterVoiceClaimRef.current = true
-    editor.updateShape({
-      id: shape.id,
-      type: shape.type,
-      props: {
-        filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, agentChoice.name),
-        trafficMode: 'normal',
-      },
-    })
-    onSelectConversationalAgent?.({ id: agentChoice.id, name: agentChoice.name })
-  }, [editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type])
+    moveChatToAgent(name)
+    onSelectConversationalAgent?.({ id, name })
+  }, [moveChatToAgent, onSelectConversationalAgent])
 
   const handleConversationalNewChat = useCallback(async (): Promise<boolean> => {
     if (convCreatingChat) return false
@@ -7635,13 +7609,12 @@ function FleetChatInner({
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
       setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
+      setRoomyFocus(focusKey, null)
       editor.updateShape({
         id: shape.id,
         type: shape.type,
-        props: {
-          filter: filterForFleetComposerTrafficMode('dm', humanFilterLabel, result.name),
-          trafficMode: 'normal',
-        },
+        props: defaultAgentChatTarget(result.name),
+        meta: { sendTargets: null },
       })
       onSelectConversationalAgent?.({ id: result.id, name: result.name })
       return true
@@ -7651,7 +7624,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
+  }, [agents, convCreatingChat, editor, focusKey, onSelectConversationalAgent, shape.id, shape.type, surface])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
     const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
@@ -8936,18 +8909,23 @@ function FleetChatInner({
           className={filterOpen ? 'fleet-chat-body fleet-chat-body-filtering' : 'fleet-chat-body'}
           style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}
         >
-          {roomyFocus && (
-            <ConversationalHeader
-              agentId={primaryAgentId}
+          {(roomyFocus || showUnreadRail) && (
+            <FleetUnreadAgentRail
+              unreadCounts={unreadRailCounts}
+              displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
               chatAgent={moveTarget}
-              agentOptions={conversationalAgentOptions}
-              focus={roomyFocus}
-              onFocusChange={value => setRoomyFocus(focusKey, value)}
-              hasOtherUnread={otherUnreadSenderIds.size > 0}
-              isCreatingChat={convCreatingChat}
-              newChatError={convNewChatError}
-              onSelectAgent={selectConversationalAgent}
-              onNewChat={() => handleConversationalNewChat()}
+              startDrag={startUnreadRailDrag}
+              onSelectAgent={roomyFocus ? selectConversationalAgent : moveChatToAgent}
+              grabbing={unreadRailGrabbing}
+              roomy={roomyFocus ? {
+                agentId: primaryAgentId,
+                focus: roomyFocus,
+                onFocusChange: value => setRoomyFocus(focusKey, value),
+                hasOtherUnread: otherUnreadSenderIds.size > 0,
+                isCreatingChat: convCreatingChat,
+                newChatError: convNewChatError,
+                onNewChat: handleConversationalNewChat,
+              } : undefined}
             />
           )}
           {/* Filter editing covers the durable reader without replacing it. */}
@@ -8970,16 +8948,6 @@ function FleetChatInner({
               {moveReview && (
                 <AgentMoveReview key={moveReview.id} agent={agentById.get(moveReview.id)}
                   project={moveReview.project} close={() => setMoveReview(null)} />
-              )}
-              {showUnreadRail && !roomy && (
-                <FleetUnreadAgentRail
-                  unreadCounts={unreadRailCounts}
-                  displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
-                  startDrag={startUnreadRailDrag}
-                  onSelectAgent={moveChatToAgent}
-                  chatAgent={moveTarget}
-                  grabbing={unreadRailGrabbing}
-                />
               )}
               <MessageList
                 ref={anchoredListRef}
@@ -10226,6 +10194,7 @@ const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
 
 export function FleetUnreadAgentRailView({
   rows,
+  roomy,
   startDrag,
   onSelectAgent,
   loadPeople,
@@ -10234,8 +10203,9 @@ export function FleetUnreadAgentRailView({
   grabbing = false,
 }: {
   rows: UnreadRailRow[]
+  roomy?: RoomyPickerProps
   startDrag: UnreadRailStartDrag
-  onSelectAgent: (name: string) => void
+  onSelectAgent: (name: string, id: string) => void
   /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
   loadPeople: () => Promise<any[]>
   /** Anybody whose name contains this text. */
@@ -10253,6 +10223,9 @@ export function FleetUnreadAgentRailView({
   const findRef = useRef<HTMLInputElement>(null)
   const { mode } = railState
   const enlarged = mode === 'enlarged'
+  const setPickerOpen = useCallback((open: boolean) => {
+    setRailState(prev => sizeUnreadRail(prev, open ? 'enlarged' : 'folded'))
+  }, [])
   const move = useAgentProjectMove(chatAgent, mode !== 'folded')
   const choosing = enlarged && move.choosing
   const typed = enlarged ? findText.trim().toLowerCase() : ''
@@ -10307,7 +10280,8 @@ export function FleetUnreadAgentRailView({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       const focus = document.activeElement
-      if (focus && focus !== document.body && !railRef.current?.closest('.fleet-chat-shape')?.contains(focus)) return
+      const host = railRef.current || findRef.current
+      if (focus && focus !== document.body && !host?.closest('.fleet-chat-shape')?.contains(focus)) return
       e.preventDefault()
       e.stopImmediatePropagation()
       if (choosing) move.setChoosing(false)
@@ -10351,9 +10325,54 @@ export function FleetUnreadAgentRailView({
     setRailState((prev) => sizeUnreadRail(prev, next))
   }
   const pick = (row: UnreadRailRow) => {
-    onSelectAgent(row.exactName)
+    onSelectAgent(row.exactName, unreadRailRowId(row))
     // Found who they wanted: the full list goes. The compact one stays for the next unread.
     setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
+  }
+  const find = enlarged && (
+    <input
+      ref={findRef}
+      type="search"
+      className="fleet-unread-rail-find"
+      placeholder="Find"
+      aria-label={roomy && choosing ? 'Find a project' : 'Find by name'}
+      autoComplete="off"
+      autoCapitalize="none"
+      autoCorrect="off"
+      spellCheck={false}
+      value={findText}
+      onPointerDown={stopEventPropagation}
+      onChange={(e) => setFindText(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || !typed) return
+        if (choosing) {
+          // Roomy requires a tap on the destination to move a chat.
+          if (roomy) return
+          const project = moveProjectRows(move.options, typed).find(p => p.canStart)
+          if (project) void move.pick(project)
+        } else if (shownRows[0]) pick(shownRows[0])
+      }}
+    />
+  )
+  if (roomy) {
+    const emptyText = failed ? 'Couldn’t load' : finding
+      ? found.text === finding ? 'No matches' : ''
+      : people.rows === NO_RAIL_ROWS ? '' : 'No conversations yet.'
+    return (
+      <ConversationalHeader
+        {...roomy}
+        pickerOpen={enlarged}
+        setPickerOpen={setPickerOpen}
+        rows={shownRows}
+        unreadIds={unreadIds}
+        move={move}
+        projectQuery={typed}
+        onChooseProject={chooseProject}
+        find={find}
+        emptyText={emptyText}
+        onSelectAgent={pick}
+      />
+    )
   }
   return (
     <div
@@ -10396,27 +10415,7 @@ export function FleetUnreadAgentRailView({
           ))}
         </span>}
         {choosing && <AgentMoveHeading move={move} />}
-        {enlarged && (
-          <input
-            ref={findRef}
-            type="search"
-            className="fleet-unread-rail-find"
-            placeholder="Find"
-            aria-label="Find by name"
-            autoComplete="off"
-            autoCapitalize="none"
-            autoCorrect="off"
-            spellCheck={false}
-            value={findText}
-            onChange={(e) => setFindText(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !typed) return
-              const project = choosing && moveProjectRows(move.options, typed).find(p => p.canStart)
-              if (project) void move.pick(project)
-              else if (!choosing && shownRows[0]) pick(shownRows[0])
-            }}
-          />
-        )}
+        {find}
       </div>
       {mode !== 'folded' && (
         <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
@@ -10447,6 +10446,7 @@ export function FleetUnreadAgentRailView({
 
 function FleetUnreadAgentRail({
   unreadCounts,
+  roomy,
   displayedUnreadSenderIds,
   startDrag,
   onSelectAgent,
@@ -10454,9 +10454,10 @@ function FleetUnreadAgentRail({
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
+  roomy?: RoomyPickerProps
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
-  onSelectAgent: (name: string) => void
+  onSelectAgent: (name: string, id: string) => void
   chatAgent: any
   grabbing?: boolean
 }) {
@@ -10473,6 +10474,7 @@ function FleetUnreadAgentRail({
   return (
     <FleetUnreadAgentRailView
       rows={unreadRows}
+      roomy={roomy}
       startDrag={startDrag}
       onSelectAgent={onSelectAgent}
       loadPeople={fetchRecentCorrespondents}
@@ -10731,9 +10733,9 @@ export function FleetChatFilterMode({
 
   const replacement = useMemo(() => {
     if (!pillOver) return null
-    if (pillOver.pillType === 'agent') return defaultAgentChatTarget(pillOver.value)
+    if (pillOver.pillType === 'agent') return agentTargetInChat(pillOver.value, editor.getShape(shapeId))
     return { filter: fleetFilterForPillDrop(pillOver.pillType, pillOver.value), trafficMode: undefined }
-  }, [pillOver])
+  }, [pillOver, editor, shapeId])
   const replacePreview = replacement?.filter ?? null
 
   // The SEND display and the SEND commit share one memo, so the previewed
@@ -11127,7 +11129,7 @@ export function FleetChatFilterMode({
                 getTasksForAgent={getTasksForAgent}
                 onTeamPointerDown={(e, row, cycle) => startDrag(e, 'team', row.id, `${row.displayName} + team`, row.color, cycle)}
                 onAgentPointerDown={(e, agentRow) => startDrag(e, 'agent', agentRow.exactName, agentRow.displayName, agentRow.color, () => {
-                  updateChatProps(defaultAgentChatTarget(agentRow.exactName))
+                  updateChatProps(agentTargetInChat(agentRow.exactName, editor.getShape(shapeId)))
                   onClose?.()
                   chatInsertBus.dispatchEvent(new CustomEvent('focus-input', { detail: { chatId: shapeId } }))
                 })}

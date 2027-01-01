@@ -5,7 +5,7 @@ import { checkOtherRecipient } from './roomy-other-recipient.mjs'
 // The same document as the Compact card checks, in a fresh browser so the
 // choice of look has taken effect and the chat starts with work folded.
 export async function checkRoomy({ browser, origin, project, screen, people, report, only }) {
-  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode: 'normal' })
+  const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode: 'quiet' })
   const { page, touch } = reader
   const chat = page.locator('.fleet-chat-shape--roomy:visible').first()
   const log = chat.locator('.fleet-chat-log-anchored')

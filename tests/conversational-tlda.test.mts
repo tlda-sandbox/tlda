@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { fleetChatTargetForMode, retargetChatMode } from '../src/shapes/fleet-agent-filter-choices.ts'
 import {
   applyConversationalModeSetting,
   applyDeferredDictationEdit,
@@ -31,14 +32,25 @@ function memoryStorage() {
   }
 }
 
-test('Roomy remembers focus for one chat without changing the trial presentation', () => {
+test('Roomy starts with the chosen traffic mode and keeps the scope on a change of recipient', () => {
+  for (const [mode, focus] of [
+    ['dm-chat', 'discussion'], ['dm-quiet', 'discussion-thinking'], ['dm', 'everything'], ['agent', 'everything'],
+  ] as const) {
+    const chat = fleetChatTargetForMode('reader', 'first', mode)
+    assert.equal(getRoomyFocus('panel', chat.trafficMode, null), focus)
+    assert.equal(retargetChatMode(chat, mode === 'agent' ? 'dm' : 'agent'), mode)
+  }
+  assert.equal(retargetChatMode({ filter: [] }, 'dm-chat'), 'dm-chat')
+})
+
+test('Roomy remembers one panel’s choice until New Chat, independently of the trial presentation', () => {
   const storage = memoryStorage()
-  assert.equal(getRoomyFocus('garden', storage), 'discussion-thinking')
-  setRoomyFocus('garden', 'discussion', storage)
+  setRoomyFocus('left', 'discussion', storage)
   setChatPresentationOverride({ surface: 'index', agentId: 'garden', presentation: 'working', storage })
-  assert.equal(getRoomyFocus('garden', storage), 'discussion')
-  assert.equal(getRoomyFocus('other', storage), 'discussion-thinking')
-  setRoomyFocus('garden', 'everything', storage)
+  assert.equal(getRoomyFocus('left', 'normal', storage), 'discussion')
+  assert.equal(getRoomyFocus('right', 'quiet', storage), 'discussion-thinking')
+  setRoomyFocus('left', null, storage)
+  assert.equal(getRoomyFocus('left', 'normal', storage), 'everything')
   assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
 })
 

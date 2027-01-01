@@ -221,7 +221,7 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
   const openFn = pillSource.slice(pillSource.indexOf('function retargetOwnedFleetChat'), pillSource.indexOf('function annotationCardTarget'))
   assert.match(openFn, /phone-mode/)
   assert.match(openFn, /isPhoneViewport\(\)/)
-  assert.match(openFn, /retargetOwnedFleetChat\(editor,\s*primaryChat,\s*target\)/)
+  assert.match(openFn, /retargetOwnedFleetChat\(editor,\s*primaryChat,\s*agentName\)/)
   assert.doesNotMatch(openFn, /placeFleetShapeAtScreenPoint|createHudPanel|createFleetShape/)
 
   // FleetChatFilterMode & FleetUnreadAgentRail: load awake agents, paginate on scroll, filter by search/awake, and switch filter on tap
@@ -229,7 +229,7 @@ test('phone agents panel and chat filter choices support tap-to-switch, pan-y sc
   assert.match(filterMode, /loadAwakeFleetAgents\(\)/)
   assert.match(filterMode, /loadNextAgentsPage\(\)/)
   assert.match(filterMode, /fleet-filter-choices-search/)
-  assert.match(filterMode, /updateChatProps\(defaultAgentChatTarget\(agentRow\.exactName\)\)/)
+  assert.match(filterMode, /updateChatProps\(agentTargetInChat\(agentRow\.exactName, editor\.getShape\(shapeId\)\)\)/)
   assert.match(filterMode, /startDrag\(e, 'team', row\.id, [^\n]+row\.color, cycle\)/)
   assert.match(filterMode, /startDrag\(e, 'label', label, label, fleetAgentLabelColor\(label\), [\s\S]*?fleetFilterForPillDrop\('label', label\)/)
   assert.match(filterMode, /startDrag\(e, 'agent', agentRow\.exactName,[\s\S]*?'focus-input'/)

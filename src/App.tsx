@@ -87,7 +87,7 @@ import {
   type ChatPresentation,
 } from './fleet/conversationalMode'
 import { getChatLook, getReadabilityProfile } from './readabilityProfile'
-import { fleetChatTargetForMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
+import { fleetChatTargetForMode, retargetChatMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
 import { chatDraftTargets } from './stores/composerDraftStore'
 // @ts-ignore — vanilla JS module
@@ -1740,7 +1740,7 @@ function DocumentPicker({
     [selectedAgent?.exactName, selectedAgentId, humanChatLabel, chatDefaultMode],
   )
   const [chromeChatOverride, setChromeChatOverride] = useState<{
-    agentName: string | null
+    agentId: string | null
     filter: FleetChatFilter
   } | null>(null)
   const messageLinkActive = Boolean(initialMessageLink)
@@ -1780,10 +1780,18 @@ function DocumentPicker({
     () => fleetChatTargetForMode(humanChatLabel, 'probe', chatDefaultMode).trafficMode,
     [humanChatLabel, chatDefaultMode],
   )
-  const selectedAgentName = selectedAgent?.exactName ?? null
-  const chromeChatFilter = chromeChatOverride?.agentName === selectedAgentName
+  const chromeChatFilter = chromeChatOverride?.agentId === selectedAgentId
     ? chromeChatOverride.filter
     : selectedAgentFilter || (messageLinkActive ? messageLinkFilter : initialChatFilter)
+  const selectProjectAgent = (row: FleetAgentDirectoryRowModel) => {
+    const agentId = row.id || row.exactName
+    const mode = roomy ? retargetChatMode({ filter: chromeChatFilter, trafficMode: defaultIndexTrafficMode }, chatDefaultMode) : chatDefaultMode
+    setSelectedAgentId(agentId)
+    setChromeChatOverride(mode === chatDefaultMode ? null : {
+      agentId, filter: fleetChatTargetForMode(humanChatLabel, row.exactName, mode).filter,
+    })
+    if (mayFillScreen) scrollBackToChat()
+  }
   useEffect(() => {
     const controller = new AbortController()
     const requested = requestedHistoriesRef.current
@@ -2133,11 +2141,7 @@ function DocumentPicker({
         <ProjectAgentCell
           rows={projectAgents[key] || []}
           selectedAgentId={selectedAgentId}
-          onSelectAgent={(row) => {
-            setSelectedAgentId(row.id || row.exactName)
-            setChromeChatOverride(null)
-            if (mayFillScreen) scrollBackToChat()
-          }}
+          onSelectAgent={selectProjectAgent}
         />
         <div className="project-index-history">
           {!changelog && !historyError && (
@@ -2196,11 +2200,7 @@ function DocumentPicker({
           <span className="picker-date">{count} projects</span>
         </div>
         <ProjectAgentCell rows={projectAgents[key] || []} selectedAgentId={selectedAgentId}
-          onSelectAgent={row => {
-            setSelectedAgentId(row.id || row.exactName)
-            setChromeChatOverride(null)
-            if (mayFillScreen) scrollBackToChat()
-          }} />
+          onSelectAgent={selectProjectAgent} />
       </div>
     )
   }
@@ -2337,7 +2337,8 @@ function DocumentPicker({
   const handleSelectConversationalAgent = (agent: { id: string; name: string }) => {
     const key = agent.name || agent.id
     setSelectedAgentId(key)
-    setChromeChatOverride(null)
+    // The picker already wrote the new filter, including Direct messages vs All.
+    setChromeChatOverride(current => current && { ...current, agentId: key })
   }
 
   const indexChatPanelShapeId = initialMessageLink?.status === 'ready'
@@ -2522,7 +2523,7 @@ function DocumentPicker({
           One chat however the page is laid out, so changing that keeps its place. */}
       <IndexChatPanel
         filter={chromeChatFilter}
-        trafficMode={conversationalActive || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
+        trafficMode={(!roomy && conversationalActive) || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
         homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
         fillsScreen={chatFillsScreen}
         onExitTrial={exitConversationalTrial}
@@ -2532,13 +2533,13 @@ function DocumentPicker({
         // `filter` into its shape on every change, and the shape's update calls
         // this. Recording it as an override is how the initial filter got
         // shadowed: at mount the filter is [] because the agent has not resolved
-        // yet, the echo recorded an override of [], and `agentName` matched, so
+        // yet, the echo recorded an override of [], and `agentId` matched, so
         // the override branch won from then on and the resolved filter was never
         // read. Measured on the deployed index: "No filter set", forever.
         onFilterCommit={filter => setChromeChatOverride(current => (
           JSON.stringify(filter) === JSON.stringify(chromeChatFilter)
             ? current
-            : { agentName: selectedAgentName, filter }
+            : { agentId: selectedAgentId, filter }
         ))}
       />
       {chatFillsScreen

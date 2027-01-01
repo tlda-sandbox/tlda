@@ -228,9 +228,10 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
 
   const root = createRoot(document.getElementById('root')!)
   const Rail = FleetUnreadAgentRailView as unknown as React.ComponentType<Record<string, unknown>>
-  const render = (nextRows = rows, grabbing = false) => root.render(
+  const render = (nextRows = rows, grabbing = false, roomy = false) => root.render(
     createElement('div', { className: 'fleet-chat-shape' },
-      createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name), loadPeople, findPeople }),
+      createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name), loadPeople, findPeople,
+        roomy: roomy ? { agentId: 'fleet:elsewhere', hasOtherUnread: !!nextRows.length, focus: 'discussion' } : undefined }),
     ),
   )
 
@@ -421,6 +422,26 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   assert.equal(moveProjectRows(options, 'paper')[0].reason, 'Not on this machine')
   assert.equal(moveProjectRows(options, 'upstairs')[0].canStart, false)
 
+  // Roomy offers the same unread-first list, with no cut at 20 names.
+  await act(async () => render(rows, false, true))
+  assert.ok(document.querySelector('.conv-unread-dot'))
+  await act(async () => { document.querySelector<HTMLButtonElement>('.conv-picker-trigger')!.click() })
+  await act(async () => answerPeople(Array.from({ length: 24 }, (_, i) => ({ id: 'fleet:num' + i, friendly_name: 'name-' + i }))))
+  const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.conv-agent-list button'))
+  assert.ok(choices().length >= 26)
+  assert.ok(choices()[0].querySelector('.conv-popover-unread-dot'))
+  const last = choices().find(row => row.textContent === 'name-23')
+  assert.ok(last)
+  const field = document.querySelector<HTMLInputElement>('.conv-agent-popover input')!
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field, 'Name-23')
+    field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))
+  })
+  assert.deepEqual(choices().map(row => row.textContent), ['name-23'])
+  await act(async () => { choices()[0].click() })
+  assert.equal(selected.at(-1), 'name-23')
+  assert.equal(document.querySelector('.conv-agent-popover'), null)
+
   await act(async () => { root.unmount() })
   // The window stays open: the app's modules still have timers that read its address.
 })
@@ -514,14 +535,14 @@ test('FleetChatShape wires unread-rail pref (default single), cross-panel dedup,
   assert.match(chatSource, /sharedUnreadRailSubs/, 'multi-chat panels share one ref-counted to-me rail subscription')
   assert.match(chatSource, /setChatDisplayedUnreadSenders\(shape\.id,\s*displayedUnreadSenderIds\)/)
 
-  // Mount site gates on showUnreadRail (Roomy has its round button instead) and says what a press does
-  const mountStart = chatSource.indexOf('{showUnreadRail && !roomy && (')
-  assert.ok(mountStart > 0, 'mount site gates FleetUnreadAgentRail on showUnreadRail')
+  // Both looks share the list. The rail visibility preference applies to Compact.
+  const mountStart = chatSource.indexOf('{(roomyFocus || showUnreadRail) && (')
+  assert.ok(mountStart > 0)
   const listStart = chatSource.indexOf('<MessageList', mountStart)
   assert.ok(listStart > mountStart)
   const mountBlock = chatSource.slice(mountStart, listStart)
   assert.match(mountBlock, /<FleetUnreadAgentRail/)
-  assert.match(mountBlock, /onSelectAgent=\{moveChatToAgent\}/)
+  assert.match(mountBlock, /onSelectAgent=\{roomyFocus \? selectConversationalAgent : moveChatToAgent\}/)
 
   // displayedUnreadSenderIds checks recipients array + isUnreadForMe
   const displayedBlock = chatSource.slice(chatSource.indexOf('const displayedUnreadSenderIds'), chatSource.indexOf('const mountedChatLogRef'))

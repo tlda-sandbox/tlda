@@ -163,9 +163,24 @@
   min-width: 196px;
 }
 
+.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-find {
+  box-sizing: border-box;
+  margin: 0 4px 4px;
+  padding: 0 8px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 16px;
+  user-select: text;
+  -webkit-user-select: text;
+  touch-action: manipulation;
+}
+
 .conv-agent-list {
-  max-height: 260px;
+  height: 260px;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
 }
 
 .conv-popover-item {
@@ -826,7 +841,7 @@ body.conv-chat-active #voice-hud {
   }
 
   .conv-agent-list {
-    max-height: none;
+    height: 100dvh;
   }
 
   .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {

@@ -9,6 +9,7 @@
  */
 
 import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
+import type { FleetChatTrafficMode } from '../shapes/fleet-agent-filter-choices'
 import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 import { roomyActivityLabel } from './activity-render.mjs'
 
@@ -108,16 +109,18 @@ function writePresentationMap(map: PresentationMap, storage: Pick<Storage, 'setI
   } catch { /* storage quota exceeded or private mode */ }
 }
 
-// Use the existing per-conversation presentation preference. The device's
-// Focus setting still controls ink strength and tickers in all panels.
-export function getRoomyFocus(key: string, storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): FocusSalience {
+// The chat already carries the mode it was created with. An explicit choice
+// in Roomy belongs to the panel, independently of the device's Focus setting.
+export function getRoomyFocus(key: string, mode: FleetChatTrafficMode, storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): FocusSalience {
   const value = readPresentationMap(storage).roomyFocus?.[key]
-  return isFocusSalience(value) ? value : 'discussion-thinking'
+  if (isFocusSalience(value)) return value
+  return mode === 'chat' ? 'discussion' : mode === 'quiet' ? 'discussion-thinking' : 'everything'
 }
 
-export function setRoomyFocus(key: string, value: FocusSalience, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage()) {
+export function setRoomyFocus(key: string, value: FocusSalience | null, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage()) {
   const map = readPresentationMap(storage)
-  map.roomyFocus = { ...map.roomyFocus, [key]: value }
+  if (value) map.roomyFocus = { ...map.roomyFocus, [key]: value }
+  else delete map.roomyFocus?.[key]
   writePresentationMap(map, storage)
   for (const listener of presentationListeners) listener()
 }

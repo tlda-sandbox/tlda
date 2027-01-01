@@ -22,7 +22,8 @@ import { myTldaUrl } from '../fleet/tldaUrl.mjs'
 // @ts-ignore — vanilla JS module
 import { getHumanId, getHumanName, getDeviceId, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { getPref } from '../preferences'
-import { fleetChatTargetForMode, type FleetFilterUpdate } from './fleet-agent-filter-choices'
+import { getChatLook } from '../readabilityProfile'
+import { fleetChatTargetForMode, retargetChatMode, type FleetFilterUpdate } from './fleet-agent-filter-choices'
 import {
   createTemporaryMarkdownSurfaceRequest,
   temporaryMarkdownShapeMeta,
@@ -1013,7 +1014,14 @@ export function defaultAgentChatTarget(agentName: string) {
   return fleetChatTargetForMode(getHumanName() || getHumanId(), agentName, getPref('fleet-chat-default-mode'))
 }
 
-function retargetOwnedFleetChat(editor: Editor, chat: TLShape, target: FleetFilterUpdate): string {
+export function agentTargetInChat(agentName: string, chat: TLShape | undefined) {
+  if (getChatLook() !== 'roomy') return defaultAgentChatTarget(agentName)
+  const mode = retargetChatMode(chat?.props as FleetChatShapeRecord['props'], getPref('fleet-chat-default-mode'))
+  return fleetChatTargetForMode(getHumanName() || getHumanId(), agentName, mode)
+}
+
+function retargetOwnedFleetChat(editor: Editor, chat: TLShape, agentName: string): string {
+  const target = agentTargetInChat(agentName, chat)
   const record: FleetChatShapeRecord = {
     id: chat.id,
     type: 'fleet-chat',
@@ -1031,7 +1039,7 @@ function retargetOwnedFleetChat(editor: Editor, chat: TLShape, target: FleetFilt
 /** Point this chat at an agent, for a page whose one chat is the only place to show one. */
 export function showAgentInChat(editor: Editor, chatId: TLShapeId, agentName: string) {
   const chat = editor.getShape(chatId)
-  if (chat) retargetOwnedFleetChat(editor, chat, defaultAgentChatTarget(agentName))
+  if (chat) retargetOwnedFleetChat(editor, chat, agentName)
 }
 
 /** Taps can switch conversations. Only a drop on open canvas creates a panel. */
@@ -1041,12 +1049,12 @@ export function focusExistingAgentChat(editor: Editor, agentName: string): strin
   const ownedChats = editor.getCurrentPageShapes().filter(s => (s.type as string) === 'fleet-chat' && isMyFleetShape(s))
   const existing = chatWithFilter(ownedChats, target.filter) || chatWithFilter(ownedChats, agentFilter)
   if (existing) {
-    return retargetOwnedFleetChat(editor, existing, target)
+    return retargetOwnedFleetChat(editor, existing, agentName)
   }
   const phoneMode = typeof window !== 'undefined' && (document.body?.classList?.contains('phone-mode') || isPhoneViewport())
   if (phoneMode && ownedChats.length > 0) {
     const primaryChat = ownedChats.slice().sort((a, b) => a.x - b.x)[0]
-    const retargetedId = retargetOwnedFleetChat(editor, primaryChat, target)
+    const retargetedId = retargetOwnedFleetChat(editor, primaryChat, agentName)
     completeFleetAgentChatDrop(getHumanId(), getDeviceId())
     return retargetedId
   }
