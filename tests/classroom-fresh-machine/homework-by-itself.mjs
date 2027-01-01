@@ -89,11 +89,11 @@ const seen = new Set()
 const done = fs.mkdtempSync(path.join(os.tmpdir(), 'ran-'))
 for (const [i, chunk] of wanted.entries()) {
   await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
+  const pressed = Date.now()
   await page.keyboard.press(`${command}+Shift+Enter`)
   if (!i) { await until(async () => !/no session running/.test(await page.locator('.part.panel').innerText().catch(() => '')), 60_000); await sleep(10_000) }
   await sleep(3000)
   const marker = path.join(done, String(i)).replaceAll('\\', '/')
-  const pressed = Date.now()
   await ask(`writeLines(getwd(), "${marker}")`)
   // A question here would mean that R stopped to ask something.
   const answered = await until(() => fs.existsSync(marker), i ? 60_000 : 20 * 60_000)
@@ -103,7 +103,7 @@ for (const [i, chunk] of wanted.entries()) {
   const shown = await page.locator('.part.panel').innerText().catch(() => '')
   const errors = shown.split('\n').filter(line => /^\s*(Error\b|! )|can't find|could not find|cannot open/i.test(line)).filter(line => !seen.has(line))
   errors.forEach(line => seen.add(line))
-  if (!i) console.log(`  The first chunk took ${took} s. The Console shows:\n${shown.split('\n').filter(line => line.trim()).slice(-14).map(line => `    | ${line}`).join('\n')}`)
+  if (!i) console.log(`  The first chunk took ${took} s, with R starting. The Console shows:\n${shown.split('\n').filter(line => line.trim()).slice(-14).map(line => `    | ${line}`).join('\n')}`)
   if (process.env.NO_INTERNET) {
     report(/can.t reach the internet/i.test(shown), 'With no internet, the student is told so')
     await shot('2-no-internet')
