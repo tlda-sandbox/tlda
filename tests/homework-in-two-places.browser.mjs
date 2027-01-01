@@ -23,13 +23,13 @@ const built = name => fileURLToPath(new URL(`../dist/${name}`, import.meta.url))
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const qmd = '---\ntitle: Homework\n---\n\n{{< include shared/setup.qmd >}}\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n\n'
   + '```{r}\nbeds <- read.csv("data/beds.csv")\n```\n\n::: {#exr-two .callout-exercise}\nCompute.\n:::\n\n'
-  + '::: {#ans-exr-two .callout-answer}\n\n```{r}\n#| label: cell-two\ndouble(mean(beds$size))\n```\n\n:::\n\n```{r}\nbeds <- NULL\n```\n'
+  + '::: {#ans-exr-two .callout-answer}\n\n```{r}\n#| label: cell-two\ndouble(mean(beds$size))\n```\n\n:::\n\n```{r}\nbeds <- NULL\n```\n\n::: {#exr-three .callout-exercise}\nCompare.\n:::\n\n::: {#ans-exr-three .callout-answer}\n\nSay which bed is bigger, and why.\n\n:::\n'
 const handout = {
   'hw/hw.qmd': strToU8(qmd),
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title></head><body><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title></head><body><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -146,6 +146,13 @@ test('an open page shows what an editor sent, and saves what is typed next', { t
   assert.ok(await until(async () => /from the page and on\n\nfrom the editor/.test(await saved())), await saved())
 })
 
+test('starting text that was changed a little is shown as it was left when the homework is opened again', { timeout: 60_000 }, async () => {
+  const { open, editor } = student()
+  await editor(text => text.replace('::: {#ans-exr-three .callout-answer}\n\nSay which bed is bigger, and why.', '::: {#ans-exr-three .callout-answer}\n\nSay which bed is bigger, and why. The *left* one.'))
+  const page = await open(await device())
+  assert.match(await on(page).locator('#ans-exr-three .callout-body').innerText(), /and why\. The left one\./)
+})
+
 test('what was typed offline in a tab that was then closed is there when the homework is opened again', { timeout: 60_000 }, async () => {
   const { open, saved } = student()
   const context = await device()
@@ -217,7 +224,7 @@ test('handing in says first what is missing, and a lost answer is not a second h
   await press(button)
   const dialog = page.locator('dialog')
   await dialog.waitFor()
-  assert.match(await dialog.innerText(), /1 of the 2 questions has no answer yet[^]*has not been run/)
+  assert.match(await dialog.innerText(), /1 of the 3 questions has no answer yet[^]*has not been run/)
   await dialog.getByRole('button', { name: 'Go back' }).click()
   assert.equal(await one.handIns(), 0)
 
@@ -275,6 +282,13 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
   await page.keyboard.press('v')
   const ink = page => page.locator('.tl-shape[data-shape-type="draw"]').count()
   assert.equal(await ink(page), 1, 'nothing was drawn')
+  const place = () => page.locator('.classroom-reader iframe').boundingBox()
+  const left = await place()
+  await sleep(1000)
+  await page.reload()
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor()
+  assert.ok(await until(async () => { const now = await place(); return Math.abs(now.x - left.x) < 2 && Math.abs(now.y - left.y) < 2 }), `it was at ${left.x}, ${left.y} and came back at ${(await place()).x}, ${(await place()).y}`)
+  assert.ok(await until(async () => await ink(page) === 1), 'the drawing is gone after a reload')
   const other = await one.open(await device())
   await aside(other)
   assert.ok(await until(async () => await ink(other) === 1), 'the drawing is not on the other device')
@@ -288,7 +302,7 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
 })
 
-test('a Pencil draws where it touches, fingers keep the canvas’s own gestures, and a phone’s drawing tools wait to be asked for',
+test('two fingers move the page and one does not, a hand resting by a Pencil does not either, and a phone’s drawing tools wait to be asked for',
   { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
   const page = await student().open(await device())
   const { width, height } = page.viewportSize()
@@ -300,13 +314,6 @@ test('a Pencil draws where it touches, fingers keep the canvas’s own gestures,
     await send('touchEnd', [])
     await sleep(300)
   }
-  const pen = async (from, to) => {
-    const send = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
-    await send('mousePressed', ...from)
-    for (let i = 1; i <= 6; i++) await send('mouseMoved', from[0] + (to[0] - from[0]) * i / 6, from[1] + (to[1] - from[1]) * i / 6)
-    await send('mouseReleased', ...to)
-    await sleep(300)
-  }
   const top = async () => (await page.locator('.classroom-reader iframe').boundingBox()).y
   const ink = () => page.locator('.tl-shape[data-shape-type="draw"]').count()
   const [x, y] = [width / 2, height / 2], start = await top()
@@ -316,13 +323,25 @@ test('a Pencil draws where it touches, fingers keep the canvas’s own gestures,
   // The first part of a drag goes to telling it from a pinch.
   assert.ok(await top() - start < -40, `two fingers moved the page by ${await top() - start}`)
 
-  const answer = on(page).locator('#ans-exr-one .nb-empty')
-  await bring(answer)
-  const box = await answer.boundingBox()
-  await pen([box.x + 20, box.y + 20], [box.x + 90, box.y + 50])
-  assert.deepEqual([await ink(), await on(page).locator('.cm-editor').count()], [1, 0], 'the Pencil did not draw on the answer')
-  await answer.tap()
-  await on(page).locator('.cm-editor').waitFor()
+  // A Pencil and the hand that holds it are two touches as well, on the page and with a pen picked.
+  const pen = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+  const strokes = () => page.locator('.tl-shape[data-shape-type="draw"]').count()
+  for (const drawing of [false, true]) {
+    if (drawing) await (width > 600 ? page.locator('[data-testid="tools.draw"]') : page.getByRole('button', { name: 'Draw', exact: true })).tap()
+    const before = await top()
+    await pen('mousePressed', x, y)
+    const hand = (type, up) => input.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + 60, y: y + 60 - up, id: 0 }, { x: x + 110, y: y + 70 - up, id: 1 }] })
+    await hand('touchStart', 0)
+    for (let i = 1; i <= 6; i++) { await pen('mouseMoved', x + i * 8, y + i * 3); await hand('touchMove', i * 15) }
+    await hand('touchEnd')
+    await pen('mouseReleased', x + 48, y + 18)
+    await sleep(200)
+    assert.equal(await top(), before, `the hand moved the page${drawing ? ' while a pen was drawing' : ''}`)
+    assert.equal(await strokes(), drawing ? 1 : 0)
+  }
+  await (width > 600 ? page.locator('[data-testid="tools.select"]') : page.getByRole('button', { name: 'Put the drawing tools away' })).tap()
+  await touch([[x - 40, y], [x + 40, y]], [[x - 40, y + 90], [x + 40, y + 90]])
+  assert.ok(await top() > start - 60, 'two fingers no longer move the page once the hand is gone')
 
   const tools = page.locator('[data-testid="tools.draw"]')
   if (width > 600) return

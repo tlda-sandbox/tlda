@@ -138,8 +138,9 @@ export function findPageBody(doc = document) {
 /**
  * Match every block to its element on the page. A block nobody can see on the
  * page (setup, comments, conditional content) comes back without an element.
+ * `skip` names the blocks whose contents the page does not have.
  */
-export function attachPage(blocks, body, collect = () => {}) {
+export function attachPage(blocks, body, collect = () => {}, { skip = () => false } = {}) {
   const ids = new Set()
   const classes = new Set()
   const gather = list => list.forEach(block => {
@@ -161,7 +162,7 @@ export function attachPage(blocks, body, collect = () => {}) {
         continue
       }
       collect(block, item)
-      if (block.kind !== 'div') continue
+      if (block.kind !== 'div' || skip(block)) continue
       let children = block.children
       // Quarto lifts a callout's leading heading into its header.
       if (item.title && children[0]?.kind === 'heading') children = children.slice(1)
