@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { presentSlot, recordRanking, registerOption } from './passage-options-store.mjs'
+import { presentSlot, recordRanking, registerOption, withdrawOption } from './passage-options-store.mjs'
 
 const text = 'Morning. We water\nthe beans before noon. Evening.'
 const file = 'beds.tex'
@@ -49,6 +49,38 @@ test('only unstarred, unranked older proposals by the same writer fold', () => {
   const fullView = presentSlot(slot, { text, includeSuperseded: true })
   assert.equal(fullView.options.length, 6)
   assert.equal(fullView.options.at(-1).option_id, old.option_id)
+})
+
+test('taking back a proposal preserves the paper, decisions and protected drafts', () => {
+  const slots = []
+  const { slot, option } = write(slots, 'the beans', 'peas')
+  const withdraw = (o, by = 'fleet:ada', current = text) => withdrawOption(slot, o, by, current)
+  assert.throws(() => withdraw(option, 'fleet:ben'), /another writer/)
+  option.starred = true
+  assert.throws(() => withdraw(option), /starred/)
+  option.starred = false
+  recordRanking(slot, { voter_id: 'reader', voter_name: 'reader', ranking: [option.option_id] }, new Set([option.option_id]))
+  assert.throws(() => withdraw(option), /ranked/)
+  const live = write(slots, 'the beans', 'the beans', 'ben').option
+  assert.throws(() => withdraw(live, 'fleet:ben'), /in the paper/)
+  const other = write(slots, 'the beans', 'roots', 'cam').option
+  const changed = text.replace('the beans', 'the peas')
+  const applied = write(slots, 'the beans', 'the peas', 'ada', true, changed).option
+  const saved = structuredClone(slot)
+  for (const o of [applied, slot.options.find(o => o.kind === 'previous')]) {
+    assert.throws(() => withdraw(o, 'fleet:ada', changed), /version/)
+  }
+  assert.throws(() => withdraw(other, 'fleet:cam', changed), /already decided/)
+  assert.deepEqual(slot, saved)
+  const draft = write(slots, 'the peas', 'more peas', 'ben', false, changed).option
+  assert.throws(() => withdraw(draft, 'fleet:ben', text), /changed/)
+  withdraw(draft, 'fleet:ben', changed)
+  assert.throws(() => withdraw(draft, 'fleet:ben', changed), /already been/)
+  const view = presentSlot(slot, { text: changed })
+  assert.equal(view.pending_count, 0)
+  assert.ok(!view.options.some(o => o.option_id === draft.option_id))
+  assert.equal(view.anchor_source, 'the peas')
+  assert.ok(presentSlot(slot, { text: changed, includeSuperseded: true }).options.some(o => o.option_id === draft.option_id))
 })
 
 test('hidden superseded-only votes do not produce a dangling top_attribution', () => {

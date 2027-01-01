@@ -7,7 +7,7 @@ import { findPassage, passageSpan, placeInVersions, printedNames } from '../../s
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
 import { sectionAround } from '../lib/passage-section.mjs'
-import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot } from '../lib/passage-options-store.mjs'
+import { presentSlot, problem, readSlots, recordRanking, registerOption, requireSlot, saveSlots, summarizeSlot, withdrawOption } from '../lib/passage-options-store.mjs'
 import { outputDir, readRequestProject, serializeProjectStoreOperation, sourceLifecycleStore, validateSourceFilePath } from '../lib/project-store.mjs'
 import { historicalRenderInput } from '../lib/shadow-repo.mjs'
 import { emitGlobalEvent } from '../lib/sync-rooms.mjs'
@@ -225,6 +225,20 @@ async function register(req, res) {
   res.json({ slot_id: slot.slot_id, option_id: option.option_id, revision })
 }
 
+async function withdraw(req, res) {
+  const { author, option_id } = req.body ?? {}
+  if (!nonempty(author) || !nonempty(option_id)) throw problem(400, 'Expected author and option_id')
+  if (option_id === 'live' || option_id.startsWith('ver:')) throw problem(409, 'The live text and historical versions cannot be withdrawn.')
+  const { name, git, revision, slots } = await snapshot(req)
+  const slot = slots.find(s => s.options.some(o => o.option_id === option_id))
+  if (!slot) throw problem(404, 'Unknown option ' + option_id + ' in ' + name)
+  const option = slot.options.find(o => o.option_id === option_id)
+  const text = (await git.readRevisionFiles(revision, [slot.file])).get(slot.file)?.toString('utf8')
+  withdrawOption(slot, option, author, text)
+  await persistOptions(name, slots, slot, 'withdraw')
+  res.json({ slot_id: slot.slot_id, option_id })
+}
+
 async function rank(req, res) {
   const { name, git, revision, slots } = await snapshot(req)
   const slot = requireSlot(slots, req.params.slotId)
@@ -300,6 +314,7 @@ export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
   }
   router.get(root, requireRead, handle(list))
   router.post(root, requireOperatorWrite, handle(register, true))
+  router.post(root + '/withdraw', requireOperatorWrite, handle(withdraw, true))
   router.post('/:name/passage-section', requireRead, handle(section))
   router.post(root + '/:slotId/rank', requireOperatorWrite, handle(rank, true))
   router.post(root + '/:slotId/critique', requireOperatorWrite, handle(critique))
