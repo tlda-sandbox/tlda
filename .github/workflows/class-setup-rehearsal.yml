@@ -18,8 +18,8 @@ jobs:
           set -e
           brew install node@24 tailscale >/dev/null
           export NODE_BIN=$(brew --prefix node@24)/bin
-          git clone -q --depth 1 https://github.com/tlda-app/tlda.git /tmp/src
-          sh class-setup-rehearsal/make-release.sh /tmp/src /tmp/out
+          git clone -q --depth 1 https://github.com/tlda-sandbox/tlda.git /tmp/src
+          STUB_CLIENT=1 sh class-setup-rehearsal/make-release.sh /tmp/src /tmp/out
       - name: Put the setup files in place
         run: |
           set -e

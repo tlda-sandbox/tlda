@@ -27,4 +27,6 @@ for d in $(ls -1 "$term/backups" | grep -E '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' | sort
 done
 q() { /usr/bin/sqlite3 "$dst/classroom.db" "select count(*) from $1" 2>/dev/null || echo '?'; }
 trap - EXIT
-status "ok: students $(q students), hand-ins $(q submissions), size $(du -sk "$dst" | awk '{print int($1/1024)}') MB, copies $(ls -1 "$term/backups" | wc -l | tr -d ' ')"
+# The Tailscale sign-in can run out (about 180 days); say when, every night.
+ends=$("$TS_CLI" --socket="$TS_DIR/ts.sock" status --json 2>/dev/null | plutil -extract Self.KeyExpiry raw -o - - 2>/dev/null | cut -c1-10) || ends=
+status "Tailscale sign-in ends: ${ends:-not set or not known}; ok: students $(q students), hand-ins $(q submissions), size $(du -sk "$dst" | awk '{print int($1/1024)}') MB, copies $(ls -1 "$term/backups" | wc -l | tr -d ' ')"

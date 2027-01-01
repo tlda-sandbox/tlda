@@ -28,6 +28,7 @@ sh "$(dirname "$0")/backup.sh" || true   # a copy before changing anything
 switch "$new"
 if up; then
   printf %s "$want" > "$CLASS_ROOT/app/installed"; status "ok: $(basename "$new") is running"
+  for d in "$CLASS_ROOT"/app/releases/*; do [ "$d" = "$new" ] || [ "$d" = "$old" ] || rm -rf "$d"; done   # keep this one and the one before
 else
   printf %s "$want" > "$CLASS_ROOT/app/refused"
   if [ -n "$old" ]; then switch "$old"; up && status "REFUSED: new release did not answer; the old one is back" || status "FAILED: neither release answers"

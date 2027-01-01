@@ -2,12 +2,21 @@
 # Class server on the office iMac.
 #   sh setup.sh --check     look only, no password, changes nothing
 #   sudo sh setup.sh        set it up (safe to run again; finished steps are skipped)
+#   sudo sh setup.sh --new-key   new admin key, and remove the agents' copy (the day real people start)
 #   sudo sh setup.sh --undo remove everything this script made
 # Each step is checked before the next; it stops at the first refusal, and running
 # it again carries on from there. It downloads nothing and does not touch tlda.
 set -u
 export PATH=/usr/bin:/bin:/usr/sbin:/sbin
 HERE=$(cd "$(dirname "$0")" && pwd)
+# The other files must be the ones this script was made with, checked before any of them is read.
+# (The copy of this script installed in $INSTALLED belongs to root, and needs no check.)
+SUMS=__SUMS__
+INSTALLED=/usr/local/tlda-class
+if [ "$HERE" != "$INSTALLED" ]; then
+  (cd "$HERE" && printf '%s  SHA256SUMS\n' "$SUMS" | shasum -a 256 -c - >/dev/null 2>&1 && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) ||
+    { echo "STOPPED: these are not the files the agents put here. Nothing was done."; exit 1; }
+fi
 . "$HERE/class.conf"
 
 say()  { printf '%s\n' "$*"; }
@@ -34,7 +43,7 @@ check() {
   free=$(df -k /System/Volumes/Data | awk 'NR==2{print int($4*1024/1000000000)}')
   have_volume && ok "class disk already exists" || {
     [ "$free" -ge $((RESERVE_GB + KEEP_FREE_GB)) ] && ok "$free GB free" || no "$free GB free; need $((RESERVE_GB + KEEP_FREE_GB))"; }
-  (cd "$HERE" && shasum -a 256 -c SHA256SUMS >/dev/null 2>&1) && ok "the programs and scripts are as they were put there" || no "files in $HERE are missing or changed"
+  ok "the programs and scripts are as they were put there"
   [ -f "$DROP/release.tar.gz" ] && [ -f "$DROP/release.sha256" ] && ok "server release is in place" || say "  note: no server release yet in $DROP (setup still works; the server starts when one arrives)"
   if ! have_user && lsof -nP -iTCP:"$PORT" -sTCP:LISTEN >/dev/null 2>&1; then no "something else is using port $PORT"; else ok "port $PORT"; fi
   app=/Applications/Tailscale.app/Contents/MacOS/Tailscale
@@ -94,7 +103,7 @@ setup() {
   [ -f "$CLASS_ROOT/config/token" ] || { umask 077; openssl rand -hex 32 > "$CLASS_ROOT/config/token"; }
   [ -f "$CLASS_ROOT/$TERM_NAME/backup-roots.json" ] || printf '[]\n' > "$CLASS_ROOT/$TERM_NAME/backup-roots.json"
   chown -R "$CLASS_USER:staff" "$CLASS_ROOT"
-  if [ "$OPS_TOKEN_COPY" = yes ] && [ -n "${SUDO_USER:-}" ]; then
+  if [ "$OPS_TOKEN_COPY" = yes ] && [ -n "${SUDO_USER:-}" ] && [ ! -f "$CLASS_ROOT/config/key-private" ]; then
     home=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')
     install -d -m 700 -o "$SUDO_USER" "$home/.config/tlda"
     install -m 600 -o "$SUDO_USER" "$CLASS_ROOT/config/token" "$home/.config/tlda/class-server.token" || stop "could not copy the server's key for setup"
@@ -108,6 +117,7 @@ setup() {
   install -m 755 -o root -g wheel "$HERE/bin/tailscaled" "$HERE/bin/tailscale" "$LIB/bin/" || stop "could not install Tailscale"
   tar -xzf "$HERE/node.tar.gz" -C "$LIB/node" --strip-components 1 && chown -R root:wheel "$LIB/node" || stop "could not install Node"
   "$NODE" --version | grep -q '^v24\.' && "$TS_CLI" version >/dev/null 2>&1 || stop "the installed programs do not run on this Mac"
+  install -m 644 -o root -g wheel "$HERE/setup.sh" "$LIB/setup.sh" || stop "could not install setup.sh"
   for f in class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh tailscaled.sh; do
     install -m 644 -o root -g wheel "$HERE/$f" "$LIB/$f" || stop "could not install $f"
   done
@@ -115,7 +125,7 @@ setup() {
   daemon com.tlda.class.tailscale "$CLASS_USER" "$LIB/tailscaled.sh" '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/>' || stop "could not start Tailscale"
   daemon com.tlda.class.server    "$CLASS_USER" "$LIB/run-server.sh" '<key>RunAtLoad</key><true/><key>KeepAlive</key><true/><key>ThrottleInterval</key><integer>20</integer>' || stop "could not start the server job"
   daemon com.tlda.class.backup    "$CLASS_USER" "$LIB/backup.sh"     '<key>StartCalendarInterval</key><dict><key>Hour</key><integer>3</integer><key>Minute</key><integer>0</integer></dict>' || stop "could not set up the nightly copy"
-  daemon com.tlda.class.update    "$CLASS_USER" "$LIB/update.sh"     "<key>RunAtLoad</key><true/><key>WatchPaths</key><array><string>$DROP</string></array>" || stop "could not set up updates"
+  daemon com.tlda.class.update    "$CLASS_USER" "$LIB/update.sh"     "<key>RunAtLoad</key><true/><key>StartInterval</key><integer>600</integer><key>WatchPaths</key><array><string>$DROP</string></array>" || stop "could not set up updates"
   ok "jobs installed"
 
   step 5 "put the server on Tailscale as '$TS_NAME' (tap the link it prints)"
@@ -152,7 +162,7 @@ setup() {
     elif curl -fsS -m 30 "$url/api/health" >/dev/null 2>&1; then say "UP: $url"
     else stop "$url does not answer yet"; fi
   fi
-  say "To start over (only before any real student): sudo sh $HERE/setup.sh --undo"
+  say "To start over (only before any real student): sudo sh $LIB/setup.sh --undo"
 }
 
 undo() {
@@ -182,9 +192,20 @@ undo() {
   say "Removed. The machine '$TS_NAME' can also be deleted on the Tailscale admin page."
 }
 
+newkey() {
+  [ "$(id -u)" = 0 ] || stop "run it with sudo:  sudo sh $0 --new-key"
+  /bin/sh "$HERE/unlock.sh" >/dev/null 2>&1; mounted || stop "the class disk cannot be opened"
+  (umask 077; openssl rand -hex 32 > "$CLASS_ROOT/config/token.new") && chown "$CLASS_USER:staff" "$CLASS_ROOT/config/token.new" && mv -f "$CLASS_ROOT/config/token.new" "$CLASS_ROOT/config/token" || stop "could not write the new key"
+  touch "$CLASS_ROOT/config/key-private"
+  [ -n "${SUDO_USER:-}" ] && rm -f "$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')/.config/tlda/class-server.token"
+  launchctl kickstart -k system/com.tlda.class.server >/dev/null 2>&1 || stop "the server did not restart"
+  say "New key in place, and the agents' copy is gone."
+}
+
 case "${1:-}" in
+  --new-key) newkey ;;
   --check) check; r=$?; [ $r = 0 ] && say "All checks passed." || say "Some checks did not pass."; exit $r ;;
   --undo)  undo ;;
   '')      setup ;;
-  *)       say "use: sh $0 [--check | --undo]"; exit 2 ;;
+  *)       say "use: sh $0 [--check | --undo | --new-key]"; exit 2 ;;
 esac

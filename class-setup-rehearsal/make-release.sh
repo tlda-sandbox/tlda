@@ -17,8 +17,8 @@ if [ -n "$patches" ]; then
   git diff --check
   node scripts/check-server-imports.mjs
 fi
-npm ci --no-audit --no-fund
-npm run build
+if [ -n "${STUB_CLIENT:-}" ]; then mkdir -p dist && echo stub > dist/classroom.html   # rehearsal only: server without the built pages
+else npm ci --no-audit --no-fund; npm run build; fi
 mkdir -p "$out"; out=$(cd "$out" && pwd); app=$out/app; rm -rf "$app"; mkdir -p "$app/server"
 cp server/package.json server/package-lock.json "$app/"
 printf '{"sha":"%s","ref":"main","branch":"main","builtAt":"%s","dirty":%s}\n' "$commit" "$(date -u +%FT%TZ)" "$([ -n "$patches" ] && echo true || echo false)" > server/build-info.json
