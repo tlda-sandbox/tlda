@@ -3684,14 +3684,26 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
    rather than as a value. The failure this column exists for is a blank that
    looked like nothing at all. */
 .fleet-agents-shape .fleet-agents-col-model {
-  width: 68px;
+  width: 80px;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
   text-align: right;
   font-size: var(--fleet-font-secondary);
   margin-right: 8px;
   white-space: nowrap;
+}
+.fleet-agents-shape .fleet-agents-model-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.fleet-agents-shape .fleet-agents-machine-icon {
+  display: inline-flex;
+  flex: none;
+  opacity: 0.75;
 }
 
 /* Absence rather than a value: the row recorded no model, so the cell holds a
@@ -7425,16 +7437,8 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   overflow-wrap: anywhere;
   font: inherit;
 }
-.fleet-chat-shape .fleet-usage-limit-notice :is(select, .fleet-dead-reanimate) {
+.fleet-chat-shape .fleet-usage-limit-notice .fleet-dead-reanimate {
   pointer-events: auto;
-}
-.fleet-chat-shape .fleet-usage-limit-notice select {
-  max-width: 100%;
-  font: inherit;
-  color: var(--accent);
-  background: transparent;
-  border: 0;
-  cursor: pointer;
 }
 .fleet-chat-shape .fleet-dead-agent-notice-error {
   color: #d56a6a;

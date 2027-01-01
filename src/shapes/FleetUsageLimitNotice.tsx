@@ -6,7 +6,7 @@ import { usageLimitPeriod, usageLimitReset } from '../fleet/usage-limit-text'
 
 type Account = { name: string; available: boolean; limited?: boolean | null; reason?: string; owner?: string }
 type Reply = { ok?: boolean; queued?: boolean; error?: string; reason?: string; action?: string; startedAt?: string; usage_limit_move?: string | null; usage_limit_moves?: Account[] } | null | undefined
-type MoveState = { id: string; at: string; scope: string; state: 'pending' | 'done' | 'error'; message: string }
+type MoveState = { id: string; at: string; scope: string; state: 'pending' | 'done' | 'error'; message: string; answered?: boolean }
 type ChatEvent = { from?: string; type?: string; timestamp?: string; text?: string; _isText?: boolean; metadata?: unknown }
 
 export type FleetUsageLimitNoticeProps = {
@@ -50,8 +50,9 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
     return () => { live = false }
   }, [targetKey, targetId, loadOffer])
 
-  // The restart itself clears the roster's refusal. Only this agent's next
-  // words or work supersede the receipt, including work that beats the reply.
+  // A move that worked answers the refusal it moved away from, so the notice
+  // goes as soon as the move is done. A newer refusal still supersedes it, as
+  // do this agent's next words or work, including work that beats the reply.
   const superseded = moveState && (moveState.scope !== scope || (target && (
     target.id !== moveState.id || (moveState.state !== 'pending' && target.at > moveState.at)
   )) || events.some(event =>
@@ -62,9 +63,16 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
     if (superseded) setMoveState(null)
   }, [superseded])
   const activeMove = superseded ? null : moveState
+  // The server keeps naming the old refusal until the agent acts again; a
+  // completed move has already answered it, so show nothing for that refusal.
+  if (activeMove?.state === 'done' && activeMove.answered &&
+    (!target || (target.id === activeMove.id && !(target.at > activeMove.at)))) return null
   if (!target && (!activeMove || activeMove.state === 'error')) return null
   const accounts = target && offer?.key === targetKey ? offer.accounts : []
   const single = accounts.length === 1 && accounts[0].available && accounts[0].limited === undefined && !accounts[0].owner ? accounts[0].name : null
+  // Only seats that can be used are named, one with room first.
+  const usableAccounts = accounts.filter(row => row.available)
+    .sort((a, b) => Number(Boolean(a.limited)) - Number(Boolean(b.limited)))
   const noOffer = target && offerError?.key === targetKey ? offerError.message : null
   const observed = target ? Date.parse(target.at) : NaN
   const period = target ? usageLimitPeriod(target.text) : null
@@ -74,12 +82,12 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
     if (!target || !account || (activeMove && activeMove.state !== 'error')) return
     const pending: MoveState = { id: target.id, at: target.at, scope, state: 'pending', message: `Moving ${target.name} to ${account}…` }
     setMoveState(pending)
-    const finish = (state: 'done' | 'error', message: string, startedAt?: string) =>
-      setMoveState(current => current === pending ? { ...pending, at: startedAt ?? latestTarget.current?.at ?? pending.at, state, message } : current)
+    const finish = (state: 'done' | 'error', message: string, startedAt?: string, answered = false) =>
+      setMoveState(current => current === pending ? { ...pending, at: startedAt ?? latestTarget.current?.at ?? pending.at, state, message, answered } : current)
     try {
       const reply = await move(target.id, account)
       if (reply?.ok === true) {
-        finish('done', reply.action === 'unchanged' ? `${target.name} is already on ${account}` : `${target.name} restarted on ${account}`, reply.startedAt)
+        finish('done', reply.action === 'unchanged' ? `${target.name} is already on ${account}` : `${target.name} restarted on ${account}`, reply.startedAt, reply.action !== 'unchanged')
       } else {
         finish('error', reply?.queued ? 'queued' : reply?.error || reply?.reason || 'move-account returned no result')
       }
@@ -126,14 +134,28 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
           {' '}now; remaining usage on {single} is unknown.
         </>
       )}
-      {!single && accounts.length > 0 && (!activeMove || activeMove.state === 'error') && (
-        <>{' '}<select aria-label="Move to another account" value="" onPointerDown={event => event.stopPropagation()}
-          onChange={event => { if (event.target.value) void trigger(event.target.value) }}>
-          <option value="" disabled>Move to…</option>
-          {accounts.map(row => <option key={row.name} value={row.name} disabled={!row.available}>
-            {row.name}{row.owner ? ` (${row.owner})` : ''}{!row.available ? ' — unavailable' : row.limited ? ' — appears full' : ''}
-          </option>)}
-        </select></>
+      {!single && usableAccounts.length > 0 && (!activeMove || activeMove.state === 'error') && (
+        <> Move to {usableAccounts.map((row, index) => (
+          <span key={row.name}>
+            {index > 0 && ' · '}
+            <span
+              className="fleet-dead-reanimate fleet-usage-limit-choice"
+              role="button"
+              tabIndex={0}
+              aria-label={`Move to ${row.name}`}
+              onPointerUp={e => {
+                e.stopPropagation()
+                if (e.button === 0) void trigger(row.name)
+              }}
+              onKeyDown={e => {
+                if (e.key !== 'Enter' && e.key !== ' ') return
+                e.preventDefault()
+                e.stopPropagation()
+                if (!e.repeat) void trigger(row.name)
+              }}
+            >{row.name}{row.owner || row.limited ? ` (${[row.owner, row.limited ? 'full' : ''].filter(Boolean).join(', ')})` : ''}</span>
+          </span>
+        ))}.</>
       )}
       {!accounts.length && !activeMove && noOffer && <> <span className="fleet-dead-reanimate-status">No account move can be offered: {noOffer}</span></>}
       {activeMove && <> <span className="fleet-dead-reanimate-status">{activeMove.message}</span></>}

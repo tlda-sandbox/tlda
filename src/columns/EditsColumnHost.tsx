@@ -31,7 +31,7 @@ import { createShapeId, useValue, type Editor, type TLShapeId } from 'tldraw'
 import { CUT_HERE, highlightNew, inlineDiff, plainType, TYPE } from '../../shared/compare-text.mjs'
 import { STORE_HTTP } from '../activeConfig'
 import { beginJump } from '../canvasJump'
-import { cameraShowing, CARD_WIDTH } from './fitBeside'
+import { cameraShowing, CARD_WIDTH, rememberEditMove } from './fitBeside'
 import { getDeviceId, getHumanId, isDeviceReady, subscribe, whenDeviceReady } from '../fleet/fleet-data.mjs'
 import { ColumnHandle, RAIL_GAP } from '../hooks/columnHandle'
 import { htmlIframeElements } from '../htmlIframeRegistry'
@@ -1047,7 +1047,10 @@ export function EditsColumnHost({ editor, projectName, document, column, openVer
     const targetX = seen > colWidth * 0.8 ? vp.center.x : vp.w > colWidth * 1.5 ? left - RAIL_GAP : left + colWidth / 2
     recordPlaceDeparture(editor)
     if (vp.w < CARD_WIDTH) beginJump(editor).setCamera(cameraShowing(editor, { x: left + colWidth / 2, y: targetY }, CARD_WIDTH))
-    else beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
+    else {
+      rememberEditMove(editor, { x: vp.w / 2 - targetX, z: editor.getCamera().z })
+      beginJump(editor).centerOnPoint({ x: targetX, y: targetY })
+    }
     void navigateEditorFromColumn(
       { surface: 'side-column', projectName, file: slot.file, line: slot.line },
       { explicit: false },

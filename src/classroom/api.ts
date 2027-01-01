@@ -22,7 +22,7 @@ export interface RegisteredStudent { student: { id: string; courseId: string; di
 export interface DeviceTransfer { transferUrl: string; qrSvg: string; expiresAt: string }
 export interface InstructorHandoff { handoffUrl: string; expiresAt: string }
 export interface RepairLink { student: { id: string; displayName: string }; repairUrl: string; qrSvg: string; expiresAt: string }
-export interface ClassroomPasskey { id: string; label: string; rpId: string; transports: string[]; createdAt: string; lastUsedAt: string | null }
+export interface ClassroomPasskey { id: string; label: string; rpId: string; transports: string[]; createdAt: string }
 export interface PasskeyRegisterOptions {
   challenge: string
   rp: { id: string; name: string }

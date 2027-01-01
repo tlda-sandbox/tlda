@@ -63,8 +63,10 @@ export async function prepare({ copy, appDir, dir }) {
     body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
   })
   if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
+  const { slot_id } = await proposed.json()
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
+  await people.helperSays(`**\`${FILE}\`, line 11.** Shorter. · [Open in Edits](/?project=${PROJECT}&edits=${slot_id})\n\n**Option, not in the paper**\n\n> § Soil. Second draft. The north bed dried out first, so I moved the hose.`)
   return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
@@ -562,14 +564,20 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     } finally { await page.unroute(url, late) }
   })
   await step('an edit is all on the screen, however close in the paper was', async () => {
-    const problems = [], zoom = () => page.evaluate(() => window.__tldraw_editor__.getZoomLevel())
+    const problems = [], camera = () => page.evaluate(() => {
+      const editor = window.__tldraw_editor__, { x, z } = editor.getCamera()
+      return { x, z, middle: editor.getViewportPageBounds().center.y }
+    })
     const inChat = page.locator('.fleet-chat-log a', { hasText: 'Open in Edits' }).first(), use = page.locator('.edits-col').getByRole('button', { name: 'Use this', exact: true }).first()
-    for (const closer of screen === 'iphone' ? [1, 1.6] : [1]) {
+    const trials = [{ closer: 1 }]
+    if (screen === 'iphone') trials.push({ closer: 1.6 })
+    if (screen === 'laptop') trials.push({ closer: 1, move: 'zoom' }, { closer: 1, move: 'pan' })
+    for (const { closer, move } of trials) {
       await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
       await bringIn(inChat)
       await page.evaluate(closer => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(), { w, h } = editor.getViewportScreenBounds(), to = z * closer; editor.setCamera({ x: x + w / 2 / to - w / 2 / z, y: y + h / 2 / to - h / 2 / z, z: to }) }, closer)
       await sleep(500); await bringIn(inChat)
-      const was = await zoom()
+      const was = await camera()
       await press(inChat)
       await use.waitFor(); await sleep(2500)
       const off = await use.evaluate(button => {
@@ -577,10 +585,21 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
         return parts.map(part => part.getBoundingClientRect()).filter(({ left, right }) => left < 0 || right > innerWidth).map(({ left, right }) => `${Math.round(left)} to ${Math.round(right)}`)
       })
       if (off.length) problems.push(`${closer} times as close, parts of it are off the screen, which is ${width} wide: ${off.join(', ')}`)
+      if (move) {
+        await page.evaluate(move => {
+          const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera()
+          editor.setCamera(move === 'zoom' ? { x, y, z: z * 1.25 } : { x: x + 80 / z, y, z })
+        }, move)
+        await sleep(500)
+      }
+      const reading = await camera()
       await press(page.locator('[data-testid="column-edits-toggle"]'))
       await sleep(1000)
-      const now = await zoom()
-      if (Math.abs(now / was - 1) > 0.01) problems.push(`${closer} times as close, closing it left the zoom at ${now.toFixed(2)}, not ${was.toFixed(2)}`)
+      const now = await camera(), expected = move ? reading : was
+      const when = move ? `after the reader's ${move}` : `${closer} times as close`
+      if (Math.abs(now.z / expected.z - 1) > 0.01) problems.push(`${when}, closing it left the zoom at ${now.z.toFixed(2)}, not ${expected.z.toFixed(2)}`)
+      if (Math.abs(now.x - expected.x) * now.z > 2) problems.push(`${when}, closing it left x at ${now.x}, expected ${expected.x}`)
+      if (Math.abs(now.middle - reading.middle) * now.z > 2) problems.push(`${when}, closing it moved the middle line from ${reading.middle} to ${now.middle}`)
     }
     return problems
   })

@@ -1,7 +1,7 @@
 import ts from 'typescript'
 import { heldOrder } from './held-order.ts'
 import { clickColumn, normalizeAgentsView, type AgentPanelSortKeys } from './fleet-agent-panel-order.ts'
-import { fleetAgentModelLabel, fleetAgentModelCatalogOrder, orderFleetAgentDirectory, toFleetAgentDirectoryRow } from './FleetAgentDirectoryModel.ts'
+import { fleetAgentMachineIconKind, fleetAgentModelLabel, fleetAgentModelCatalogOrder, orderFleetAgentDirectory, toFleetAgentDirectoryRow } from './FleetAgentDirectoryModel.ts'
 
 // This test lives under the browser tsconfig. Load its Node-only test tools
 // dynamically so their ambient timer types do not change the application.
@@ -56,6 +56,15 @@ equal(formatFleetAgentModel('claude-opus-5-x', catalog), 'opus5x', 'unknown keep
 // Empty input stays empty.
 equal(formatFleetAgentModel(null), '', 'null stays empty')
 equal(formatFleetAgentModel(''), '', 'blank stays empty')
+
+// Machine glyphs beside the model: one small kind per box, none without a box.
+equal(fleetAgentMachineIconKind('mini'), 'mini', 'mini earns the slab')
+equal(fleetAgentMachineIconKind('davids-macbook-air-2'), 'laptop', 'an Air earns the laptop')
+equal(fleetAgentMachineIconKind('imac'), 'desktop', 'an iMac earns the monitor')
+equal(fleetAgentMachineIconKind('cloud'), 'cloud', 'cloud earns the cloud')
+equal(fleetAgentMachineIconKind('dsci8q01'), 'server', 'QTM earns the server stack')
+equal(fleetAgentMachineIconKind('workstation-9'), '', 'an unlisted box shows no glyph')
+equal(fleetAgentMachineIconKind(''), '', 'no machine, no glyph')
 
 const {
   chatFilterAgentRows,

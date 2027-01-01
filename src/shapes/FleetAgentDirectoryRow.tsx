@@ -8,6 +8,7 @@ import { runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtim
 import { agentPanelSortDescription, clickColumn, fleetAgentProject, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order.ts'
 import {
   fleetAgentLabelColor,
+  fleetAgentMachineIconKind,
   fleetAgentVisibleName,
   placedActivityCell,
   isNativeFleetSubagent,
@@ -47,6 +48,25 @@ export {
 
 function stopEventPropagation(e: { stopPropagation: () => void }) {
   e.stopPropagation()
+}
+
+// The box an agent runs on, as one small glyph in the text's own color beside
+// its model. The machine's name is the hover text; the glyph only says which
+// kind of box, compactly, in the agents panel alone.
+function FleetAgentMachineIcon({ machine }: { machine: string }) {
+  const kind = fleetAgentMachineIconKind(machine)
+  if (!kind) return null
+  return (
+    <span className="fleet-agents-machine-icon" data-machine={machine} title={`machine: ${machine}`} aria-label={`machine: ${machine}`}>
+      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {kind === 'mini' && <><rect x="2" y="5" width="12" height="6.5" rx="1.5" /><path d="M5 14h6" /></>}
+        {kind === 'laptop' && <><rect x="3" y="3.5" width="10" height="7" rx="1" /><path d="M1.5 13.5h13" /></>}
+        {kind === 'desktop' && <><rect x="2" y="2.5" width="12" height="8.5" rx="1" /><path d="M8 11v2.5M4.5 13.5h7" /></>}
+        {kind === 'cloud' && <path d="M5 13a3 3 0 0 1-.5-5.95A4.5 4.5 0 0 1 13.3 8 2.75 2.75 0 0 1 11.5 13Z" />}
+        {kind === 'server' && <><rect x="2.5" y="3" width="11" height="4" rx="1" /><rect x="2.5" y="9" width="11" height="4" rx="1" /><circle cx="5" cy="5" r="0.7" fill="currentColor" stroke="none" /><circle cx="5" cy="11" r="0.7" fill="currentColor" stroke="none" /></>}
+      </svg>
+    </span>
+  )
 }
 
 const TYPED_LABEL_PREFIXES = ['project:', 'cwd:', 'machine:', 'model:', 'effort:', 'profile:', 'permission:']
@@ -442,7 +462,8 @@ export function FleetAgentDirectoryRow({
               ? `model: ${row.model}`
               : 'no model recorded — the agent never reported one'}
         >
-          {row.human ? '' : (row.model || '–')}
+          <span className="fleet-agents-model-text">{row.human ? '' : (row.model || '–')}</span>
+          {!row.human && <FleetAgentMachineIcon machine={row.machine} />}
         </span>
         <span className="fleet-directory-scroll-cell fleet-directory-scroll-blank" aria-hidden="true" />
         <span className="fleet-agents-col-seen fleet-directory-scroll-cell" title={row.agoTitle}>

@@ -61,7 +61,7 @@ test('an offered account is an explicit move with unknown remaining usage', asyn
   } finally { await view.unmount() }
 })
 
-test('the click sends move-account with that account: moving..., then restarted on it', async () => {
+test('the click sends move-account with that account: moving..., then the notice goes', async () => {
   const moves: Array<[string, string]> = []
   const reply = deferred<Reply>()
   const view = await mount({
@@ -79,8 +79,7 @@ test('the click sends move-account with that account: moving..., then restarted 
     // before the reply does; the line stays for the move in flight.
     await view.rerender({ target: null })
     await act(async () => { reply.resolve({ ok: true, agent: 'limited', account: 'team', action: 'respawned' }) })
-    assert.match(view.host.textContent || '', /limited restarted on team/i)
-    assert.doesNotMatch(view.host.textContent || '', /hit its usage limit/i)
+    assert.equal(view.host.innerHTML, '', 'a move that worked answers the refusal; no receipt lingers')
   } finally { await view.unmount() }
 })
 
@@ -173,6 +172,23 @@ test('an account that changed before the click reports the unchanged result', as
   } finally { await view.unmount() }
 })
 
+test('the same refusal stays answered after a move; a newer refusal shows again', async () => {
+  const view = await mount({
+    target: LIMITED,
+    loadOffer: async () => ({ usage_limit_move: 'team' }),
+    move: async () => ({ ok: true, action: 'respawned', startedAt: '2026-11-24T05:02:00.000Z' }),
+  })
+  try {
+    await click(view.host.querySelector('[role="button"]')!)
+    assert.equal(view.host.innerHTML, '')
+    // The roster keeps deriving the old refusal until the agent acts again.
+    await view.rerender({ target: LIMITED })
+    assert.equal(view.host.innerHTML, '', 'the answered refusal does not come back')
+    await view.rerender({ target: { ...LIMITED, at: '2026-11-24T06:00:00.000Z' } })
+    assert.match(view.host.textContent || '', /hit its usage limit/, 'a newer refusal is a new notice')
+  } finally { await view.unmount() }
+})
+
 test('an agent with no recorded account gets no move offer, and the notice says why', async () => {
   const error = 'limited has no recorded Claude account: its mint mint-l has no claudeCenter in launch_recipe, so the account it runs on is unknown. It is not inferred from the default account.'
   const view = await mount({
@@ -235,16 +251,12 @@ test('repeat refusals and incoming messages preserve the move until the agent ac
       move: (id, name) => { moves.push(id, name); return reply.promise },
     })
     try {
-      const choices = view.host.querySelector('select')!
-      assert.equal(choices.value, '')
-      assert.match(choices.options[1].text, /appears full/)
-      assert.ok(choices.options[2].disabled)
-      assert.match(choices.options[3].text, /personal \(Reader\)/)
+      assert.equal(view.host.querySelector('select'), null, 'accounts are quiet inline choices, not a native dropdown')
+      assert.match(view.host.textContent!, /Move to personal \(Reader\) · alternate \(full\)\./, 'one with room first, full for short')
+      assert.doesNotMatch(view.host.textContent!, /offline/, 'seats that cannot be used are left out')
+      assert.equal(view.host.querySelector('[aria-label="Move to offline"]'), null, 'an unavailable account is not a button')
       assert.deepEqual(moves, [])
-      await act(async () => {
-        choices.value = 'alternate'
-        choices.dispatchEvent(new dom.window.Event('change', { bubbles: true }))
-      })
+      await click(view.host.querySelector('[aria-label="Move to alternate"]')!)
       const events = [
         { type: 'activity', from: LIMITED.id, timestamp: OBSERVED, _isText: true, text: REFUSAL },
         { type: 'chat', from: 'fleet:reader', timestamp: OBSERVED },
@@ -252,15 +264,11 @@ test('repeat refusals and incoming messages preserve the move until the agent ac
       await view.rerender({ target: later, events })
       assert.deepEqual(moves, [LIMITED.id, 'alternate'])
       assert.match(view.host.textContent!, /Moving limited to alternate/)
-      assert.equal(view.host.querySelector('select'), null)
+      assert.equal(view.host.querySelector('[aria-label="Move to alternate"]'), null)
       const answer = { type: early ? 'activity' : 'chat', from: LIMITED.id, timestamp: '2026-12-01T07:56:00.000Z', text: 'back' }
       await view.rerender({ target: null, events: early ? [...events, answer] : events })
       await act(async () => reply.resolve({ ok: true }))
-      if (!early) {
-        assert.match(view.host.textContent!, /restarted on alternate/)
-        await view.rerender({ target: null, events: [...events, answer] })
-      }
-      assert.equal(view.host.innerHTML, '')
+      assert.equal(view.host.innerHTML, '', 'the completed move clears the notice without waiting for the agent')
     } finally { await view.unmount() }
   }
 })
