@@ -11,7 +11,7 @@ import { publishedAppRedirects, staticDocumentLinks } from '../../shared/publica
 import { writeDocumentManifest } from './document-manifest.mjs'
 import { decodeHtmlEntities, extractHtmlToc } from './html-toc-extractor.mjs'
 import { injectPublicationBridge } from './html-injector.mjs'
-import { injectFileAppSwitch } from './presentation-switch.mjs'
+import { fixedReaderConfig, injectFileAppSwitch } from './presentation-switch.mjs'
 import { deckPageInfo } from './slides-parser.mjs'
 import { markAppReaderShell } from './app-link-access.mjs'
 import { assertNoWalkthrough } from '../../shared/deck-workflow.mjs'
@@ -402,12 +402,12 @@ async function writePublishedSiteReader(root, document, courseId, pages, postedF
   return updated
 }
 
-async function decoratePublishedSitePages(root, pages, courseId) {
+async function decoratePublishedSitePages(root, pages, courseId, reader) {
   for (const page of pages) {
     const file = join(root, page.file)
     const html = await readFile(file, 'utf8')
     const linked = staticDocumentLinks(html, page.file.slice('static/'.length), join(root, 'static'))
-    const bridged = injectFileAppSwitch(injectPublicationBridge(linked), page.file, courseId)
+    const bridged = injectFileAppSwitch(injectPublicationBridge(linked), page.file, courseId, reader)
     const { html: updated } = stripTeachingNotes(bridged)
     assertNoWalkthrough(updated)
     assertNoTeachingNotes(updated, page.file)
@@ -582,7 +582,7 @@ export async function refreshPublishedSiteReader(siteDir, { decorateFiles = null
   const digest = async file => existsSync(join(root, file)) ? createHash('sha256').update(await readFile(join(root, file))).digest('hex') : null
   const before = new Map(await Promise.all(candidates.map(async file => [file, await digest(file)])))
   await decoratePublishedSitePages(root, decorateSet === null ? available
-    : available.filter(page => decorateSet.has(page.file)), courseId)
+    : available.filter(page => decorateSet.has(page.file)), courseId, fixedReaderConfig(await readFile(join(root, 'app.html'), 'utf8')))
   await writePublishedSiteReader(root, document, courseId, available, decorateSet)
   const changed = await Promise.all(candidates.map(async file => before.get(file) !== await digest(file) ? file : null))
   return { files: [...(manifestChanged ? [manifestRel] : []), ...changed.filter(Boolean)], pages: available.length, skipped, listChanges }
@@ -615,7 +615,7 @@ export async function assemblePublishedSitePreview({ siteDir, into, distDir, con
       if (required.sha256 && baseline.get(required.file) !== required.sha256) throw new Error(`Required published page differs from its accepted SHA256: ${required.file}`)
     }
     // Strip/bridge public pages in work before client assembly runs the clean-page gate.
-    await decoratePublishedSitePages(work, available, courseId)
+    await decoratePublishedSitePages(work, available, courseId, await publicationDestinationConfig(configDir))
     for (const page of available) {
       baseline.set(page.file, createHash('sha256').update(await readFile(join(work, page.file))).digest('hex'))
     }

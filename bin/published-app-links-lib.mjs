@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
-import { injectFileAppSwitch } from '../server/lib/presentation-switch.mjs'
+import { fixedReaderConfig, injectFileAppSwitch } from '../server/lib/presentation-switch.mjs'
 import { markAppReaderShell } from '../server/lib/app-link-access.mjs'
 import { publishedAppRedirects } from '../shared/publication-redirects.mjs'
 import { publicationDestinationConfig, renderPublishedShell } from '../server/lib/publish-copy.mjs'
@@ -64,11 +64,8 @@ export function preparePublishedAppLinks(root, remote) {
   const shell = text('app.html')
   // This operation preserves the fixed publication configuration verbatim. It
   // neither evaluates shell scripts nor substitutes the operator's config.
-  const configs = [...shell.matchAll(/<script>window\.__TLDA_CONFIG__=([^<]*)<\/script>/g)]
-  if (configs.length !== 1 || shell.includes('data-tlda-publication')) {
-    throw new Error('App-link refresh requires the existing fixed reader configuration')
-  }
-  const config = JSON.parse(configs[0][1])
+  const config = fixedReaderConfig(shell)
+  if (!config) throw new Error('App-link refresh requires the existing fixed reader configuration')
   if (config.pages !== 'files' || typeof config.basePath !== 'string' || !config.basePath
     || !config.database?.http || !config.store?.http) throw new Error('Installed reader configuration is incomplete or is not files mode')
   const manifest = JSON.parse(text('manifest.json'))
@@ -85,15 +82,19 @@ export function preparePublishedAppLinks(root, remote) {
     throw new Error('Publication page inventories disagree; App-link refresh will not reconcile them')
   }
   const updates = new Map()
-  for (const file of files) {
-    if (typeof file !== 'string' || !/^static\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.html$/.test(file)
-      || file.split('/').some(part => part === '.' || part === '..')) throw new Error(`Unsafe declared publication page: ${file}`)
-    const source = text(file)
-    if ([...source.matchAll(block)].length > 1) throw new Error(`Expected at most one existing App-control block: ${file}`)
-    const updated = injectFileAppSwitch(source, file, documents[0].classroomCourseId)
-    if (source.replace(block, '') !== updated.replace(block, '')) throw new Error(`App-link refresh changed document or bridge bytes: ${file}`)
-    if (updated !== source) updates.set(file, updated)
+  function updateControls(reader) {
+    for (const file of files) {
+      if (typeof file !== 'string' || !/^static\/(?:[A-Za-z0-9._-]+\/)*[A-Za-z0-9._-]+\.html$/.test(file)
+        || file.split('/').some(part => part === '.' || part === '..')) throw new Error(`Unsafe declared publication page: ${file}`)
+      const source = text(file)
+      if ([...source.matchAll(block)].length > 1) throw new Error(`Expected at most one existing App-control block: ${file}`)
+      const updated = injectFileAppSwitch(source, file, documents[0].classroomCourseId, reader)
+      if (source.replace(block, '') !== updated.replace(block, '')) throw new Error(`App-link refresh changed document or bridge bytes: ${file}`)
+      if (updated !== source) updates.set(file, updated)
+      else updates.delete(file)
+    }
   }
+  updateControls(config)
   const redirects = publishedAppRedirects(files, {
     courseId: documents[0].classroomCourseId,
     hasStaticIndex: before.files.has('static/index.html'),
@@ -109,7 +110,7 @@ export function preparePublishedAppLinks(root, remote) {
   if (shell.replace(marker, '') !== updatedShell.replace(marker, '')) throw new Error('App-link refresh changed the reader shell outside its marker')
   if (updatedShell !== shell) updates.set('app.html', updatedShell)
   assertAppLinksState(root, remote, before)
-  return { before, updates, removals: new Set(), pages: files.length }
+  return { before, updates, removals: new Set(), pages: files.length, updateControls }
 }
 
 /**
@@ -129,13 +130,15 @@ export function preparePublishedAppLinks(root, remote) {
  */
 export async function prepareClassroomAppPage(root, plan, { app, configRoot = CONFIG_DIR }) {
   const shell = readFileSync(join(root, 'app.html'), 'utf8')
-  const name = JSON.parse(shell.match(/<script>window\.__TLDA_CONFIG__=([^<]*)<\/script>/)[1]).name
+  const installed = fixedReaderConfig(shell)
+  const name = installed?.name
   if (typeof name !== 'string' || !/^[A-Za-z0-9._-]+$/.test(name)) throw new Error('The site shell names no publication destination')
   const configDir = join(configRoot, 'publication', name)
   if (!existsSync(join(configDir, 'daemon.yaml'))) throw new Error(`The site shell names destination ${name}, but ${configDir}/daemon.yaml does not exist`)
   const config = await publicationDestinationConfig(configDir)
   if (config.frontend !== 'classroom') return { name, frontend: config.frontend || 'tlda', files: 0 }
   if (config.pages !== 'files' || !config.basePath) throw new Error(`Destination ${name} must declare pages: files and its basePath`)
+  if (installed.frontend !== config.frontend || installed.database.http !== config.database.http) plan.updateControls(config)
   const dist = join(app, 'dist'), source = join(dist, 'classroom.html')
   if (!existsSync(source)) throw new Error(`${dist} holds no classroom.html; build it in ${app} with: VITE_BASE_PATH=./ pnpm exec vite build`)
   const page = readFileSync(source, 'utf8')

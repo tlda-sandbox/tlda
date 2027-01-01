@@ -197,7 +197,7 @@ test('refreshPublishedSiteReader decorates companion deck reader pages alongside
     await mkdir(join(root, 'static/book/decks'), { recursive: true })
     await mkdir(join(root, 'static/book/readers/decks'), { recursive: true })
     const shell = '<!doctype html><html><head><script>window.__TLDA_CONFIG__={"name":"class-site-test","database":{"http":"https://pic.example.test","ws":"wss://pic.example.test"},"store":{"http":"https://pic.example.test","ws":"wss://pic.example.test"},"pages":"files","basePath":"/test-site/","publicationUrl":"https://qtm285.github.io/test-site/"}</script></head><body></body></html>'
-    await writeFile(join(root, 'app.html'), shell)
+    await writeFile(join(root, 'app.html'), shell.replace('"pages":"files"', '"pages":"files","frontend":"classroom"'))
     await writeFile(join(root, 'static/index.html'), original)
     await writeFile(join(root, 'static/book/index.html'), original)
     await writeFile(join(root, 'static/book/decks/talk.html'), '<!doctype html><html><head><title>Talk</title></head><body><p>Slides</p></body></html>')
@@ -237,6 +237,7 @@ test('refreshPublishedSiteReader decorates companion deck reader pages alongside
     assert.match(updatedReader, /<!--tlda-file-app-switch-->/)
     assert.equal(updatedReader.replace(blockRe, ''), strippedReader)
 
+    assert.match(decoratedReader, /data-classroom-server="https:\/\/pic\.example\.test"/)
     // Duplicate App-control blocks must still be refused.
     await writeFile(join(root, 'static/book/readers/decks/talk.html'), `${decoratedReader}<!--tlda-file-app-switch-->dup<!--/tlda-file-app-switch-->`)
     execFileSync('git', ['-C', root, 'add', '-A'])
@@ -246,3 +247,9 @@ test('refreshPublishedSiteReader decorates companion deck reader pages alongside
     await rm(root, { recursive: true, force: true })
   }
 })
+    const reader = 'static/book/readers/decks/talk.html'
+    const server = http => ({ frontend: 'classroom', database: { http } })
+    plan.updateControls(server('https://class.example.test/'))
+    assert.equal(plan.updates.get(reader), updatedReader.replace('data-classroom-server="https://pic.example.test"', 'data-classroom-server="https://class.example.test"'))
+    plan.updateControls(server('https://pic.example.test'))
+    assert.equal(plan.updates.get(reader), updatedReader)
