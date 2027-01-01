@@ -8,7 +8,10 @@
 // the page the student made, is a failure. Needs nothing of tlda's but fflate,
 // so it also runs on a bare Mac or Windows machine:
 //
-//   node cli/lib/classroom-try.mjs <file or address of the ZIP> --instructor-token-file <path> [--hand-in-to <class server>]
+//   node cli/lib/classroom-try.mjs <file or address of the ZIP> --instructor-token-file <path> [--hand-in-to <class server>] [--page <address of its page>]
+//
+// Given the homework's page too, it presses the download buttons there, which
+// takes Playwright, and expects the same homework from every one of them.
 import { execFileSync, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import fs from 'node:fs'
@@ -82,6 +85,45 @@ function photo() {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', header), chunk('IDAT', deflateSync(pixels)), chunk('IEND', Buffer.alloc(0))])
 }
 
+const contents = bytes => Object.fromEntries(Object.entries(unzipSync(bytes)).filter(([name]) => !name.endsWith('/')).map(([name, file]) => [name.split('/').slice(1).join('/') || name, Buffer.from(file)]))
+
+/** What the page's download buttons give that is not what the schedule's ZIP gives, by the button's name. */
+export function differences(zip, downloads) {
+  const posted = contents(zip), found = []
+  for (const { button, name, bytes } of downloads) {
+    const given = /\.zip$/i.test(name) ? contents(bytes) : { [name]: bytes }
+    const whole = /\.zip$/i.test(name) ? Object.keys(posted) : []
+    for (const file of new Set([...whole, ...Object.keys(given)])) {
+      if (!given[file]) found.push(`“${button}” leaves out ${file}`)
+      else if (!posted[file]) found.push(`“${button}” gives ${file}, which the schedule’s ZIP does not have`)
+      else if (!posted[file].equals(given[file])) {
+        const [ours, theirs] = [posted[file], given[file]].map(text => text.toString('utf8').split('\n')), at = ours.findIndex((line, i) => line !== theirs[i])
+        found.push(`“${button}” gives another ${file}: line ${at + 1} is ${JSON.stringify((theirs[at] ?? '').slice(0, 80))}, not ${JSON.stringify((ours[at] ?? '').slice(0, 80))}`)
+      }
+    }
+  }
+  return found
+}
+
+/** Press every download button on a homework's page, in a browser of its own. */
+async function pressDownloads(address) {
+  const { chromium } = await import('playwright')
+  const proxy = process.env.HTTPS_PROXY && { server: process.env.HTTPS_PROXY }
+  const browser = await chromium.launch(proxy ? { proxy } : {})
+  try {
+    const page = await (await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: !!proxy })).newPage()
+    await page.goto(address, { waitUntil: 'load' })
+    const buttons = page.getByRole('button', { name: /download/i })
+    await buttons.first().waitFor({ timeout: 20_000 })
+    const downloads = []
+    for (const button of await buttons.all()) {
+      const [download] = await Promise.all([page.waitForEvent('download', { timeout: 20_000 }), button.click()])
+      downloads.push({ button: (await button.innerText()).trim(), name: download.suggestedFilename(), bytes: fs.readFileSync(await download.path()) })
+    }
+    return downloads
+  } finally { await browser.close() }
+}
+
 /** Unpack with what a double-click uses here. */
 function unpack(zip, into) {
   fs.mkdirSync(into, { recursive: true })
@@ -98,7 +140,7 @@ function unpack(zip, into) {
 
 const walk = folder => fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? walk(path.join(folder, entry.name)) : [path.join(folder, entry.name)])
 
-export async function tryHomework({ zip: from, instructorToken, handInTo = null, log = console.log }) {
+export async function tryHomework({ zip: from, instructorToken, handInTo = null, page = null, log = console.log }) {
   let failures = 0
   const pass = what => log(`  ok      ${what}`)
   const fail = (what, details = []) => { failures++; log(`  FAILED  ${what}`); for (const detail of details) log(`          ${String(detail).split('\n').join('\n          ')}`) }
@@ -121,6 +163,12 @@ export async function tryHomework({ zip: from, instructorToken, handInTo = null,
     let names
     try { names = Object.keys(unzipSync(bytes)) } catch (error) { fail('It is a ZIP that opens', [error.message]); return { failures } }
     report('Every file has a name a Mac and a Windows PC can unpack, in one folder', packagingProblems(names))
+    if (page) {
+      try {
+        const pressed = await pressDownloads(page)
+        report(`The page’s download buttons give the same homework (${pressed.map(one => one.button).join(', ')})`, differences(bytes, pressed))
+      } catch (error) { fail('The page’s download buttons give the homework', [error.message]) }
+    }
     const first = path.join(downloads, 'Homework (1)')
     unpack(zip, first)
     pass(`It unpacks with ${{ darwin: 'the Mac’s own unpacker', win32: 'Windows’ own unpacker' }[process.platform] || 'a plain unzip'}`)
@@ -235,10 +283,10 @@ export async function runTry(args) {
   const zip = args[0]
   const tokenFile = flag('instructor-token-file')
   if (!zip || zip.startsWith('--') || !tokenFile) {
-    console.error('Usage: tlda classroom try <file or address of the ZIP> --instructor-token-file <path> [--hand-in-to <class server>]')
+    console.error('Usage: tlda classroom try <file or address of the ZIP> --instructor-token-file <path> [--hand-in-to <class server>] [--page <address of its page>]')
     return 2
   }
-  const { failures } = await tryHomework({ zip, handInTo: flag('hand-in-to'), instructorToken: fs.readFileSync(tokenFile, 'utf8').trim() })
+  const { failures } = await tryHomework({ zip, handInTo: flag('hand-in-to'), page: flag('page'), instructorToken: fs.readFileSync(tokenFile, 'utf8').trim() })
   console.log(failures ? `NOT READY: ${failures} ${failures === 1 ? 'thing' : 'things'} to fix.` : 'READY.')
   return failures ? 1 : 0
 }

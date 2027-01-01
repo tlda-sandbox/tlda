@@ -8,7 +8,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { zipSync, strToU8 } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
-import { packagingProblems, placesOnlyHere, tryHomework } from '../cli/lib/classroom-try.mjs'
+import { differences, packagingProblems, placesOnlyHere, tryHomework } from '../cli/lib/classroom-try.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 let quarto = true
@@ -19,6 +19,18 @@ test('names that unpack wrongly are named', () => {
   for (const [names, reason] of [[['hw/hw.qmd', 'loose.csv'], /not all inside one folder/], [['hw/a:b.csv'], /Windows cannot/], [['hw\\data\\x.csv'], /backslash/], [['hw/X.csv', 'hw/x.csv'], /same file/],
     [['hw/../x'], /outside/], [['hw/.DS_Store'], /leftover/], [[`hw/${'x'.repeat(200)}`], /so long/]]) assert.ok(packagingProblems(names).some(line => reason.test(line)), String(reason))
   assert.deepEqual(placesOnlyHere('read.csv("/Users/fern/x.csv"); source("~/helpers.R"); a ~ b; https://a.example/home/x; "data/x.csv"'), ['/Users/fern/x.csv', '~/helpers.R'])
+})
+
+test('a download button that gives another homework is named, and what it gives', () => {
+  const pack = (folder, files) => zipSync(Object.fromEntries(Object.entries(files).map(([name, text]) => [`${folder}/${name}`, strToU8(text)])))
+  const whole = { 'hw.qmd': 'One.\n*(your answer here)*\n', 'data/x.csv': 'n\n1\n' }
+  const zip = pack('hw', whole), qmd = text => ({ button: 'Download .qmd', name: 'hw.qmd', bytes: Buffer.from(text) })
+  // Another folder name, or a ZIP packed differently, is the same homework.
+  assert.deepEqual(differences(zip, [qmd(whole['hw.qmd']), { button: 'Download .zip', name: 'hw.zip', bytes: pack('homework-1', whole) }]), [])
+  assert.deepEqual(differences(zip, [qmd('One.\n\n'), { button: 'Download .zip', name: 'hw.zip', bytes: pack('hw', { 'hw.qmd': whole['hw.qmd'], 'extra.R': 'x' }) }]), [
+    '“Download .qmd” gives another hw.qmd: line 2 is "", not "*(your answer here)*"',
+    '“Download .zip” leaves out data/x.csv',
+    '“Download .zip” gives extra.R, which the schedule’s ZIP does not have'])
 })
 
 test('a good homework is ready, and each broken one is not, with the reason', { skip: quarto ? false : 'Quarto and R are not here to build with' }, async t => {
