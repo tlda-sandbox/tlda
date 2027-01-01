@@ -30,6 +30,7 @@ const agentId = (agent: { id: string }) => String(agent.id)
 import { daemonCapabilityFor } from '../fleet/daemon-capabilities.mjs'
 import { Virtuoso } from 'react-virtuoso'
 import { useFleetAgents, useFleetAgentTotals, useFleetTasks, useFleetProjectChoices, useFleetMintProjects, useFleetBookCollections, useFleetIdentity, resolveFleetAgentLabelIds, fleetEphemeral, fleetDurable, hibernateSession, spawnAgent, loadNextAgentsPage, loadAwakeFleetAgents } from '../fleet-data-adapter'
+import { checkoutWarnings, prepareMintCheckout, useMintCheckout, type MintCheckout } from '../fleet/mint-checkout'
 import { useFleetChatAgents } from '../fleet-data-adapter'
 import { clickColumn, fleetAgentProject, normalizeAgentsView, shouldPageMoreAgentRows, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order'
 import { bookPickerRows, currentProjectFirst } from '../../shared/project-picker.mjs'
@@ -210,6 +211,7 @@ const currentConversationShape = atom<{ editor: Editor; id: TLShapeId } | null>(
 // state — kept in React component state, not shared via Yjs or shape props.
 interface OptimisticAgent extends MintOutcome {
   optimisticId: string
+  checkout?: MintCheckout
   model: string        // alias as sent to spawn (e.g. 'opus48')
   project?: string
   name?: string        // friendly_name the real agent will register with
@@ -883,9 +885,19 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   }, [pendingMints, userId])
 
   const requestMint = useCallback((opt: OptimisticAgent) => {
+    const local = async () => {
+      if (opt.checkout) {
+        if (opt.checkout.user !== userId) throw new Error('The person who requested this checkout has changed.')
+        await prepareMintCheckout(opt.checkout, opt.optimisticId, opt.model, opt.seat)
+      }
+      return spawnAgent(opt.model || undefined, opt.project, opt.name, opt.modelOptions || {}, {
+        force: opt.force === true, machine: opt.machine || null, claudeCenter: opt.seat || null,
+        ...(opt.checkout ? { operationId: opt.optimisticId, checkoutUser: opt.checkout.user } : {}),
+      })
+    }
     const launch = opt.machine === CLOUD_MACHINE
       ? launchCloudAgent(userId, { name: opt.name, model: opt.model || undefined, effort: opt.effort, seat: opt.seat, project: opt.project })
-      : spawnAgent(opt.model || undefined, opt.project, opt.name, opt.modelOptions || {}, { force: opt.force === true, machine: opt.machine || null, claudeCenter: opt.seat || null })
+      : local()
     launch
       .then((result: any) => {
         const outcome = mintOutcome(result)
@@ -1168,6 +1180,12 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     ? projectCandidateRows.filter(row => rawCandidates.includes(row.project)).map(row => row.project)
     : rawCandidates
   const selectedMintProject = parsedSpawn.project || defaultMintProject
+  const missingProjects = useMemo(() => new Set(projectChoices.filter(row => row.local === false).map(row => row.name)), [projectChoices])
+  const needsCheckout = !onCloud && missingProjects.has(selectedMintProject)
+  const checkout = useMintCheckout(spawnFocused && needsCheckout ? selectedMintProject : '', userId, shownMintMachine)
+  const preview = checkout?.preview
+  const machines = mintMachineDisplayNames(connectedDaemons)
+  const cloneLabel = preview && `Clone to ${machines.get(preview.machine) || preview.machine} and start`
   const dropdownIdx = dropdownChoice === undefined ? -1 : segCandidates.indexOf(dropdownChoice)
   const highlightedCandidate = dropdownChoice ?? (segPos === 1 ? selectedMintProject : undefined)
   const projectInvalid = useMemo(
@@ -1182,9 +1200,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const spawnValidationError = projectInvalid
     ? projectProblem(spawnDoc, currentDoc)
     : cloudOptions.length ? `${selectedSpawnModel} in the cloud takes no ${cloudOptions.join(' or ')}` : ''
-  const spawnInvalid = projectInvalid || !!spawnValidationError || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
-  const spawnTooltip = spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
-  const submitSpawn = useCallback((opts?: { force?: boolean }) => {
+  const spawnInvalid = projectInvalid || !!spawnValidationError || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length || (needsCheckout && !preview)
+  const spawnTooltip = spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects available' : needsCheckout ? checkout?.error || cloneLabel || 'Checking hosted revision…' : 'Mint agent')
+  const submitSpawn = useCallback((opts?: { force?: boolean; clone?: boolean }) => {
+    if (needsCheckout && (!opts?.clone || !preview || spawnInvalid)) return
     const force = opts?.force === true
     if (selectedSeatVerdict?.refuse && !force) {
       // Refused here, before an optimistic card: the alert below offers "Mint anyway".
@@ -1208,12 +1227,13 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     const optimistic: OptimisticAgent = {
       optimisticId,
       model: model || defaultSpawnModel,
-      name: name || (onCloud ? catName : undefined),
+      name: name || (onCloud || needsCheckout ? catName : undefined),
       project: [project || (onCloud ? defaultMintProject : currentDoc)].find(value => value && value !== NO_PROJECT),
       effort: options.effort || undefined,
       modelOptions: options,
       ...(force ? { force: true } : {}),
       ...(mintMachine ? { machine: mintMachine } : {}),
+      ...(needsCheckout && preview ? { machine: preview.machine, checkout: preview } : {}),
       ...(seatIsDeclared ? { seat: chosenSeat } : {}),
       startedAt: Date.now(),
       status: 'spawning',
@@ -1222,7 +1242,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
     requestMint(optimistic)
     closeFieldSelector()
-  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, mintMachine, seatIsDeclared, chosenSeat, onCloud, cloudOptions.length, defaultMintProject, catName])
+  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, mintMachine, seatIsDeclared, chosenSeat, onCloud, cloudOptions.length, defaultMintProject, catName, needsCheckout, preview, spawnInvalid])
   const dropdownOpen = spawnFocused && !dropdownDismissed && dropdownChoice !== undefined
   const spawnDefaults = useMemo<[string, string, string]>(() => [
     defaultMintProject,
@@ -1478,8 +1498,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       onMouseDown={(e) => { e.preventDefault(); chooseSpawnField(index + 1) }}
                     >{label}</button>
                   ))}
-                  <button type="button" className="fleet-agents-mint-field" disabled={spawnInvalid} title={spawnTooltip}
-                    onMouseDown={e => e.preventDefault()} onClick={() => submitSpawn()}>Mint agent ↵</button>
+                  {!needsCheckout && <button type="button" className="fleet-agents-mint-field" disabled={spawnInvalid} title={spawnTooltip}
+                    onMouseDown={e => e.preventDefault()} onClick={() => submitSpawn()}>Mint agent ↵</button>}
                 </div>
                 <div className="fleet-agents-mint-choices" aria-label={`${SEG_LABELS[segPos - 1] || 'field'} choices`}>
                   {segPos === 1 && (mintProjectsLoading || mintProjectsError) ? (
@@ -1499,6 +1519,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       onMouseEnter={() => setDropdownChoice(candidate)}
                       onMouseDown={(e) => { e.preventDefault(); acceptCandidate(candidate) }}
                     >{(() => {
+                      if (segPos === 1 && missingProjects.has(candidate)) return <>{candidate}<span className="fleet-agents-mint-seat"> · clone</span></>
                       if (segPos !== 4) return candidate
                       const label = mintCandidateDisplayLabel(candidate, activeOptionPrefix, mintOptions)
                       return label.isUnfoldedValue
@@ -1524,13 +1545,23 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     {selectedSeatVerdict.refuse
                       ? <span title={selectedSeatVerdict.refuse.replace(' Pass force to mint anyway.', '')}>{seatIsDeclared ? `Seat ${chosenSeat}` : selectedModelKind === 'claude' && defaultClaudeAccount ? `Seat ${defaultClaudeAccount}` : `${selectedSpawnModel}'s seat`} is {selectedSeatVerdict.seat.text}. </span>
                       : selectedSeatVerdict.warn}
-                    {selectedSeatVerdict.refuse && (
+                    {selectedSeatVerdict.refuse && !needsCheckout && (
                       <button type="button" className="fleet-agents-mint-anyway"
                         onMouseDown={e => { e.preventDefault(); submitSpawn({ force: true }) }}>Mint anyway</button>
                     )}
                   </div>
                 )}
-                {(spawnInvalid || spawnNotice) && (
+                {needsCheckout && preview && !spawnInvalid ? (
+                  <div className="fleet-agents-mint-checkout">
+                    <div title={preview.revision}>Hosted <code>{preview.revision.slice(0, 12)}</code> · {new Date(preview.date).toLocaleString()}</div>
+                    {preview.existing && <div>Only a matching checkout can be reused.</div>}
+                    <div role="status">{checkoutWarnings(preview.others, machines)}</div>
+                    <button type="button" className="fleet-agents-mint-choice is-active" onMouseDown={e => e.preventDefault()}
+                      onClick={() => submitSpawn({ clone: true, force: !!selectedSeatVerdict?.refuse })}>
+                      {cloneLabel}{selectedSeatVerdict?.refuse ? ' anyway' : ''}
+                    </button>
+                  </div>
+                ) : (spawnInvalid || spawnNotice) && (
                   <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (!spawnInvalid ? ' fleet-agents-spawn-notice' : '')} role={spawnInvalid ? 'alert' : 'status'}>
                     {spawnInvalid ? spawnTooltip : spawnNotice}
                   </span>

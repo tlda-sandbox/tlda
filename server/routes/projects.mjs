@@ -85,7 +85,7 @@ import { clearCompilerCache } from '../lib/clear-compiler-cache.mjs'
 import { isCacheFailure } from '../../shared/cache-failure.mjs'
 import { measureProjectInfoSync, measureProjectInfoWait } from '../lib/http-project-info-observation.mjs'
 import { NO_SOURCE_LOOKUP_MESSAGE, projectHasSourceLookup } from '../../shared/source-lookup.mjs'
-import { resolveSpawnMachine } from '../lib/spawn-routing.mjs'
+import { machineProjectChoices, resolveSpawnMachine } from '../lib/spawn-routing.mjs'
 import { basenameOf, pageOffsetFor, projectTargets, resolveLineAcrossRoots } from '../../shared/root-lookup.mjs'
 import { unbuiltSourcePageFile, markdownColumnFileForSource, markdownProjectRootColumn, listProjectPartColumns, pageInfoFromDocumentColumns, listLazyMarkdownColumns, markdownDocumentColumnForOutputFile, declaredLeanColumns } from '../lib/document-columns.mjs'
 import { extractQuartoProjectMacros } from '../lib/quarto-macros.mjs'
@@ -326,7 +326,11 @@ router.get('/', requireRead, async (req, res) => {
   if (req.query.purpose === 'mint') {
     try {
       const names = await req.app.locals.mintableProjectNames(req.query.user, req.query.machine ? String(req.query.machine) : null)
-      projects = projects.filter(project => names.has(project.name))
+      if (req.query.include === 'checkout' && req.query.machine !== 'cloud') {
+        projects = machineProjectChoices(projects, { projects: names })
+      } else {
+        projects = projects.filter(project => names.has(project.name))
+      }
     } catch (error) {
       return res.status(409).json({ error: error.message, projects: [] })
     }
@@ -856,6 +860,38 @@ router.use('/:name', async (req, res, next) => {
   }
   return authenticateRead(req, res, admitted)
 })
+
+// Read only the selected project's accepted source, under the normal project
+// admission rules. The action must still name exactly the revision shown.
+async function mintCheckout(req, res) {
+  res.set('Cache-Control', 'private, no-store')
+  const { name } = req.params
+  const apply = req.method === 'POST'
+  const input = apply ? req.body : req.query
+  try {
+    const project = await readRequestProject(req, name)
+    if (!project || project.archived || project.sourceOwner) {
+      throw new Error(`${name} needs an active project with its own source checkout.`)
+    }
+    const documentRoots = (project.documentRoots || []).map(root => typeof root === 'string' ? root : root.path)
+    if (!documentRoots.length) throw new Error(`${name} has no declared document roots to link.`)
+    const git = await (await sourceLifecycleStore(name, { existingProject: project })).gitRepository()
+    const revision = await git.head(name)
+    if (!revision) throw new Error(`${name} has no hosted source revision.`)
+    if (apply && input.revision !== revision) throw new Error(`${name} now has revision ${revision}. Select the new revision before cloning.`)
+    const { date } = await git.readCommitMeta(revision)
+    if (!date) throw new Error(`Could not read the commit time for ${revision}.`)
+    const result = await req.app.locals.mintCheckout({
+      project: name, revision, documentRoots, userId: input.user, machine: input.machine || null,
+      apply, model: input.model, claudeCenter: input.claudeCenter, operationId: input.operationId,
+    })
+    res.json({ ...result, revision, date })
+  } catch (error) {
+    res.status(409).json({ error: error.message })
+  }
+}
+router.get('/:name/mint-checkout', requireRead, mintCheckout)
+router.post('/:name/mint-checkout', requireOperatorWrite, teachingGate('relink'), mintCheckout)
 
 // This document belongs to the project, outside its synchronized source.
 // The only mutation accepts new speech, never a path or a replacement body.

@@ -885,9 +885,12 @@ export function respawnAgent(id) {
 }
 
 // `machine`: a connected daemon key the person chose; omitted, the usual route.
-export function spawnAgent(model, project, name, options = {}, { force = false, machine = /** @type {string | null} */ (null), claudeCenter = /** @type {string | null} */ (null) } = {}) {
+export function spawnAgent(model, project, name, options = {}, { force = false, machine = /** @type {string | null} */ (null), claudeCenter = /** @type {string | null} */ (null), operationId = /** @type {string | undefined} */ (undefined), checkoutUser = /** @type {string | undefined} */ (undefined) } = {}) {
+  if (checkoutUser && (checkoutUser !== _humanId || checkoutUser !== _socketHumanId)) {
+    return Promise.reject(new Error('The person logged in changed during the checkout. No agent was started.'))
+  }
   const modelOptions = options && typeof options === 'object' && !Array.isArray(options) ? options : {}
-  return browserFleetTransport.durable('spawn', { fresh: true, model, ...(project ? { project } : {}), ...(name ? { name } : {}), ...modelOptions, ...(force ? { force: true } : {}), ...(machine ? { machine } : {}), ...(claudeCenter ? { claudeCenter } : {}) })
+  return browserFleetTransport.durable('spawn', { fresh: true, model, ...(project ? { project } : {}), ...(name ? { name } : {}), ...modelOptions, ...(force ? { force: true } : {}), ...(machine ? { machine } : {}), ...(claudeCenter ? { claudeCenter } : {}) }, operationId ? { operationId } : {})
 }
 
 // A cloud launch spends a provider session. Never queue it, wait for a

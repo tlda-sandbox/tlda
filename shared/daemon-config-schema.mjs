@@ -21,6 +21,8 @@ export const DAEMON_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   'tmuxSocket',
   'taskDoc',
   'spawnMachineId',
+  // A machine chooses where Mint may place a new linked checkout.
+  'projectCloneRoot',
   'environments',
   // Read by getStatusScanMs(). This list is a CLOSED allow-list: the daemon
   // refuses to start on an unknown key, so a new setting is not usable until it
