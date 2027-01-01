@@ -97,7 +97,7 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
           const result = await startAgy(resume, claim.dispatch.id)
           dispatch = await fleetStore.finishHostedDispatch({ ...key, dispatchId: claim.dispatch.id,
             result: result.state === 'started' ? { state: 'started' } : result })
-          follow?.(agentId, eventId)
+          follow?.(agentId, eventId, dispatch)
         }
       } else {
         dispatch = await createClaudeCloudDispatcher({ fleetStore, queueCli,
@@ -115,7 +115,7 @@ export function createCloudMachineWake({ machines = {}, fleetStore, queueCli, st
       const [pending] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
       const tried = pending && (await fleetStore.getEventById(pending.id))?.metadata?.hosted_dispatch?.[agent.id]
       const at = Date.parse(tried?.createdAt)
-      if (Date.now() - at < FOLLOW_UP_LIMIT_MS) follow(agent.id, pending.id, at)
+      if (Date.now() - at < FOLLOW_UP_LIMIT_MS) follow(agent.id, pending.id, tried, at)
     }
   }
 

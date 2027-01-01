@@ -22,6 +22,7 @@ const gmailHandle = account => account.replaceAll('.', '')
 const shellQuote = value => `'${value.replaceAll("'", "'\\''")}'`
 const refused = reason => ({ state: 'refused', reason })
 const unknown = reason => ({ state: 'unknown', reason })
+const dailyLimit = /^E\d{4} \d\d:\d\d:\d\d\.\d+[ \t]+\d+ input_loop\.go:\d+\] SendUserMessage failed: resource_exhausted: You've used today's allowance of remote agent environment time, so a new environment can't start right now\. Your conversations are saved, and the allowance resets at midnight Pacific Time\.\r?$/m
 const root = fileURLToPath(new URL('../', import.meta.url))
 const helpVersion = /^Version \d+\.\d+\.\d+(?:[-+][\w.-]+)?$/
 const promptLine = /^[>❯›⟩](?:[ \t]|$)/u
@@ -255,6 +256,20 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
     try {
       dir = await mkdtemp(join(tmpdir(), 'tlda-agy-start-'))
       const statusFile = join(dir, 'status.jsonl')
+      const logFile = join(dir, 'client.log')
+      const logSize = () => lstatSync(logFile, { throwIfNoEntry: false })?.size ?? 0
+      // Only this client's native send error after submission counts. AGY
+      // can print a valid resume footer and exit successfully after refusal.
+      let logOffset
+      const readRefusal = async () => {
+        if (logSize() <= logOffset) return
+        const bytes = (await readFile(logFile)).subarray(logOffset)
+        const complete = exit ? bytes.length : bytes.lastIndexOf('\n') + 1
+        logOffset += complete
+        if (dailyLimit.test(bytes.toString('utf8', 0, complete))) {
+          return { ...refused('daily-limit'), refusedAt: new Date().toISOString() }
+        }
+      }
       const statusSize = () => lstatSync(statusFile, { throwIfNoEntry: false })?.size ?? 0
       const command = [process.execPath, fileURLToPath(import.meta.url), statusFile].map(shellQuote).join(' ')
       const cwd = realpathSync(root)
@@ -290,7 +305,7 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
       spawnInvoked = true
       client = spawn(executable, ['--no-server', '--remote-agent', `--project=${projectId}`,
         ...(conversationId ? [`--conversation=${conversationId}`] : []),
-        ...selection, '--settings', settings],
+        ...selection, '--settings', settings, '--log-file', logFile],
       { cwd, cols: 512, rows: 40, env: clientEnv })
       stage = 'startup'
       const write = (nextStage, input) => {
@@ -355,6 +370,7 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
           const offset = statusSize()
           if (!conversationId || (idle && offset === Buffer.byteLength(resumeStatus))) {
             statusOffset = offset
+            logOffset = logSize()
             write('submitted', '\r')
           }
         }
@@ -366,7 +382,10 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
           exit ? 'client-exited' : 'deadline')
       }
 
-      while (!exit && Date.now() < deadline) {
+      while (true) {
+        const refusal = await readRefusal()
+        if (refusal) return refusal
+        if (exit || Date.now() >= deadline) break
         const observation = await conversationReadyForRelease(statusFile, Boolean(conversationId), statusOffset)
         const { id } = observation
         providerState = observation.providerState
@@ -378,6 +397,8 @@ function createAgyCloudStarter({ approval, env = process.env, spawnClient, log }
           // The native exit footer supplies the durable remote resume ID.
           stage = 'detach'
           const resumeId = await detach()
+          const finalRefusal = await readRefusal()
+          if (finalRefusal) return finalRefusal
           if (exit?.exitCode !== 0 || exit.signal) {
             return fail(unknown('provider-release-unverified'), exit ? 'client-exited' : 'deadline', { providerState })
           }

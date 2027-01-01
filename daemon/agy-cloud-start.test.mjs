@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -69,6 +69,8 @@ function recordLaunch(t, {
   afterHelpStatus,
   afterPasteStatus,
   statusDelay = 0,
+  beforeSubmitLog,
+  afterSubmit,
   onHangup = finish => finish(),
   onDestroy = finish => finish(),
 } = {}) {
@@ -80,6 +82,10 @@ function recordLaunch(t, {
     observed.cwd = cwd
     observed.env = env
     observed.settings = JSON.parse(args[args.indexOf('--settings') + 1])
+    if (args.includes('--log-file')) {
+      observed.logFile = args[args.indexOf('--log-file') + 1]
+      if (beforeSubmitLog) writeFileSync(observed.logFile, beforeSubmitLog)
+    }
     const { statusLine } = observed.settings
     const thread = args.find(arg => arg.startsWith('--conversation='))?.slice('--conversation='.length)
     const recordStatus = (id, state) => {
@@ -110,6 +116,7 @@ function recordLaunch(t, {
         } else if (input === '\x1b') {
           redraw('composer', [composerRedraw])
         } else if (input === '\r') {
+          if (afterSubmit) return afterSubmit(observed.logFile, exit)
           const record = () => { for (const state of states) recordStatus(statusId, state) }
           if (statusDelay) statusTimer = setTimeout(record, statusDelay)
           else record()
@@ -442,6 +449,61 @@ test('a fixed first turn sets the reservation and returns the native resume ID e
   assert.match(prompt, /then end your turn/)
   assert.doesNotMatch(prompt, /tlda-fleet call inbox|assigned work/)
   assert.equal(signal, 'SIGHUP')
+})
+
+const dailyLimit = "E1231 20:20:26.122015     877 input_loop.go:2403] SendUserMessage failed: resource_exhausted: You've used today's allowance of remote agent environment time, so a new environment can't start right now. Your conversations are saved, and the allowance resets at midnight Pacific Time.\n"
+
+test('the daily limit belongs only to the submitting client, even on clean exit', async t => {
+  const rejected = recordLaunch(t, { afterSubmit(file, exit) {
+    if (file) appendFileSync(file, dailyLimit)
+    exit({ exitCode: 0, signal: 0 })
+  } })
+  const other = recordLaunch(t, { beforeSubmitLog: dailyLimit, afterSubmit(file, exit) {
+    if (file) appendFileSync(file, [
+      dailyLimit.replace('input_loop.go', 'warmup.go'), 'quoted ' + dailyLimit,
+      dailyLimit.replace('SendUserMessage failed:', 'HandleUserInput called with text:'),
+      dailyLimit.replace('remote agent environment time', 'model time'), '429 resource_exhausted\n',
+    ].join(''))
+    exit({ exitCode: 0, signal: 0 })
+  } })
+  const start = agyCloudStartHandlers({ ...rejected.options,
+    spawnClient: (command, args, opts) => (args.some(arg => arg.startsWith('--conversation=')) ? other : rejected)
+      .options.spawnClient(command, args, opts) })['agy-cloud-start']
+  const [denied, uncertain] = await Promise.all([start({ projectId, workspaceId }), start({ projectId, workspaceId: otherId, conversationId })])
+  assert.equal(denied.reason, 'daily-limit')
+  assert.deepEqual(denied, { state: 'refused', reason: 'daily-limit', refusedAt: new Date(denied.refusedAt).toISOString() })
+  assert.deepEqual(uncertain, { state: 'unknown', reason: 'provider-exited-before-confirmation' })
+  assert.notEqual(other.observed.logFile, rejected.observed.logFile)
+  for (const { observed } of [rejected, other]) {
+    assert.ok(observed.args.includes('--no-server'))
+    assert.equal(existsSync(observed.logFile), false)
+  }
+})
+
+test('a split daily limit stops the client without waiting for it to exit or log in', async t => {
+  let closed = false, timeout
+  const { options } = recordLaunch(t, {
+    afterSubmit(file, exit) {
+      writeFileSync(file, dailyLimit.slice(0, 80))
+      setTimeout(() => appendFileSync(file, dailyLimit.slice(80)), 50)
+      timeout = setTimeout(() => exit({ exitCode: 0, signal: 0 }), 5000)
+    },
+    onDestroy(finish) { clearTimeout(timeout); closed = true; finish() },
+  })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  assert.equal((await start({ projectId, workspaceId })).reason, 'daily-limit')
+  assert.equal(closed, true)
+})
+
+test('a resume checks for the exact refusal through detach even with a valid footer', async t => {
+  const { options, observed } = recordLaunch(t, { onHangup(finish) {
+    if (observed.logFile) appendFileSync(observed.logFile, dailyLimit)
+    finish()
+  } })
+  const start = agyCloudStartHandlers(options)['agy-cloud-start']
+  const result = await start({ projectId, workspaceId, conversationId })
+  assert.equal(result.state, 'refused')
+  assert.equal(result.reason, 'daily-limit')
 })
 
 test('a first turn may run past four minutes, a resume may not, and neither waits forever', async t => {

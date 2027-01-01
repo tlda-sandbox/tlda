@@ -534,6 +534,74 @@ test('same-workspace attempts and other hosted transports retain their own order
   assert.ok(starts.indexOf('d') > starts.indexOf('c'))
 })
 
+const dailyLimit = { state: 'refused', reason: 'daily-limit', refusedAt: '2027-01-01T01:20:26.122Z' }
+const reset = /Google's daily limit.*3 a\.m\. EST on January 1.*midnight Pacific/
+
+test('the daily limit fails a new start promptly and gives the next Pacific midnight in Eastern time', async t => {
+  const { launch, store, reports, mailboxes } = setup(t, () => dailyLimit)
+  const pending = await launch(args)
+  await tick()
+  const status = await buildSpawnMailboxStatus(mailboxes.get(pending.mailbox_id))
+  assert.equal(status.status, 'failed')
+  assert.match(status.error, reset)
+  assert.ok(store.getAgent(pending.agent_id).dead)
+  assert.equal(reports.length, 1)
+  for (const [refusedAt, expected] of [
+    ['2027-01-01T08:00:00Z', /3 a\.m\. EST on January 2/],
+    ['2027-07-01T06:59:59Z', /3 a\.m\. EDT on July 1/],
+    ['2027-03-14T07:59:59Z', /4 a\.m\. EDT on March 14/],
+    ['2027-11-07T06:59:59Z', /2 a\.m\. EST on November 7/],
+  ]) {
+    const start = agyProcessStart(async () => ({ ...dailyLimit, refusedAt }))
+    assert.match((await start(config)).reason, expected)
+  }
+})
+
+test('a daily limit on a wake or follow-up leaves mail unread without retries, including after restart', async t => {
+  for (const first of [true, false]) {
+    const { launch, login, store, mail, wake, calls, timers, told } = setup(t, n =>
+      n === 1 ? started : !first && n === 2 ? { state: 'unknown' } : dailyLimit)
+    const { agent_id: id } = await launch(args)
+    login(id)
+    await tick()
+    const eventId = await mail(id)
+    const source = { sourceEventId: eventId }
+    const failures = await dispatchOffBrokerWakes([{ to: id, source }], () => wake.notify(id, source))
+    if (first) {
+      assert.match(failures.get(id).reason, reset)
+      assert.match((await wake.notify(id, source, { retryUnsent: true })).reason, reset)
+    } else {
+      timers.shift()()
+      await tick()
+      assert.match(told[0][1], reset)
+    }
+    assert.equal(store.getAgent(id).metadata.agy_launch.conversationId, conversationId)
+    assert.ok(await store.isUnreadPending(eventId, id))
+    assert.equal(calls.length, first ? 2 : 3)
+    assert.equal(timers.length, 0)
+    await createCloudMachineWake({ machines: legacy, fleetStore: store, startAgy: async () => started,
+      tell: async () => {}, setTimer: fn => { timers.push(fn) } }).resumeFollowing()
+    assert.equal(timers.length, 0)
+  }
+})
+
+test('a daily limit on an explicit wake stops the pending offline follow-up for that mail', async t => {
+  const { launch, login, mail, wake, calls, timers } = setup(t, n => {
+    if (n === 2) throw new NoDaemonError('launcher', 'testing')
+    return n === 1 ? started : dailyLimit
+  })
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const source = { sourceEventId: await mail(id) }
+  assert.equal((await wake.notify(id, source)).dispatch.code, 'launcher-offline')
+  assert.match((await wake.notify(id, source, { retryUnsent: true })).reason, reset)
+  timers.shift()()
+  await tick()
+  assert.equal(calls.length, 3)
+  assert.equal(timers.length, 0)
+})
+
 test('only a pre-send failure or explicit refusal frees the name. A disconnect after send holds it', async t => {
   const receipts = {
     refusal: { state: 'refused', reason: 'project-not-approved' },

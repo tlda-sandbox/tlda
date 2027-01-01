@@ -1418,6 +1418,16 @@ test('AGY keeps one launch waiter through a daemon disconnect, up to its deadlin
     assert.equal(replay.mailbox_id, restart.mailbox_id)
     await assert.rejects(rpc('cloud-launch', { machine, name: restart.name, operation_id: randomUUID() }), /unavailable|already reserved/)
     assert.equal(requests.length, 4, 'restart did not reissue the pending launch')
+
+    const limited = await launch('limited-worker')
+    reply(daemon, limited, { state: 'refused', reason: 'daily-limit', refusedAt: '2027-01-01T01:20:26.122Z' })
+    const refused = await until(async () => {
+      const status = await mailbox(limited)
+      return status.status === 'failed' && status
+    }, 'daily limit in the fresh launch mailbox')
+    assert.match(refused.error, /Google's daily limit, back at 3 a\.m\. EST on January 1/)
+    assert.ok((await reservation(limited)).dead)
+    assert.equal(requests.length, 5)
   } catch (error) {
     error.message += '\nDisposable unified-server log:\n' + d.log()
     throw error
