@@ -76,7 +76,7 @@ function wordIn(frame) {
 }
 
 /** Stands in for the speech service on one page. */
-export async function addSpeechService(page, { delayMs = 120 } = {}) {
+export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCABULARY } = {}) {
   // Each non-edit speech_epoch replaces the box so pre-send results stay frozen
   // on the old epoch and new-epoch audio can never inherit it; edit advances
   // update liveEpoch.value in place, matching deepgram-sdk-bridge.mjs.
@@ -91,7 +91,7 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
     const text = words.join(' ')
     later(() => ({ type: 'transcript', text, is_final: final, speech_final: final && !asked, from_finalize: asked, start: 0, duration: 1, timestamp: Date.now(), epoch: epochBox.value, words: [] }))
   }
-  const finish = (asked, epochBox = liveEpoch) => { if (run.word >= 0 && run.frames >= 3) words.push(VOCABULARY[run.word]); run = { word: -1, frames: 0 }; if (words.length) result(epochBox, true, asked); words = [] }
+  const finish = (asked, epochBox = liveEpoch) => { if (run.word >= 0 && run.frames >= 3) words.push(vocabulary[run.word]); run = { word: -1, frames: 0 }; if (words.length) result(epochBox, true, asked); words = [] }
   const hear = samples => {
     const all = new Int16Array(left.length + samples.length); all.set(left); all.set(samples, left.length)
     let at = 0
@@ -103,7 +103,7 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
       // A silent one does: that is sound gone missing.
       else if (word >= 0 && run.word >= 0 && run.odd === undefined) run.odd = word
       else {
-        if (run.word >= 0 && run.frames >= 3) { words.push(VOCABULARY[run.word]); result(liveEpoch, false) }
+        if (run.word >= 0 && run.frames >= 3) { words.push(vocabulary[run.word]); result(liveEpoch, false) }
         run = { word, frames: word === run.odd ? 2 : 1 }
       }
       quiet = word < 0 ? quiet + 20 : 0
@@ -136,7 +136,7 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
     })
   })
   return {
-    say: (said, { wordMs = 180, gapMs = 70 } = {}) => page.evaluate(([tones, wordMs, gapMs]) => window.__checksSay(tones, wordMs, gapMs), [said.map(word => toneOf(VOCABULARY.indexOf(word))), wordMs, gapMs]),
+    say: (said, { wordMs = 180, gapMs = 70 } = {}) => page.evaluate(([tones, wordMs, gapMs]) => window.__checksSay(tones, wordMs, gapMs), [said.map(word => toneOf(vocabulary.indexOf(word))), wordMs, gapMs]),
     cut: () => { down = true; const was = socket; socket = null; was?.close({ code: 1011 }) },
     restore: () => { down = false },
     /** The recognizer behind the bridge goes away, with whatever it was still working out. */

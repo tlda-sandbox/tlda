@@ -8,6 +8,8 @@
  * `conversational-tlda-trial` preference (default `false`).
  */
 
+import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
+
 export type ChatPresentation = 'conversational' | 'working'
 export type ChatSurface = 'index' | 'canvas'
 
@@ -73,6 +75,7 @@ export function subscribeConversationalTrial(listener: () => void): () => void {
 /** An agent's choice is kept apart for the front page (`byAgent`) and for
  *  papers (`byAgentOnCanvas`): one made in one place is not made in the other. */
 interface PresentationMap {
+  roomyFocus?: Record<string, FocusSalience>
   byAgentOnCanvas: Record<string, ChatPresentation>
   byAgent: Record<string, ChatPresentation>
   byPanel: Record<string, ChatPresentation>
@@ -86,6 +89,7 @@ function readPresentationMap(storage: Pick<Storage, 'getItem'> | null = safeLoca
     if (!raw) return empty
     const parsed = JSON.parse(raw)
     return {
+      ...(parsed?.roomyFocus && typeof parsed.roomyFocus === 'object' ? { roomyFocus: parsed.roomyFocus } : {}),
       byAgent: parsed?.byAgent && typeof parsed.byAgent === 'object' ? { ...parsed.byAgent } : {},
       byAgentOnCanvas: parsed?.byAgentOnCanvas && typeof parsed.byAgentOnCanvas === 'object' ? { ...parsed.byAgentOnCanvas } : {},
       byPanel: parsed?.byPanel && typeof parsed.byPanel === 'object' ? { ...parsed.byPanel } : {},
@@ -100,6 +104,20 @@ function writePresentationMap(map: PresentationMap, storage: Pick<Storage, 'setI
   try {
     storage.setItem(PRESENTATION_STORE_KEY, JSON.stringify(map))
   } catch { /* storage quota exceeded or private mode */ }
+}
+
+// Use the existing per-conversation presentation preference. The device's
+// Focus setting still controls ink strength and tickers in all panels.
+export function getRoomyFocus(key: string, storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): FocusSalience {
+  const value = readPresentationMap(storage).roomyFocus?.[key]
+  return isFocusSalience(value) ? value : 'discussion-thinking'
+}
+
+export function setRoomyFocus(key: string, value: FocusSalience, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage()) {
+  const map = readPresentationMap(storage)
+  map.roomyFocus = { ...map.roomyFocus, [key]: value }
+  writePresentationMap(map, storage)
+  for (const listener of presentationListeners) listener()
 }
 
 function agentChoices(map: PresentationMap, surface: ChatSurface): Record<string, ChatPresentation> {
@@ -317,6 +335,42 @@ export function classifyConversationalEvent(
   }
 
   return 'detail'
+}
+
+// Activity records already have completions paired with starts. Collect a
+// speaker's work until their reply so an interleaved chat cannot split a turn.
+export function roomyConversation(events: any[], focus: FocusSalience): any[] {
+  if (focus === 'everything') return events
+  const work = new Map<string, any[]>()
+  const lines = []
+  for (const event of events) {
+    const from = event.from
+    if (event._activity) {
+      const input = eventIsInputRequest(event, parseEventMeta(event)) ||
+        /ask.?user|request.?user.?input/i.test(event._toolName || '') ||
+        (event._isText && /[?？]/.test(event._text || ''))
+      if (input || event._failed || event._viewCompletion?.status === 'failed') {
+        lines.push(event)
+      } else if (focus === 'discussion-thinking') {
+        if (!work.has(from)) work.set(from, [])
+        work.get(from)!.push(event)
+      }
+      continue
+    }
+    if (event.type === 'timer' || event.type === 'terminal_card') continue
+    if (event.type === 'chat' || event.type === 'report' || event.type === 'task_done') {
+      const group = work.get(from)
+      work.delete(from)
+      if (group?.some(item => item._toolName && item._toolName !== '_reasoning' && !item._isReasoning)) {
+        const elapsed = Date.parse(event.timestamp) - Date.parse(group[0].timestamp)
+        const minutes = Math.round(elapsed / 60_000)
+        const label = elapsed >= 60_000 ? `Worked for ${minutes} minute${minutes === 1 ? '' : 's'}` : 'Worked'
+        for (const item of group) lines.push({ ...item, _roomyWork: label })
+      }
+    }
+    lines.push(event)
+  }
+  return lines
 }
 
 export function partitionConversationalEvents<T>(

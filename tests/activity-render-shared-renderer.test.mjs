@@ -153,6 +153,21 @@ test('a collapsed activity preview has one expand button and puts the agent in t
   assert.match(html, /class="activity-agent [^"]*">Example Agent<\/span>/)
 })
 
+test('a Roomy turn has one plain disclosure, with the commands in the detail only', () => {
+  const context = { ...ctx, agentLabel: () => 'gardener', getNickClass: () => '', getAgents: () => [] }
+  const group = ['one.md', 'two.md'].map(file_path => ({
+    from: 'fleet:agent', _toolName: 'Read', _toolStatus: 'completed', _toolArg: file_path, _toolInput: { file_path },
+  }))
+  const render = roomyWork => renderActivityGroup(group, context, { proseFoldId: 'example', roomyWork })
+  const done = render('Worked for 3 minutes')
+  assert.equal(done.match(/class="activity-header"/g)?.length, 1)
+  assert.match(done, /class="activity-latest-prose">Worked for 3 minutes</)
+  assert.match(done, /one\.md/)
+  assert.match(done, /two\.md/)
+  assert.doesNotMatch(render(''), /activity-header/)
+  assert.doesNotMatch(render(undefined), /roomy-work/)
+})
+
 test('the reader-text predicates are one decision, and they are narrow', () => {
   for (const path of ['a.md', 'a.MD', 'a.markdown', 'notes/b.qmd', 'c.mdx']) {
     assert.equal(isReaderMarkdownPath(path), true, path)

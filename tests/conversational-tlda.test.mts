@@ -8,6 +8,9 @@ import {
   classifyConversationalEvent,
   clearIndexWorkingOverrides,
   formatReadableAgentTitle,
+  getRoomyFocus,
+  roomyConversation,
+  setRoomyFocus,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
   dictationBetween,
@@ -26,6 +29,37 @@ function memoryStorage() {
     removeItem: (k: string) => { data.delete(k) },
   }
 }
+
+test('Roomy remembers focus for one chat without changing the trial presentation', () => {
+  const storage = memoryStorage()
+  assert.equal(getRoomyFocus('garden', storage), 'discussion-thinking')
+  setRoomyFocus('garden', 'discussion', storage)
+  setChatPresentationOverride({ surface: 'index', agentId: 'garden', presentation: 'working', storage })
+  assert.equal(getRoomyFocus('garden', storage), 'discussion')
+  assert.equal(getRoomyFocus('other', storage), 'discussion-thinking')
+  setRoomyFocus('garden', 'everything', storage)
+  assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
+})
+
+test('a reply collects only its own work, with questions, edits and requests still in the conversation', () => {
+  const tool = { from: 'gardener', _activity: true, _toolName: 'Bash', timestamp: '2026-12-09T20:00:00Z' }
+  const thought = { ...tool, _toolName: '_reasoning' }
+  const request = { ...tool, _toolName: 'request_user_input' }
+  const error = { ...tool, _toolStatus: 'error', _toolResult: { error: 'missing' } }
+  const question = { from: 'helper', _activity: true, _isText: true, _text: 'Which bed?' }
+  const edit = { from: 'helper', type: 'chat', metadata: { compare: {} } }
+  const reply = { from: 'gardener', type: 'chat', timestamp: '2026-12-09T20:03:00Z' }
+  const events = [tool, thought, error, question, request, edit]
+  assert.deepEqual(roomyConversation(events, 'discussion-thinking'), [question, request, edit])
+  events.push(reply)
+  assert.deepEqual(roomyConversation(events, 'discussion'), [question, request, edit, reply])
+  assert.deepEqual(roomyConversation(events, 'discussion-thinking'), [question, request, edit,
+    ...[tool, thought, error].map(item => ({ ...item, _roomyWork: 'Worked for 3 minutes' })), reply])
+  assert.deepEqual(roomyConversation([thought, reply], 'discussion-thinking'), [reply])
+  const brief = { ...reply, timestamp: '2026-12-09T20:00:59Z' }
+  assert.equal(roomyConversation([tool, brief], 'discussion-thinking')[0]._roomyWork, 'Worked')
+  assert.equal(roomyConversation(events, 'everything'), events)
+})
 
 test('isConversationalTrialEnabled is off by default and strictly opt-in/reversible', () => {
   const session = memoryStorage()

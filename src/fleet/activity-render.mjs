@@ -2062,7 +2062,7 @@ function reasoningTextOf(t) {
   return String(t?._reasoning ?? t?._toolArg ?? t?.arg ?? t?.text ?? '').trim()
 }
 
-export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasoningOnly = false } = {}) {
+export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasoningOnly = false, roomyWork = null } = {}) {
   const { agentLabel, getNickClass, getAgents } = ctx
   const m = group[group.length - 1]
   const nick = agentLabel(m.from)
@@ -2486,14 +2486,14 @@ export function renderActivityGroup(group, ctx, { proseFoldId = '', foldReasonin
     .map(([name, value]) => ` ${name}="${esc(String(value))}"`)
     .join('')
   const shouldFoldCard = drewTools || drawnTexts > 1 || hasFoldableText
-  const foldSummary = shouldFoldCard
+  const foldSummary = roomyWork ?? (shouldFoldCard
     ? (latestProseLine || (proseFoldId && foldReasoningOnly && drewReasoning ? (latestThoughtLabel || 'Thinking') : ''))
-    : ''
+    : '')
   const foldAttrs = foldSummary ? ` data-fold-id="${esc(proseFoldId)}" data-live-activity-at="${liveActivityAt}"` : ''
-  const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' : ''
+  const foldClass = foldSummary ? ' activity-prose-fold fold-collapsible collapsed' + (roomyWork ? ' roomy-work' : '') : ''
   const header = foldSummary ? `<button type="button" class="activity-header" aria-expanded="false">
       <span class="activity-expand" aria-hidden="true"></span>
-      <span class="activity-expand-label">Expand activity</span>
+      ${roomyWork ? '' : '<span class="activity-expand-label">Expand activity</span>'}
       <span class="activity-latest-prose">${esc(foldSummary)}</span>
     </button>` : ''
   return `<div class="chat-activity-card${foldClass}"${foldAttrs} data-agent="${esc(m.from)}" data-ts="${esc(group[0].timestamp || '')}" data-msg-id="${esc(String(m._dbId || ''))}"${latencyAttrs}>
