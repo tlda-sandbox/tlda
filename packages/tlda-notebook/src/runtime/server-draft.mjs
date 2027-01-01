@@ -68,12 +68,17 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   }
   const key = `${place}:${tab}`
   let keep = null
+  // When the page last heard that its student is gone. An answer to something
+  // asked before that says nothing about whether they are back.
+  let goneAt = -Infinity
+  const back = asked => { if (asked > goneAt) signedOut?.cover(null) }
   // Signed out, or somebody else signed in: the page stops showing this homework
   // at once, and then sees to what is typed in it. Kept on this device, it is
   // there when its student comes back. Where the browser cannot keep it, this tab
   // has the only copy, so it stays, covered, and saves when its student is back.
   async function leaveIfSignedOut(response) {
     if (!signedOut || !reader || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
+    goneAt = performance.now()
     signedOut.cover('')
     if (keep && !await keep()) {
       signedOut.cover('Somebody signed out here before the work on this page was saved, and this browser couldn’t keep it. Don’t close this tab. When the student whose homework it is signs in again, in another tab, it will be saved.')
@@ -87,17 +92,19 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   async function read(since = null) {
     const address = new URL(endpoint)
     if (since) address.searchParams.set('since', since)
+    const asked = performance.now()
     const response = await askServer(address, { credentials: 'same-origin', ...fetchOptions })
     if (!response.ok) {
       await leaveIfSignedOut(response)
       const details = await response.json().catch(() => null)
       throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
     }
-    signedOut?.cover(null)
+    back(asked)
     return response.status === 204 ? null : response.json()
   }
 
   async function send({ document, revision, changeId }) {
+    const asked = performance.now()
     const response = await askServer(endpoint, {
       credentials: 'same-origin',
       ...fetchOptions,
@@ -110,7 +117,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       const details = await response.json().catch(() => null)
       throw Object.assign(new Error(details?.error || `Draft save returned HTTP ${response.status}.`), { refused: response.status < 500 })
     }
-    signedOut?.cover(null)
+    back(asked)
     return response.json()
   }
 

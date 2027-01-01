@@ -301,6 +301,16 @@ test('where the browser can keep nothing, a homework whose student has gone is c
         return request
       }
     }, how)
+    // One of the first student's own polls is answered, but the answer is slow to come.
+    let answerOld, held = null
+    await context.route('**/draft/source?since=**', async route => {
+      if (held) return route.fallback()
+      held = new Promise(resolve => { answerOld = resolve })
+      const response = await route.fetch()
+      await held
+      await route.fulfill({ response }).catch(() => {})
+    })
+    assert.ok(await until(() => Boolean(held), 8000), 'the page never polled')
     await write(page, `the only copy, storage ${how}`)
     await sleep(800)
     const [cookie] = (await context.cookies()).filter(({ value }) => value.includes(one.token))
@@ -313,7 +323,9 @@ test('where the browser can keep nothing, a homework whose student has gone is c
     assert.equal(await page.evaluate(() => document.elementFromPoint(innerWidth / 2, innerHeight / 2).closest('#tlda-homework-cover') !== null), true)
     assert.ok(await until(async () => /Don’t close this tab/.test(await sheet.innerText())), await sheet.innerText())
     assert.doesNotMatch(await two.saved(), /the only copy/)
-    await sleep(6000)
+    answerOld()
+    for (const end = Date.now() + 1500; Date.now() < end; await sleep(40)) assert.ok(await sheet.isVisible(), 'an old answer took the cover off')
+    await sleep(5000)
     assert.ok(await sheet.isVisible(), 'it was shown again to somebody else')
     await context.addCookies([cookie])
     assert.ok(await until(async () => (await one.saved()).includes(`the only copy, storage ${how}`), 15_000), 'the only copy is gone')
