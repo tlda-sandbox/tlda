@@ -2,13 +2,14 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import test from 'node:test'
 
-test('fleet chat returns the transport settlement to the shared composer', () => {
+test('fleet chat retains the draft through source lookup and send settlement', () => {
   const source = fs.readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
   const start = source.indexOf('const composerSend =')
   const end = source.indexOf('\n\n  const composerCommand', start)
   const composerSend = source.slice(start, end)
   assert.ok(start >= 0 && end > start)
-  assert.match(composerSend, /const settlement = \(async \(\) => \{[\s\S]*return \{ accepted: true as const, settlement \}/)
+  assert.match(composerSend, /await enrichContextWithSourceLines\(context\)[\s\S]*return sendWithFailedRetry\([\s\S]*return settlement\.catch/)
+  assert.doesNotMatch(composerSend, /accepted: true as const/)
 })
 
 test('failed chat send leaves the exact composer text and durable draft intact', async () => {
@@ -94,6 +95,26 @@ test('failed chat send leaves the exact composer text and durable draft intact',
   await act(async () => dispatchedTextarea.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
   await act(async () => { settleDispatched(true); await dispatchedSettlement })
   assert.equal(dispatchedTextarea.value, 'continued voice composition', 'delayed success preserves continued composition')
+
+  let confirmQueued!: (value: { accepted: true, settlement: Promise<boolean> }) => void
+  const queued = new Promise<{ accepted: true, settlement: Promise<boolean> }>(resolve => { confirmQueued = resolve })
+  await act(async () => root.render(createElement(ChatComposer, {
+    key: 'looking-up-source', sendTargets: ['fleet:recipient'], agentNames: {}, draftKey: 'chat:lookup',
+    onSend: () => queued,
+  })))
+  const lookupTextarea = document.querySelector('textarea')!
+  lookupTextarea.value = 'source lookup pending'
+  await act(async () => lookupTextarea.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
+  lookupTextarea.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+  dom.window.dispatchEvent(new dom.window.Event('pagehide'))
+  const pendingDrafts = JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')
+  assert.equal(pendingDrafts['chat:lookup']?.text, 'source lookup pending', 'a browser reload during lookup can recover the draft')
+  lookupTextarea.value = 'a new draft'
+  await act(async () => lookupTextarea.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
+  lookupTextarea.value = 'source lookup pending'
+  await act(async () => lookupTextarea.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
+  await act(async () => { confirmQueued({ accepted: true, settlement: Promise.resolve(true) }); await queued })
+  assert.equal(lookupTextarea.value, 'source lookup pending', 'a new draft with the same words survives the older send')
 
   let failDispatched!: (value: boolean) => void
   const failedDispatchSettlement = new Promise<boolean>(resolve => { failDispatched = resolve })

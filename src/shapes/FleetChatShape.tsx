@@ -7015,7 +7015,12 @@ function FleetChatInner({
         // event, every recipient, instead of N independent sends nothing rejoins.
   	      return sendWithFailedRetry(targets.join('|'), text, tempId, sendOpts)
   	    })()
-  	    return { accepted: true as const, settlement }
+      // The local echo appears immediately. Keep the draft through source
+      // lookup and retries, until Fleet accepts it or reports it queued.
+      return settlement.catch(() => {
+        updateOptimisticEvent(tempId, { _failed: true, _queued: false }, chatEventBufferKey)
+        return false
+      })
     }
     // The client roster is alive-only, so a send target with no roster match is
     // dead, missing, or mistyped — and dead is indistinguishable from unknown
