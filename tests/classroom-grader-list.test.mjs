@@ -82,3 +82,38 @@ test('a homework on the schedule with no place here is named from a week before 
   assert.ok(!('withoutPlace' in await ask('GET', '/courses/garden/status', 'ana')))
   assert.deepEqual(store.withoutPlace('garden', Date.now() + 2 * 86_400_000).map(row => row.id), ['late', 'elsewhere', 'later'])
 })
+
+test('an instructor moves a due date, adds a homework and takes an unused one away, and nothing else about them changes', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'homeworks-'))
+  const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: dir, roomsRoot: dir, clientLogFile: path.join(dir, 'log') })
+  await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const { store } = backend
+  for (const id of ['garden', 'pond']) {
+    store.upsertCourse({ id, title: id, preferredName: 'Fern' })
+    store.registerInstructor({ courseId: id, displayName: 'Fern', universityLogin: 'fern', token: `fern-${id}` })
+  }
+  store.registerStudent({ courseId: 'garden', preferredName: 'Ana', universityLogin: 'ana@school.example', enrollmentToken: 'ana' })
+  const ask = (method, route, token, body) => fetch(`http://127.0.0.1:${backend.server.address().port}/api/classroom${route}`, { method,
+    headers: { 'x-tlda-student-token': token, 'content-type': body instanceof Uint8Array ? 'application/zip' : 'application/json' }, body: body instanceof Uint8Array ? body : body && JSON.stringify(body) })
+  const late = async () => (await (await ask('GET', '/courses/garden/status', 'fern-garden')).json()).rows[0].assignments.find(cell => cell.assignmentId === 'beds').late
+
+  store.upsertAssignment({ id: 'beds', courseId: 'garden', title: 'Beds', dueAt: '2020-01-21T23:59:00-05:00', solutionsDocKey: 'beds-solutions', handoutDocKey: 'beds-handout', solutionFilter: 'x', bookPageFile: 'homework/beds.html' })
+  const before = store.getAssignment('beds'), due = '/courses/garden/assignments/beds/due', dueAt = '2999-01-28T23:59:00-05:00'
+  assert.equal((await ask('POST', '/assignments/beds/mine/upload', 'ana', zipSync({ 'hw.html': strToU8('<div id="ans-beds">six</div>') }))).status, 200)
+  assert.equal(await late(), true)
+  for (const [token, body, status] of [['ana', { dueAt }, 403], ['fern-pond', { dueAt }, 403], ['fern-garden', { dueAt: '2999-01-28' }, 400]]) assert.equal((await ask('PUT', due, token, body)).status, status)
+  assert.equal((await ask('PUT', '/courses/pond/assignments/beds/due', 'fern-pond', { dueAt })).status, 404)
+  assert.deepEqual(store.getAssignment('beds'), before)
+  assert.equal((await ask('PUT', due, 'fern-garden', { dueAt })).status, 200)
+  assert.deepEqual(store.getAssignment('beds'), { ...before, dueAt }, 'its solutions and handout are still there')
+  assert.equal(await late(), false)
+
+  const add = id => ask('POST', '/courses/garden/assignments', 'fern-garden', { id, title: 'New', dueAt, isNew: true })
+  assert.equal((await add('beds')).status, 409)
+  assert.equal(store.getAssignment('beds').title, 'Beds')
+  assert.equal((await add('rows')).status, 201)
+  const remove = (id, token) => ask('DELETE', `/courses/garden/assignments/${id}`, token).then(({ status }) => status)
+  assert.deepEqual([await remove('rows', 'ana'), await remove('beds', 'fern-garden'), await remove('rows', 'fern-garden'), await remove('rows', 'fern-garden')], [403, 409, 200, 404])
+  assert.ok(store.getAssignment('beds') && !store.getAssignment('rows'))
+})

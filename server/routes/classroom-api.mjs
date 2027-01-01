@@ -90,6 +90,7 @@ const DEVICE_TRANSFER_TTL_MS = 10 * 60 * 1000
 const REPAIR_LINK_TTL_MS = 7 * 24 * 60 * 60 * 1000
 
 /** A time that is one moment everywhere, not a day that starts at a different time in every zone. */
+const dueDateNeeds = dueAt => `The due date ${JSON.stringify(dueAt)} needs a time and a time zone, such as 2027-01-21T23:59:00-05:00.`
 const isMoment = time => /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/.test(String(time)) && !Number.isNaN(Date.parse(time))
 
 export function classroomTransferQrSvg(value) {
@@ -977,19 +978,32 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (!id || !title || !dueAt) return res.status(400).json({ error: 'id, title, and dueAt are required' })
     // The due date says what is late and when solutions open, so it has to be
     // one moment, not a day that starts at a different time in every zone.
-    if (!isMoment(dueAt)) {
-      return res.status(400).json({ error: `The due date ${JSON.stringify(dueAt)} needs a time and a time zone, such as 2027-01-21T23:59:00-05:00.` })
-    }
+    if (!isMoment(dueAt)) return res.status(400).json({ error: dueDateNeeds(dueAt) })
     // A homework's name is its key for every class on this server: taking one
     // from another class would leave that class's homework without its due date.
     const taken = store.getAssignment(String(id))
     if (taken && taken.courseId !== req.params.courseId) {
       return res.status(409).json({ error: `Another class already has a homework named ${id}. Choose another name.` })
     }
+    if (taken && req.body.isNew) return res.status(409).json({ error: `This class already has a homework named ${id}: ${taken.title}.` })
     if (bookPageFile && (String(bookPageFile).startsWith('/') || String(bookPageFile).split('/').includes('..') || !String(bookPageFile).endsWith('.html'))) {
       return res.status(400).json({ error: 'bookPageFile must be a relative HTML path' })
     }
     res.status(201).json(store.upsertAssignment({ id, courseId: req.params.courseId, title, dueAt, solutionsDocKey, solutionsVersion, sourceDocKey, handoutDocKey, handoutFilter, solutionFilter, bookPageFile }))
+  })
+
+  // Sending a homework again with the route above also clears its solutions and
+  // handout, so a new date has its own.
+  router.put('/courses/:courseId/assignments/:assignmentId/due', instructor, (req, res) => {
+    if (!isMoment(req.body?.dueAt)) return res.status(400).json({ error: dueDateNeeds(req.body?.dueAt) })
+    const assignment = store.setDueDate(req.params.courseId, req.params.assignmentId, req.body.dueAt)
+    return assignment ? res.json(assignment) : res.status(404).json({ error: 'This class has no such homework.' })
+  })
+  router.delete('/courses/:courseId/assignments/:assignmentId', instructor, (req, res) => {
+    if (store.removeUnusedAssignment(req.params.courseId, req.params.assignmentId)) return res.json({ removed: true })
+    return store.getAssignment(req.params.assignmentId)?.courseId === req.params.courseId
+      ? res.status(409).json({ error: 'Somebody has handed this homework in, so it stays.' })
+      : res.status(404).json({ error: 'This class has no such homework.' })
   })
 
   router.get('/courses/:courseId/assignments', (req, res) => {

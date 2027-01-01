@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { classroomApi, type CourseStatus, type WaitingHandIn } from './api'
+import { ClassroomHomeworks } from './ClassroomHomeworks'
 import { ExportArchiveButton, downloadPrivate } from './ExportArchiveButton'
 
 /** A link that signs one student back in, for somebody who has lost every device that was. */
@@ -75,6 +76,7 @@ export function ClassroomRoster({ courseId, status, onChange }: { courseId: stri
       <h2>These need sorting</h2>
       <table><tbody>{status.needsSorting!.map(row => <Waiting key={row.archiveFile} courseId={courseId} status={status} row={row} onChange={onChange} />)}</tbody></table>
     </>}
+    <ClassroomHomeworks courseId={courseId} status={status} onChange={onChange} />
     {(status.notJoined?.length ?? 0) > 0 && <p>Hasn’t joined: {status.notJoined!.map(person => person.name).join(', ')}</p>}
     <details onToggle={event => { if (event.currentTarget.open) open() }}>
       <summary>Class list</summary>
