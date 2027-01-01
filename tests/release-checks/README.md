@@ -97,6 +97,22 @@ its last finish, the time spent on each part and all 37 steps in order.
 A missing part or repeated step blocks the run. A manual `--only` filter
 still uses a single copy.
 
+## Staging a custom check
+
+The release command removes its local source archive when the job returns,
+including on failure. If a custom launcher stages the checks itself, run its
+upload and job under the same wrapper from the repository root.
+
+```sh
+bash bin/with-release-bundle.sh "$stage" "$commit" qtm-run --sync "$stage" \
+  --remote-dir "$remote" -- bash run.sh "$root" "$commit"
+```
+
+Use a fresh staging directory containing the checks. The wrapper creates
+`app.tar.gz` there and removes only that file. The remote build removes its
+copy after extraction. A cached comparison leaves the next build's archive
+alone.
+
 ## Run your own browser script
 
 ```sh

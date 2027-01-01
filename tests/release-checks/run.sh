@@ -10,6 +10,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 mkdir -p "$ROOT"; chmod 700 "$ROOT"
 exec 9> "$ROOT/building.lock"
 flock 9
+APP="$ROOT/builds/$COMMIT"
+# A cached comparison can run before the revision this archive belongs to.
+# Only the build that needs the archive consumes it, even if setup fails.
+if [ ! -e "$APP/.built" ]; then
+  trap 'rm -f -- "$HERE/app.tar.gz"' EXIT
+fi
 bash "$HERE/setup.sh" "$ROOT"
 
 # A cloud box signs web traffic with its own certificate. Chromium trusts it
@@ -18,11 +24,12 @@ if [ -d "$HOME/.pki/nssdb" ] && [ ! -e "$ROOT/home/.pki" ]; then ln -s "$HOME/.p
 export HOME="$ROOT/home" TMPDIR="$ROOT/tmp" PATH="$ROOT/tools/node/bin:$ROOT/tools/bin:$PATH"
 export TEXMFHOME="$ROOT/tools/paper/usr/share/texmf"
 export PLAYWRIGHT_BROWSERS_PATH="$ROOT/tools/browsers" PLAYWRIGHT_SKIP_VALIDATE_HOST_REQUIREMENTS=1
-APP="$ROOT/builds/$COMMIT"
 if [ ! -e "$APP/.built" ]; then
   echo "building $COMMIT"
   rm -rf "$APP"; mkdir -p "$APP"
   tar xzf "$HERE/app.tar.gz" -C "$APP"
+  rm -f -- "$HERE/app.tar.gz"
+  trap - EXIT
   cd "$APP"
   log="$ROOT/builds/$COMMIT.log"
   build() {
