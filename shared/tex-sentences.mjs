@@ -187,7 +187,11 @@ function displaysApart(own) {
   own.forEach(({ t, raw }, n) => {
     if (raw) return
     if (inside) {
-      if (closesDisplay(t)) { pieces.push({ own: own.slice(from, n + 1), display: true }); from = n + 1; inside = false }
+      if (!closesDisplay(t)) return
+      pieces.push({ own: own.slice(from, n + 1), display: true })
+      from = n + 1; inside = false
+      // The end of a group around it is no word of either, and is often on its last line.
+      while (own[from]?.t === '}' && groups.length) from++
     } else if (opensDisplay(t) && !groups.includes('argument')) {
       if (n > from) pieces.push({ own: own.slice(from, n) })
       from = n; inside = true
@@ -222,7 +226,9 @@ function usedBy(own, text) {
  * reads. A sentence is `{ key, from, to, tokens, uses, files, inside }`: `key`
  * is what it says, `uses` the commands in it, `files` those it prints, and
  * `inside` the conditionals around it. One with a display in it comes as
- * several: each display, and the words before, between and after them.
+ * several: each display, which says so as `display`, and the words before,
+ * between and after them. Three words or more of those have `own`, what they
+ * say by themselves.
  */
 export function texSentences(text) {
   const tokens = texTokens(text)
@@ -242,8 +248,8 @@ export function texSentences(text) {
     const says = own => own.map(({ t }) => t).join('\u001f')
     const all = usedBy(whole, text), key = says(whole)
     pieces.forEach(({ own, display }, piece) => {
-      const its = pieces.length === 1 ? { key, ...all } : display ? { key: says(own), ...usedBy(own, text) } : { key: `${key}\u001e${piece}`, ...all }
-      sentences.push({ from: own[0].from, to: own.at(-1).to, tokens: own, ...its, inside: [...conditions] })
+      const its = pieces.length === 1 ? { key, ...all } : display ? { key: says(own), ...usedBy(own, text) } : { key: `${key}\u001e${piece}`, ...all, ...(own.filter(({ t }) => isWord(t)).length > 2 && { own: says(own) }) }
+      sentences.push({ from: own[0].from, to: own.at(-1).to, tokens: own, ...its, ...(display && { display }), inside: [...conditions] })
     })
     start = end
   }
