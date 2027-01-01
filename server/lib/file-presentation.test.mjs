@@ -222,6 +222,7 @@ test('refreshPublishedSiteReader decorates companion deck reader pages alongside
     await refreshPublishedSiteReader(root, { decorateFiles: ['static/book/decks/talk.html'] })
     const decoratedReader = await readFile(join(root, 'static/book/readers/decks/talk.html'), 'utf8')
     assert.match(decoratedReader, /<!--tlda-file-app-switch-->/)
+    assert.match(decoratedReader, /data-classroom-server="https:\/\/pic\.example\.test"/)
 
     // Now strip the App-control block from the reader page (matching pre-fix sites)
     // and verify preparePublishedAppLinks injects it without altering any other bytes.
@@ -236,8 +237,13 @@ test('refreshPublishedSiteReader decorates companion deck reader pages alongside
     assert.ok(updatedReader, 'missing App-control block must be scheduled for injection')
     assert.match(updatedReader, /<!--tlda-file-app-switch-->/)
     assert.equal(updatedReader.replace(blockRe, ''), strippedReader)
+    const reader = 'static/book/readers/decks/talk.html'
+    const server = http => ({ frontend: 'classroom', database: { http } })
+    plan.updateControls(server('https://class.example.test/'))
+    assert.equal(plan.updates.get(reader), updatedReader.replace('data-classroom-server="https://pic.example.test"', 'data-classroom-server="https://class.example.test"'))
+    plan.updateControls(server('https://pic.example.test'))
+    assert.equal(plan.updates.get(reader), updatedReader)
 
-    assert.match(decoratedReader, /data-classroom-server="https:\/\/pic\.example\.test"/)
     // Duplicate App-control blocks must still be refused.
     await writeFile(join(root, 'static/book/readers/decks/talk.html'), `${decoratedReader}<!--tlda-file-app-switch-->dup<!--/tlda-file-app-switch-->`)
     execFileSync('git', ['-C', root, 'add', '-A'])
@@ -247,9 +253,3 @@ test('refreshPublishedSiteReader decorates companion deck reader pages alongside
     await rm(root, { recursive: true, force: true })
   }
 })
-    const reader = 'static/book/readers/decks/talk.html'
-    const server = http => ({ frontend: 'classroom', database: { http } })
-    plan.updateControls(server('https://class.example.test/'))
-    assert.equal(plan.updates.get(reader), updatedReader.replace('data-classroom-server="https://pic.example.test"', 'data-classroom-server="https://class.example.test"'))
-    plan.updateControls(server('https://pic.example.test'))
-    assert.equal(plan.updates.get(reader), updatedReader)
