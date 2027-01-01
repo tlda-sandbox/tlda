@@ -31,13 +31,17 @@ async function savingRecoversFromDroppedConnection({ browser, origin, project, s
     await page.goto(`${origin}/?project=${encodeURIComponent(project)}&pw=1&name=reader`, { waitUntil: 'load' })
     await page.waitForTimeout(2500)
 
-    // Draw a rectangle so the Library capture pill appears
+    // Draw on the paper, clear of the chat panel in the left margin.
+    const { width, height } = page.viewportSize()
+    const x = width / 2, y = height / 2
     await page.keyboard.press('r')
-    await page.mouse.move(260, 260)
+    await page.mouse.move(x - 70, y)
     await page.mouse.down()
-    await page.mouse.move(400, 350)
+    await page.mouse.move(x + 70, y + 90)
     await page.mouse.up()
     await page.waitForTimeout(500)
+    const selected = await page.evaluate(() => window.__tldraw_editor__.getSelectedShapes().map(shape => shape.type))
+    if (selected.length !== 1 || selected[0] !== 'geo') throw new Error(`Drawing a rectangle selected ${selected.join(', ') || 'nothing'}`)
 
     const saveBtn = page.locator('.tlda-lib-cap-btn--primary')
     await saveBtn.waitFor({ state: 'visible', timeout: 15_000 })
