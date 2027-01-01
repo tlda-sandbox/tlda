@@ -20,15 +20,15 @@ test('a blank last line set down where its block began puts no doubt on the bloc
 })
 
 test('a displayed equation has its lines to itself: words beside it that leave no trace are on none of them', () => {
-  const text = 'The level is now\n\\[\na = b\n\\]\nwhere\n\\[\nc = d\n\\]\n'
+  const text = 'The level is now\n\\[\na = b\n\\]\nwhere\n\\[\nc = d\n\\]\nso it is high\n'
   const version = paperVersion({ commit: 'c2', files: new Map(), texts: new Map([['main.tex', text]]), roots: ['main.tex'] })
   const lineMap = []
   text.split('\n').slice(0, -1).forEach((line, i) => {
-    for (const { index, 0: word } of i ? [{ index: 0, 0: line }] : line.matchAll(/\S+/g)) lineMap.push({ file: 'main.tex', generatedLine: lineMap.length + 1, line: i + 1, startCol: index, endCol: index + word.length, text: word })
+    for (const { index, 0: word } of i && i < 8 ? [{ index: 0, 0: line }] : line.matchAll(/\S+/g)) lineMap.push({ file: 'main.tex', generatedLine: lineMap.length + 1, line: i + 1, startCol: index, endCol: index + word.length, text: word })
   })
   const line = word => lineMap.find(({ text }) => text === word).generatedLine, closes = lineMap.filter(({ text }) => text === '\\]').map(({ generatedLine }) => generatedLine)
-  // TeX sets all three lines of the first equation under the line it ends on. "now" and "where" leave no trace, and the line "where" is on only names what ended it.
-  const records = [[100, line('The')], [100, line('is')], [120, closes[0]], [132, closes[0]], [144, closes[0]], [164, line('c = d'), true], [184, line('c = d')]]
+  // TeX sets all three lines of the first equation under the line it ends on, finishes the line before them there, and starts the line after the second where that one ends. "now" and "where" leave no trace, and the line "where" is on only names what ended it.
+  const records = [[100, line('The')], [100, line('is')], [100, closes[0]], [120, closes[0]], [132, closes[0]], [144, closes[0]], [164, line('c = d'), true], [184, line('c = d')], [204, closes[1]], [204, line('so')], [204, line('it')]]
     .map(([y, generated, only]) => ({ page: 1, y, inputId: 1, line: generated, ...(only && { only }) }))
   const rows = printedRows({ records, fileOf: () => 'main.tex', lineMap, version })
   const says = index => text.slice(version.sentences[index].from, version.sentences[index].to).replace(/\s+/g, ' ')
@@ -37,4 +37,5 @@ test('a displayed equation has its lines to itself: words beside it that leave n
   // So if "where" changes, its own line can't be green, and the equations' can.
   assert.ok(rows[4].maybe.map(says).includes('where'))
   assert.deepEqual([rows[5].sentences.map(says), rows[5].maybe], [[second], []])
+  assert.deepEqual([rows[6].sentences.map(says), rows[6].maybe], [['so it is high'], []])
 })
