@@ -489,6 +489,9 @@ export function refuseOtherReader(req, res) {
  */
 export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg, readRoomRecords = null }) {
   const resolveStudentAssignment = (req, res, next) => {
+    // Before anything else is refused: an open page has to hear that its student
+    // is gone, whoever is signed in now.
+    if (refuseOtherReader(req, res)) return
     const principal = req.classroomPrincipal
     if (principal?.role !== 'student') {
       return res.status(403).json({ error: 'Student sign-in is required to edit a homework draft.' })
@@ -496,7 +499,6 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const assignment = store.getAssignment(req.params.assignmentId)
     if (!assignment) return res.status(404).json({ error: 'Assignment not found' })
     if (assignment.courseId !== principal.courseId) return res.status(403).json({ error: 'Forbidden' })
-    if (refuseOtherReader(req, res)) return
     req.classroomDraftAssignment = assignment
     next()
   }

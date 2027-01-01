@@ -1211,8 +1211,8 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   // somebody else's submission by editing a URL.
   router.get('/assignments/:assignmentId/mine', (req, res) => {
     const p = req.classroomPrincipal
-    if (p.role !== 'student') return res.status(400).json({ error: 'Only a student has a submission of their own' })
     if (refuseOtherReader(req, res)) return
+    if (p.role !== 'student') return res.status(400).json({ error: 'Only a student has a submission of their own' })
     const row = store.getSubmission(req.params.assignmentId, p.studentId)
     if (!row) {
       const [waiting] = store.receipts(req.params.assignmentId, [p.studentId]).filter(receipt => receipt.problem)
@@ -1416,8 +1416,8 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   // identity, and the assignment page is the assignment.
   router.post('/assignments/:assignmentId/mine/upload', (req, res) => {
     const p = req.classroomPrincipal
-    if (p.role !== 'student') return res.status(400).json({ error: 'Only a student can upload work of their own' })
     if (refuseOtherReader(req, res)) return
+    if (p.role !== 'student') return res.status(400).json({ error: 'Only a student can upload work of their own' })
     return receiveHandIn(req, res, req.params.assignmentId, store.getStudent(p.studentId))
   })
 

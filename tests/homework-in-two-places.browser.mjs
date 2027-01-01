@@ -222,6 +222,7 @@ test('after somebody else signs in, in the same tab, neither sees the other’s 
   const beside = await context.newPage()
   down = false
   await beside.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${two.token}`)
+  if (plain) await beside.goto(`${origin}/classroom/assignments/hw/draft/page`)
   await on(beside).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
   assert.ok(await until(async () => await on(page).locator('script[data-reader]').getAttribute('data-reader').catch(() => reader) !== reader), 'the first student’s page is still open')
   await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
@@ -241,12 +242,48 @@ test('after somebody else signs in, in the same tab, neither sees the other’s 
   await beside.close()
   // And as one again.
   await page.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${one.token}`)
+  if (plain) await page.goto(`${origin}/classroom/assignments/hw/draft/page`)
   assert.ok(await until(async () => (await one.saved()).includes('the first student’s words')), 'what one typed is gone')
   await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
   assert.ok(await until(async () => /10/.test(await output.innerText())), 'the result is gone')
   // Signed out, the page stops showing any of it.
   await context.clearCookies()
   assert.ok(await until(async () => !(await page.content().catch(() => 'data-reader')).includes('data-reader') && !await on(page).locator('#ans-exr-one').count().catch(() => 0)), 'the homework still shows after signing out')
+})
+
+test('an open homework goes away when an instructor, or a student of another class, signs in beside it, and keeps what was not sent', { timeout: 90_000 }, async () => {
+  backend.store.upsertCourse({ id: 'baking', title: 'Baking', preferredName: 'Instructor' })
+  const others = { instructor: 'i'.repeat(64), 'student of another class': 'o'.repeat(64) }
+  backend.store.registerInstructor({ courseId: 'gardening', displayName: 'Fern', universityLogin: 'fern', token: others.instructor })
+  backend.store.upsertStudent({ id: 'baking:oat', courseId: 'baking', displayName: 'Oat', enrollmentToken: others['student of another class'] })
+  await Promise.all(Object.entries(others).map(async ([who, token]) => {
+    const one = student(), context = await device()
+    const page = await one.open(context)
+    let down = true
+    await context.route('**/draft/source**', route => down && route.request().method() === 'PUT' ? route.fulfill({ status: 502, body: '' }) : route.continue())
+    await write(page, `unsent, before the ${who}`)
+    await sleep(800)
+    // The server is back, and somebody else is signed in.
+    down = false
+    const [cookie] = (await context.cookies()).filter(({ value }) => value.includes(one.token))
+    await context.addCookies([{ ...cookie, value: cookie.value.replace(one.token, token) }])
+    assert.ok(await until(async () => !(await on(page).locator('body').innerText().catch(() => 'not yet')).includes('unsent') && !(await page.locator('body').innerText().catch(() => 'unsent')).includes('unsent'), 15_000), `the ${who} can still read it`)
+    await context.addCookies([cookie])
+    await page.goto(`${origin}/classroom/assignments/hw/draft${plain ? '/page' : ''}`)
+    assert.ok(await until(async () => (await one.saved()).includes(`unsent, before the ${who}`)), 'what was not sent is gone')
+    // Somebody else signs in just as the homework opens: what this laptop kept is never shown.
+    await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+    let asked = false
+    await context.route('**/draft/source**', async route => {
+      if (!asked) { asked = true; await context.addCookies([{ ...cookie, value: cookie.value.replace(one.token, token) }]) }
+      await route.continue().catch(() => {})
+    })
+    await page.reload({ waitUntil: 'commit' })
+    for (const end = Date.now() + 6000; Date.now() < end; await sleep(60)) {
+      assert.doesNotMatch(await on(page).locator('body').innerText({ timeout: 50 }).catch(() => ''), /unsent/, `the ${who} saw it while it opened`)
+    }
+    assert.ok(asked)
+  }))
 })
 
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
@@ -597,10 +634,10 @@ test('where tldraw’s license does not cover the address, the homework is a pla
 
 test('the posted page takes answers until the class goes over to its server, and nothing typed there is lost', { timeout: 60_000, skip: plain && 'the same page either way' }, async () => {
   const source = `---\ntitle: Homework\ntlda-classroom-server: "${origin}"\ntlda-classroom-assignment: "hw"\n---\n\n::: {#exr-one .callout-exercise}\nExplain.\n:::\n\n::: {#ans-exr-one .callout-answer}\n:::\n`
-  // The publisher gives every page a link to the app, which says where the class is.
-  let app = '/app.html'
+  // The publisher gives every page a link to the app, which names the class's server.
+  let app = 'https://old.example.test'
   const posted = () => '<!doctype html><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div></main>'
-    + `<a class="presentation-mode-switch" href="${app}" hidden>App</a><script type="application/x-quarto-qmd" data-hw-notebook-source>${source}</script><script src="classroom-notebook.js" data-hw-notebook></script>`
+    + `<a class="presentation-mode-switch" href="/app.html" data-classroom-server="${app}" hidden>App</a><script type="application/x-quarto-qmd" data-hw-notebook-source>${source}</script><script src="classroom-notebook.js" data-hw-notebook></script>`
   const site = createServer((request, response) => request.url.startsWith('/classroom-notebook.js')
     ? response.writeHead(200, { 'content-type': 'text/javascript' }).end(readFileSync(built('classroom-notebook.js')))
     : response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(posted()))
@@ -623,7 +660,7 @@ test('the posted page takes answers until the class goes over to its server, and
     assert.match(await page.locator('#ans-exr-one').innerText(), /Typed on the posted page/)
 
     // The class goes over, and its server is away for a moment.
-    app = `${origin}/app.html?location=hw.html`
+    app = origin
     await open('posted')
     assert.match(await page.locator('#exr-one').innerText(), /Explain/)
     assert.equal(await page.locator('#ans-exr-one').isVisible(), false)

@@ -1559,6 +1559,7 @@ export async function mountNotebook({
       await library.refresh()
     }
     window.addEventListener('focus', look)
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) void look() })
     setInterval(look, poll)
   }
   void Promise.all(cells().filter(piece => piece.cell).map(restore))

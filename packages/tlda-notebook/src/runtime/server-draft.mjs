@@ -71,8 +71,11 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   // Signed out, or somebody else signed in: what is typed here stays on this
   // device for its student, and the page stops showing it.
   async function leaveIfSignedOut(response) {
-    if (!keep || !onSignedOut || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
-    if (await keep().then(() => true, () => false)) onSignedOut()
+    if (!reader || !onSignedOut || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
+    // Before the homework has opened there is nothing typed here yet to keep.
+    if (keep && !await keep().then(() => true, () => false)) return
+    onSignedOut()
+    await new Promise(() => {}) // and nothing more is shown until the page is gone
   }
   const local = localNotebooks()
 
@@ -157,7 +160,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
     }
     return waiting
   }
-  if (reader) keep = persist
+  keep = persist
 
   async function save() {
     if (sending || !state.pending) return

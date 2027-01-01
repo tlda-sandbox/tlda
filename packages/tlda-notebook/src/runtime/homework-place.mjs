@@ -14,14 +14,14 @@ export function homeworkPlace() {
 }
 
 /**
- * Whether the class has gone over to that server. The publisher decides, with
- * the address it gives every page's App link: a server that does not answer is
+ * Whether the class has gone over to that server. The publisher decides, and
+ * says so on every page's App link: a server that does not answer is
  * as likely to be down for ten minutes as not to be up yet, and a page that took
  * answers in the meantime would leave a student with two halves of a homework.
  */
 export function classIsOn({ server }) {
-  const app = document.querySelector('a.presentation-mode-switch')
-  return Boolean(app) && new URL(app.href).origin === server
+  const named = document.querySelector('a.presentation-mode-switch')?.dataset.classroomServer
+  try { return new URL(named).origin === server } catch { return false }
 }
 
 /**
