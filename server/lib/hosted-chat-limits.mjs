@@ -275,13 +275,13 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
     async readInbox(binding, { limit, view }) {
       const m = chatMessagesMode(binding)
       if (m === 'none') return null
-      if (m !== 'own') {
+      if (m !== 'own' && binding.chatMessagesSince === undefined) {
         const messages = await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view })
         const unreadCount = await fleetStore.getInboxDeliveryCount(binding.recipientId)
         return { messages, unreadCount }
       }
-      // In `own` mode, filter out any withheld or blocked-participant unread
-      // deliveries before slicing so held-back rows never leak or distort counts.
+      // In `own` mode, or from a set date on, filter out any withheld or
+      // blocked-participant unread deliveries before slicing so held-back rows never leak or distort counts.
       const raw = await fleetStore.getInboxDeliveriesLimited(binding.recipientId, 200, 1_000_000, { view })
       const readable = []
       for (const row of raw) {
@@ -303,7 +303,7 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
     async countReadableUnread(binding) {
       const m = chatMessagesMode(binding)
       if (m === 'none') return 0
-      if (m !== 'own') return fleetStore.getInboxDeliveryCount(binding.recipientId)
+      if (m !== 'own' && binding.chatMessagesSince === undefined) return fleetStore.getInboxDeliveryCount(binding.recipientId)
       const result = await this.readInbox(binding, { limit: 1, view: 'default' })
       return result?.unreadCount ?? 0
     },

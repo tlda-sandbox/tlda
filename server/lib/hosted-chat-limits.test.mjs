@@ -389,15 +389,25 @@ test('chatMessagesSince: a chat reads everybody from that moment on, and nothing
   }
   await assert.rejects(call('thread', { message_id: handIn }), /student's work/)
   const all = await call('thread', { agent_id: 'fleet:writer', types: ['chat'] })
-  assert.deepEqual([all.messages.map(row => row.id), all.has_more], [fresh, false])
+  assert.deepEqual(all.messages.map(row => row.id), fresh)
   const page = await call('thread', { agent_id: 'fleet:writer', types: ['chat'], limit: 4 })
-  assert.deepEqual([page.messages.map(row => row.id), page.has_more, page.next_before_id], [fresh, false, null], 'paging stops at the date')
+  assert.deepEqual([page.messages.map(row => row.id), page.reads_only_from], [fresh, since])
   assert.deepEqual((await call('search', { query: 'proof', agent_id: 'fleet:writer' })).results.filter(row => row.type === 'chat').map(row => row.id).sort((a, b) => a - b), fresh)
   assert.deepEqual((await call('attachment', { event_id: fresh[0], attachment_id: 0 })).bytes, bytes)
   await assert.rejects(call('attachment', { event_id: old[1], attachment_id: 0 }), /not readable/)
   assert.deepEqual((await call('tasks', {})).tasks.map(task => task.id), ['fleet:new-task'])
   await assert.rejects(call('tasks', { task_id: 'fleet:old-task' }), /only what was said from/)
   assert.ok((await call('tasks', { task_id: 'fleet:new-task' })).task)
+
+  // Its own mail from before the date is neither shown nor counted.
+  const mail = async (timestamp, text) => Number((await store.insertEventRecord({ type: 'chat', from: 'fleet:writer', to: binding.recipientId, timestamp, text, unread: true, metadata: {} }, { notify: false })).id)
+  await mail('2026-10-01T12:00:00.000Z', 'old mail')
+  const newMail = await mail('2026-12-31T12:00:00.000Z', 'new mail')
+  for (const view of [undefined, 'recent']) {
+    const inbox = await call('inbox', view ? { view } : {})
+    assert.deepEqual([inbox.messages.map(row => row.id), inbox.unread_count], [[newMail], 1])
+  }
+  assert.equal((await service.toolResult(holder, 'login', { session_key })).structuredContent.unread_count, 1)
 
   // A record whose time cannot be read counts as old. Other chats are unchanged.
   assert.equal(withheldFromOutsideChat({ type: 'chat', metadata: {} }, studentProject, { ...chat, chatMessagesSince: since }), true)

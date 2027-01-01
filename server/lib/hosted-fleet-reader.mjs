@@ -131,13 +131,12 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     const selected = rows.slice(0, limit)
     const oldest = selected.at(-1)
     const ordered = selected.reverse()
-    // Past the chat's own limit everything older is withheld, so paging ends.
-    const more = rows.length > limit && !beforeChatMessagesSince(binding, oldest.timestamp)
     const visible = mode === 'own'
       ? (await Promise.all(ordered.map(async event => (await policy.mayReadEvent(binding, event)) ? event : null))).filter(Boolean)
       : ordered.filter(event => !withheld(event))
-    return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: more,
-      next_before_id: more ? oldest.id : null,
+    return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: rows.length > limit,
+      next_before_id: rows.length > limit ? oldest.id : null,
+      ...(outside && binding.chatMessagesSince ? { reads_only_from: binding.chatMessagesSince } : {}),
       messages: visible.map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
         recipients: event.recipients.slice(0, 20), recipient_count: event.recipients.length, recipients_truncated: event.recipients.length > 20,
         agent_id: event.agent_id, task_id: event.task_id, ...preview(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false })),
