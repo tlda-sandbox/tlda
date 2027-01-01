@@ -42,6 +42,9 @@ export interface LibraryCaptureItem {
   nativeShapeCount?: number
   fidelityNote?: string | null
   capturedAt?: string
+  /** Background handwriting reading kept beside the item; absent until read. */
+  transcription?: string
+  transcriptionVerified?: boolean
   libraryLink: string
   assetUrl: string
   relativeAssetPath: string

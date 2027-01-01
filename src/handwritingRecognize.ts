@@ -112,7 +112,7 @@ export function recognizeAvailable(): Promise<boolean> {
   if (!availablePromise) {
     availablePromise = (async () => {
       try {
-        const serverUrl = (window as any).__TLDA_SERVER || window.location.origin
+        const serverUrl = (window as unknown as { __TLDA_SERVER?: string }).__TLDA_SERVER || window.location.origin
         const resp = await fetch(`${serverUrl}/api/recognize`)
         if (!resp.ok) return false
         const data = await resp.json().catch(() => null)

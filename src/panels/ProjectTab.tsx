@@ -290,7 +290,7 @@ function LibraryCapturesSection({
 
   const filtered = query
     ? items.filter(item => item.title.toLowerCase().includes(query) || item.itemId.toLowerCase().includes(query)
-      || String((item as any).transcription || '').toLowerCase().includes(query))
+      || String(item.transcription || '').toLowerCase().includes(query))
     : items
 
   const flash = (itemId: string, label = 'Copied!') => {
@@ -316,7 +316,7 @@ function LibraryCapturesSection({
           <button
             type="button"
             className="project-document-row"
-            title={`${item.title} · v${item.version}${item.editable ? ' (editable native)' : ' (clipped backdrop)'}${(item as any).transcription ? ` — ${(item as any).transcription} (not checked)` : ''}`}
+            title={`${item.title} · v${item.version}${item.editable ? ' (editable native)' : ' (clipped backdrop)'}${item.transcription ? ` — ${item.transcription} (not checked)` : ''}`}
             onClick={() => {
               void copyLibraryReference(item.chatReference).then(copied => {
                 flash(item.itemId, copied ? 'Copied!' : 'Copy unavailable')
@@ -335,13 +335,13 @@ function LibraryCapturesSection({
           >
             Insert
           </button>
-          {(item as any).transcription && (
+          {item.transcription && (
             <button
               type="button"
               className="project-transcript-action"
               title="Insert the reading as an equation at source editor cursor (not checked)"
               onClick={() => {
-                void insertLibraryEquationIntoDocument(projectName, String((item as any).transcription)).then(() => flash(item.itemId))
+                void insertLibraryEquationIntoDocument(projectName, String(item.transcription)).then(() => flash(item.itemId))
               }}
             >
               Equation

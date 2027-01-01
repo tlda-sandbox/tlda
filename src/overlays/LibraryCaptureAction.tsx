@@ -76,7 +76,7 @@ export function LibraryCaptureAction() {
       // Handwriting saved here is read afterwards, in the background. The
       // selection is snapshotted now because the save must never wait for it.
       const drawIds = opts.region ? [] : getCapturableSelectedShapes(editor)
-        .filter(shape => (shape as any).type === 'draw')
+        .filter(shape => shape.type === 'draw')
         .map(shape => shape.id)
       try {
         const saved = await saveCanvasCaptureToLibrary(editor, {
@@ -90,7 +90,7 @@ export function LibraryCaptureAction() {
           void (async () => {
             try {
               if (!(await recognizeAvailable())) return
-              const latex = await recognizeShapes(editor, drawIds as any)
+              const latex = await recognizeShapes(editor, drawIds)
               if (!latex) return
               await attachLibraryTranscription(projectName, saved.itemId, latex)
               window.dispatchEvent(new CustomEvent('tlda-library-capture-saved', { detail: { project: projectName } }))
@@ -369,7 +369,7 @@ export function LibrarySaveQuickAction() {
           <path d="M3.5 2.5h8L14.5 5v10.5h-11z" />
           <path d="M11 2.5V6h3.5M6 15.5v-4h6v4" />
         </svg>
-      ) as any}
+      )}
       onSelect={() => window.dispatchEvent(new Event('tlda-library-capture-save'))}
     />
   )
