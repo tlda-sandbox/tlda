@@ -370,7 +370,7 @@ export function LibrarySaveQuickAction() {
           <path d="M11 2.5V6h3.5M6 15.5v-4h6v4" />
         </svg>
       )}
-      onSelect={() => window.dispatchEvent(new Event('tlda-library-capture-save'))}
+      onSelect={() => { window.dispatchEvent(new Event('tlda-library-capture-save')) }}
     />
   )
 }

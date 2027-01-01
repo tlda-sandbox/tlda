@@ -563,11 +563,15 @@ export async function attachLibraryTranscription(
   itemId: string,
   latex: string,
 ): Promise<void> {
-  await postLibraryCaptureJson(
-    `/api/projects/${encodeURIComponent(project)}/library/captures/${encodeURIComponent(itemId)}/transcription`,
-    { latex },
-    'Library transcription request',
-  )
+  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/library/captures/${encodeURIComponent(itemId)}/transcription`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ latex }),
+  })
+  const data = await res.json().catch(() => null) as Record<string, unknown> | null
+  if (!res.ok || !data?.ok) {
+    throw new Error(String(data?.error || `Library transcription failed (HTTP ${res.status})`))
+  }
 }
 
 /**
