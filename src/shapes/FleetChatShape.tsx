@@ -1757,13 +1757,13 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       data-voice-strip={voiceStatus.action ?? 'info'}
       title={voiceStatus.title ?? undefined}
       type={voiceStatus.action ? 'button' : undefined}
-      onPointerDown={voiceStatus.action ? (e) => e.stopPropagation() : undefined}
-      onMouseDown={voiceStatus.action ? (e) => {
+      onPointerDown={voiceStatus.action ? (e: React.PointerEvent<HTMLElement>) => e.stopPropagation() : undefined}
+      onMouseDown={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
         // Keep focus off the textarea so tapping resume/details never opens a
         // mobile keyboard. Cancelling touch pointerdown also loses the tap in WebKit.
         e.preventDefault()
       } : undefined}
-      onClick={voiceStatus.action ? (e) => {
+      onClick={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
         e.stopPropagation()
         e.preventDefault()
         activateVoiceIndicatorStatus()
