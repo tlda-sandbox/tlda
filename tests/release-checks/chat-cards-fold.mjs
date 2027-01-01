@@ -140,14 +140,12 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     const compare = people.passage(1).mark
     await people.helperSays(compareForScroll(project, compare))
     await reader.waitToArrive(compare)
-    await reader.read(compare, 0.4)
     const measured = await measureCompareRow(page)
     const problems = measured.problems.map(item => `${item.element} scrolls in row ${item.row} (${item.height} of ${item.content} px)`)
 
     const prompt = people.passagesOf(20)
     people.terminalAttention('permission requested', prompt.text)
     await reader.waitToArrive(prompt.marks[0])
-    await reader.read(prompt.marks[0], 0.4)
     const permission = page.locator('.fleet-chat-log .lc-permission-card').filter({ hasText: prompt.marks[0] }).first()
     await permission.locator('.lc-approve-btn').waitFor()
     if (!(await permission.innerText()).includes(prompt.marks.at(-1))) problems.push('The end of the permission text was missing')
@@ -158,20 +156,19 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     const text = people.passagesOf(19)
     await people.helperSays(text.text)
     await reader.waitToArrive(text.marks[0])
-    await reader.read(text.marks[0], 0.4)
+    await page.locator('.fleet-chat-log [data-chat-item-key]').filter({ hasText: text.marks[0] }).first().waitFor()
     const textRows = await page.evaluate(measureChatRowScroll)
     const image = people.passage(1).mark
     const id = await people.sendImage(image)
     await reader.waitToArrive(image)
-    await reader.read(image, 0.4)
     const row = page.locator(`.fleet-chat-log [data-msg-id="${id}"]`)
     await row.locator('img').first().waitFor()
+    const imageRows = await page.evaluate(measureChatRowScroll)
     const edited = people.passage(1).mark
     await people.amend(id, edited)
     await reader.waitToArrive(edited)
-    await reader.read(edited, 0.4)
     await row.locator('.amend-versions').waitFor()
-    return textRows.problems.map(item => `${item.element} scrolls in row ${item.row} (${item.height} of ${item.content} px)`)
+    return [...textRows.problems, ...imageRows.problems].map(item => `${item.element} scrolls in row ${item.row} (${item.height} of ${item.content} px)`)
   })
 
   /** Presses to open or fold, and says what was wrong with what happened. */
