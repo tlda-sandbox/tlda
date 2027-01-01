@@ -378,6 +378,35 @@
   font-size: var(--fleet-font-secondary);
 }
 
+.fleet-chat-shape .fleet-move-heading,
+.fleet-chat-shape .fleet-unread-rail-move > span {
+  text-wrap: balance;
+}
+
+.fleet-chat-shape .fleet-move-heading {
+  display: block;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 5px 5px;
+  overflow-wrap: anywhere;
+  font-size: var(--fleet-font-secondary);
+  color: var(--text);
+}
+
+.fleet-chat-shape .fleet-unread-rail-header:has(.fleet-move-heading) {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.fleet-chat-shape .fleet-move-heading + .fleet-unread-rail-find {
+  flex-basis: 100%;
+  margin: 0 4px 4px;
+}
+
+.fleet-chat-shape [data-rail-mode="enlarged"] .fleet-unread-rail-rows + .fleet-unread-rail-move {
+  margin-top: 8px;
+}
+
 /* About the agent this chat is with: under the names, and there while they scroll. */
 .fleet-chat-shape .fleet-unread-rail-move {
   display: flex;
