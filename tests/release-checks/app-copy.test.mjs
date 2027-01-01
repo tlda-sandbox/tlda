@@ -44,9 +44,13 @@ test('a Git push in a copy cannot update a repository outside the copy', t => {
   execFileSync('git', ['-c', 'user.name=release-check', '-c', 'user.email=checks@example.test', 'commit', '-qm', 'first', '--allow-empty'], { cwd: sender })
   const origin = 'http://127.0.0.1:1234'
   const env = { PATH: process.env.PATH, ...copy.privateCopyGitEnv?.(root, origin) }
+  const shared = join(root, 'history-seed')
+  execFileSync('git', ['clone', '-q', '--shared', '--no-checkout', sender, shared], { env })
+  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { cwd: shared, env, encoding: 'utf8' }),
+    execFileSync('git', ['rev-parse', 'HEAD'], { cwd: sender, env, encoding: 'utf8' }))
   const pushed = spawnSync('git', ['push', other, 'HEAD:refs/heads/main'], { cwd: sender, env, encoding: 'utf8' })
   assert.notEqual(pushed.status, 0)
-  assert.match(pushed.stderr, /transport 'file' not allowed/)
+  assert.match(pushed.stderr, /allowed only to its own loopback server/)
   assert.equal(execFileSync('git', ['--git-dir', other, 'for-each-ref'], { encoding: 'utf8' }), '')
   const allowed = spawnSync(join(root, 'git-hooks', 'pre-push'), ['tlda', `${origin}/git/garden`], { env })
   assert.equal(allowed.status, 0)

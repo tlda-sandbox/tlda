@@ -64,7 +64,9 @@ if (!${JSON.stringify(origins)}.includes(origin)) {
 `, { mode: 0o700 })
   return {
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
-    GIT_ALLOW_PROTOCOL: 'http', NO_PROXY: '127.0.0.1',
+    // Linking a paper reads its history with a local shared clone. The
+    // pre-push hook still refuses writes to a file transport destination.
+    GIT_ALLOW_PROTOCOL: 'file:http', NO_PROXY: '127.0.0.1',
     GIT_CONFIG_COUNT: '3',
     GIT_CONFIG_KEY_0: 'core.hooksPath', GIT_CONFIG_VALUE_0: hooks,
     GIT_CONFIG_KEY_1: 'http.proxy', GIT_CONFIG_VALUE_1: 'http://127.0.0.1:1',
