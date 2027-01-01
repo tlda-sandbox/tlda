@@ -455,11 +455,13 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
   installDeckStepCues(frame.contentDocument, { next: () => { nativeSteps++ } })
   const cue = frame.contentDocument!.querySelector<HTMLElement>('.step-cue')!
   const cueLabel = cue.querySelector<HTMLElement>('.step-cue-label')!
-  const assertCueMatchesAdvance = async (surface: string) => {
+  const assertCueMatchesAdvance = async (surface: string, resetStep?: () => Promise<void>) => {
     messages.length = 0
     await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Advance"]')!.click())
     const arrow = messages.slice()
-    assert.ok(arrow.some(m => m.type === 'tlda-fragment-next'), `${surface}: arrow steps a fragment`)
+    const fragmentCommand = resetStep ? 'tlda-fragment-goto' : 'tlda-fragment-next'
+    assert.ok(arrow.some(m => m.type === fragmentCommand), `${surface}: arrow steps a fragment`)
+    await resetStep?.()
     messages.length = 0
     await act(async () => cueLabel.click())
     assert.deepEqual(messages, arrow, `${surface}: cue calls the exact addressed Advance action once`)
@@ -470,7 +472,9 @@ test('Scrollable outline wheel under the clicker and shared deckProtocol in Deck
     assert.deepEqual(messages, [], `${surface}: a satisfied cue cannot advance`)
     delete cue.dataset.cueSatisfied
   }
-  await assertCueMatchesAdvance('testing')
+  await assertCueMatchesAdvance('testing', async () => {
+    await act(async () => slide2Btn.click())
+  })
 
   // With no fragments, the same cue follows the arrow's slide/camera path.
   const selectFirst = async () => act(async () => {

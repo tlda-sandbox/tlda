@@ -39,7 +39,7 @@ function scenario({ landing = false, userMoved = false, viewingWriting = false }
     updateShapes: () => assert.fail('a size report must not move a panel'),
   }
   const context = {
-    editor, document, linked: false, currentSlide: 0, totalSlides: 1,
+    editor, document, linked: false, totalSlides: 1, positionRef: { current: { index: 0, current: null } },
     reportedRectsRef: { current: null }, writingRectsRef: { current: null }, pendingWritingFragmentRef: { current: null },
     // The extent handler runs the production previewBoxes and noteRectSources,
     // so the scope carries what those need.
@@ -51,6 +51,7 @@ function scenario({ landing = false, userMoved = false, viewingWriting = false }
     deckLayout, withMeasuredHeights, documentForFit, fitZoomForBox, slideCamera, DECK_FRAME_OUTSET: 12,
     slideIframe: () => frame, postSlideGoto: (_id, at) => frame.contentWindow?.postMessage({ type: 'tlda-slide-goto', indexh: at.indexh, indexv: at.indexv ?? 0 }, '*'),
     keepDeckPresentation() {}, isDeckWritingShape, fragmentState: new Map(), fragmentKeyForSlide() {},
+    fragmentKeyForBox() {}, postFragmentGoto() {},
     spatialDeckStripInView: () => viewingWriting ? { shape: { type: 'html-page', meta: { managedKind: 'deck-writing', canonicalDeckShapeId: 'deck' } } } : null,
   }
   const compiled = ts.transpileModule([

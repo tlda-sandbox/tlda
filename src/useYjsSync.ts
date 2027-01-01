@@ -169,33 +169,6 @@ export const onReviewHighlight = bus.register<{ id: string; location: string; vi
   accept: s => s.viewerId !== localViewerId,
 }).on
 
-export type SlideFragmentSignal = {
-  shapeId: string
-  current: number
-  total: number
-  viewerId: string
-  timestamp: number
-}
-export type SlideIndexSignal = {
-  shapeId: string
-  index: number
-  viewerId: string
-  timestamp: number
-}
-const slideIndexHandle = bus.register<SlideIndexSignal>({
-  key: 'signal:slide-index',
-  accept: (s) => s.viewerId !== localViewerId,
-  ...replayConfig('signal:slide-index'),
-})
-export const onSlideIndex = slideIndexHandle.on
-
-const slideFragmentHandle = bus.register<SlideFragmentSignal>({
-  key: 'signal:slide-fragment',
-  accept: (s) => s.viewerId !== localViewerId,
-  ...replayConfig('signal:slide-fragment'),
-})
-export const onSlideFragment = slideFragmentHandle.on
-
 export type BuildError = {
   message: string
   line?: number
@@ -344,12 +317,4 @@ export function broadcastCamera(x: number, y: number, z: number) {
 /** Whether this tab has just said where its view is, and later than `signal`. Two in the same millisecond go by who sent them, so that both sides agree. */
 export function saidSince({ timestamp, viewerId }: CameraLinkSignal) {
   return Date.now() - cameraSentAt < 1000 && (timestamp < cameraSentAt || (timestamp === cameraSentAt && viewerId < localViewerId))
-}
-
-export function broadcastSlideFragment(shapeId: string, current: number, total: number) {
-  writeSignal('signal:slide-fragment', { shapeId, current, total, viewerId: localViewerId })
-}
-
-export function broadcastSlideIndex(shapeId: string, index: number) {
-  writeSignal('signal:slide-index', { shapeId, index, viewerId: localViewerId })
 }

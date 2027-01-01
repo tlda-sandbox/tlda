@@ -1904,6 +1904,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
                           try { stored = window.sessionStorage.getItem(deckPositionKey(document.name)) } catch { /* private mode */ }
                           window.postMessage({
                             type: 'tlda-slide-activate',
+                            initialLanding: true,
                             projectName: document.name,
                             index: resolveInitialSlide(
                               new URLSearchParams(window.location.search).get('slide'),

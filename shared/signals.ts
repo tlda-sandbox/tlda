@@ -27,8 +27,6 @@ export const SIGNAL_REPLAY_WINDOWS = {
   'signal:diff-summaries': 86_400_000,
   // Presentation hints.
   'signal:presenter': 600_000,
-  'signal:slide-index': 600_000,
-  'signal:slide-fragment': 600_000,
 } as const satisfies Record<string, number>
 
 export type ReplaySignalKey = keyof typeof SIGNAL_REPLAY_WINDOWS
