@@ -206,7 +206,7 @@ test('what somebody else left behind in a shared browser is not added to this ho
   assert.doesNotMatch(await two.saved(), /private words/)
 })
 
-test('after somebody else signs in, in the same tab, neither sees the other’s typing or results, and the first finds theirs again', { timeout: 60_000 }, async () => {
+test('after somebody else signs in, in the same tab, neither sees the other’s typing or results, and the first finds theirs again', { timeout: 90_000 }, async () => {
   const one = student(), two = student()
   const context = await device()
   const page = await one.open(context)
@@ -246,9 +246,20 @@ test('after somebody else signs in, in the same tab, neither sees the other’s 
   assert.ok(await until(async () => (await one.saved()).includes('the first student’s words')), 'what one typed is gone')
   await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
   assert.ok(await until(async () => /10/.test(await output.innerText())), 'the result is gone')
-  // Signed out, the page stops showing any of it.
+  // Signed out, the page stops showing any of it, and opens again once, however slowly.
+  // A new page that takes longer to come than the old one waits between its looks at the server.
+  let opened = 0
+  await context.route(plain ? /\/draft\/page/ : /\/draft(\?.*)?$/, async route => {
+    opened++
+    await sleep(6000)
+    await route.continue().catch(() => {})
+  })
   await context.clearCookies()
+  await page.locator('#tlda-homework-cover').waitFor({ timeout: 8000 })
   assert.ok(await until(async () => !(await page.content().catch(() => 'data-reader')).includes('data-reader') && !await on(page).locator('#ans-exr-one').count().catch(() => 0)), 'the homework still shows after signing out')
+  assert.ok(await until(() => opened > 0), 'it was not opened again')
+  await sleep(7000)
+  assert.equal(opened, 1, `it was opened ${opened} times`)
 })
 
 test('an open homework goes away when an instructor, or a student of another class, signs in beside it, and keeps what was not sent', { timeout: 90_000 }, async () => {

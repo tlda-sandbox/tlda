@@ -71,6 +71,10 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   // When the page last heard that its student is gone. An answer to something
   // asked before that says nothing about whether they are back.
   let goneAt = -Infinity
+  // Once it is going away, it asks nothing more: every answer would set the
+  // reload going from the beginning again.
+  let leaving = false
+  const forever = () => new Promise(() => {})
   const back = asked => { if (asked > goneAt) signedOut?.cover(null) }
   // Signed out, or somebody else signed in: the page stops showing this homework
   // at once, and then sees to what is typed in it. Kept on this device, it is
@@ -78,14 +82,15 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   // has the only copy, so it stays, covered, and saves when its student is back.
   async function leaveIfSignedOut(response) {
     if (!signedOut || !reader || !(response.status === 401 || response.headers.has('x-tlda-other-reader'))) return
+    if (leaving) return forever()
     goneAt = performance.now()
     signedOut.cover('')
     if (keep && !await keep()) {
       signedOut.cover('Somebody signed out here before the work on this page was saved, and this browser couldn’t keep it. Don’t close this tab. When the student whose homework it is signs in again, in another tab, it will be saved.')
       return
     }
-    signedOut.leave()
-    await new Promise(() => {})
+    if (!leaving) { leaving = true; signedOut.leave() }
+    return forever()
   }
   const local = localNotebooks()
 
@@ -179,6 +184,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   keep = async () => !state.pending || persisted()
 
   async function save() {
+    if (leaving) return forever()
     if (sending || !state.pending) return
     clearTimeout(timer)
     sending = true
@@ -222,6 +228,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
 
   /** Pick up what another device or an editor saved, unless there is something here to save first. */
   async function refresh() {
+    if (leaving) return forever()
     if (state.pending) return save()
     const before = state
     const latest = await read(state.revision)

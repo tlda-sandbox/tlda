@@ -11,10 +11,19 @@ function cover(words) {
     sheet.setAttribute('role', 'alert')
     sheet.style.cssText = 'position: fixed; inset: 0; z-index: 2147483647; display: grid; place-content: center; padding: 2rem; background: Canvas; color: CanvasText; font: 16px/1.5 system-ui, sans-serif'
     doc.documentElement.append(sheet)
-    doc.body.inert = true
+    document.activeElement?.blur()
   }
+  // Only a page that stays needs to be closed to the keyboard too.
+  if (words) doc.body.inert = true
   sheet.replaceChildren(Object.assign(doc.createElement('p'), { textContent: words, style: 'max-width: 32rem; margin: 0' }))
 }
+
+/**
+ * Open what is at this address now, for whoever is signed in. The page may be on
+ * its way somewhere else already, such as to the other student's own homework,
+ * and a reload at once would cancel that; it is covered meanwhile.
+ */
+const leave = () => void setTimeout(() => window.top.location.reload(), 1000)
 
 /**
  * Storage adapter connecting `notebook-core` to tlda's Classroom server API
@@ -55,7 +64,7 @@ export function createTldaClassroomAdapter({
     ],
 
     openDraft(updateStatus, { prepare, onRemote }) {
-      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, reader, signedOut: { cover, leave: () => window.top.location.reload() }, fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
+      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, reader, signedOut: { cover, leave }, fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
     },
 
     /** Where a file of this homework is, for code that reads it. */
