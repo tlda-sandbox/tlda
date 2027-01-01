@@ -107,8 +107,8 @@ html[data-theme="dark"] .classroom-account-chip{box-shadow:0 2px 8px rgb(0 0 0 /
 html[data-theme="dark"] .classroom-account-popover{box-shadow:0 2px 8px rgb(0 0 0 / 40%)}
 .classroom-account-popover .classroom-account-section h3{font-size:11px}
 
-/* Where the phone's + would be: on a phone that is in the line being typed. */
-.classroom-draw-tools { position: fixed; z-index: 1005; right: var(--classroom-corner-right); bottom: calc(var(--classroom-corner-bottom) + 3 * var(--classroom-corner-step));
+/* On a phone the pen is the one button over the homework. The rest come out with it. */
+.classroom-draw-tools { position: fixed; z-index: 1005; right: var(--classroom-corner-right); bottom: var(--classroom-corner-bottom);
   display: grid; place-items: center; width: var(--classroom-corner-size); height: var(--classroom-corner-size); padding: 0; border: 0; background: transparent; color: var(--text-muted, #5c6078); pointer-events: auto; }
 .classroom-draw-tools svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linejoin: round; stroke-linecap: round; }
 /* On a phone the homework needs the room, so the account is a button like the others there. */
@@ -116,4 +116,5 @@ html[data-theme="dark"] .classroom-account-popover{box-shadow:0 2px 8px rgb(0 0 
   .classroom-app[data-notebook] .classroom-account-chip { justify-content: center; width: 44px; height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; color: var(--text-muted, #5c6078); opacity: .55; }
   .classroom-app[data-notebook] .classroom-account-chip > span { display: none; }
   .classroom-app[data-notebook] .classroom-account-chip > svg { width: 18px; height: 18px; }
+  .classroom-app[data-notebook]:not(:has(.classroom-draw-tools[aria-expanded='true'])) :is(.classroom-course, .classroom-playback-pill-container) { display: none; }
 }

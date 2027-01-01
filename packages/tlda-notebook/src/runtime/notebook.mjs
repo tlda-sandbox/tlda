@@ -474,10 +474,11 @@ export async function mountNotebook({
   if (download.items.childNodes.length) tools.append(download.root)
   if (typeof adapter.handIn === 'function') {
     const receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
-    const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn(button, receipt) }, 'Hand in')
+    const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn([button], [receipt]) }, 'Hand in')
     tools.append(button)
     bar.append(receipt)
-    void adapter.lastHandIn().then(sent => { if (sent) showReceipt(receipt, sent) }).catch(error => console.warn(error.message))
+    followHandIn(button, receipt)
+    void adapter.lastHandIn().then(sent => { if (sent) showReceipt([receipt], sent) }).catch(error => console.warn(error.message))
   }
   syncHidden()
   // The plain page is the same homework, so it looks like the one on the canvas.
@@ -807,10 +808,29 @@ export async function mountNotebook({
   }
 
   // ---- Handing in.
-  function showReceipt(receipt, { submittedAt, contentRef, pagePath, pageUrl }) {
+
+  /** The bar is at the top of a long page. Away from it, the button follows along in the corner. */
+  function followHandIn(button, receipt) {
+    const own = { doc: host.ownerDocument }
+    const said = element('span', { ...own, className: 'nb-status nb-receipt' })
+    const follower = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn([button, follower], [receipt, said]) }, 'Hand in')
+    const corner = element('div', { ...own, className: 'nb-ui nb-hand-in-corner', hidden: true }, said, follower)
+    host.append(corner)
+    body.classList.add('nb-corner-room')
+    new IntersectionObserver(([seen]) => {
+      corner.hidden = seen.isIntersecting
+      // What was said here is in the bar too, and old news the next time.
+      if (seen.isIntersecting) said.replaceChildren()
+    }, { threshold: 1 }).observe(button)
+    window.addEventListener('pagehide', () => corner.remove(), { once: true })
+  }
+
+  function showReceipt(receipts, { submittedAt, contentRef, pagePath, pageUrl }) {
     const address = pageUrl || (contentRef && pagePath && `/docs/${encodeURIComponent(contentRef)}/${pagePath.split('/').map(encodeURIComponent).join('/')}`)
-    receipt.replaceChildren(`Handed in ${new Date(submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. `)
-    if (address) receipt.append(element('a', { href: address, target: '_blank', rel: 'noopener' }, 'See what you handed in'))
+    for (const receipt of receipts) {
+      receipt.replaceChildren(`Handed in ${new Date(submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. `)
+      if (address) receipt.append(element('a', { doc: receipt.ownerDocument, href: address, target: '_blank', rel: 'noopener' }, 'See what you handed in'))
+    }
   }
 
   /** Each answer as it reads, with the results of the code as it is now. */
@@ -870,10 +890,11 @@ export async function mountNotebook({
     })
   }
 
-  async function handIn(button, receipt) {
-    button.disabled = true
-    const before = [...receipt.childNodes]
-    const say = text => { receipt.textContent = text }
+  async function handIn(buttons, receipts) {
+    const busy = is => buttons.forEach(button => { button.disabled = is })
+    busy(true)
+    const before = receipts.map(receipt => [...receipt.childNodes])
+    const say = text => receipts.forEach(receipt => { receipt.textContent = text })
     let built = null
     try {
       close()
@@ -881,7 +902,7 @@ export async function mountNotebook({
       await draft.settle()
       const { revision } = draft
       const { answers: found, look } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
-      if (!await askFirst(look)) { receipt.replaceChildren(...before); return }
+      if (!await askFirst(look)) { receipts.forEach((receipt, at) => receipt.replaceChildren(...before[at])); return }
       say('Handing in…')
       // Refused if anything was typed since, here or on another device.
       const own = await adapter.ownFiles(revision)
@@ -893,12 +914,12 @@ export async function mountNotebook({
         if (error.refused) throw error
         sent = await adapter.handIn(built)
       }
-      showReceipt(receipt, sent)
+      showReceipt(receipts, sent)
     } catch (error) {
       say(built && !error.refused
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
         : `Not handed in. ${error.message}`)
-    } finally { button.disabled = false }
+    } finally { busy(false) }
   }
 
   // ---- Opening and closing pieces.

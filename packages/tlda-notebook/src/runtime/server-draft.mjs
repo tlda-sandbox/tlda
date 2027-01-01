@@ -124,11 +124,15 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
   const localOnly = 'Saved on this device. Server save pending.'
   const unconfirmed = 'This browser could not save a recovery copy. Server save pending.'
 
+  // Typing is faster than a busy device's storage. What is waiting to be written
+  // is always the newest, so a tab that closes loses at most the last moment.
+  let waiting = null
   function persist() {
-    const snapshot = state
-    const write = diskWrites.then(() => local(key, snapshot))
-    diskWrites = write.catch(() => {})
-    return write
+    if (!waiting) {
+      waiting = diskWrites.then(() => { waiting = null; return local(key, state) })
+      diskWrites = waiting.catch(() => {})
+    }
+    return waiting
   }
 
   async function save() {

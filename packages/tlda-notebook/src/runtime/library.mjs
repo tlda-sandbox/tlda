@@ -244,23 +244,25 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     saveButtons(scope, kind, data) {
       if (kind === 'table' && (!tables || data.length > CLASSROOM_TABLE_LIMIT)) return null
       const save = () => add(scope, { id: crypto.randomUUID(), kind, data })
-      const act = (name, label, then) => {
+      const act = (name, label, words, then) => {
         const trigger = iconButton(name, label, async () => {
           trigger.disabled = true
           try { await then(trigger) } finally { trigger.disabled = false }
         })
         trigger.dataset.icon = name
+        // Where nothing can be pointed at, the button says what it does.
+        trigger.append(element('span', { className: 'nb-words' }, words))
         return trigger
       }
       return element('div', { className: 'nb-over nb-ui' },
-        act('save', 'Save to Library', async trigger => {
+        act('save', 'Save to Library', 'Save', async trigger => {
           const item = await save()
           if (!item) return
           notices.say(`${item.name} saved to the Library.`)
           setIcon(trigger, 'check')
           setTimeout(() => setIcon(trigger, 'save'), 1800)
         }),
-        act('saveCopy', 'Save to Library and copy its Markdown', async trigger => {
+        act('saveCopy', 'Save to Library and copy its Markdown', 'Save and copy', async trigger => {
           const item = await save()
           if (item) await copy(kind === 'table' ? data : classroomImageMarkdown(item), trigger, item.name)
         }))

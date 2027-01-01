@@ -198,8 +198,8 @@ test('handing in from the website sends the answers as they read, and what was h
   await write(page, 'The spread is $\\hat\\sigma$ <b>bold</b>.')
   await runCode(page)
   assert.ok(await until(async () => /10/.test(await on(page).locator('#ans-exr-two .nb-output').innerText()), 45_000))
-  await press(on(page).getByRole('button', { name: 'Hand in' }))
-  const receipt = on(page).locator('.nb-receipt')
+  await press(on(page).locator('.nb-bar .nb-hand-in'))
+  const receipt = on(page).locator('.nb-bar .nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
@@ -221,7 +221,7 @@ test('handing in from the website sends the answers as they read, and what was h
 test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
-  const button = on(page).getByRole('button', { name: 'Hand in', exact: true })
+  const button = on(page).locator('.nb-bar .nb-hand-in')
   const { width } = page.viewportSize()
   const [here, saved] = [await button.boundingBox(), await on(page).locator('.nb-bar > output').boundingBox()]
   assert.ok(here.x + here.width <= width && Math.abs(here.y + here.height / 2 - saved.y - saved.height / 2) < 4, 'Hand in is not on the screen beside how the work is saved')
@@ -241,7 +241,7 @@ test('handing in says first what is missing, and a lost answer is not a second h
   })
   await press(button)
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-receipt').innerText())), await on(page).locator('.nb-receipt').innerText())
+  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-bar .nb-receipt').innerText())), await on(page).locator('.nb-bar .nb-receipt').innerText())
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
 })
 
@@ -305,6 +305,8 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
     return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
   })
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
+  // Down here the bar is out of sight, and Hand in has come along.
+  await other.locator('.nb-hand-in-corner').getByRole('button', { name: 'Hand in' }).waitFor()
 })
 
 test('two fingers move the page and one does not, a hand resting by a Pencil does not either, and a phone’s drawing tools wait to be asked for',
@@ -335,6 +337,8 @@ test('two fingers move the page and one does not, a hand resting by a Pencil doe
     if (drawing) await (width > 600 ? page.locator('[data-testid="tools.draw"]') : page.getByRole('button', { name: 'Draw', exact: true })).tap()
     const before = await top()
     await pen('mousePressed', x, y)
+    // Held still, a Pencil brings out the tools instead, so it moves off at once.
+    await pen('mouseMoved', x + 6, y + 2)
     const hand = (type, up) => input.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + 60, y: y + 60 - up, id: 0 }, { x: x + 110, y: y + 70 - up, id: 1 }] })
     await hand('touchStart', 0)
     for (let i = 1; i <= 6; i++) { await pen('mouseMoved', x + i * 8, y + i * 3); await hand('touchMove', i * 15) }

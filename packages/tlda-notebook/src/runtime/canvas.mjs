@@ -15,6 +15,10 @@ export function scrollPage(dy) {
 export function joinCanvas(body) {
   if (!onCanvas) return
   shareWheel(body)
+  // The reader a homework opens in has no previews for these eyes to open.
+  const style = document.createElement('style')
+  style.textContent = '.tlda-preview-eye { display: none !important; }'
+  document.head.append(style)
   // The canvas follows a link itself, except one that asks for a tab of its own.
   body.addEventListener('click', event => { if (event.target.closest?.('a[target="_blank"]')) event.stopPropagation() })
 }
