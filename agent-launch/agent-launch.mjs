@@ -568,6 +568,7 @@ export function createAgentLauncher({
             // Read only by the claude adapter's exact session-file lookup; every
             // other resolver ignores the extra argument.
             projectsBase: claudeProjectsBaseForConfig(spawnConfig || {}),
+            accounts: spawnConfig?.accounts,
           })
         }
       }
