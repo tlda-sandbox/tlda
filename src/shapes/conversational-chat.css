@@ -1,4 +1,4 @@
-/* Roomy is a look on the current canvas. Only an open menu needs a surface. */
+/* Roomy is a look on the current canvas. */
 .PickerScreen.PickerScreen--conversational,
 .fleet-chat-shape--roomy {
   --conv-bg: var(--surface);
@@ -10,6 +10,7 @@
   --conv-text-faint: color-mix(in srgb, var(--text-muted) 72%, var(--tlda-canvas-background));
   --conv-accent: var(--accent);
   --conv-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --conv-user-bubble: color-mix(in srgb, var(--accent) 10%, var(--tlda-canvas-background));
   --conv-danger: var(--red);
 }
 
@@ -17,6 +18,7 @@
 .tl-theme__dark .fleet-chat-shape--roomy {
   --conv-surface: var(--surface-raised);
   --conv-surface-2: color-mix(in srgb, var(--surface) 87%, var(--text));
+  --conv-user-bubble: var(--conv-surface-2);
 }
 
 /* The older index layout can also be used with Compact. */
@@ -336,9 +338,14 @@
   border-inline-color: transparent !important;
 }
 
-.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *):is(.from-user, .from-human, [data-sender-human="true"]) {
-  width: calc(var(--conv-column) * 5 / 6);
+/* Keep the bubble at the column's right edge, with one sixth left open. */
+.fleet-chat-shape--roomy .fleet-chat-log .chat-line:not(.semantic-operation-body *):is(.from-user, .from-human, [data-sender-human="true"]) {
+  width: fit-content;
+  max-width: calc(var(--conv-column) * 5 / 6);
   margin-right: max(var(--conv-gutter), (100% - 700px) / 2) !important;
+  padding: 9px 14px !important;
+  border-radius: 18px;
+  background: var(--conv-user-bubble) !important;
 }
 
 /* Preserve the drag handle, the text's stable order for anchoring, and
@@ -363,6 +370,10 @@
   font-size: var(--fleet-font-micro);
   line-height: 18px;
   color: var(--conv-text-faint);
+}
+
+.fleet-chat-shape--roomy .chat-line.from-user:not(.semantic-operation-body *) > .chat-ts {
+  left: 14px;
 }
 
 .fleet-chat-shape--two-people .chat-row-wrap:not(.conv-gap) .chat-line:not(:active, .semantic-operation-body *) > .chat-ts,

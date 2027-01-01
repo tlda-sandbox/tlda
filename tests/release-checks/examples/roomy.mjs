@@ -219,9 +219,11 @@ export default async function check(options) {
     for (const scheme of ['light', 'dark']) {
       await open('roomy', scheme, family)
       await shot(family + '-' + scheme)
-      const fills = await chat.evaluate(root => [root, ...root.querySelectorAll('.fleet-chat-body, .chat-line, .conv-composer-capsule, .compare-card, .chat-activity-card')]
+      const fills = await chat.evaluate(root => [root, ...root.querySelectorAll('.fleet-chat-body, .chat-line:not(.from-user), .conv-composer-capsule, .compare-card, .chat-activity-card')]
         .filter(el => getComputedStyle(el).backgroundColor !== 'rgba(0, 0, 0, 0)').map(el => el.className))
       if (fills.length) problems.push(family + ' ' + scheme + ' painted ' + fills.join(', '))
+      const bubble = await chat.locator('.chat-line.from-user').first().evaluate(el => getComputedStyle(el).backgroundColor)
+      if (bubble === 'rgba(0, 0, 0, 0)') problems.push(family + ' ' + scheme + ' missing the reader bubble')
     }
   }
   const theme = screen === 'iphone' ? 'light' : 'dark'
