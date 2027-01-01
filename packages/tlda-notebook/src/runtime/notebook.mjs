@@ -895,7 +895,7 @@ export async function mountNotebook({
     busy(true)
     const before = receipts.map(receipt => [...receipt.childNodes])
     const say = text => receipts.forEach(receipt => { receipt.textContent = text })
-    let built = null
+    let built = null, lost = false
     try {
       close()
       say('Saving…')
@@ -912,13 +912,15 @@ export async function mountNotebook({
       catch (error) {
         // An answer that got lost is not a refusal. The same hand-in again is the same hand-in.
         if (error.refused) throw error
+        lost = true
         sent = await adapter.handIn(built)
       }
       showReceipt(receipts, sent)
     } catch (error) {
-      say(built && !error.refused
+      say(built && (lost || !error.refused)
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
-        : `Not handed in. ${error.message}`)
+        : error.unreachable ? 'Not handed in. The class server isn’t answering. Your work is saved; press Hand in again when it’s back.'
+          : `Not handed in. ${error.message}`)
     } finally { busy(false) }
   }
 

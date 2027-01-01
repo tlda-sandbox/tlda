@@ -472,6 +472,17 @@ export function createClassroomDraftManager({
   }
 }
 
+/** A name for whose page this is, for what the browser keeps. It says nothing about who that is. */
+const draftReader = studentId => crypto.createHash('sha256').update(`draft-reader:${studentId}`).digest('hex').slice(0, 16)
+
+/** Whether a request from an open homework page is refused because another student has signed in since. */
+export function refuseOtherReader(req, res) {
+  const reader = req.headers['x-tlda-draft-reader']
+  if (!reader || reader === draftReader(req.classroomPrincipal.studentId)) return false
+  res.set('x-tlda-other-reader', '1').status(409).json({ error: 'Somebody else is signed in on this browser now. Sign in as yourself again to go on with this homework.' })
+  return true
+}
+
 /**
  * Mount the student draft API under `/assignments/:assignmentId/draft/...`
  * inside `createClassroomRouter` (already gated by `classroomPrincipal`).
@@ -485,6 +496,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const assignment = store.getAssignment(req.params.assignmentId)
     if (!assignment) return res.status(404).json({ error: 'Assignment not found' })
     if (assignment.courseId !== principal.courseId) return res.status(403).json({ error: 'Forbidden' })
+    if (refuseOtherReader(req, res)) return
     req.classroomDraftAssignment = assignment
     next()
   }
@@ -995,7 +1007,7 @@ export function createClassroomDraftPageRouter({
           ? `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/classroom-notebook.js`
           : bundleScriptUrl
         const pdfjsBase = '/classroom/notebook-assets/pdfjs/'
-        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"></script>`
+        const controls = `<script src="${escapeAttr(scriptSrc)}" data-assignment="${escapeAttr(assignment.id)}" data-api-base="${escapeAttr(apiBase)}" data-pdfjs-base="${escapeAttr(pdfjsBase)}" data-role="${escapeAttr(req.classroomPrincipal.role)}"${req.classroomPrincipal.role === 'student' ? ` data-reader="${draftReader(req.classroomPrincipal.studentId)}"` : ''}></script>`
         const body = lastBodyCloseIndex(studentHtml)
         const withControls = body < 0 ? studentHtml + controls : studentHtml.slice(0, body) + controls + studentHtml.slice(body)
         // A page posted without the canvas's own script could not say how tall it is.

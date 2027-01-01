@@ -56,7 +56,7 @@ export async function start() {
   const preview = Boolean(apiBase) && (script.dataset.role || 'student') !== 'student'
   const signedIn = Boolean(apiBase) && !preview
   const adapter = signedIn
-    ? createTldaClassroomAdapter({ apiBase, assignmentId })
+    ? createTldaClassroomAdapter({ apiBase, assignmentId, reader: script.dataset.reader || '' })
     : createLocalStandaloneAdapter({
       notebookId: preview ? `instructor-preview:${assignmentId || location.pathname}` : script?.dataset.notebookId || '',
       qmdUrl: script?.dataset.qmdUrl || '',
