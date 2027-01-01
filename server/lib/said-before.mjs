@@ -30,9 +30,11 @@ function commentsOf(text) {
   return found
 }
 
+// Words beside an equation are approved with the rest of their sentence, but here only what they say counts.
+const wording = ({ own, key }) => own ?? key
 const keysOf = ({ sentences }) => {
   const keys = new Map()
-  for (const sentence of sentences) keys.set(sentence.key, [...keys.get(sentence.key) ?? [], sentence])
+  for (const sentence of sentences) keys.set(wording(sentence), [...keys.get(wording(sentence)) ?? [], sentence])
   return keys
 }
 const tidy = text => text.replace(/\s+/g, ' ').trim()
@@ -47,7 +49,7 @@ const textOf = (version, { file, from, to }) => tidy(version.texts.get(file).sli
 export function saidBefore(now, old, file, start = 0, end = Infinity) {
   const own = now.byFile.get(file) ?? [], origin = sameSentences(old, now), then = keysOf(old), current = keysOf(now)
   const asked = own.filter(sentence => sentence.from < end && sentence.to > start)
-  const kept = sentence => current.has(sentence.key)
+  const kept = sentence => current.has(wording(sentence))
   const lost = old.sentences.filter(sentence => !kept(sentence)).map(sentence => ({ sentence, pairs: pairs(textOf(old, sentence)) }))
   const whereNow = sentence => origin[sentence.index] === null ? null : old.sentences[origin[sentence.index]]
   /** The nearest sentence before or after one of `own` that is known in `old`, as it was there. */
@@ -66,12 +68,12 @@ export function saidBefore(now, old, file, start = 0, end = Infinity) {
     else parts.push(part)
   }
   for (const sentence of asked) {
-    const { from, to } = sentence, there = then.get(sentence.key)
+    const { from, to } = sentence, there = then.get(wording(sentence))
     if (there) { add({ from, to, found: 'yes', where: (whereNow(sentence) ?? there.find(each => each.file === file) ?? there[0]).file }); continue }
     // Everything that changed together, against everything that stood there.
     let first = sentence.at, last = sentence.at
-    while (own[first - 1] && !then.has(own[first - 1].key)) first--
-    while (own[last + 1] && !then.has(own[last + 1].key)) last++
+    while (own[first - 1] && !then.has(wording(own[first - 1]))) first--
+    while (own[last + 1] && !then.has(wording(own[last + 1]))) last++
     const [left, right] = [beside(first, -1), beside(last, 1)]
     const stood = left || right ? between(left, right).filter(each => !kept(each)) : []
     const run = pairs(textOf(now, { file, from: own[first].from, to: own[last].to }))

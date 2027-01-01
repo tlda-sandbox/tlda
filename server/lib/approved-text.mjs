@@ -149,8 +149,8 @@ export function paperVersion({ commit, files, texts, roots, parsed = new Map() }
         const commands = [...new Set([...sentence.uses, ...around.map(condition => condition.replace(/~else$/, ''))])].map(meaning).filter(Boolean).sort()
         return digest([around.join(), commands.join('\u001d'), pictures].join('\u001c'))
       })
-      const { key, from, to, words, display, own } = sentence
-      return { key, from, to, words, file: path, at, prints, ...(display && { display }), ...(own && { own }) }
+      const { key, from, to, words, display, own, telling, joins } = sentence
+      return { key, from, to, words, file: path, at, prints, ...(display && { display }), ...(own && { own, telling }), ...(joins && { joins }) }
     })
     byFile.set(path, own)
     for (const sentence of own) { sentence.index = sentences.length; sentences.push(sentence) }
@@ -246,7 +246,7 @@ function findSame(old, current) {
     return wanted
   }
   const byWordsBeside = sentence => new Set(!sentence.display ? [] : before.get(sentence.key)
-    .filter(there => !taken.has(there.index) && [-1, 1].some(step => { const words = beside(current, sentence, step)?.own; return words && words === beside(old, there, step)?.own }))
+    .filter(there => !taken.has(there.index) && [-1, 1].some(step => { const words = beside(current, sentence, step); return words?.telling && words.own === beside(old, there, step)?.own }))
     .map(({ index }) => index))
   let left = pending, told = byNeighbours
   while (left.length) {

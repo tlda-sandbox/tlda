@@ -46,7 +46,7 @@ import { openEditorDraftForFile } from '../sourceEditorJump'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from '../wm/page-column-surface'
 import { requestManagedSurface } from '../wm/managed-surfaces'
 import { ribbonForTyping } from '../ribbonInteraction'
-import { approvedAfter, replacing, type Known } from '../typedApproval'
+import { approvedAfter, replacing, wholeSentences, type Known } from '../typedApproval'
 import { boxesOnCanvas, SlotHighlight, type CanvasRect, type CanvasTarget, nearBracket } from './editsHighlight'
 import { htmlPageLayoutSignature, isHtmlEditsDocument, locateHtmlSlotsOnCanvas, primaryHtmlPageShapes } from './editsHtmlPlacement'
 import { draftGuardMessage, evaluateAppliedRenderReceipt, isAppliedSlot, isPendingSlot, editsAndOlder, isSimple, nextEditsSlotIndex, rankedBy, rankNotes, replacedBy, selectEditsNavSlots, stackRows, updatesBetween, withVersions } from './editsSlots'
@@ -282,7 +282,7 @@ function approvedPlace(known: Known, passage: string): { from: number; to: numbe
   const from = known.text.indexOf(passage.trim())
   if (from < 0 || known.text.indexOf(passage.trim(), from + 1) >= 0) return null
   const to = from + passage.trim().length
-  const on = known.sentences.filter(([a, b]) => a < to && b > from)
+  const on = wholeSentences(known.sentences).filter(([a, b]) => a < to && b > from)
   return on.length && on.every(([, , approved]) => approved) ? { from, to } : null
 }
 
