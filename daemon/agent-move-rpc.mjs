@@ -22,8 +22,13 @@ async function uncommittedFiles(folder) {
   }
 }
 
-/** What the server asks this machine about moving an agent to another project here. */
-export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves = ['claude'] }) {
+export async function validateMove({ project, to }, projectsHere) {
+  const { stdout } = await exec('git', ['rev-parse', '--show-toplevel'], { cwd: to, timeout: 10_000 })
+  if (realpathSync(to) !== to || realpathSync(stdout.trim()) !== to) throw new Error(`${project} needs its own Git checkout. Its folder is inside ${stdout.trim()}.`)
+  if (!projectsHere().some(row => row.project === project && realpathSync(row.sourceDir) === to)) throw new Error(`${project} is no longer linked to ${to}.`)
+}
+
+export function createAgentMoveRpc({ store, ledger, projectsHere, planFor, move, cancel, canHibernate, moves = ['claude'] }) {
   const movable = fleetId => {
     const facts = store.resolve(fleetId)
     return facts?.launchRecipe?.cwd && !facts.processState?.retired && moves.includes(facts.launchRecipe.kind) ? facts : null
@@ -50,26 +55,35 @@ export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves =
       }
       return { ok: true, projects, cannot, here, uncommitted: await uncommittedFiles(facts.launchRecipe.cwd) }
     },
-    // Answers `held` with the reason while the agent is busy, having changed nothing.
-    'move-agent-project': async ({ fleet_id, project, requester }, { reconcile = false } = {}) => {
+    'agent-move-status': async ({ fleet_id }) => {
+      const before = movable(fleet_id)
+      const pending = before?.launchRecipe.move
+      const idle = pending?.state === 'waiting' && await canHibernate(before).catch(() => false)
       const facts = movable(fleet_id)
-      if (!facts?.sessionId) throw new Error('this agent cannot be moved: this machine has no conversation of its own to move')
-      if (!facts.joinedAt) return { held: true, reason: 'joining' }
-      const target = withFolder().find(row => row.project === project)
-      const to = facts.launchRecipe.move?.to || (target && realpathSync(target.sourceDir))
-      if (!to) throw new Error(`${project} has no folder on this machine to move ${facts.friendlyName} to`)
-      const validate = async () => {
-        const { stdout } = await exec('git', ['rev-parse', '--show-toplevel'], { cwd: to, timeout: 10_000 })
-        const root = realpathSync(to)
-        if (root !== to || realpathSync(stdout.trim()) !== root) throw new Error(`${project} needs its own Git checkout. Its folder is inside ${stdout.trim()}.`)
-        if (!withFolder().some(row => row.project === project && realpathSync(row.sourceDir) === root)) {
-          throw new Error(`${project} is no longer linked to ${root}.`)
-        }
+      if (!facts) return {}
+      const { move, cwd } = facts.launchRecipe
+      if (move?.state === 'moving') return { move: { state: 'moving', project: move.project } }
+      const { state, project, error, id } = move || {}
+      return {
+        saved: state === 'moved' ? project : worksIn(facts)[0], cwd, permissionGrant: ledger.get(fleet_id)?.permissionGrant,
+        move: move && { state, project, error, id, canMoveNow: !!idle && id === pending.id },
       }
-      const { permissionGrant } = reconcile || facts.launchRecipe.move ? {} : await planFor({ facts, to, requester })
-      const result = await move({ mint_id: facts.mintId, to, project, permissionGrant, reconcile, validate })
-      const works = result.folder && withFolder().find(row => same(row.sourceDir, result.folder))?.project
-      return { ...result, works, ...(result.ok && permissionGrant ? { permissionGrant } : {}) }
+    },
+    'clear-agent-project-move': ({ fleet_id, move_id }) => {
+      cancel(fleet_id, move_id)
+      return { ok: true }
+    },
+    'move-agent-project': async ({ fleet_id, project, requester }) => {
+      const facts = movable(fleet_id)
+      if (!facts?.sessionId || !facts.joinedAt) throw new Error('this agent cannot be moved until it has joined with its own conversation')
+      const target = withFolder().find(row => row.project === project)
+      if (!target) throw new Error(`${project} has no folder on this machine to move ${facts.friendlyName} to`)
+      const to = realpathSync(target.sourceDir)
+      if (!same(facts.launchRecipe.cwd, to)) {
+        const { permissionGrant } = await planFor({ facts, to, requester })
+        await move({ mint_id: facts.mintId, to, project, permissionGrant })
+      }
+      return { ok: true }
     },
   }
 }
