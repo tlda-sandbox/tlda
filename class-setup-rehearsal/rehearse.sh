@@ -32,11 +32,13 @@ sudo sh $LIB/unlock.sh && mount | grep -q " on $VOLUME " && ok "unlock job opene
 for l in tailscale server; do sudo launchctl bootstrap system /Library/LaunchDaemons/com.tlda.class.$l.plist; done
 wait_up && ok "server up after unlock" || { no "server down after unlock"; logs; }
 cp $D/class.conf /tmp/class.conf.keep; echo '#changed' >> $D/class.conf; setup --check && no "a changed file was accepted" || ok "a changed file is refused"; cp /tmp/class.conf.keep $D/class.conf
-before=$(sudo cat $CLASS_ROOT/config/token | shasum); sudo sh $LIB/setup.sh --new-key && [ "$(sudo cat $CLASS_ROOT/config/token | shasum)" != "$before" ] && [ ! -f "$HOME/.config/tlda/class-server.token" ] && wait_up && ok "new key, agents' copy gone" || no "new key"
-db "insert into courses(id,title) values('zz-rehearsal','made up'); insert into students(id,course_id,display_name,enrollment_token_hash) values('zz-rehearsal:a','zz-rehearsal','Made Up','x')" && ok "made-up student added" || { no "could not add a made-up student"; db .schema | grep -A8 'CREATE TABLE students'; }
-db "insert into courses(id,title) values('realcourse','pretend real'); insert into students(id,course_id,display_name,enrollment_token_hash) values('realcourse:b','realcourse','Pretend Real','y')"
-echo delete | sudo sh $LIB/setup.sh --undo; [ -d $CLASS_ROOT ] && ok "undo refused with a student in a real course" || no "undo removed a real student"
+db "insert into courses(id,title,preferred_name) values('zz-rehearsal','made up','Nobody'); insert into students(id,course_id,display_name,enrollment_token_hash) values('zz-rehearsal:a','zz-rehearsal','Made Up','x')" && ok "made-up student added" || { no "could not add a made-up student"; db .schema | grep -A8 'CREATE TABLE students'; }
+db "insert into courses(id,title,preferred_name) values('realcourse','pretend real','Nobody'); insert into students(id,course_id,display_name,enrollment_token_hash) values('realcourse:b','realcourse','Pretend Real','y')" && ok "pretend-real student added" || no "could not add the pretend-real student"
+echo delete | sudo sh $LIB/setup.sh --undo; sudo test -d $CLASS_ROOT && ok "undo refused with a student in a real course" || no "undo removed a real student"
 db "delete from students where course_id='realcourse'; delete from courses where id='realcourse'"
+before=$(sudo cat $CLASS_ROOT/config/token | shasum); sudo sh $LIB/setup.sh --new-key && [ "$(sudo cat $CLASS_ROOT/config/token | shasum)" != "$before" ] && [ ! -f "$HOME/.config/tlda/class-server.token" ] && wait_up && ok "new key, agents' copy gone" || no "new key"
+echo delete | sudo sh $LIB/setup.sh --undo; sudo test -d $CLASS_ROOT && ok "undo refused once the key was replaced" || no "undo ran after the key was replaced"
+sudo rm $CLASS_ROOT/config/key-private
 echo delete | sudo sh $LIB/setup.sh --undo && ok "undo ran" || no "undo failed"
 id $CLASS_USER >/dev/null 2>&1 && no "account left" || ok "account gone"
 diskutil info $VOLUME_NAME >/dev/null 2>&1 && no "disk left" || ok "disk gone"

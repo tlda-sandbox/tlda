@@ -18,6 +18,7 @@ if [ "$HERE" != "$INSTALLED" ]; then
     { echo "STOPPED: these are not the files the agents put here. Nothing was done."; exit 1; }
 fi
 . "$HERE/class.conf"
+cd /   # the checked copy is readable by root only; commands run as the class account must not start there
 
 say()  { printf '%s\n' "$*"; }
 STEP="before the first step"
@@ -170,6 +171,7 @@ undo() {
   STEP="checking for real students"
   if have_volume; then
     /bin/sh "$HERE/unlock.sh" >/dev/null 2>&1; mounted || stop "the class disk cannot be opened, so I cannot check for students; nothing removed"
+    [ ! -f "$CLASS_ROOT/config/key-private" ] || stop "real people have started (the admin key was replaced). --undo is only for before that. Nothing removed."
     db=$CLASS_ROOT/$TERM_NAME/classroom.db
     if [ -f "$db" ]; then
       real=$(sqlite3 "$db" "select count(*) from students where course_id not like 'zz-%'") || stop "the class database cannot be read; nothing removed"
