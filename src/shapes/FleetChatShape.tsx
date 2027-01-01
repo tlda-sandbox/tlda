@@ -5828,6 +5828,15 @@ function FleetChatInner({
   const panelPointerIdsRef = useRef<Set<number>>(new Set())
   const deferredGeometryReconcileRef = useRef(false)
   const [atBottom, setAtBottom] = useState(true)
+  const [showRoomyArrow, setShowRoomyArrow] = useState(false)
+  useEffect(() => {
+    if (!roomy || atBottom) {
+      setShowRoomyArrow(false)
+      return
+    }
+    const timer = window.setTimeout(() => setShowRoomyArrow(true), 200)
+    return () => window.clearTimeout(timer)
+  }, [roomy, atBottom])
   const [termHoverVisible, setTermHoverVisible] = useState(false)
   const [termHoverPinned, setTermHoverPinned] = useState(false)
   // An explicit pick — an icon click or hover, a transcript terminal card, or
@@ -8988,6 +8997,7 @@ function FleetChatInner({
                 onTailWindowChange={held ? undefined : onTailWindowChange}
                 onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
                 onAtBottomChange={onAtBottomChange}
+                reportLastRow={roomy}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail
                   if (followingTail) viewportAnchorRef.current = null
@@ -9067,7 +9077,7 @@ function FleetChatInner({
                 </>}
               />
             </>
-          {roomy && !atBottom && !filterOpen && (
+          {roomy && showRoomyArrow && !atBottom && !filterOpen && (
             <button
               type="button"
               className="fleet-go-bottom conv-to-bottom"

@@ -264,6 +264,9 @@ type MessageListProps<T extends MessageListItem> = {
   onTailWindowChange?: (keys: readonly string[] | null, start: number) => void
   onTailModeChange?: (followingTail: boolean, detail: Record<string, unknown>) => void
   onAtBottomChange?: (atBottom: boolean) => void
+  // The Roomy arrow reports content beyond the window. Its reserved
+  // space still counts for scrolling, following and restoring a position.
+  reportLastRow?: boolean
   setScroller?: (el: HTMLDivElement | null) => void
   // Open at this row instead of the tail: a mini chat's peeled message.
   homeKey?: string | null
@@ -304,6 +307,7 @@ export function MessageList<T extends MessageListItem>({
   onTailWindowChange,
   onTailModeChange,
   onAtBottomChange,
+  reportLastRow = false,
   setScroller,
   homeKey = null,
 }: MessageListProps<T>) {
@@ -510,7 +514,7 @@ export function MessageList<T extends MessageListItem>({
     top: number
     height: number
   } | null>(null)
-  const tailTop = useCallback((nextViewportHeight = viewportHeight) => {
+  const tailTop = useCallback((nextViewportHeight = viewportHeight, includeReplySpace = true) => {
     // While measurements are suspended, the window and its bottom must
     // both use geometry.total. A folded row can otherwise move the last
     // row out of the window, then the estimate brings it straight back.
@@ -550,7 +554,7 @@ export function MessageList<T extends MessageListItem>({
     }
     // The first paint uses the mounted rows before their heights enter
     // the model. Apply the same minimum there, in unscaled CSS pixels.
-    const sent = lastRow && replySpace && rowElsRef.current.get(replySpace.key)
+    const sent = includeReplySpace && lastRow && replySpace && rowElsRef.current.get(replySpace.key)
     if (sent && replySpace && sent.offsetHeight) {
       renderedLastRowHeight = Math.max(renderedLastRowHeight,
         sent.offsetTop + sent.offsetHeight + replySpace.height - renderedLastRowTop)
@@ -566,13 +570,15 @@ export function MessageList<T extends MessageListItem>({
   const lastReportedAtBottomRef = useRef<{ fn: (atBottom: boolean) => void, value: boolean } | null>(null)
   const syncAtBottom = useCallback((tail?: number) => {
     if (!onAtBottomChange) return
-    const resolvedTail = tail ?? tailTop()
-    const next = Math.abs(modelTopRef.current - resolvedTail) <= tailEpsRef.current
+    const resolvedTail = reportLastRow && replySpace ? tailTop(viewportHeight, false) : tail ?? tailTop()
+    const next = reportLastRow
+      ? (tailModeRef.current && !pendingDepartureRef.current) || resolvedTail - modelTopRef.current <= departEpsRef.current
+      : Math.abs(modelTopRef.current - resolvedTail) <= tailEpsRef.current
     const prev = lastReportedAtBottomRef.current
     if (prev && prev.fn === onAtBottomChange && prev.value === next) return
     lastReportedAtBottomRef.current = { fn: onAtBottomChange, value: next }
     onAtBottomChange(next)
-  }, [onAtBottomChange, tailTop])
+  }, [onAtBottomChange, reportLastRow, replySpace, tailTop, viewportHeight])
 
   const clampTop = useCallback((top: number) => Math.max(0, Math.min(top, tailTop())), [tailTop])
 
