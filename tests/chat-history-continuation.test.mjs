@@ -11,6 +11,7 @@ import test from 'node:test'
 import {
   chatHistoryBoundary,
   chatHistoryCursor,
+  chatHistoryStatus,
   dispatchFilterEvents,
   requestEarlierChatHistory,
   resubscribeAll,
@@ -27,6 +28,18 @@ function harness(key) {
   const lastBefore = () => sent.filter(s => s.operation === 'subscribe-filter').at(-1).payload.before
   return { sent, page, lastBefore, dispose }
 }
+
+test('the previous filter cannot answer whether the next one is empty', () => {
+  const key = 'chat:switch'
+  const h = harness(key)
+  try {
+    h.page({ hasMore: false })
+    assert.equal(chatHistoryStatus(key, null, JSON.stringify([[['dm', 'fleet:quiet']]])), 'end')
+    assert.equal(chatHistoryStatus(key, null, JSON.stringify([[['from', 'fleet:quiet']]])), 'loading')
+  } finally {
+    h.dispose()
+  }
+})
 
 test('a failed read permits the next pull without duplicating a pending page or reading beyond the end', () => {
   const key = 'chat:retry-older'

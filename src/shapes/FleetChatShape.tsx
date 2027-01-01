@@ -7806,6 +7806,24 @@ function FleetChatInner({
   const emptyAfterFailedRead = !rawItems.length && !!chatEventBufferKey && filter.length > 0
     && chatHistoryStatus(chatEventBufferKey, historyBoundary) === 'error'
 
+  // Switching between All and Direct empties the subscription buffer before
+  // its first page arrives. Keep only the displayed rows for that interval,
+  // including their speaker labels, scroll position and space below a send.
+  const rows = { filterKey, allItems, replySpace, twoPeople, visit, reader: railIdentity.id, agent: composerAgentLabel }
+  const previousRows = useRef<(typeof rows & { waiting: boolean }) | null>(null)
+  const previous = previousRows.current
+  const canKeepRows = roomy && sendTargets.length === 1 && composerTrafficMode !== 'custom'
+    && !!composerAgentLabel && !isImpossibleFilter && !homeMessage
+  const held = canKeepRows && previous && previous.visit === visit && previous.reader === rows.reader
+    && previous.agent === rows.agent && (previous.filterKey !== filterKey || previous.waiting)
+    && !rawItems.length && chatHistoryStatus(chatEventBufferKey, historyBoundary, filterKey) === 'loading'
+    ? previous : null
+  const displayed = held ?? rows
+  useLayoutEffect(() => {
+    previousRows.current = held ? { ...held, waiting: true }
+      : canKeepRows && rawItems.length ? { ...rows, waiting: false } : null
+  })
+
   // Attach click/tap handlers to the chat scroll container.
   // Listener-based (not JSX prop) because the handlers need delegated access to
   // HTML rows rendered from message markup.
@@ -8853,7 +8871,7 @@ function FleetChatInner({
           }
         }}
         onContextMenu={allowNativeLinkContextMenu}
-        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
+        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${displayed.twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
         data-chat-presentation={presentation}
         data-focus={roomyFocus ?? undefined}
         style={{
@@ -8951,8 +8969,8 @@ function FleetChatInner({
               )}
               <MessageList
                 ref={anchoredListRef}
-                items={allItems}
-                replySpace={replySpace}
+                items={displayed.allItems}
+                replySpace={displayed.replySpace}
                 maximized={maximize?.maximized}
                 itemClassName={item => [item._divider && 'queue-divider', item.turn && 'conv-turn', item.afterGap && 'conv-gap', item.answer && 'conv-answer'].filter(Boolean).join(' ')}
                 isRowAction={roomy ? (el, tail) => !!el.closest('.roomy-work > .activity-header') || isChatRowAction(el, tail) : isChatRowAction}
@@ -8960,14 +8978,14 @@ function FleetChatInner({
                 onLayoutChange={scheduleFloatingCollapseForScroller}
                 onPaint={reportPaint}
                 onScrollAnomaly={reportScrollAnomaly}
-                resetKey={filterKey}
+                resetKey={displayed.filterKey}
                 persistKey={shape.id}
                 homeKey={homeMessage || null}
                 style={{ flex: 1, minHeight: 0 }}
                 setScroller={setAnchoredChatScroller}
                 initialHistoryWindow={CHAT_FIRST_PAGE}
                 historyBoundary={emptyState ? emptyState.historyBoundary : historyBoundary}
-                onTailWindowChange={onTailWindowChange}
+                onTailWindowChange={held ? undefined : onTailWindowChange}
                 onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
                 onAtBottomChange={onAtBottomChange}
                 onTailModeChange={(followingTail, detail) => {
