@@ -171,10 +171,9 @@ try {
   const grader = await device(held.viewport.width > 600 ? held : { viewport: { width: 1280, height: 860 } })
   const panel = grader.page.locator('.tlda-marking-panel')
   for (const { name } of students) {
-    await grader.page.goto(`${origin}/app.html?course=garden&classroomToken=${FERN}`)
+    await grader.page.goto(`${origin}/app.html?course=garden&classroomToken=${FERN}&problem=${box}`)
     await grader.page.locator('.classroom-gradebook tr', { hasText: name }).getByRole('button', { name: 'ungraded' }).click()
     await panel.getByText('Writing · not recorded').waitFor()
-    if (flag('publication')) { await grader.page.getByLabel('Problem', { exact: true }).selectOption(box); await panel.getByText('Writing · not recorded').waitFor() }
     const marked = () => grader.page.locator('iframe[srcdoc]:visible').evaluateAll(frames => frames.map(frame => new DOMParser().parseFromString(frame.srcdoc, 'text/html').body.textContent).join(' '))
     await until(async () => { const text = await marked(); return ['wrote this.', 'added this.', 'typed this while it was down.'].every(words => text.includes(`${name} ${words}`)) }, 'the grader reads the whole answer')
     await grader.page.locator('[data-testid="tools.draw"], [title*="Draw"], [aria-label*="Draw"]').first().click()
