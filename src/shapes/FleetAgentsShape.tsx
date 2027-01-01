@@ -64,7 +64,7 @@ import {
 } from './FleetAgentDirectoryRow'
 import { type SpawnModelCatalogEntry, familyPlacementLeads, fleetAgentModelLabel, fleetAgentModelCatalogOrder, fleetAgentVisibleName, fleetTableDeadRowToAgent, orderFleetAgentDirectory, placedActivityCell, projectFleetAgentDirectoryContext } from './FleetAgentDirectoryModel'
 import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
-import { getSpawnMailbox, ensureFleetAgentsHeld, launchCloudAgent } from '../fleet/fleet-data.mjs'
+import { getSpawnMailbox, ensureFleetAgentsHeld, launchCloudAgent, subscribe } from '../fleet/fleet-data.mjs'
 import { confirmedMintAgent, cloudReceipt, mintOutcome, type MintOutcome } from '../fleet/mint-outcome'
 import { AgentPanelFilterPicker, AgentFilterGlyph, MintGlyph, type AgentFilterField } from './AgentPanelFilterPicker'
 import { EMPTY_AGENT_PANEL_FILTER, agentPanelFilterSummary, awakeCountLabel, initialAgentPanelFilter, isProjectOnlyFilter, type AgentPanelFilter } from './agent-panel-filter'
@@ -1023,22 +1023,30 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // decides the projects, models and seats offered, as delegate's mint.machine does.
   const { machines: connectedDaemons, refresh: refreshConnectedDaemons } = useConnectedDaemons()
   // The usual route's daemon, as the server last resolved it with none chosen.
-  // Picking it again goes back to sending no machine at all.
   const [usualMintMachine, setUsualMintMachine] = useState<string | null>(null)
   // The machine is a mint option like effort and seat: `machine:<name>` in the
   // mint text, offered when more than one daemon is connected. Accepts either
   // the unambiguous short host name (`air`) or the full daemon key (`air:testing`).
-  const typedMintMachine = useMemo(() => parseMintInput(spawnDoc).options.machine || null, [spawnDoc])
+  const parsedSpawn = useMemo(() => parseMintInput(spawnDoc), [spawnDoc])
+  const typedMintMachine = parsedSpawn.options.machine
+  const machineTyped = typedMintMachine !== undefined
   const resolvedTypedMintMachine = useMemo(
     () => resolveMintMachineKey(typedMintMachine, connectedDaemons),
     [typedMintMachine, connectedDaemons],
   )
+  const machineError = !machineTyped || resolvedTypedMintMachine ? ''
+    : !typedMintMachine ? 'Choose a machine.'
+    : connectedDaemons.some(key => key.startsWith(typedMintMachine + ':'))
+      ? `Choose the full machine name for ${typedMintMachine}.`
+      : `${typedMintMachine} isn't connected.`
+  // The usual machine can share its availability lookup. A launch must
+  // always send the exact key selected, even if the usual route changes.
   const mintMachine = resolvedTypedMintMachine && resolvedTypedMintMachine !== usualMintMachine
     ? resolvedTypedMintMachine
     : null
   // A cloud box holds only the tlda code, so a project there is an optional label.
   const onCloud = mintMachine === CLOUD_MACHINE
-  const { projects: projectChoices, loading: mintProjectsFetching, error: mintProjectsError, refresh: refreshMintProjects } = useFleetMintProjects(userId, mintMachine)
+  const { projects: projectChoices, loading: mintProjectsFetching, error: mintProjectsError, refresh: refreshMintProjects } = useFleetMintProjects(machineError ? null : userId, mintMachine)
   // Waiting only when there is nothing to choose from yet: a background
   // refetch keeps the list it has and leaves Mint usable.
   const mintProjectsLoading = mintProjectsFetching && !projectChoices.length
@@ -1052,13 +1060,17 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const projectContextKey = useMemo(() => allProjectChoices.map(project => project.name).join('\0'), [allProjectChoices])
   const projectContextNames = useMemo(() => projectContextKey ? projectContextKey.split('\0') : [], [projectContextKey])
   const defaultMintProject = projectList.includes(currentDoc) ? currentDoc : onCloud ? NO_PROJECT : ''
-  const parsedSpawn = useMemo(() => parseMintInput(spawnDoc), [spawnDoc])
   const spawnAvailabilityProject = parsedSpawn.project || currentDoc
-  const spawnModelInfo = useAvailableSpawnModels(userId, { project: spawnAvailabilityProject, machine: mintMachine })
+  const spawnModelInfo = useAvailableSpawnModels(machineError ? null : userId, { project: spawnAvailabilityProject, machine: mintMachine })
   useEffect(() => {
     if (!mintMachine && !spawnModelInfo.loading) setUsualMintMachine(spawnModelInfo.daemonKey)
   }, [mintMachine, spawnModelInfo.loading, spawnModelInfo.daemonKey])
-  const shownMintMachine = mintMachine || usualMintMachine
+  const shownMintMachine = machineTyped ? resolvedTypedMintMachine : usualMintMachine
+  // A daemon's hello refreshes the project list. Refresh the machine choices
+  // too so a missing selection can recover without editing the field.
+  useEffect(() => {
+    if (spawnFocused && machineTyped) return subscribe('projects', null, refreshConnectedDaemons)
+  }, [spawnFocused, machineTyped, refreshConnectedDaemons])
   // Someone new has no usual machine, so with several connected the server
   // cannot list projects until they pick one.
   const mintListError = mintProjectsError && !shownMintMachine && connectedDaemons.length > 1
@@ -1128,11 +1140,11 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     : onCloud && selectedModelKind === 'agy' ? spawnModelInfo.geminiAccounts.filter(account => account.ok) : []
   const mintOptions = useMemo<SpawnOptionSpecs>(() => mintOptionSpecs({
     modelOptions: activeOptionSpecs,
-    machines: connectedDaemons,
+    machines: connectedDaemons, machineTyped,
     defaultMachine: shownMintMachine,
     accounts: seatAccounts.map(account => account.name),
     defaultAccount: selectedModelKind === 'agy' ? spawnModelInfo.defaultGeminiAccount : defaultClaudeAccount,
-  }), [activeOptionSpecs, connectedDaemons, shownMintMachine, seatAccounts.map(account => account.name).join('\0'), selectedModelKind, spawnModelInfo.defaultGeminiAccount, defaultClaudeAccount])
+  }), [activeOptionSpecs, connectedDaemons, machineTyped, shownMintMachine, seatAccounts.map(account => account.name).join('\0'), selectedModelKind, spawnModelInfo.defaultGeminiAccount, defaultClaudeAccount])
   const mintLabels = useMemo(() => {
     const active = activeMintToken(spawnDoc)
     return mintOptionLabels(mintOptions, parsedSpawn.options || {}, active.pos === 4 ? active.prefix : '')
@@ -1191,9 +1203,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const spawnValidationError = projectInvalid
     ? projectProblem(spawnDoc, currentDoc)
     : cloudOptions.length ? `${selectedSpawnModel} in the cloud takes no ${cloudOptions.join(' or ')}` : ''
-  const spawnInvalid = projectInvalid || !!spawnValidationError || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
-  const spawnTooltip = spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
+  const spawnInvalid = !!machineError || projectInvalid || !!spawnValidationError || !!spawnError || mintProjectsLoading || !!mintProjectsError || !projectList.length
+  const spawnTooltip = machineError || spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects bound on the mint machine' : 'Mint agent')
   const submitSpawn = useCallback((opts?: { force?: boolean }) => {
+    if (machineError) return
     const force = opts?.force === true
     if (selectedSeatVerdict?.refuse && !force) {
       // Refused here, before an optimistic card: the alert below offers "Mint anyway".
@@ -1222,7 +1235,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
       effort: options.effort || undefined,
       modelOptions: options,
       ...(force ? { force: true } : {}),
-      ...(mintMachine ? { machine: mintMachine } : {}),
+      ...(resolvedTypedMintMachine ? { machine: resolvedTypedMintMachine } : {}),
       ...(seatIsDeclared ? { seat: chosenSeat } : {}),
       startedAt: Date.now(),
       status: 'spawning',
@@ -1231,7 +1244,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
     requestMint(optimistic)
     closeFieldSelector()
-  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, mintMachine, seatIsDeclared, chosenSeat, onCloud, cloudOptions.length, defaultMintProject, catName])
+  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, machineError, resolvedTypedMintMachine, seatIsDeclared, chosenSeat, onCloud, cloudOptions.length, defaultMintProject, catName])
   const dropdownOpen = spawnFocused && !dropdownDismissed && dropdownChoice !== undefined
   const spawnDefaults = useMemo<[string, string, string]>(() => [
     defaultMintProject,
