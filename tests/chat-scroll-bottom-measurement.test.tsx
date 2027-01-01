@@ -35,7 +35,7 @@ const ROW_H = 100
 const INITIAL_STATUS_H = 24
 const ROWS = 30
 
-async function setupAnchoredHarness() {
+async function setupAnchoredHarness(options: { reportLastRow?: boolean, replySpace?: { key: string, height: number } } = {}) {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
 
@@ -153,6 +153,7 @@ async function setupAnchoredHarness() {
 
   const render = () => root.render(createElement(ListComponent, {
     ref: listRef,
+    ...options,
     items: buildItems(),
     resetKey: 'bottom-measurement',
     isRowAction: isChatRowAction,
@@ -272,6 +273,36 @@ for (const [action, selector, event, follows] of [
     }
   })
 }
+
+test('Roomy reports leaving the last row without changing the scroll or saved-tail tolerance', async () => {
+  const h = await setupAnchoredHarness({ reportLastRow: true })
+  try {
+    await h.scrollByDelta(-1)
+    assert.equal(h.getLatestAtBottom(), true)
+    await h.scrollByDelta(-29)
+    assert.equal(h.getLatestAtBottom(), false)
+    assert.equal(h.listRef.current!.isAtTail(), true)
+    await h.scrollByDelta(30)
+    assert.equal(h.getLatestAtBottom(), true)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('Roomy ignores empty reply space and reports a row when it grows below the reader', async () => {
+  const h = await setupAnchoredHarness({ reportLastRow: true, replySpace: { key: 'm29', height: 150 } })
+  try {
+    await h.scrollByDelta(-70)
+    assert.equal(h.getLatestAtBottom(), true)
+    assert.equal(h.listRef.current!.isAtTail(), false)
+    await h.fireRowResize('__status__', 100)
+    assert.equal(h.getLatestAtBottom(), false)
+    await h.scrollByDelta(70)
+    assert.equal(h.getLatestAtBottom(), true)
+  } finally {
+    await h.cleanup()
+  }
+})
 
 test('unfolding a card at the bottom fires onAtBottomChange(false) and extends sensor so scrolling reaches the true bottom', async () => {
   const h = await setupAnchoredHarness()

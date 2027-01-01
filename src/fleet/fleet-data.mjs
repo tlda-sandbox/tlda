@@ -1336,6 +1336,10 @@ export function watchRejectedOutboxChats(draftKey) {
   return subscribe('chat-outbox', null, show)
 }
 
+export function hasWaitingFleetWrites() {
+  return readBrowserDurableOutbox().some(row => !row.rejected)
+}
+
 function requiredSocketHuman(operation, payload) {
   if (operation === 'spawn' && payload.checkoutUser) return payload.checkoutUser
   if (operation === 'prefs-set' && (payload.key === DECK_DEPTH_PREF || isReview(payload.key))) return payload.user

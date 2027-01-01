@@ -9,7 +9,7 @@ import { fleetPanelDefaultProps, type FleetPanelType } from './fleet-panel-regis
 import { hudPanels, hudPlacement, panelPosition, rememberHudPlacement, type HudPlacement, type PanelRect } from './fleet-placement'
 import { writePermanentGuides } from './fleet-permanent-guide-store'
 import type { FleetMarginSide } from './fleet-layout-wrap'
-import { forceDeleteShapes } from './fleet-utils'
+import { forceDeleteShapes, withNewChatDefault } from './fleet-utils'
 import { chatWithFilter, type FleetPillDropFilter } from './fleet-pill-drop-filter'
 import { setCameraForApp } from '../appCameraMoves'
 import { isPhoneViewport } from '../phoneViewport'
@@ -49,8 +49,8 @@ export function arrangePanels(editor: Editor, view: HudPlacement, panels: SlotPa
       const { shape } = unused.splice(existing, 1)[0]
       updates.push({ id: shape.id, type: shape.type, ...position, meta: { ...shape.meta, ...position.meta }, props: { w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } } as TLShapePartial)
     } else {
-      creates.push({ id: createShapeId(), type, ...position, opacity: 1,
-        props: { ...fleetPanelDefaultProps(type), userId, deviceId, w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } } as TLShapePartial)
+      creates.push(withNewChatDefault({ id: createShapeId(), type, ...position, opacity: 1,
+        props: { ...fleetPanelDefaultProps(type), userId, deviceId, w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } }) as TLShapePartial)
     }
   }
   editor.markHistoryStoppingPoint()

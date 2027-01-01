@@ -275,6 +275,7 @@ jobs:
         run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence" previous/homework-covariate-shift
       - name: Homework 2, with only its file open
         if: ${{ !cancelled() }}
+        env: { EVERY_CHUNK: 1 }
         run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" covariate-shift.zip "$RUNNER_TEMP/evidence"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -5,7 +5,8 @@
 //
 // The first chunk installs the packages R doesn't have, and says so; how long
 // that takes is reported. With NO_INTERNET=1, R cannot reach anything, and what
-// counts is that the student is told so plainly.
+// counts is that the student is told so plainly. With CONSOLE_SHOWS, only the
+// chunks are run, and the last one has to print that.
 //
 //   node homework-by-itself.mjs <Positron executable or .app> <homework ZIP> <evidence folder> [folder of another homework to have open]
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -89,11 +90,11 @@ const seen = new Set()
 const done = fs.mkdtempSync(path.join(os.tmpdir(), 'ran-'))
 for (const [i, chunk] of wanted.entries()) {
   await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
+  const pressed = Date.now()
   await page.keyboard.press(`${command}+Shift+Enter`)
   if (!i) { await until(async () => !/no session running/.test(await page.locator('.part.panel').innerText().catch(() => '')), 60_000); await sleep(10_000) }
   await sleep(3000)
   const marker = path.join(done, String(i)).replaceAll('\\', '/')
-  const pressed = Date.now()
   await ask(`writeLines(getwd(), "${marker}")`)
   // A question here would mean that R stopped to ask something.
   const answered = await until(() => fs.existsSync(marker), i ? 60_000 : 20 * 60_000)
@@ -103,7 +104,7 @@ for (const [i, chunk] of wanted.entries()) {
   const shown = await page.locator('.part.panel').innerText().catch(() => '')
   const errors = shown.split('\n').filter(line => /^\s*(Error\b|! )|can't find|could not find|cannot open/i.test(line)).filter(line => !seen.has(line))
   errors.forEach(line => seen.add(line))
-  if (!i) console.log(`  The first chunk took ${took} s. The Console shows:\n${shown.split('\n').filter(line => line.trim()).slice(-14).map(line => `    | ${line}`).join('\n')}`)
+  if (!i) console.log(`  The first chunk took ${took} s, with R starting. The Console shows:\n${shown.split('\n').filter(line => line.trim()).slice(-14).map(line => `    | ${line}`).join('\n')}`)
   if (process.env.NO_INTERNET) {
     report(/can.t reach the internet/i.test(shown), 'With no internet, the student is told so')
     await shot('2-no-internet')
@@ -112,7 +113,11 @@ for (const [i, chunk] of wanted.entries()) {
   report(answered && !errors.length, `The chunk “${label(chunk)}” ran; R is in ${answered ? fs.readFileSync(marker, 'utf8').trim() : 'nowhere: it never answered'}`, errors.join(' '))
   await shot(`2-chunk-${i + 1}`)
 }
-if (process.env.NO_INTERNET) { fs.rmSync(renviron, { force: true }); await browser.close().catch(() => {}); if (app.endsWith('.app')) spawnSync('pkill', ['-f', app]); else if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else try { process.kill(-child.pid) } catch { child.kill() }; await sleep(4000); process.exit(wrong ? 1 : 0) }
+if (process.env.CONSOLE_SHOWS) {
+  const shown = await page.locator('.part.panel').innerText().catch(() => ''), want = process.env.CONSOLE_SHOWS
+  report(shown.includes(want), `The Console shows “${want}”`, shown.split('\n').filter(line => /the answer is/.test(line)).slice(-1).join(''))
+}
+if (process.env.NO_INTERNET || process.env.CONSOLE_SHOWS) { if (process.env.NO_INTERNET) fs.rmSync(renviron, { force: true }); await browser.close().catch(() => {}); if (app.endsWith('.app')) spawnSync('pkill', ['-f', app]); else if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else try { process.kill(-child.pid) } catch { child.kill() }; await sleep(4000); process.exit(wrong ? 1 : 0) }
 const installed = path.join(done, 'packages').replaceAll('\\', '/')
 await ask(`writeLines(as.character(c(requireNamespace("rstudioapi", quietly = TRUE), "rstudioapi" %in% rownames(installed.packages()), getwd())), "${installed}")`)
 await until(() => fs.existsSync(installed), 20_000); await sleep(300)

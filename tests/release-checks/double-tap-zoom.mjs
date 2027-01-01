@@ -1,6 +1,7 @@
 // Two quick taps on the front page's controls must both work, and the second
 // must not reach iOS as a double tap, which zooms the page. The test browser
-// doesn't zoom, so this reads what stops the zoom: the second touchend canceled.
+// doesn't zoom, so check the canceled touchend on buttons. The exception is
+// tapping into Find, which needs its native tap and a 16px layout font.
 import { saveSettings } from './app-copy.mjs'
 import { READER } from './people.mjs'
 import { Reader } from './reader.mjs'
@@ -49,7 +50,27 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     if (!await roomy.isVisible()) await page.getByText('Appearance', { exact: true }).first().tap()
     await roomy.tap()
     await page.waitForSelector('.conv-picker-trigger'); await page.touchscreen.tap(8, 300); await sleep(900)
-    await expect('the conversation list, in Roomy', '.conv-picker-trigger')
+    // The menu covers the bubble, so the same spot now hits Find. A second
+    // tap must leave the menu open and must never start an agent.
+    const problems = []
+    let starts = 0
+    page.on('request', request => {
+      if (request.method() === 'POST' && request.url().endsWith('/api/agents/mint')) starts++
+    })
+    for (const gap of [150, 1000]) {
+      const { taps, clicks } = await tapTwice('.conv-picker-trigger', gap)
+      if (taps.length !== 2 || taps.some(Boolean) || clicks !== 2) problems.push(`${gap} ms: canceled=${JSON.stringify(taps)}, clicks=${clicks}, expected two native taps`)
+      const find = page.locator('.conv-agent-popover input[type="search"]:focus')
+      if (starts || !await find.isVisible()) {
+        problems.push(`${gap} ms: Find focused=${await find.isVisible()}, New Chat requests=${starts}`)
+        break
+      }
+      if (!await find.evaluate(el => parseFloat(getComputedStyle(el).fontSize) >= 16 && visualViewport.scale === 1)) problems.push('Find allowed focus zoom')
+      await page.keyboard.press('Escape')
+      await page.locator('.conv-agent-popover').waitFor({ state: 'hidden' })
+      await sleep(900)
+    }
+    outcome.places.push({ where: 'the conversation list, in Roomy', problems, ok: !problems.length })
     await expect('the add button beside the draft, in Roomy', '.conv-add-btn')
   } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
   outcome.ok = !outcome.error && outcome.places.length === 3 && outcome.places.every(place => place.ok)

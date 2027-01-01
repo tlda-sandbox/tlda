@@ -1,5 +1,6 @@
 import { eventBodyMarkdown } from '../../src/fleet/thread-markdown.mjs'
 import { createHash } from 'node:crypto'
+import { webChatNote } from '../../shared/hosted-events-config.mjs'
 import { beforeChatMessagesSince, createChatMessagePolicy, isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'
 
 const annotations = { readOnlyHint: true, destructiveHint: false, openWorldHint: false }
@@ -36,6 +37,7 @@ function window(record, offset = 0, expectedRevision) {
   const end = Math.min(text.length, offset + WINDOW)
   return { id: record.id, revision, encoding: 'json', content: text.slice(offset, end), offset, total_chars: text.length, next_offset: end < text.length ? end : null }
 }
+const noted = event => webChatNote(event.from) ? { tlda_note: webChatNote(event.from) } : {}
 function preview(text) {
   const value = String(text || '')
   return { text: value.slice(0, PREVIEW), text_truncated: value.length > PREVIEW }
@@ -81,7 +83,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         return event && !withheld(event) && !await policy.beforeSince(binding, event) ? row : null
       }))).filter(Boolean) : rows
       return { observed_at, results: kept.filter(row => row.source === 'fleet' && (row.from === args.agent_id || row.agentId === args.agent_id || row.recipients?.includes(args.agent_id)))
-        .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...preview(row.text), detail: { message_id: row.id } })) }
+        .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...noted(row), ...preview(row.text), detail: { message_id: row.id } })) }
     }
     if (name === 'tasks') {
       if (mode === 'own') invalid('Tasks are not readable from a chat: only this connector\'s own conversations are readable')
@@ -117,7 +119,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         if (await policy.beforeSince(binding, event)) invalid(tooOld(binding))
         if (withheld(event)) invalid('This record is not readable from a chat: it holds what an agent ran, or a student\'s work')
       }
-      return { observed_at, event: window(event, args.offset, args.revision) }
+      return { observed_at, ...noted(event), event: window(event, args.offset, args.revision) }
     }
     if (args.offset !== undefined || args.revision !== undefined) invalid('offset/revision require message_id')
     if (args.agent_id !== undefined && (typeof args.agent_id !== 'string' || !/^fleet:[\w-]+$/.test(args.agent_id))) invalid('agent_id must be a canonical fleet ID')
@@ -142,7 +144,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
     return { observed_at, order: 'newest IDs selected, ascending ID display', has_more: rows.length > limit,
       next_before_id: rows.length > limit ? oldest.id : null,
       ...(outside && binding.chatMessagesSince ? { reads_only_from: binding.chatMessagesSince } : {}),
-      messages: visible.map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from,
+      messages: visible.map(event => ({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from, ...noted(event),
         recipients: event.recipients.slice(0, 20), recipient_count: event.recipients.length, recipients_truncated: event.recipients.length > 20,
         agent_id: event.agent_id, task_id: event.task_id, ...preview(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false })),
         detail: { message_id: event.id } })) }

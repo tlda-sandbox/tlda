@@ -395,9 +395,17 @@ function notifyHistoryChange() {
   for (const listener of _continuationListeners) listener()
 }
 
-export function chatHistoryStatus(correlationKey, boundary) {
+/**
+ * @param {string|null|undefined} correlationKey
+ * @param {string|null|undefined} boundary
+ * @param {string|null} [filterKey]
+ */
+export function chatHistoryStatus(correlationKey, boundary, filterKey = null) {
   for (const sub of _subs.values()) {
     if (sub.correlationKey !== correlationKey) continue
+    // A render can ask about the new filter before the panel's subscription
+    // effect has replaced the old one. Its answer belongs to the old filter.
+    if (filterKey != null && sub.filterKey !== filterKey) continue
     if (sub.pendingBefore) return 'loading'
     // A newest-page replay cannot reopen an exhausted cursor. Trimming
     // the retained history can, just as in requestEarlierChatHistory.

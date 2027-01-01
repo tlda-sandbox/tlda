@@ -17,6 +17,7 @@
  */
 
 const STORAGE_KEY = 'tlda-chat-drafts'
+const RELOAD_CURSOR_KEY = 'tlda:reload-chat-cursor'
 const MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000
 const MAX_ENTRIES = 50
 const WRITE_DEBOUNCE_MS = 300
@@ -164,6 +165,52 @@ export function flushAllComposerDrafts() {
   clearTimeout(writeTimer)
   writeTimer = null
   persist()
+}
+
+/** Check what reached storage without replacing a newer draft from another composer. */
+export function confirmComposerDraftsForReload() {
+  hydrate()
+  const toSave = [...changed].map(key => [key, drafts.get(key)?.text ?? ''] as const)
+  if (writeTimer) flushAllComposerDrafts()
+  else if (changed.size) persist()
+  const saved = readSaved()
+  if (!saved || changed.size) return false
+  const agrees = (key: string, value: string) => (saved.get(key)?.text ?? '') === value
+  return toSave.every(([key, value]) => agrees(key, value)) &&
+    [...document.querySelectorAll<HTMLTextAreaElement>('textarea.tlda-composer-field')].every(field => {
+      const key = field.dataset.composerDraftKey
+      return field.value === '' || (!!key && agrees(key, field.value))
+    })
+}
+
+export function rememberComposerCursorForReload(field: HTMLTextAreaElement | null) {
+  try {
+    const key = field?.dataset.composerDraftKey
+    if (!field || !key) return true
+    const cursor = JSON.stringify({ key, start: field.selectionStart, end: field.selectionEnd, at: Date.now() })
+    sessionStorage.setItem(RELOAD_CURSOR_KEY, cursor)
+    return sessionStorage.getItem(RELOAD_CURSOR_KEY) === cursor
+  } catch {
+    return false
+  }
+}
+
+export function restoreComposerCursorAfterReload(field: HTMLTextAreaElement, key: string) {
+  try {
+    const raw = sessionStorage.getItem(RELOAD_CURSOR_KEY)
+    if (!raw) return
+    const cursor = JSON.parse(raw)
+    if (!Number.isFinite(cursor?.at) || Date.now() - cursor.at > 30_000) {
+      sessionStorage.removeItem(RELOAD_CURSOR_KEY)
+      return
+    }
+    if (cursor.key !== key) return
+    sessionStorage.removeItem(RELOAD_CURSOR_KEY)
+    if (document.activeElement !== document.body && document.activeElement !== field) return
+    if (!Number.isInteger(cursor.start) || !Number.isInteger(cursor.end)) return
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(cursor.start, cursor.end)
+  } catch { /* No restorable selection. */ }
 }
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {

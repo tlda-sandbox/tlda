@@ -230,6 +230,7 @@ function sameMessageListItem(a: MessageListItem, b: MessageListItem): boolean {
 export type MessageListHandle = {
   scrollToTail: () => void
   isAtTail: () => boolean
+  shouldPreserveScroll: () => boolean
   // Put a row at the top of the view; false when that row is not loaded.
   scrollToKey: (key: string) => boolean
 }
@@ -264,6 +265,9 @@ type MessageListProps<T extends MessageListItem> = {
   onTailWindowChange?: (keys: readonly string[] | null, start: number) => void
   onTailModeChange?: (followingTail: boolean, detail: Record<string, unknown>) => void
   onAtBottomChange?: (atBottom: boolean) => void
+  // The Roomy arrow reports content beyond the window. Its reserved
+  // space still counts for scrolling, following and restoring a position.
+  reportLastRow?: boolean
   setScroller?: (el: HTMLDivElement | null) => void
   // Open at this row instead of the tail: a mini chat's peeled message.
   homeKey?: string | null
@@ -304,6 +308,7 @@ export function MessageList<T extends MessageListItem>({
   onTailWindowChange,
   onTailModeChange,
   onAtBottomChange,
+  reportLastRow = false,
   setScroller,
   homeKey = null,
 }: MessageListProps<T>) {
@@ -366,6 +371,9 @@ export function MessageList<T extends MessageListItem>({
   // way it does on a page; everything else that changes size while following
   // keeps the newest message on the panel's bottom.
   const rowActedRef = useRef<{ key: string, at: number, prepend: boolean } | null>(null)
+  // Opening a row can take the list off the bottom without a scroll.
+  // Only closing that same row before the reader moves can undo it.
+  const openedAtTailRef = useRef<string | null>(null)
   // When the reader last shortened a row while scrolled up, until
   // landReaderShrink has checked whether that left the last line too high.
   const readerShrankAtRef = useRef(0)
@@ -507,7 +515,7 @@ export function MessageList<T extends MessageListItem>({
     top: number
     height: number
   } | null>(null)
-  const tailTop = useCallback((nextViewportHeight = viewportHeight) => {
+  const tailTop = useCallback((nextViewportHeight = viewportHeight, includeReplySpace = true) => {
     // While measurements are suspended, the window and its bottom must
     // both use geometry.total. A folded row can otherwise move the last
     // row out of the window, then the estimate brings it straight back.
@@ -547,7 +555,7 @@ export function MessageList<T extends MessageListItem>({
     }
     // The first paint uses the mounted rows before their heights enter
     // the model. Apply the same minimum there, in unscaled CSS pixels.
-    const sent = lastRow && replySpace && rowElsRef.current.get(replySpace.key)
+    const sent = includeReplySpace && lastRow && replySpace && rowElsRef.current.get(replySpace.key)
     if (sent && replySpace && sent.offsetHeight) {
       renderedLastRowHeight = Math.max(renderedLastRowHeight,
         sent.offsetTop + sent.offsetHeight + replySpace.height - renderedLastRowTop)
@@ -563,13 +571,15 @@ export function MessageList<T extends MessageListItem>({
   const lastReportedAtBottomRef = useRef<{ fn: (atBottom: boolean) => void, value: boolean } | null>(null)
   const syncAtBottom = useCallback((tail?: number) => {
     if (!onAtBottomChange) return
-    const resolvedTail = tail ?? tailTop()
-    const next = Math.abs(modelTopRef.current - resolvedTail) <= tailEpsRef.current
+    const resolvedTail = reportLastRow && replySpace ? tailTop(viewportHeight, false) : tail ?? tailTop()
+    const next = reportLastRow
+      ? (tailModeRef.current && !pendingDepartureRef.current) || resolvedTail - modelTopRef.current <= departEpsRef.current
+      : Math.abs(modelTopRef.current - resolvedTail) <= tailEpsRef.current
     const prev = lastReportedAtBottomRef.current
     if (prev && prev.fn === onAtBottomChange && prev.value === next) return
     lastReportedAtBottomRef.current = { fn: onAtBottomChange, value: next }
     onAtBottomChange(next)
-  }, [onAtBottomChange, tailTop])
+  }, [onAtBottomChange, reportLastRow, replySpace, tailTop, viewportHeight])
 
   const clampTop = useCallback((top: number) => Math.max(0, Math.min(top, tailTop())), [tailTop])
 
@@ -687,6 +697,7 @@ export function MessageList<T extends MessageListItem>({
       setTailMode(true, getDetail)
       engageWatcher.reset()
     } else if (opts?.fromGesture) {
+      if (!opts.horizontalPan) openedAtTailRef.current = null
       reversalDetector.noteGesture()
       // Direction of motion decides follow intent, not distance. List-driven
       // moves (arrival anchors, measurement, restore) preserve intent; only
@@ -911,6 +922,7 @@ export function MessageList<T extends MessageListItem>({
     const heightOf = (k: string) => heightByKeyRef.current.get(k) ?? ANCHORED_ESTIMATED_ROW_HEIGHT
     const start = chatScrollStartOf(itemKeys, heightOf, key)
     if (start === null || !Number.isFinite(start) || start < 0) return false
+    openedAtTailRef.current = null
     const top: number = start
     setModelTop(top)
     setTailMode(false, () => scrollSnapshot(top, modelTopRef.current, 'jump-to-message'))
@@ -953,7 +965,12 @@ export function MessageList<T extends MessageListItem>({
     setTailMode(false, () => scrollSnapshot(top, modelTopRef.current, 'anchor-restore'))
   }, [maximized, itemKeys, resetKey, scrollSnapshot, scrollToTail, setModelTop, setTailMode])
 
-  useImperativeHandle(ref, () => ({ scrollToTail, isAtTail, scrollToKey }), [isAtTail, scrollToTail, scrollToKey])
+  useImperativeHandle(ref, () => ({
+    scrollToTail,
+    isAtTail,
+    shouldPreserveScroll: () => !tailModeRef.current || pendingDepartureRef.current || pendingScrollRestoreRef.current !== null,
+    scrollToKey,
+  }), [isAtTail, scrollToTail, scrollToKey])
 
   useEffect(() => () => {
     if (followOffSettleTimerRef.current) window.clearTimeout(followOffSettleTimerRef.current)
@@ -1148,6 +1165,7 @@ export function MessageList<T extends MessageListItem>({
       departureScrollRef.current = null
       collapseLandingTopRef.current = null
       rowActedRef.current = null
+      openedAtTailRef.current = null
       readerShrankAtRef.current = 0
     }
     if (previousKeys.length && itemKeys[0] !== previousKeys[0]) didStartReachRef.current = false
@@ -1187,12 +1205,24 @@ export function MessageList<T extends MessageListItem>({
         startOf: (key: string) => chatScrollStartOf(itemKeys, heightOf, key),
       })
       if (decision.action === 'restore' && decision.top != null) {
-        setModelTop(decision.top)
+        const { anchorKey, anchorOffset } = pendingRestore
+        if (typeof anchorKey === 'string' && typeof anchorOffset === 'number' && !heightByKeyRef.current.has(anchorKey)) {
+          // On a cold mount the default height can put this offset past the
+          // anchor. Measurement then treats the anchor's growth as entirely
+          // above the viewport and carries the reader into a different row.
+          const row = rowElsRef.current.get(anchorKey)
+          const measuredHeight = row && cssHeightFromRowRect(row, row.getBoundingClientRect(), detectCssScale(sensorRef.current))
+          const estimatedHeight = Math.max(ANCHORED_ESTIMATED_ROW_HEIGHT, anchorOffset + 1)
+          heightByKeyRef.current.set(anchorKey, measuredHeight && measuredHeight > 0 ? measuredHeight : estimatedHeight)
+          setHeightVersion(version => version + 1)
+        }
+        setModelTop(decision.top, { clampToTail: false })
         // setModelTop arms the follow-off settle timer, but the reader was
         // already away from the tail before the reload — commit that now,
         // or a live arrival inside the settle window yanks back to the tail.
         setTailMode(false, () => scrollSnapshot(decision.top as number, modelTopRef.current, 'reload-restore'))
         pendingScrollRestoreRef.current = null
+        if (scrollerRef.current) recenterSensor(scrollerRef.current)
         return
       }
       if (decision.action === 'hold') {
@@ -2193,6 +2223,18 @@ export function MessageList<T extends MessageListItem>({
         // The remnant landing already positions this row. Keyboard activation
         // needs the same exemption from row-height compensation as a press.
         if (event.detail === 0) noteRowAction(event.target)
+        const toggle = (event.target as Element).closest('[data-follow-on-collapse]')
+        if (!toggle) return
+        const key = rowActedRef.current?.key
+        if (toggle.getAttribute('aria-expanded') === 'false') {
+          openedAtTailRef.current = tailModeRef.current && !pendingDepartureRef.current && key ? key : null
+        } else if (key && openedAtTailRef.current === key) {
+          // Restore intent before layout. An answer in the same commit can
+          // leave the folded row just short of the end, hiding the answer.
+          openedAtTailRef.current = null
+          rowActedRef.current = null
+          setTailMode(true, () => scrollSnapshot(modelTopRef.current, modelTopRef.current, 'row-collapsed'))
+        }
       }}
       onScroll={onScroll}
     >

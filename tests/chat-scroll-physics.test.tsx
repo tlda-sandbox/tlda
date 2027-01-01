@@ -1142,6 +1142,58 @@ for (const [name, height] of [['a large', 40], ['a small', 340]] as const) {
   })
 }
 
+for (const timing of ['before', 'together', 'after', 'scrolled'] as const) {
+  test(`closing work at the bottom follows the answer unless the reader moved (${timing})`, async () => {
+    const h = await setupStraddleDomHarness()
+    const root = h.createRoot(document.getElementById('root')!)
+    const history = Array.from({ length: 12 }, (_, i) => ({ key: 'line' + i }))
+    h.rowSimpleHeights.set('answer', 39)
+    const render = async (open: boolean, answer: boolean) => {
+      h.rowSimpleHeights.set('work', open ? 320 : 52)
+      const items = [...history, { key: 'work', html: String(open) }, ...(answer ? [{ key: 'answer' }] : [])]
+      h.setItems(items)
+      await h.act(async () => root.render(h.createElement(h.MessageList, {
+        items, resetKey: 'work-at-bottom', isRowAction: () => true,
+        renderItem: (item: { key: string }) => item.key === 'work'
+          ? h.createElement('button', { 'data-follow-on-collapse': '', 'aria-expanded': open }, 'Worked')
+          : item.key,
+      })))
+    }
+    try {
+      await render(false, false)
+      const scroller = document.querySelector<HTMLElement>('.fleet-chat-log-anchored')!
+      const toggle = () => h.act(async () => { scroller.querySelector('button')!.click() })
+      const following = () => scroller.hasAttribute('data-chat-tail-pinned')
+      const initial = h.readModelTop()
+      assert.ok(following())
+      await toggle()
+      await render(true, false)
+      assert.equal(h.readModelTop(), initial, 'the open header stays under the hand')
+      assert.equal(following(), false)
+      if (timing === 'before') await render(true, true)
+      if (timing === 'scrolled') await h.act(async () => {
+        noteReaderWheel(scroller)
+        scroller.scrollTop -= 30
+        scroller.dispatchEvent(new h.dom.window.Event('scroll'))
+      })
+      const reading = h.readModelTop()
+      await toggle()
+      await render(false, timing !== 'after')
+      if (timing === 'after') await render(false, true)
+      if (timing === 'scrolled') {
+        assert.equal(reading, initial - 30)
+        assert.equal(h.readModelTop(), reading)
+        assert.equal(following(), false)
+      } else {
+        assert.equal(h.readModelTop(), initial + 39)
+        assert.ok(following())
+      }
+    } finally {
+      await h.cleanup(root)
+    }
+  })
+}
+
 test('folding a card taller than the drawn rows draws the ones above it before the paint', async () => {
   const h = await setupStraddleDomHarness()
   const root = h.createRoot(document.getElementById('root')!)

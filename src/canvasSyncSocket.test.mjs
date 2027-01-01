@@ -45,8 +45,11 @@ test('the URL is the one useSync builds for `uri`: params appended, reserved nam
 test('native socket transitions are recorded with code and reason; tldraw still handles them and reconnects', async t => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] })
   const rows = []
+  let reconnects = 0
   const connect = observedSyncConnect('https://h.example/sync/doc-x?token=abc', {
-    room: 'doc-x', createTracker: (kind, o) => createSocketTransitionTracker(kind, { ...o, emit: r => rows.push(r) }),
+    room: 'doc-x',
+    createTracker: (kind, o) => createSocketTransitionTracker(kind, { ...o, emit: r => rows.push(r) }),
+    onReconnect: () => { reconnects++ },
   })
   const adapter = connect({ sessionId: 'TAB', storeId: 'S1' })
   t.after(() => { if (!adapter.isDisposed) adapter.close() })
@@ -54,6 +57,7 @@ test('native socket transitions are recorded with code and reason; tldraw still 
   assert.equal(sockets.length, 1)
   assert.equal(sockets[0].url, 'wss://h.example/sync/doc-x?token=abc&sessionId=TAB&storeId=S1', 'same URL, http->ws as tldraw does')
   sockets[0].open()
+  assert.equal(reconnects, 0, 'initial open does not start the reconnect window')
   assert.equal(adapter.connectionStatus, 'online', "tldraw's own onopen still ran")
   t.mock.timers.tick(5000)
   sockets[0].serverClose(1012, 'server restart')
@@ -65,6 +69,7 @@ test('native socket transitions are recorded with code and reason; tldraw still 
   for (let i = 0; i < 20 && sockets.length < 2; i++) { t.mock.timers.tick(1000); await Promise.resolve(); await Promise.resolve() }
   assert.equal(sockets.length, 2, 'tldraw reconnected')
   sockets[1].open()
+  assert.equal(reconnects, 1, 'the replacement native socket starts the reconnect window')
   assert.equal(rows.at(-1).transition, 'open')
   assert.ok(rows.at(-1).closeToNextOpenMs > 0)
   // Disposing the adapter (document unmount) is recorded as intentional.

@@ -5,7 +5,7 @@
 // app shows a crash as an error screen over everything.
 import { createDocument, saveSettings } from './app-copy.mjs'
 import { dragInPage } from './chat-does-what-you-ask.mjs'
-import { SETTINGS as CHAT_SETTINGS, writeHistory } from './chat-holds-still.mjs'
+import { SETTINGS as CHAT_SETTINGS, compactPrefs, writeHistory } from './chat-holds-still.mjs'
 import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { Reader } from './reader.mjs'
 
@@ -89,7 +89,6 @@ function judgeBox({ seen, frames, last }, { grows = false } = {}) {
 // is hidden, and gets no size reports until it is back. A busy page gets its
 // size reports late too, without being hidden.
 function slowerPage() {
-  let hidden = false
   let late = false
   const kept = new Map()
   const Native = window.ResizeObserver
@@ -103,17 +102,23 @@ function slowerPage() {
       })
     }
   }
-  Object.defineProperty(document, 'hidden', { configurable: true, get: () => hidden })
-  Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => hidden ? 'hidden' : 'visible' })
   window.__checksBusy = value => {
     late = value
     if (late) return
     for (const [observer, { report, entries }] of kept) report([...entries.values()], observer)
     kept.clear()
   }
-  window.__checksHide = value => {
-    hidden = value
-    if (hidden) late = true
+  window.__checksHide = hidden => {
+    // Leave real navigation alone. Reporting “visible” during pagehide makes
+    // the app check for a new build as the old document is being torn down.
+    if (hidden) {
+      late = true
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true })
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+    } else {
+      delete document.hidden
+      delete document.visibilityState
+    }
     document.dispatchEvent(new Event('visibilitychange'))
     if (!hidden) window.__checksBusy(false)
   }
@@ -178,7 +183,6 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     await reader.waitToArrive(wrote.marks[17])
     return { ...wrote, foldsAt: Date.now() + autoFoldSeconds * 1000 }
   }
-  const cardFolded = mark => page.evaluate(mark => [...document.querySelectorAll('.activity-prose-fold')].some(card => card.textContent.includes(mark) && card.classList.contains('collapsed')), mark)
 
   await step('the message box stays put while messages arrive', () => watchTheBox(async () => {
     let mark
@@ -294,19 +298,41 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   })
 
   await step('a tall card folds while the tab is in the background', async () => {
+    // Only Compact opens live cards on a countdown. Keep the earlier phone
+    // steps in Roomy, then switch looks for this step alone.
+    if (phone) {
+      const prefs = compactPrefs(SETTINGS[settings].prefs)
+      await saveSettings(server, READER.id, { 'readability-profiles': prefs['readability-profiles'] })
+      await reader.load()
+    }
     const card = await tallCard()
+    const state = () => page.evaluate(mark => {
+      const log = window.__painted.panel()
+      const row = [...log.querySelectorAll('.activity-prose-fold')].find(el => el.textContent.includes(mark))
+      if (!row) return 'absent'
+      if (row.classList.contains('collapsed')) return 'folded'
+      if (!row.querySelector('.activity-fold-keep-open')) return 'no countdown'
+      return row.offsetHeight > log.clientHeight ? 'open and tall' : 'short'
+    }, card.marks[0])
+    let observed
+    const waitFor = async expected => {
+      if (!await until(async () => (observed = await state()) === expected)) {
+        throw new Error(`expected ${card.marks[0]} to be ${expected}, observed ${observed}`)
+      }
+    }
+    await waitFor('open and tall')
     const hide = hidden => page.evaluate(hidden => window.__checksHide(hidden), hidden)
-    await hide(true)
-    // The card folds first and messages come after it: the page then has to place
-    // them without knowing how much shorter the card has become.
-    await sleep(Math.max(0, card.foldsAt + 1500 - Date.now()))
     let newest
-    for (let i = 0; i < 4; i++) { newest = people.passagesOf(1, 1); await people.helperSays(newest.text); await sleep(600) }
-    await reader.waitToArrive(newest.marks[0])
-    const crashed = await crash()
-    await hide(false)
-    if (crashed) return [crashed]
-    if (!await until(() => cardFolded(card.marks[0]))) throw new Error('the card never folded, so this tested nothing')
+    await hide(true)
+    try {
+      // Confirm the same card shrank before the arrivals can take it off screen.
+      await sleep(Math.max(0, card.foldsAt + 1500 - Date.now()))
+      await waitFor('folded')
+      for (let i = 0; i < 4; i++) { newest = people.passagesOf(1, 1); await people.helperSays(newest.text); await sleep(600) }
+      await reader.waitToArrive(newest.marks[0])
+      const crashed = await crash()
+      if (crashed) return [crashed]
+    } finally { await hide(false) }
     await reader.settle()
     return await reader.position(newest.marks[0]) === null ? ['back in the tab, the newest message was not on screen'] : []
   })

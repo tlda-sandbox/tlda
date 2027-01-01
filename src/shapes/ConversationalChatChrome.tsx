@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
-import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, useAgentProjectMove } from './AgentProjectMove'
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, type AgentProjectMoveState } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
+import type { FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel'
 
-export interface ConversationalAgentChoice {
-  id: string
-  name: string
-  project?: string | null
-  status?: string
-  hosted?: boolean
-  hasUnread?: boolean
+export interface RoomyPickerProps {
+  agentId: string | null
+  focus: FocusSalience
+  onFocusChange: (value: FocusSalience) => void
+  hasOtherUnread: boolean
+  isCreatingChat: boolean
+  newChatError: string | null
+  onNewChat: () => Promise<boolean>
 }
 
 export interface ConversationalDetailItem {
@@ -24,8 +26,15 @@ export interface ConversationalDetailItem {
  */
 export function ConversationalHeader({
   agentId,
-  chatAgent,
-  agentOptions,
+  rows,
+  unreadIds,
+  find,
+  emptyText,
+  pickerOpen,
+  setPickerOpen,
+  move,
+  projectQuery,
+  onChooseProject,
   focus,
   onFocusChange,
   hasOtherUnread = false,
@@ -33,22 +42,58 @@ export function ConversationalHeader({
   newChatError,
   onSelectAgent,
   onNewChat,
-}: {
-  agentId: string | null
-  chatAgent?: any
-  agentOptions: readonly ConversationalAgentChoice[]
-  focus: FocusSalience
-  onFocusChange: (value: FocusSalience) => void
-  hasOtherUnread?: boolean
-  isCreatingChat: boolean
-  newChatError: string | null
-  onSelectAgent: (agent: ConversationalAgentChoice) => void
-  onNewChat: () => Promise<boolean> | void
+}: RoomyPickerProps & {
+  rows: readonly FleetAgentDirectoryRowModel[]
+  unreadIds: ReadonlySet<string>
+  move: AgentProjectMoveState
+  projectQuery: string
+  onChooseProject: () => void
+  find: ReactNode
+  emptyText: string
+  pickerOpen: boolean
+  setPickerOpen: (open: boolean) => void
+  onSelectAgent: (row: FleetAgentDirectoryRowModel) => void
 }) {
-  const [pickerOpen, setPickerOpen] = useState(false)
-  const move = useAgentProjectMove(chatAgent, pickerOpen)
-  const [finding, setFinding] = useState('')
   const headerRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const namesRef = useRef<HTMLDivElement>(null)
+
+  // Fit the names as they arrive. Keep this space when Find narrows the
+  // list so the buttons underneath stay where the reader saw them.
+  useLayoutEffect(() => {
+    const names = namesRef.current
+    if (!names || projectQuery) return
+    names.style.height = 'auto'
+    names.style.height = names.scrollHeight + 'px'
+  }, [pickerOpen, move.choosing, projectQuery, rows.length])
+
+  // The keyboard can resize and pan the visual viewport without resizing
+  // the page. Limit the menu to the visible part of this particular panel.
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    const body = menu?.offsetParent
+    const viewport = window.visualViewport
+    if (!menu || !viewport || !(body instanceof HTMLElement)) return
+    const fit = () => {
+      const box = body.getBoundingClientRect()
+      if (!box.height || !body.offsetHeight) return
+      const scale = box.height / body.offsetHeight
+      const inset = Math.max(0, (viewport.offsetTop - box.top) / scale)
+      const bottom = (viewport.offsetTop + viewport.height - box.top) / scale
+      menu.style.setProperty('--picker-inset', inset + 'px')
+      menu.style.setProperty('--picker-bottom', bottom + 'px')
+    }
+    fit()
+    viewport.addEventListener('resize', fit)
+    viewport.addEventListener('scroll', fit)
+    const observer = new ResizeObserver(fit)
+    observer.observe(body)
+    return () => {
+      observer.disconnect()
+      viewport.removeEventListener('resize', fit)
+      viewport.removeEventListener('scroll', fit)
+    }
+  }, [pickerOpen])
 
   useEffect(() => {
     if (!pickerOpen) return
@@ -56,29 +101,9 @@ export function ConversationalHeader({
       if (headerRef.current?.contains(e.target as Node)) return
       setPickerOpen(false)
     }
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPickerOpen(false)
-      }
-    }
     document.addEventListener('pointerdown', onPointerDown, true)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true)
-      window.removeEventListener('keydown', onKeyDown)
-    }
-  }, [pickerOpen])
-
-  const orderedOptions = useMemo(() => {
-    if (agentOptions.length <= 1) return agentOptions
-    const unread: ConversationalAgentChoice[] = []
-    const rest: ConversationalAgentChoice[] = []
-    for (const opt of agentOptions) {
-      if (opt.hasUnread && opt.id !== agentId) unread.push(opt)
-      else rest.push(opt)
-    }
-    return [...unread, ...rest]
-  }, [agentOptions, agentId])
+    return () => document.removeEventListener('pointerdown', onPointerDown, true)
+  }, [pickerOpen, setPickerOpen])
 
   return (
     <div ref={headerRef} className="conv-top-overlay">
@@ -89,7 +114,7 @@ export function ConversationalHeader({
           aria-expanded={pickerOpen}
           aria-label="Conversations"
           title="Conversations"
-          onClick={() => { setPickerOpen(v => !v) }}
+          onClick={() => setPickerOpen(!pickerOpen)}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M4 2.5h8.5A1.5 1.5 0 0 1 14 4v5.5A1.5 1.5 0 0 1 12.5 11H6.2L2.5 13.6V4A1.5 1.5 0 0 1 4 2.5Z" />
@@ -100,15 +125,16 @@ export function ConversationalHeader({
           )}
         </button>
         {pickerOpen && (
-          <div className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
+          <div ref={menuRef} className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
             {move.choosing ? <>
               <AgentMoveHeading move={move} />
-              <input type="search" className="fleet-unread-rail-find" aria-label="Find a project" placeholder="Find"
-                value={finding} onChange={e => setFinding(e.target.value)} />
+              {find}
               <div className="conv-agent-list">
-                <AgentMoveProjects move={move} finding={finding.trim().toLowerCase()} />
+                <AgentMoveProjects move={move} finding={projectQuery} />
               </div>
             </> : <>
+            {/* This corner covers the bubble. A second tap must never start a chat. */}
+            {find}
             <button
               type="button"
               role="menuitem"
@@ -131,24 +157,21 @@ export function ConversationalHeader({
               <div className="conv-popover-error" role="alert">{newChatError}</div>
             )}
             <div className="conv-popover-divider" />
-            <div className="conv-agent-list">
-              {orderedOptions.length === 0 && (
-                <div className="conv-popover-empty">No conversations yet.</div>
+            <div className="conv-agent-list" ref={namesRef}>
+              {rows.length === 0 && emptyText && (
+                <div className="conv-popover-empty">{emptyText}</div>
               )}
-              {orderedOptions.slice(0, 20).map(opt => (
+              {rows.map(row => (
                 <button
-                  key={opt.id}
+                  key={row.id || row.exactName}
                   type="button"
                   role="menuitemradio"
-                  aria-checked={opt.id === agentId}
-                  className={`conv-popover-item${opt.id === agentId ? ' is-active' : ''}`}
-                  onClick={() => {
-                    onSelectAgent(opt)
-                    setPickerOpen(false)
-                  }}
+                  aria-checked={row.id === agentId}
+                  className={`conv-popover-item${row.id === agentId ? ' is-active' : ''}`}
+                  onClick={() => onSelectAgent(row)}
                 >
-                  <span className="conv-popover-item-title">{opt.name}</span>
-                  {opt.hasUnread && opt.id !== agentId && (
+                  <span className="conv-popover-item-title">{row.exactName}</span>
+                  {unreadIds.has(row.id) && row.id !== agentId && (
                     <span className="conv-popover-unread-dot" aria-hidden="true" />
                   )}
                 </button>
@@ -164,7 +187,7 @@ export function ConversationalHeader({
               ))}
             </div>
             </>}
-            <AgentMoveLine move={move} onChoose={() => { setFinding(''); move.setChoosing(true) }} onStopChoosing={() => move.setChoosing(false)} />
+            <AgentMoveLine move={move} onChoose={onChooseProject} onStopChoosing={() => move.setChoosing(false)} />
           </div>
         )}
       </div>

@@ -34,6 +34,7 @@ import { compactPrettyResult, indentPrettyResult } from '../shared/activity-pret
 import { observedTerminalReport } from '../shared/observed-terminal.mjs';
 import { canonicalEventReference, parseCanonicalEventReference } from '../shared/canonical-references.mjs';
 import { markLines, oneLine } from '../shared/quoted-message.mjs';
+import { webChatNote } from '../shared/hosted-events-config.mjs';
 import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs';
 import { eventBodyMarkdown } from '../src/fleet/thread-markdown.mjs';
 import { formatTaskThreadPage, normalizeTaskThreadCursor } from '../shared/task-thread-page.mjs';
@@ -3113,6 +3114,11 @@ async function resolveFileAttachmentTokens(sourceText, message, readerId, { imag
   return { text, renderedPendingPlaceholder };
 }
 
+// The note is the first thing on a message's header line, before any name. Names
+// there show square brackets as round ones, so that no name can imitate the note.
+const webChatNoteMark = from => webChatNote(from) && `${webChatNote(from)} `;
+const headerNames = names => String(names).replace(/[[［]/g, '(').replace(/[\]］]/g, ')');
+
 export async function resolveInboxMessage(message, resolvers) {
   const fromLabel = message.metadata?.fromLabel || message.from;
   const ctx = message.metadata?.context;
@@ -3213,9 +3219,10 @@ export async function resolveInboxMessage(message, resolvers) {
   const taskOpenHint = taskId ? ` · open \`thread({ task_id: "${taskId}" })\`` : '';
   const kind = inboxMessageKind(message, readerId);
   const addressed = message.metadata?.addressed_to || message.recipients || [];
+  const noteMark = webChatNoteMark(message.from);
   const headerLine = kind === 'watch'
-    ? `**[Subscription · not addressed to you] ${fromLabel} → ${formatAddressees(addressed)}**${idHint}${docHint}${message.id ? `  ·  open \`thread({ message_id: ${message.id} })\`` : ''}${taskOpenHint}`
-    : `**${fromLabel}**${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}`;
+    ? `${noteMark}**[Subscription · not addressed to you] ${headerNames(`${fromLabel} → ${formatAddressees(addressed)}`)}**${idHint}${docHint}${message.id ? `  ·  open \`thread({ message_id: ${message.id} })\`` : ''}${taskOpenHint}`
+    : `${noteMark}**${headerNames(fromLabel)}**${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}`;
   return {
     id: message.id,
     task_id: taskId,
@@ -6258,7 +6265,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const cTo = fmtRecipients(c.recipients, c.toNames, c.toNamesNow);
       const cDir = cTo ? `${cFrom} → ${cTo}` : cFrom;
       const text = (c.text || '').length > 300 ? c.text.slice(0, 300) + '...' : (c.text || '');
-      return `${oneLine(`[${fmtTs(c.timestamp)}] ${cDir}`)}\n${markLines(text)}`;
+      return `${oneLine(`${webChatNoteMark(c.from_id || c.from)}[${fmtTs(c.timestamp)}] ${headerNames(cDir)}`)}\n${markLines(text)}`;
     };
 
     const parseEventMetadata = (metadata) => {
@@ -6339,12 +6346,12 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         }
         const from = tag(r.from, r.fromName, r.fromNameNow);
         const to = fmtRecipients(r.recipients, r.toNames, r.toNamesNow);
-        const direction = to ? `${from} → ${to}` : from;
+        const direction = headerNames(to ? `${from} → ${to}` : from), noteMark = webChatNoteMark(r.from);
         const display = r.type === 'activity' ? formatActivityForSearch(r, snippet) : snippet;
         let text;
         if (contextWindow > 0 && r.timestamp && contextMap[r.timestamp]) {
           const ctx = contextMap[r.timestamp];
-          const matchLine = `${oneLine(`[${fmtTs(r.timestamp)}] ${direction}`)}  ← MATCH\n${markLines(display)}`;
+          const matchLine = `${oneLine(`${noteMark}[${fmtTs(r.timestamp)}] ${direction}`)}  ← MATCH\n${markLines(display)}`;
           text = `=== Match ===\n${ctx.before.map(fmtCtxMsg).join('\n')}`;
           if (ctx.before.length > 0) text += '\n';
           text += matchLine;
@@ -6353,7 +6360,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
           const parts = [];
           if (r.timestamp) parts.push(new Date(r.timestamp).toLocaleString(undefined, displayZoneOptions()));
           parts.push(`[fleet] [${r.type}] ${direction}${searchFilters.eventType === 'task' && r.task_id ? ` · task ${r.task_id} — thread(task_id: "${r.task_id}")` : ''}`);
-          text = `${oneLine(parts.join(' | '))}\n${markLines(display)}`;
+          text = `${oneLine(`${noteMark}${parts.join(' | ')}`)}\n${markLines(display)}`;
         }
         // Retrieval stays lazy: history names the evidence (same describe
         // line inbox and thread print) without hydrating it. The reader
@@ -6394,7 +6401,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         const agentName = tag(r.agentId, r.agentName, r.agentNameNow) || r.agentId || '';
         const parts = [];
         if (r.timestamp) parts.push(new Date(r.timestamp).toLocaleString(undefined, displayZoneOptions()));
-        parts.push(`[session] [${r.role}] ${agentName}`);
+        parts.push(`[session] [${r.role}] ${headerNames(agentName)}`);
         return { timestamp: r.timestamp, text: `${oneLine(parts.join(' | '))}\n${markLines(snippet)}` };
       }
     });
@@ -7196,7 +7203,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const viewMark = (m.type === 'chat' || m.type === 'amend')
         ? formatViewingHint(m.metadata?.context)
         : '';
-      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
+      const line = `${oneLine(`${webChatNoteMark(m.from)}[${ts}${verStr}${refMark}] ${headerNames(`${from} → ${to}`)}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
       if (isTaskRead) {
         taskRows.push({ id: m.id, timestamp: m.timestamp, text: line });
         continue;

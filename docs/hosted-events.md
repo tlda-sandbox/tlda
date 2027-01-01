@@ -133,6 +133,9 @@ for it, and none is created. Keep it stable: chats belong to it. `maxAgents`
 counts living chat agents, defaults to 50 and accepts 1 through 1000. Optional
 `prefix` (`claude-ai`, the default, or `gemini`) chooses the enrolled recipient
 ID prefix (`fleet:<prefix>-<24 hex>`) and generated name (`<prefix>-<8 hex>`).
+Agents reading a message from such an ID, in `inbox`, `thread` or
+`search`, local or hosted, see a note from tlda that it starts ordinary work but is
+not the owner's own approval. The ID decides it, so nothing in the message can change or remove it.
 Dedicated tokens are `TLDA_CHAT_LOGIN_TOKEN` (Claude) and
 `TLDA_GEMINI_CHAT_LOGIN_TOKEN` (Gemini); the front door checks whichever token
 files are present and forwards the matching bearer token to `/mcp/hosted`.
@@ -616,7 +619,7 @@ code `-32603`, and a generic message without internal details.
 | `events/unsubscribe` | Uses the same name, arguments, and delivery mode/URL, without the secret. Scoped and idempotent. |
 | `hosted_binding` | Takes `{}` and returns `recipient_id` and `hosted_thread_id`. |
 | `report_turn` | Claude cloud bindings only. Takes `phase` (`start` or `end`), the exact bound `hosted_thread_id`, and the hook's `prompt_id`. Reports only that worker's turn through the existing runtime evidence path. Start expires after 30 minutes unless a matching end arrives first. Does not read mail, change grants or alter delivery. |
-| `inbox` | Takes optional `limit` (1–100; default 50) and `view` (`default` or `recent`). Default selects the oldest unread page; recent selects the newest bounded window, returned chronologically. Returns messages, selected `view`, `unread_count`, `has_more`, and `fetched_receipt`; leaves mail unread. The 24,000-character text budget can return fewer than `limit` while `has_more` is true. |
+| `inbox` | Takes optional `limit` (1–100; default 50) and `view` (`default` or `recent`). Default selects the oldest unread page; recent selects the newest bounded window, returned chronologically. Returns messages (one from a web chat carries tlda's own `tlda_note`), selected `view`, `unread_count`, `has_more`, and `fetched_receipt`; leaves mail unread. The 24,000-character text budget can return fewer than `limit` while `has_more` is true. |
 | `ack_inbox` | Takes `fetched_receipt` and `event_ids`. Marks only IDs from that fetched batch read. Returns IDs newly marked read; repeating an acknowledgment can return an empty list. |
 | `reply` | Takes `event_id`, `message`, and stable `request_id`. Sends canonical fleet chat from the bound worker to the canonical sender of an event addressed to it. Accepts no sender/destination override. Maximum 64,000 UTF-8 bytes and characters. |
 

@@ -61,9 +61,10 @@ import { getHumanId } from '../fleet/fleet-data.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
 import { chatFileOpenError, openChatMarkdownColumn } from './fleet-chat-markdown-open'
 import { log } from '../logger'
-import { subscribePref } from '../preferences'
+import { getPref, subscribePref } from '../preferences'
+import { fleetChatTargetForMode } from './fleet-agent-filter-choices'
 import { isPhoneViewport } from '../phoneViewport'
-import { composerFontSize, readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, getChatLook, readabilityStyleVars } from '../readabilityProfile'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
 import './fleet-chat.css'
 import './fleet-inbox.css'
@@ -1077,6 +1078,8 @@ function ItemDetail({ item, inboxId, labels }: InboxNoteContext & { item: PaperD
 function ConversationView({ thread, myName }: { thread: Correspondent; myName: string }) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
+  // Inbox threads are always direct. Roomy still starts with the chosen detail.
+  const [initialMode] = useState(() => fleetChatTargetForMode(myName, thread.dmLabel, getPref('fleet-chat-default-mode')).trafficMode)
   const filter = useMemo(
     () => buildFleetDmFilter(myName, thread.dmLabel) as [string, string][][],
     [myName, thread.dmLabel],
@@ -1086,6 +1089,7 @@ function ConversationView({ thread, myName }: { thread: Correspondent; myName: s
       key={thread.partnerId}
       className="fleet-inbox-conv-panel"
       filter={filter}
+      trafficMode={getChatLook() === 'roomy' ? initialMode : 'normal'}
       panelKey={`inbox:${thread.partnerId}`}
       surface="canvas"
       senderDragCanvas={{ editor, frame }}
