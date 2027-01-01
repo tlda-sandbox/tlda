@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { AgentMoveLine, AgentMoveProjects, useAgentProjectMove } from './AgentProjectMove'
+import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, useAgentProjectMove } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
 
 export interface ConversationalAgentChoice {
@@ -102,6 +102,7 @@ export function ConversationalHeader({
         {pickerOpen && (
           <div className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
             {move.choosing ? <>
+              <AgentMoveHeading move={move} />
               <input type="search" className="fleet-unread-rail-find" aria-label="Find a project" placeholder="Find"
                 value={finding} onChange={e => setFinding(e.target.value)} />
               <div className="conv-agent-list">

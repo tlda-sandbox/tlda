@@ -124,7 +124,6 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
     name: agent ? agentDisplayLabel(agent) : '',
     checking: !!id && open && options === NOWHERE && !problem,
     offered: !request && options.projects.length > 0,
-    status: agent?.runtime_status?.status,
     here: options === NOWHERE ? agent?.metadata?.project : options.projects.filter(p => p.here).map(p => p.title || p.name).join(', '),
     busy,
     options, choosing, setChoosing, unsaved, problem, move, pick, ask,
@@ -135,6 +134,10 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
 }
 
 export type AgentProjectMoveState = ReturnType<typeof useAgentProjectMove>
+
+export function AgentMoveHeading({ move: { name, here } }: { move: AgentProjectMoveState }) {
+  return <span className="fleet-move-heading">{name}{here && ` in ${here}`} · Move to…</span>
+}
 
 /** The projects to choose from. Typing also finds those it can't go to, which say why. */
 export function moveProjectRows({ projects }: MoveOptions, finding: string): MoveProject[] {
@@ -187,14 +190,14 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
   const going = move.move
   const who = here ? `${name} in ${here}` : name
   const line = () => {
-    if (going?.state === 'moving') return <span>Moving to <em>{going.title}</em>…</span>
+    if (going?.state === 'moving') return <span>{name} is moving to <em>{going.title}</em>…</span>
     if (going?.state === 'waiting') return <>
-      <span>Moves to <em>{going.title}</em> once it’s been idle a while</span>
+      <span>{name} moves to <em>{going.title}</em> once it’s been idle a while</span>
       <span>{!move.busy && going.canMoveNow ? act('Move now', move.now) : <span aria-hidden="true" style={{ visibility: 'hidden' }}>Move now</span>}</span>
       <button type="button" className="fleet-unread-rail-act" disabled={move.busy} onClick={(e) => { stopEventPropagation(e); move.cancel() }}>Cancel</button>
       {problem && <span role="alert">{problem}</span>}
     </>
-    if (move.choosing) return <><span>{who} · Move to…</span>{act('Cancel', onStopChoosing)}</>
+    if (move.choosing) return act('Cancel', onStopChoosing)
     if (unsaved) {
       const more = unsaved.files.length - LAST_FILES
       return <>
@@ -209,8 +212,8 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
     const moved = going?.state === 'moved'
     return <>
       {problem && <span role="alert">Couldn’t move {name}. {problem}</span>}
-      {going?.state === 'failed' && <span role="alert">Couldn’t move to <em>{going.title}</em>. {going.error}</span>}
-      {moved && <span>Now in <em>{going.title}</em>{move.status && ` · ${move.status}`}</span>}
+      {going?.state === 'failed' && <span role="alert">{name} couldn’t move to <em>{going.title}</em>. {going.error}</span>}
+      {moved && <span>{name} is now in <em>{going.title}</em></span>}
       {move.offered && <button type="button" className="fleet-unread-rail-act" data-rail-action="move" onClick={(e) => { stopEventPropagation(e); onChoose() }}>{!moved && `${who} · `}Move to project…</button>}
     </>
   }
