@@ -3114,6 +3114,8 @@ async function resolveFileAttachmentTokens(sourceText, message, readerId, { imag
   return { text, renderedPendingPlaceholder };
 }
 
+const webChatNoteMark = from => webChatNote(from) && ` ${webChatNote(from)}`;
+
 export async function resolveInboxMessage(message, resolvers) {
   const fromLabel = message.metadata?.fromLabel || message.from;
   const ctx = message.metadata?.context;
@@ -3214,8 +3216,7 @@ export async function resolveInboxMessage(message, resolvers) {
   const taskOpenHint = taskId ? ` · open \`thread({ task_id: "${taskId}" })\`` : '';
   const kind = inboxMessageKind(message, readerId);
   const addressed = message.metadata?.addressed_to || message.recipients || [];
-  const note = webChatNote(message.from);
-  const noteMark = note ? ` ${note}` : '';
+  const noteMark = webChatNoteMark(message.from);
   const headerLine = kind === 'watch'
     ? `**[Subscription · not addressed to you] ${fromLabel} → ${formatAddressees(addressed)}**${noteMark}${idHint}${docHint}${message.id ? `  ·  open \`thread({ message_id: ${message.id} })\`` : ''}${taskOpenHint}`
     : `**${fromLabel}**${noteMark}${idHint}${docHint}  ·  reply \`chat(to: "${message.from}")\`${taskOpenHint}`;
@@ -6261,7 +6262,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const cTo = fmtRecipients(c.recipients, c.toNames, c.toNamesNow);
       const cDir = cTo ? `${cFrom} → ${cTo}` : cFrom;
       const text = (c.text || '').length > 300 ? c.text.slice(0, 300) + '...' : (c.text || '');
-      return `${oneLine(`[${fmtTs(c.timestamp)}] ${cDir}`)}\n${markLines(text)}`;
+      return `${oneLine(`[${fmtTs(c.timestamp)}] ${cDir}${webChatNoteMark(c.from_id || c.from)}`)}\n${markLines(text)}`;
     };
 
     const parseEventMetadata = (metadata) => {
@@ -6342,7 +6343,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         }
         const from = tag(r.from, r.fromName, r.fromNameNow);
         const to = fmtRecipients(r.recipients, r.toNames, r.toNamesNow);
-        const direction = to ? `${from} → ${to}` : from;
+        const direction = `${to ? `${from} → ${to}` : from}${webChatNoteMark(r.from)}`;
         const display = r.type === 'activity' ? formatActivityForSearch(r, snippet) : snippet;
         let text;
         if (contextWindow > 0 && r.timestamp && contextMap[r.timestamp]) {
@@ -7199,8 +7200,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
       const viewMark = (m.type === 'chat' || m.type === 'amend')
         ? formatViewingHint(m.metadata?.context)
         : '';
-      const note = webChatNote(m.from);
-      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${note ? `  ${note}` : ''}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
+      const line = `${oneLine(`[${ts}${verStr}${refMark}] ${from} → ${to}${webChatNoteMark(m.from)}${viewMark}${amendMark}${taskMark}`)}\n${markLines(body)}`;
       if (isTaskRead) {
         taskRows.push({ id: m.id, timestamp: m.timestamp, text: line });
         continue;

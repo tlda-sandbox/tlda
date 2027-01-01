@@ -83,7 +83,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         return event && !withheld(event) && !await policy.beforeSince(binding, event) ? row : null
       }))).filter(Boolean) : rows
       return { observed_at, results: kept.filter(row => row.source === 'fleet' && (row.from === args.agent_id || row.agentId === args.agent_id || row.recipients?.includes(args.agent_id)))
-        .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...preview(row.text), detail: { message_id: row.id } })) }
+        .map(row => ({ id: row.id, type: row.type, timestamp: row.timestamp, ...noted(row), ...preview(row.text), detail: { message_id: row.id } })) }
     }
     if (name === 'tasks') {
       if (mode === 'own') invalid('Tasks are not readable from a chat: only this connector\'s own conversations are readable')

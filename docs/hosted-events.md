@@ -133,9 +133,9 @@ for it, and none is created. Keep it stable: chats belong to it. `maxAgents`
 counts living chat agents, defaults to 50 and accepts 1 through 1000. Optional
 `prefix` (`claude-ai`, the default, or `gemini`) chooses the enrolled recipient
 ID prefix (`fleet:<prefix>-<24 hex>`) and generated name (`<prefix>-<8 hex>`).
-Agents reading a message from such an ID, in `inbox` or `thread`, local or hosted,
-see a note from tlda that it starts ordinary work but is not the owner's own
-approval. The ID decides it, so nothing in the message can change or remove it.
+Agents reading a message from such an ID, in `inbox`, `thread` or
+`search`, local or hosted, see a note from tlda that it starts ordinary work but is
+not the owner's own approval. The ID decides it, so nothing in the message can change or remove it.
 Dedicated tokens are `TLDA_CHAT_LOGIN_TOKEN` (Claude) and
 `TLDA_GEMINI_CHAT_LOGIN_TOKEN` (Gemini); the front door checks whichever token
 files are present and forwards the matching bearer token to `/mcp/hosted`.
