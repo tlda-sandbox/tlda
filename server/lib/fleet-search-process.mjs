@@ -1,13 +1,29 @@
 import { backfillShadowRepo, indexShadowCommit } from './doc-history-index.mjs'
 import { DocHistoryStore, docHistoryDbPath } from './doc-history-store.mjs'
 import { FleetStore } from './fleet-store.mjs'
+import { createFilterSubscriptions } from './filter-subscriptions.mjs'
+import { resolveSubscriptionEvents } from './fleet-history.mjs'
 
 const store = new FleetStore(process.env.TLDA_FLEET_DB, { readonly: true, taskDoc: false })
 // The historical document index, in its own file beside fleet.db. This child
 // both queries it and feeds it: the server's main thread only queues a
 // committed version, and the git reads and paragraph splitting run here.
 const docHistory = new DocHistoryStore(docHistoryDbPath(store.dbPath))
-const DOC_HISTORY_METHODS = {
+// Keep all passes of a reconnect in one child. A selective filter can
+// reject most of several pages, and only the kept rows need to cross IPC.
+// Each page retains the ordinary read snapshot and the same walker limits.
+const readBlockPage = store.db.transaction(page =>
+  store.queryChatHistoryBlocks({ ...page, order: 'desc', continuation: true }))
+const LOCAL_METHODS = {
+  async querySubscriptionCatchUp({ filter, humanId, humanName, limit, after, reader, spans }) {
+    const subscriptions = createFilterSubscriptions({
+      getAgentsByIds: ids => store.getAgentsByIds(ids),
+      loadMembershipSpans: (labels, bounds) => spans ?? store.filterMembershipSpans(labels, bounds),
+    })
+    const page = await subscriptions.history(filter, { humanId, humanName, limit, after, queryPage: readBlockPage })
+    if (page.hasMore || page.truncated || page.events.length >= limit) return page
+    return { ...page, catchUp: true, events: await resolveSubscriptionEvents(store, page.events, reader) }
+  },
   searchDocHistory: (query, options) => docHistory.searchDocHistory(query, options),
   indexDocVersion: ({ project, hash, repoDir }) => indexShadowCommit({ project, repoDir, hash, store: docHistory }),
   backfillDocHistory: ({ project, repoDir }) => backfillShadowRepo({ project, repoDir, store: docHistory, maxVersions: 1 }),
@@ -17,6 +33,7 @@ const METHODS = new Set([
   'agentIdsWithModels',
   'backfillDocHistory',
   'distinctAgentModels',
+  'filterMembershipSpans',
   'getAgentsByIds',
   'getChatContext',
   'getFleetEventsPage',
@@ -24,6 +41,7 @@ const METHODS = new Set([
   'indexDocVersion',
   'queryChatHistory',
   'queryChatHistoryBlocks',
+  'querySubscriptionCatchUp',
   'resolveAgentQuery',
   'resolveAgentSelector',
   'resolveAgentSpans',
@@ -58,8 +76,8 @@ process.on('message', async message => {
     const history = method === 'queryChatHistory' || method === 'queryChatHistoryBlocks'
     const result = history
       ? store.db.transaction(() => store[method](...args))()
-      : Object.hasOwn(DOC_HISTORY_METHODS, method)
-      ? await DOC_HISTORY_METHODS[method](...args)
+      : Object.hasOwn(LOCAL_METHODS, method)
+      ? await LOCAL_METHODS[method](...args)
       : await store[method](...args)
     store._activeSearchContext = null
     const meta = result?.autoWindowSince ? { autoWindowSince: result.autoWindowSince } : undefined

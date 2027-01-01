@@ -102,29 +102,29 @@ function asFleetEvent(event: Record<string, unknown>): FleetEvent {
       if (buffer.store.has(previousId)) storesToRekey.push(buffer.store)
     }
   }
-  // The server echo can win the race with optimistic reconciliation. A store
-  // then holds the accepted db row and this optimistic row under its temporary
-  // key. Remove both while the optimistic object still has its old id. If its
-  // id is mutated first, remove(previousId) removes the accepted row from the
-  // ordered view and strands the optimistic row beside its later db upsert.
-  for (const store of storesToRekey) {
-    store.bulk(() => {
-      store.remove(id)
-      store.remove(previousId!)
+  // The stores share this object. Remove the old keys everywhere before
+  // changing its id, but keep each batch open until the saved row is in it.
+  // Otherwise a subscriber can paint a list with the send missing.
+  function bind(): FleetEvent {
+    const store = storesToRekey.pop()
+    if (store) {
+      store.bulk(() => {
+        store.remove(id)
+        store.remove(previousId!)
+        store.upsert(bind())
+      })
+      return event as FleetEvent
+    }
+    eventIds.set(event, id)
+    Object.defineProperty(event, 'id', {
+      value: id,
+      enumerable: false,
+      configurable: true,
+      writable: true,
     })
+    return event as FleetEvent
   }
-  eventIds.set(event, id)
-  Object.defineProperty(event, 'id', {
-    value: id,
-    enumerable: false,
-    configurable: true,
-    writable: true,
-  })
-  const fleetEvent = event as FleetEvent
-  for (const store of storesToRekey) {
-    store.upsert(fleetEvent)
-  }
-  return fleetEvent
+  return bind()
 }
 
 // `Date.parse` is the expensive part of every event sort: `compareFleetEvents`
@@ -291,6 +291,12 @@ export function applyFilterEvents(
       // fetched. That false boundary sent three agents through a six-hour paging
       // investigation on 2026-08-12.
       if (updateOnly && !present) continue
+      // The subscription can deliver the saved message before the sender's
+      // receipt. Replace only this sender's matching send in this same batch.
+      if (event.type === 'chat' && event._dbId != null && event._tempId) {
+        const waiting = store.get('tmp:' + event._tempId)
+        if (waiting && waiting.from === event.from) store.remove(waiting.id)
+      }
       if (!present) added++
       if (event._isText || event._toolName === '_reasoning') {
         // With a clock, a row arrives when the clock gets to it.

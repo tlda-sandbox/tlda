@@ -9,7 +9,7 @@ import { voiceControlStrings } from '../src/panels/tocVoiceState.ts'
 // derivation, and a failed join renders the error state the controller promises
 // ("Recover into visible TOC error state") instead of reading as never-tried.
 
-const BASE = { intent: false, voiceIntent: false, cameraIntent: false, status: 'idle', error: null }
+const BASE = { intent: false, voiceIntent: false, cameraIntent: false, status: 'idle', error: null, configProbeFailed: false, micBlocked: false }
 
 test('idle reads Voice off and offers to join', () => {
   const s = voiceControlStrings(BASE)
@@ -39,13 +39,35 @@ test('joined with only the camera on reads Voice off and offers it — the two r
 test('a failed join is a visible error state, not a quiet Voice off', () => {
   const s = voiceControlStrings({ ...BASE, status: 'error', error: 'LiveKit token failed (503)' })
   assert.equal(s.failed, true)
-  assert.match(s.title, /failed/)
+  assert.equal(s.label, "Couldn't join")
+  assert.match(s.title, /Couldn't join/)
   assert.match(s.title, /LiveKit token failed \(503\)/)
-  assert.match(s.title, /retry/)
+  assert.match(s.title, /retry/i)
 })
 
 test('the error state wins over intent — a stale joined flag never paints over a failure', () => {
   const s = voiceControlStrings({ ...BASE, intent: true, status: 'error', error: 'boom' })
   assert.equal(s.failed, true)
-  assert.match(s.title, /failed/)
+  assert.equal(s.label, "Couldn't join")
+})
+
+test('a connected voice control can say the caller is alone', () => {
+  const connected = { ...BASE, status: 'connected', intent: true, voiceIntent: true }
+  assert.equal(voiceControlStrings(connected, true).label, 'Voice on · just you')
+  assert.equal(voiceControlStrings(connected, false).label, 'Voice on')
+  assert.equal(voiceControlStrings({ ...connected, voiceIntent: false }, true).label, 'Voice off')
+})
+
+test('a microphone refusal takes precedence after joining', () => {
+  const s = voiceControlStrings({ ...BASE, status: 'connected', intent: true, voiceIntent: true, micBlocked: true }, true)
+  assert.equal(s.label, 'Mic blocked')
+  assert.match(s.title, /Leave the live voice room/)
+  assert.equal(s.failed, true)
+})
+
+test('a failed configuration request leaves a visible retry', () => {
+  const s = voiceControlStrings({ ...BASE, configProbeFailed: true })
+  assert.equal(s.label, 'Voice unavailable')
+  assert.match(s.title, /check again/)
+  assert.equal(s.failed, true)
 })

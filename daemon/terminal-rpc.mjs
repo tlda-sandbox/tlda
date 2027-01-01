@@ -122,6 +122,7 @@ export function createTerminalRpc({
   resolveMuseServeInterrupt = mspInterruptSession,
   resolveMuseServeState = readMuseServeSessionState,
   guardAutomaticHibernation = null,
+  pendingMove = null,
   terminalInputAllowed = false,
   execFileImpl = execFileP,
   findLiveSessionProcess = null,
@@ -820,6 +821,9 @@ export function createTerminalRpc({
       if (ageSeconds < thresholdSeconds) {
         return { ok: true, held: true, reason: 'terminal-younger-than-idle-threshold',
           ageSeconds, thresholdSeconds, requestedAt, terminal, observedAtMs }
+      }
+      if (args.move_id && (!decision.runtimePid || pendingMove?.(agentId) !== args.move_id)) {
+        return { ok: true, held: true, reason: 'move-no-longer-pending', observedAtMs }
       }
       observedPid = decision.runtimePid
       if (typeof probeLiveProcess !== 'function') {

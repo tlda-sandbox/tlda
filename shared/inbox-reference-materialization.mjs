@@ -35,24 +35,38 @@ export function sanitizePathSegment(value) {
 }
 
 // Not exported: the refs root is the running user's home directory, so it is
-// only meaningful in the process that writes the file — the recipient's own
-// daemon. Computing it anywhere else names a directory on the wrong machine.
+// only meaningful in the recipient's own writer, whether the daemon or its
+// inbox reader. A process on another machine cannot name this file.
 function inboxRefsRoot(env = process.env) {
   return env.TLDA_INBOX_REFS_DIR || path.join(os.homedir(), '.config', 'tlda', 'inbox-refs')
 }
 
-function buildInboxRefPath({ root = inboxRefsRoot(), sourceAgent, date, eventId, name }) {
+function buildInboxRefPath({ root = inboxRefsRoot(), sourceAgent, date, eventId, attachmentId, sha256, name }) {
   // Older senders omit the event date during rollout. They can still deliver,
   // but machine-rpc must not replay those requests after a process restart.
   if (date && !Number.isFinite(Date.parse(date))) throw new Error('invalid attachment event timestamp')
   const day = (date ? new Date(date) : new Date()).toISOString().slice(0, 10)
+  const id = attachmentId == null ? `sha256-${sha256.slice(0, 16)}` : sanitizePathSegment(String(attachmentId))
+  // The old layout cannot produce a filename starting with @. A saved file
+  // named "0" and the directory for attachment 0 can coexist during rollout.
   return path.join(
     root,
     sanitizePathSegment(sourceAgent),
     sanitizePathSegment(day),
     `event-${sanitizePathSegment(eventId)}`,
+    `@${id}`,
     sanitizeAttachmentName(name)
   )
+}
+
+function readCachedAttachment(path, sha256, size) {
+  try {
+    const bytes = fs.readFileSync(path)
+    if ((size == null || bytes.length === size) && sha256Buffer(bytes) === sha256) return bytes
+  } catch (error) {
+    if (error.code !== 'ENOENT' && error.code !== 'EISDIR') throw error
+  }
+  return null
 }
 
 export function pendingAttachmentPlaceholder(ref = {}, attachment = null) {
@@ -208,16 +222,30 @@ export async function readerFetchAttachment(att, ref, { serverUrl, fetcher = glo
   const recorded = att.size == null || att.size === '' || typeof att.size === 'boolean' ? NaN : Number(att.size)
   const recordedSize = Number.isSafeInteger(recorded) && recorded >= 0 ? recorded : null
   if (recordedSize != null && recordedSize > MATERIALIZATION_MAX_BYTES) return { error: `attachment exceeds max size (${recordedSize} > ${MATERIALIZATION_MAX_BYTES})` }
-  // Already verified on this machine (an earlier read): no second download.
-  let dest = null
-  try { dest = buildInboxRefPath({ root, sourceAgent, date: eventTimestamp, eventId, name: att.name }) } catch {}
-  if (dest) {
+  const writeAttachment = async bytes => {
     try {
-      const existing = fs.readFileSync(dest)
-      if (sha256Buffer(existing) === att.sha256 && (recordedSize == null || existing.length === recordedSize)) {
-        return { localPath: dest, path: dest, size: existing.length, hash: att.sha256, sha256: att.sha256, attachment_id: att.id }
-      }
-    } catch {}
+      return await materializeAttachmentBytes({
+        bytes, eventId, eventTimestamp, attachmentId: att.id, sourceAgent, name: att.name,
+        expectedSha256: att.sha256, expectedSize: recordedSize, root,
+      })
+    } catch (error) {
+      return { error: error.message }
+    }
+  }
+  // Already verified on this machine (an earlier read): no second download.
+  try {
+    const dest = buildInboxRefPath({
+      root, sourceAgent, date: eventTimestamp, eventId, attachmentId: att.id, sha256: att.sha256, name: att.name,
+    })
+    const existing = readCachedAttachment(dest, att.sha256, recordedSize)
+    if (existing) return { localPath: dest, path: dest, size: existing.length, hash: att.sha256, sha256: att.sha256, attachment_id: att.id }
+    // An earlier reader may have cached the matching bytes before the
+    // upload expired. Keep that path intact and verify before reusing it.
+    const legacyPath = path.join(path.dirname(path.dirname(dest)), path.basename(dest))
+    const legacy = readCachedAttachment(legacyPath, att.sha256, recordedSize)
+    if (legacy) return writeAttachment(legacy)
+  } catch (error) {
+    return { error: error.message }
   }
   // One deadline for the request and the body, scaled to the file: the
   // caller's ordinary 10 s request timeout would cut off a large body.
@@ -255,12 +283,7 @@ export async function readerFetchAttachment(att, ref, { serverUrl, fetcher = glo
   } catch (error) {
     return { error: `download from the fleet server failed: ${error.cause?.code || error.name}` }
   }
-  try {
-    const bytes = Buffer.concat(chunks)
-    return await materializeAttachmentBytes({ bytes, eventId, eventTimestamp, attachmentId: att.id, sourceAgent, name: att.name, expectedSha256: att.sha256, expectedSize: recordedSize, root })
-  } catch (error) {
-    return { error: error.message }
-  }
+  return writeAttachment(Buffer.concat(chunks))
 }
 
 // A deadline for one reader fetch: 30 s, plus a second for every 256 KiB, at
@@ -276,7 +299,7 @@ export async function materializeAttachmentBytes({ bytes, eventId, eventTimestam
   if (expectedSha256 && expectedSha256 !== sha256) throw new Error('attachment sha256 mismatch')
   const size = expectedSize == null ? buf.length : Number(expectedSize)
   if (buf.length !== size) throw new Error(`attachment size mismatch (expected ${size} bytes, received ${buf.length})`)
-  const dest = buildInboxRefPath({ root, sourceAgent, date: eventTimestamp, eventId, name })
+  const dest = buildInboxRefPath({ root, sourceAgent, date: eventTimestamp, eventId, attachmentId, sha256, name })
   const result = { localPath: dest, path: dest, size, hash: sha256, sha256, attachment_id: attachmentId }
   // A replay may find the rename completed before the old process died.
   // Preserve that verified file instead of rewriting it on every replay.

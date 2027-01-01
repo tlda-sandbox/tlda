@@ -147,6 +147,68 @@ test('switching from one chat to another puts every pending interim word in the 
   }
 })
 
+for (const boundary of ['accepted send', 'another chat', 'another recipient', 'a note']) {
+  test(`starting a new draft after ${boundary} reports no committed text loss`, async () => {
+    const dom = installBrowserGlobals()
+    globalThis.WebSocket = InertSocket
+    const { __test, setVoiceTarget, setVoiceAccumulator, completeMessageSend } = await import('../src/voice.mjs')
+    const written = 'The first draft stays whole'
+    const next = 'A second draft'
+    const first = document.createElement('textarea')
+    const second = document.createElement('textarea')
+    document.body.append(first, second)
+    const note = noteSink()
+    const lost = []
+    const log = console.log
+    console.log = (tag, message, ...args) => {
+      if (tag === 'voice:' && String(message).startsWith('COMMITTED TEXT LOST')) lost.push(message)
+      log(tag, message, ...args)
+    }
+    const finish = text => __test.deepgramMessage({
+      type: 'transcript', epoch: __test.state().speechEpoch, text, is_final: true, speech_final: true,
+    })
+    try {
+      __test.resetForVoiceTest()
+      __test.forceDeepgram()
+      __test.setRecording(true)
+      setVoiceTarget(first, chatHandle)
+      finish(written)
+      assert.equal(first.value, written)
+
+      if (boundary === 'accepted send') {
+        first.value = ''
+        first.dispatchEvent(new Event('input', { bubbles: true }))
+        completeMessageSend(written)
+        __test.deepgramMessage({ type: 'utterance_end', epoch: __test.state().speechEpoch })
+      } else if (boundary === 'another chat') {
+        setVoiceTarget(second, chatHandle)
+      } else if (boundary === 'another recipient') {
+        first.value = ''
+        setVoiceTarget(first, { getSendTargets: () => ['fleet:other'] })
+      } else {
+        setVoiceAccumulator(note.accumulator)
+        __test.setRecording(true)
+      }
+
+      finish(next)
+      if (boundary === 'another chat') {
+        assert.equal(second.value, next)
+        assert.equal(first.value, written)
+      } else if (boundary === 'a note') {
+        assert.equal(note.text, next)
+        assert.equal(first.value, written)
+      } else {
+        assert.equal(first.value, next)
+      }
+      assert.deepEqual(lost, [])
+    } finally {
+      __test.resetForVoiceTest()
+      console.log = log
+      dom.window.close()
+    }
+  })
+}
+
 test('recording to a document keeps speech through focus changes and chat sends, including the word send', async () => {
   installBrowserGlobals()
   globalThis.WebSocket = InertSocket

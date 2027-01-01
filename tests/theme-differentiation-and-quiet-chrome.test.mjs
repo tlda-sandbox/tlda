@@ -257,7 +257,7 @@ test('passing over chat text leaves messages, activity, references and status at
   // when pointed at directly and a preview can open beside a stable link.
   const chat = /\.(?:fleet-chat-|chat-|activity-|tool-|agent-nick|ref-chip|lifecycle-card|build-result-)/
   const sharedSearch = /\.fleet-search-(?:result\b|doc-result|group-more)/
-  const panelControl = /\.fleet-(?:composer-|terminal-|filter-|go-bottom|unread-rail-btn)/
+  const panelControl = /\.fleet-(?:composer-|terminal-|filter-|go-bottom|unread-rail-(?:btn|row|header))/
   const icon = /\.(?:drag-handle|code-block-copy|amend-arrow|md-expand-close|bullet-card-go|suggestion-chip-x):hover/
   postcss.parse(fleetChatCss).walkRules(rule => {
     for (const selector of rule.selectors) {

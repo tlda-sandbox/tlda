@@ -235,6 +235,19 @@ export async function listLazyMarkdownColumns(name, { project = null, srcDir = g
     ...await unbuiltTexColumns(name, { project, srcDir, outputFile }),
     ...await peerPdfColumns(name, { project, srcDir, outputFile }),
   ]
+  // A link opens one Lean source on demand. It never adds a page to the
+  // document list, and unrelated checkout files cannot be opened this way.
+  if (outputFile?.endsWith('.lean.html') && !lean.some(column => column.file === outputFile)) {
+    for (const root of normalizeDocumentRoots(project.documentRoots, project)) {
+      if (root.format !== 'markdown') continue
+      const { assets: [sourceFile] } = await scanMarkdownDependencyClosureAsync(root.path, srcDir, {
+        selectAsset: file => /\.lean$/i.test(file) && markdownColumnFileForSource(file) === outputFile,
+      })
+      if (!sourceFile) continue
+      await addLeanColumn(lean, { sourceFile, srcDir })
+      break
+    }
+  }
   if (owningFormat(project) === 'markdown') return [...selected(await listDocumentColumns(name, { project, srcDir })), ...transient, ...lean]
   const projectParts = await listProjectPartColumns(name, { srcDir, paperLeanOutputFile: outputFile })
   const parts = [...selected(projectParts), ...transient, ...lean]

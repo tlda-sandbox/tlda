@@ -33,6 +33,7 @@ import { ClassroomLecture } from './ClassroomLecture'
 import { blobToDataUrl, getImageDimensions } from '../loaders/imageLoader'
 import { PAGE_GAP } from '../layoutConstants'
 import { ClassroomNavigation, classroomReaderKey } from './ClassroomNavigation'
+import { isPhoneViewport } from '../phoneViewport'
 import { chapterCameraFor, mayFitChapter, type ChapterCamera } from './chapterCameraFit'
 import { solutionEntry } from './solutionEntry'
 import { ClassroomDeckNavigator } from './ClassroomDeck'
@@ -68,6 +69,8 @@ const registrationHref = () => {
 const documentUrl = (page: ClassroomPage) => page.notebook
   ? `/classroom/assignments/${encodeURIComponent(page.notebook)}/draft/page${params().has('phone') ? '?phone=1' : ''}`
   : page.sourceUrl || `${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/${page.file.split('/').map(encodeURIComponent).join('/')}`
+/** The width a page has on opening: the side panel stands beside it, except on a phone, where it opens over it. */
+const roomBesidePanel = (editor: Editor) => editor.getViewportScreenBounds().w - (isPhoneViewport() ? 0 : 220)
 const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
 // Testing's presentation chrome (SvgDocument): no page, main or share menus, no
 // cursor chat, and the compact layout that folds the style panel into the toolbar.
@@ -542,6 +545,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // The camera this visit's fit set (chapterCameraFit.ts): the fit is made again while the reader has not moved it.
   const chapterFit = useRef<{ editor: Editor; camera: ChapterCamera } | null>(null)
   const chapter = !!(page.sourceUrl || page.notebook) && !page.fixedSize && !media && !beside
+  // A phone fits the words of any page that sizes itself to the screen, as it does a chapter's.
+  const fits = chapter || (isPhoneViewport() && !page.fixedSize && !media && !beside)
   const readerKey = classroomReaderKey(page.documentKey, page.file)
   const phoneHomework = !!page.notebook && window.innerWidth <= 600
   const [toolsOut, setToolsOut] = useState(false)
@@ -555,7 +560,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   }, [restingHand, shapeId])
   const navigation = useMemo(() => ({ anchor: page.anchor, attachFrame: restingHand?.attachFrame, addressShape: shapeId,
     chapterKey: chapter ? readerKey : undefined,
-    initializeChapterCamera: chapter ? (reader: Editor, left: number, width: number, top: number, placed = false) => {
+    initializeChapterCamera: fits ? (reader: Editor, left: number, width: number, top: number, placed = false) => {
       const fitted = chapterFit.current?.editor === reader ? chapterFit.current.camera : null
       if (!mayFitChapter({ fresh: freshChapterEditor.current === reader, fitted, seen: reader.getCamera(), placed })) return
       freshChapterEditor.current = null
@@ -587,7 +592,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         onPage(await projectPage({ documentKey: page.documentKey, file: nextFile, title: title || undefined, anchor: anchor || undefined }))
       }
     })().catch(failure => setMediaError(failure.message))
-  } }), [page, onPage, shapeId, chapter, readerKey, restingHand])
+  } }), [page, onPage, shapeId, chapter, fits, readerKey, restingHand])
   const openTocPage = async (file: string, anchor?: string) => {
     if (!await saveSticky()) return
     if (file === page.file) {
@@ -623,7 +628,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         else editor.createShape({ id, type: 'image', x: 16, y: top, isLocked: true, props: { assetId, w: image.width, h: image.height } })
         top += image.height + PAGE_GAP
         if (image.index === 0 && !existing)
-          editor.setCamera({ x: 0, y: 0, z: Math.max(0.1, Math.min(1, (editor.getViewportScreenBounds().w - 220) / width)) })
+          editor.setCamera({ x: 0, y: 0, z: Math.max(0.1, Math.min(1, roomBesidePanel(editor) / width)) })
       }
       if (/\.pdf$/i.test(page.file)) {
         const { pdfPages } = await import('./pdfPages')
@@ -650,7 +655,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
       editor.createShape({ id: besideShapeId, type: 'html-page', x, y: 16, isLocked: true,
         props: { w: besideWidth, h: main?.props.h || 1100, url: besideUrl } } as unknown as TLShapePartial)
       const span = besideWidth + PAGE_GAP + (page.width || 800)
-      editor.setCamera({ x: besideWidth + PAGE_GAP, y: 0, z: Math.max(0.1, Math.min(1, (editor.getViewportScreenBounds().w - 220) / span)) })
+      editor.setCamera({ x: besideWidth + PAGE_GAP, y: 0, z: Math.max(0.1, Math.min(1, roomBesidePanel(editor) / span)) })
     }
   }, [editor, besideShapeId, besideUrl, besideWidth, shapeId, page.width])
   useEffect(() => {
@@ -681,10 +686,10 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         setEditor(documentEditor)
         freshChapterEditor.current = null
         if (!media && !documentEditor.getShape(shapeId)) {
-          if (chapter) freshChapterEditor.current = documentEditor
+          if (fits) freshChapterEditor.current = documentEditor
           documentEditor.createShape({ id: shapeId, type: 'html-page', x: 16, y: 16, isLocked: true,
             props: { w: page.width || 800, h: page.height || 1100, url: appendToken(documentUrl(page)) } } as unknown as TLShapePartial)
-          const zoom = Math.max(0.1, Math.min(1, (documentEditor.getViewportScreenBounds().w - 220) / (page.width || 800)))
+          const zoom = Math.max(0.1, Math.min(1, roomBesidePanel(documentEditor) / (page.width || 800)))
           documentEditor.setCamera({ x: 0, y: 0, z: zoom })
         } else if (!media) documentEditor.updateShape({ id: shapeId, type: 'html-page', props: { url: appendToken(documentUrl(page)) } } as unknown as TLShapePartial)
         return () => setEditor(null)

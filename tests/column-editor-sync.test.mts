@@ -11,7 +11,6 @@ import {
   publishSettledEditorCursor,
   registerColumnSyncEditor,
   resetColumnEditorSyncForTests,
-  resolveOutlineSourceLineForCursor,
   setColumnFollowModeForTests,
   settledCursorForColumnFile,
   subscribeColumnEditorSync,
@@ -290,23 +289,10 @@ test('Causal timestamp ordering prevents parked-cursor snap-back / feedback loop
   unsub()
 })
 
-test('Editor -> Outline and Editor -> Edits match exact files, multi-line spans, dirty-buffer shifted lines, and multi-editor focus priority', () => {
+test('Editor -> Edits matches exact files, multi-line spans, dirty-buffer shifted lines, and multi-editor focus priority', () => {
   setColumnFollowModeForTests(true)
   mountMockEditor('shape:main', { file: 'index.qmd', hasFocus: false })
   mountMockEditor('shape:other', { file: 'other.qmd', hasFocus: true })
-
-  const snapshotSource = [
-    '---',
-    'title: "Demo"',
-    '---',
-    '',
-    '## First Section',
-    'Alpha baseline paragraph.',
-    '',
-    '## Second Section',
-    'We estimate the doubly robust variance bound under weak overlap.',
-    'Closing remark.',
-  ].join('\n')
 
   // Dirty buffer inserted 4 unsaved draft lines at the top of `index.qmd`, shifting line 9 -> line 13.
   publishSettledEditorCursor({
@@ -333,11 +319,6 @@ test('Editor -> Outline and Editor -> Edits match exact files, multi-line spans,
     hasFocus: true,
     bumpTimestamp: true,
   })
-
-  // `index.qmd` outline resolves `index.qmd`'s shifted dirty line back to snapshot line 9, ignoring `other.qmd`.
-  const indexCursor = settledCursorForColumnFile('demo-paper', 'index.qmd')
-  assert.ok(indexCursor)
-  assert.equal(resolveOutlineSourceLineForCursor(snapshotSource, indexCursor), 9)
 
   // Edits slots across two files: focused `other.qmd` editor never falsely matches `index.qmd` slots;
   // when `index.qmd` gains focus, tightest matching `index.qmd` slot wins even under dirty line shift.
@@ -397,78 +378,6 @@ test('Included TeX basename matching and dirty-draft apply safeguard block messa
   const secB = mountMockEditor('shape:sec-b', { file: 'appendix/intro.tex' })
   assert.equal(columnSourceFilesMatch('intro.tex', 'sections/intro.tex', [secA.entry, secB.entry]), false)
   assert.equal(columnSourceFilesMatch('sections/intro.tex', 'sections/intro.tex', [secA.entry, secB.entry]), true)
-})
-
-test('texOutlineEditorData sourceStartLine maps .tex preambles and section scopes to exact 1-based file lines', async () => {
-  const { registerHooks } = await import('node:module')
-  registerHooks({
-    load(url, context, nextLoad) {
-      if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: '' }
-      return nextLoad(url, context)
-    },
-  })
-  Object.defineProperty(globalThis, 'localStorage', {
-    value: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
-    configurable: true,
-  })
-  const { parseTexOutline, selectTexOutline } = await import('../shared/tex-outline-parser.mjs')
-  const { texOutlineEditorData } = await import('../shared/tex-outline.mjs')
-  const { Text } = await import('@codemirror/state')
-  const { outlineRowSourceLine, outlineRowLineForSourceLine } = await import('../src/TexOutlineEdit')
-
-  const tex = [
-    '\\documentclass[11pt]{article}',
-    '\\usepackage{amsmath}',
-    '\\title{Demo}',
-    '\\begin{document}',
-    '\\maketitle',
-    '',
-    '\\section{First}',
-    'First body sentence.',
-    '',
-    '\\section{Second}',
-    'Distinctive second section estimation sentence.',
-    '\\end{document}',
-  ].join('\n')
-
-  const fileRoot = parseTexOutline(tex)
-  const whole = texOutlineEditorData(tex, { depth: 2, lock: 'moves' }, fileRoot)
-  assert.equal(whole.sourceStartLine, 4)
-  const wholeSnapshot = {
-    ...whole,
-    sections: [],
-    meta: { project: 'demo', file: 'main.tex', expectedRevision: 'a'.repeat(40), section: null, depth: 2, lock: 'moves' as const },
-  }
-  const wholeDoc = Text.of(whole.body.split('\n'))
-  // At depth 2, Row 1 = \section{First} (line 7), Row 2 = \section{Second} (line 10)
-  assert.equal(outlineRowSourceLine(wholeSnapshot, wholeDoc, 1), 7)
-  assert.equal(outlineRowSourceLine(wholeSnapshot, wholeDoc, 2), 10)
-  assert.equal(outlineRowLineForSourceLine(wholeSnapshot, wholeDoc, 10), 2)
-
-  // Scoped to `Second` (`root.start` begins at line 10):
-  const scopedRoot = selectTexOutline(fileRoot, 'Second')
-  const scoped = texOutlineEditorData(tex, { depth: 3, lock: 'moves', section: 'Second' }, scopedRoot)
-  assert.equal(scoped.sourceStartLine, 10)
-  const scopedSnapshot = {
-    ...scoped,
-    sections: [],
-    meta: { project: 'demo', file: 'main.tex', expectedRevision: 'a'.repeat(40), section: 'Second', depth: 3, lock: 'moves' as const },
-  }
-  const scopedDoc = Text.of(scoped.body.split('\n'))
-  assert.equal(outlineRowSourceLine(scopedSnapshot, scopedDoc, 1), 10)
-  // Cursor outside scoped section (line 7) returns null; shifted dirty cursor inside scoped section resolves to line 11.
-  assert.equal(
-    resolveOutlineSourceLineForCursor(scoped.source, { line: 7, lineText: '\\section{First}', dirty: false }, scoped.sourceStartLine),
-    null,
-  )
-  assert.equal(
-    resolveOutlineSourceLineForCursor(
-      scoped.source,
-      { line: 14, lineText: 'Distinctive second section estimation sentence.', dirty: true },
-      scoped.sourceStartLine,
-    ),
-    11,
-  )
 })
 
 test('createColumnExplicitClickGate isolates child->parent pointer bubbling, rejects >=6px and non-collapsed Cmd drags (with or without click), preserves fresh plain clicks, and keeps keyboard detail===0 active', () => {

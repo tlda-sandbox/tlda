@@ -1073,6 +1073,9 @@ export function renderChatLine(m, ctx) {
   // A <template> holds it as inert content: not shown, not in textContent.
   const sourceTemplate = m.text ? `<template class="message-md-source">${esc(m.text)}</template>` : ''
   let bodyText = `<span class="message-body${isLongMsg ? ' message-long' : ''}"${marksAttr}>${sourceTemplate}${displayText}</span>`
+  if (m.metadata?.requested_project && ctx.viewerIsHuman && m.recipients?.includes(ctx.viewerId)) {
+    bodyText += ` <button type="button" class="fleet-unread-rail-act" data-review-move="${esc(m.metadata.requested_project)}">Review move…</button>`
+  }
   // Provenance chip: a message body baked from a file section (chat/amend with
   // file+section) carries metadata.source = { file, section }. Show a subtle
   // "from <file> §<section>" chip so the reader can see/open the source. Reuses

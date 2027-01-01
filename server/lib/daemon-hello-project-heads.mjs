@@ -1,5 +1,6 @@
 import { join } from 'node:path'
 import { createSourceGitStore } from './source-git-store.mjs'
+import { sourceStartupOrder } from '../../shared/source-startup-order.mjs'
 
 const HEAD_READ_CONCURRENCY = 4
 
@@ -11,6 +12,7 @@ export async function sendDaemonHelloProjectHeads({
   projectRows,
   sourceBindings,
   projectsDir,
+  isViewed = () => false,
   createGitStore = createSourceGitStore,
   startTiming = () => null,
 }) {
@@ -22,6 +24,9 @@ export async function sendDaemonHelloProjectHeads({
   const eligible = projectRows
     .map((project, index) => ({ project, index }))
     .filter(({ project }) => boundProjects.has(project.name))
+  const viewed = new Set([...boundProjects].filter(isViewed))
+  const rank = sourceStartupOrder(viewed)
+  eligible.sort((a, b) => rank(a.project, b.project))
   const isCurrentSocket = () => ws.readyState === 1 && daemonConnections.get(daemonKey) === ws
   let next = 0
   let failed = false

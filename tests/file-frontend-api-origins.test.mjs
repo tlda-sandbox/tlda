@@ -78,15 +78,32 @@ function loadHistory(fetch, logger) {
   }, { fetch })
 }
 
+const loadLiveSession = fetch => load('livekit/liveSession.ts', {
+  '../activeConfig': config, './callVideoPlace.ts': { setVideoPlace() {} },
+}, { fetch })
+
 test('shadow history and LiveKit probes use configured origins', async () => {
   const calls = []
   const fetch = async url => { calls.push(url); return { ok: true, json: async () => ({ configured: false }) } }
   const history = loadHistory(fetch, {})
   await history.fetchShadowTimeBounds('project')
   assert.equal(calls.pop(), store + '/api/projects/project/history/shadow/bounds')
-  const live = load('livekit/liveSession.ts', { '../activeConfig': config }, { fetch })
+  const live = loadLiveSession(fetch)
   await live.probeLiveSessionConfig()
   assert.equal(calls.pop(), database + '/api/livekit/config')
+})
+
+test('a refused LiveKit config check can be retried from the voice control', async () => {
+  let attempts = 0
+  const fetch = async () => ++attempts === 1 ? { ok: false } : { ok: true, json: async () => ({ configured: true }) }
+  const live = loadLiveSession(fetch)
+  assert.equal(await live.probeLiveSessionConfig(), false)
+  assert.equal(live.getLiveSession().configProbeFailed, true)
+  live.toggleVoice()
+  await live.probeLiveSessionConfig()
+  assert.equal(attempts, 2)
+  assert.equal(live.getLiveSession().configProbeFailed, false)
+  assert.equal(live.getLiveSession().voiceIntent, true)
 })
 
 function logSink() {

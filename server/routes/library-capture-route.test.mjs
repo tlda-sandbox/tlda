@@ -213,7 +213,7 @@ test('project library capture routes save immutable versions, clip svg-page+ink,
       assert.equal(svg1Res.status, 200)
       assert.match(svg1Res.headers.get('content-type') || '', /image\/svg\+xml/i)
       assert.equal(svg1Res.headers.get('x-content-type-options'), 'nosniff')
-      assert.equal(svg1Res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; sandbox")
+      assert.equal(svg1Res.headers.get('content-security-policy'), "default-src 'none'; style-src 'unsafe-inline'; font-src data:; img-src data:; sandbox")
       const svg1Text = await svg1Res.text()
       assert.match(svg1Text, /T\(S\) bends v1/)
       assert.doesNotMatch(svg1Text, /OFF_SELECTION_NEVER_LEAK/)

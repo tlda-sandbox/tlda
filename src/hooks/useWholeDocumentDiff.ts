@@ -6,6 +6,7 @@ import { diffHtmlPages } from '../htmlCompare'
 import { beginJump } from '../canvasJump'
 import { drawInThisTab, eraseMarks } from './columnHandle'
 import { recordPlaceDeparture } from '../placeStack'
+import { keepColumns, keptColumns } from '../columns/keptColumns'
 import { PAGE_GAP, PAGE_HEIGHT, TARGET_WIDTH } from '../layoutConstants'
 
 export function displayedPublication(editor: Editor | null) {
@@ -45,7 +46,8 @@ export function useWholeDocumentDiff(
   const pageCount = pages.length
   const occurrence = useValue('whole-diff-current-occurrence', () => displayedPublication(editorRef.current), [editorRef.current])
   const { commitHash, sourceRevision, acceptSeq, buildReadyAt } = occurrence ?? {}
-  const [visible, setVisible] = useState(false)
+  const [visible, setVisible] = useState(() => !!keptColumns(projectName)?.diff)
+  useEffect(() => { keepColumns(projectName, { diff: visible }) }, [projectName, visible])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [progress, setProgress] = useState('')

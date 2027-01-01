@@ -114,6 +114,13 @@
   right: 0;
 }
 
+/* An editor has its own controls in these corners, so the window's go above it. */
+.annotation-viewer--source .annotation-viewer-canvas { box-sizing: border-box; padding-top: 24px; }
+.annotation-viewer--source .annotation-viewer-nav-btn { width: 24px; height: 24px; color: rgba(140, 140, 140, 0.5); }
+.annotation-viewer--source .annotation-viewer-nav-btn svg { top: 6px; left: 6px; width: 12px; height: 12px; }
+.annotation-viewer--source .annotation-viewer-nav-btn:hover { color: rgba(140, 140, 140, 1); }
+.annotation-viewer--source .annotation-viewer-move { left: 24px; right: 24px; height: 24px; }
+
 /* Move strip: the top edge between the two corner buttons. Faint, like the
    buttons; it shows on hover so it can be found. */
 .annotation-viewer-move {

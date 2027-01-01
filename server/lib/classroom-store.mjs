@@ -149,7 +149,6 @@ export class ClassroomStore {
         transports_json TEXT,
         label TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        last_used_at TEXT,
         revoked_at TEXT,
         UNIQUE(course_id, rp_id, credential_id)
       );
@@ -171,6 +170,10 @@ export class ClassroomStore {
       CREATE INDEX IF NOT EXISTS idx_classroom_webauthn_challenges_expires
         ON classroom_webauthn_challenges(expires_at);
     `)
+    if (this.db.pragma('table_info(classroom_passkeys)').some(column => column.name === 'last_used_at')) {
+      // Older servers still select this column if a deployment is rolled back.
+      this.db.exec('UPDATE classroom_passkeys SET last_used_at=NULL WHERE last_used_at IS NOT NULL')
+    }
     const courseColumns = new Set(this.db.pragma('table_info(courses)').map(column => column.name))
     if (!courseColumns.has('preferred_name')) this.db.exec('ALTER TABLE courses ADD COLUMN preferred_name TEXT')
     if (!courseColumns.has('pronouns')) this.db.exec('ALTER TABLE courses ADD COLUMN pronouns TEXT')
@@ -269,6 +272,15 @@ export class ClassroomStore {
       course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
       id TEXT NOT NULL, title TEXT NOT NULL, out_at TEXT NOT NULL, due_at TEXT NOT NULL, PRIMARY KEY (course_id, id)
     )`)
+    // Student IDs include the university login. Give shared names a separate
+    // address which can safely be passed to another member of the class.
+    if (!studentColumns.has('profile_id')) this.db.exec('ALTER TABLE students ADD COLUMN profile_id TEXT')
+    if (!studentColumns.has('picture')) this.db.exec('ALTER TABLE students ADD COLUMN picture TEXT')
+    if (!studentColumns.has('share_profile')) this.db.exec('ALTER TABLE students ADD COLUMN share_profile INTEGER NOT NULL DEFAULT 0')
+    this.db.exec(`
+      UPDATE students SET profile_id=lower(hex(randomblob(16))) WHERE profile_id IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS idx_students_profile ON students(profile_id);
+    `)
     if (!studentColumns.has('university_login')) this.db.exec('ALTER TABLE students ADD COLUMN university_login TEXT')
     if (!studentColumns.has('layer_scope')) this.db.exec("ALTER TABLE students ADD COLUMN layer_scope TEXT NOT NULL DEFAULT 'student' CHECK (layer_scope IN ('student','common'))")
     this.db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_students_course_login ON students(course_id, university_login) WHERE university_login IS NOT NULL')
@@ -408,24 +420,27 @@ export class ClassroomStore {
 
   upsertStudent({ id, courseId, displayName, preferredName, pronouns, enrollmentToken, active = true, layerScope = 'student' }) {
     if (!STUDENT_LAYER_SCOPES.has(layerScope)) throw new Error(`invalid student layer scope: ${layerScope}`)
-    const existing = this.getStudent(id)
     const nextPreferredName = String(preferredName ?? displayName ?? '').trim()
     if (!nextPreferredName) throw new Error('preferred name is required')
-    const nextPronouns = pronouns === undefined ? (existing?.pronouns || null) : (String(pronouns ?? '').trim() || null)
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,layer_scope) VALUES (?,?,?,?,?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET course_id=excluded.course_id, display_name=excluded.display_name,
-      preferred_name=excluded.preferred_name, pronouns=excluded.pronouns,
-      enrollment_token_hash=excluded.enrollment_token_hash, active=excluded.active, layer_scope=excluded.layer_scope`)
-      .run(id, courseId, nextPreferredName, nextPreferredName, nextPronouns, tokenHash, active ? 1 : 0, layerScope)
+    // An enrollment belongs to one course. Constrain the write itself and
+    // read back the student only when the insert or update actually happened.
+    const { changes } = this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,layer_scope,profile_id) VALUES (?,?,?,?,?,?,?,?,lower(hex(randomblob(16))))
+      ON CONFLICT(id) DO UPDATE SET display_name=excluded.display_name, preferred_name=excluded.preferred_name,
+      pronouns=CASE WHEN ? THEN students.pronouns ELSE excluded.pronouns END,
+      enrollment_token_hash=excluded.enrollment_token_hash, active=excluded.active, layer_scope=excluded.layer_scope
+      WHERE students.course_id=excluded.course_id`)
+      .run(id, courseId, nextPreferredName, nextPreferredName, String(pronouns ?? '').trim() || null,
+        tokenHash, active ? 1 : 0, layerScope, Number(pronouns === undefined))
+    if (!changes) throw Object.assign(new Error('Student ID unavailable'), { code: 'STUDENT_ID_UNAVAILABLE' })
     return this.getStudent(id)
   }
 
   registerStudent({ courseId, preferredName, pronouns = null, universityLogin, enrollmentToken, personId = crypto.randomUUID(), madeUp = false }) {
     const id = `${courseId}:${universityLogin}`
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login,person_id,made_up)
-      VALUES (?,?,?,?,?,?,1,?,?,?)`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin, personId, madeUp ? 1 : 0)
+    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login,person_id,made_up,profile_id)
+      VALUES (?,?,?,?,?,?,1,?,?,?,lower(hex(randomblob(16))))`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin, personId, madeUp ? 1 : 0)
     return this.getStudent(id)
   }
 
@@ -739,7 +754,7 @@ export class ClassroomStore {
   listPasskeys({ courseId, principalType, principalId }) {
     return this.db.prepare(`SELECT id, course_id AS courseId, principal_type AS principalType,
       principal_id AS principalId, credential_id AS credentialId, rp_id AS rpId,
-      transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
+      transports_json AS transportsJson, label, created_at AS createdAt
       FROM classroom_passkeys
       WHERE ${PASSKEYS_OF_ONE} AND revoked_at IS NULL
       ORDER BY created_at DESC`).all({ courseId, principalType, principalId }).map((row) => ({
@@ -752,7 +767,6 @@ export class ClassroomStore {
       transports: row.transportsJson ? JSON.parse(row.transportsJson) : [],
       label: row.label,
       createdAt: row.createdAt,
-      lastUsedAt: row.lastUsedAt,
     }))
   }
 
@@ -791,7 +805,6 @@ export class ClassroomStore {
         transports: cleanTransports,
         label: cleanLabel,
         createdAt,
-        lastUsedAt: null,
       }
     })()
   }
@@ -800,7 +813,7 @@ export class ClassroomStore {
     const row = this.db.prepare(`SELECT id, course_id AS courseId, principal_type AS principalType,
       principal_id AS principalId, user_handle AS userHandle, credential_id AS credentialId,
       rp_id AS rpId, public_key_jwk AS publicKeyJwk, alg, sign_count AS signCount,
-      transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
+      transports_json AS transportsJson, label, created_at AS createdAt
       FROM classroom_passkeys
       WHERE (course_id=@courseId OR principal_type='student') AND rp_id=@rpId AND credential_id=@credentialId AND revoked_at IS NULL
       ORDER BY course_id=@courseId DESC`)
@@ -813,9 +826,9 @@ export class ClassroomStore {
     }
   }
 
-  recordPasskeyUse({ id, signCount, usedAt = new Date().toISOString() }) {
-    this.db.prepare(`UPDATE classroom_passkeys SET sign_count=?, last_used_at=? WHERE id=? AND revoked_at IS NULL`)
-      .run(signCount, usedAt, id)
+  recordPasskeyUse({ id, signCount }) {
+    this.db.prepare(`UPDATE classroom_passkeys SET sign_count=? WHERE id=? AND revoked_at IS NULL`)
+      .run(signCount, id)
   }
 
   revokePasskey({ id, courseId, principalType, principalId, revokedAt = new Date().toISOString() }) {
@@ -892,6 +905,10 @@ export class ClassroomStore {
       FROM assignments WHERE solutions_doc_key=? OR source_doc_key=? ORDER BY due_at`).all(docKey, docKey)
   }
 
+  /** Does any course use this document? Its students may write on its shared layer. */
+  isCourseDoc(docKey) {
+    return !!this.db.prepare('SELECT 1 FROM assignments WHERE ? IN (solutions_doc_key, template_doc_key, source_doc_key, handout_doc_key)').get(docKey)
+  }
   assignmentsForHandoutDoc(docKey) {
     if (!docKey) return []
     return this.db.prepare('SELECT id,course_id AS courseId,template_file AS templateFile FROM assignments WHERE handout_doc_key=?').all(docKey)

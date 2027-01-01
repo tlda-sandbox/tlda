@@ -30,7 +30,7 @@ import { beginJump } from '../canvasJump'
 import { allLabels } from '../sourceMap'
 import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
-import { composerFontSize, focusSilencesTickers, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
+import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
@@ -54,40 +54,32 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, restartRecording, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
-  buildMovedProjectUrl,
-  detectDirectMoveRequest,
+  getRoomyFocus,
+  roomyConversation,
+  setRoomyFocus,
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
-  getSimulatedAgentMove,
   isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
-  mergeDictationIntoDraft,
+  insertDictation,
   mintConversationalChatAgent,
   partitionConversationalEvents,
-  recordSimulatedAgentMove,
   resolveChatPresentation,
   setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
-  SIMULATED_MOVE_STEPS,
   subscribeChatPresentation,
   subscribeConversationalTrial,
   type ChatPresentation,
   type ChatSurface,
-  type MoveLifecycleState,
   type PendingFreshMint,
-  type ProjectMoveChoice,
-  type SimulatedMovedAgentRecord,
 } from '../fleet/conversationalMode'
 import {
   ConversationalActivityBar,
-  ConversationalDictationBar,
-  ConversationalDirectMoveCard,
   ConversationalHeader,
-  ConversationalMoveSheet,
   type ConversationalAgentChoice,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
@@ -116,6 +108,7 @@ import {
 import { collapseLandingScrollTop, isReaderInputInFlight } from './chatViewportAnchor.mjs'
 import { measureCssScale } from './anchoredScrollPhysics.mjs'
 import { useProjectPreambleMacros } from '../fleet/useProjectPreambleMacros'
+import { watchRejectedOutboxChats } from '../fleet/fleet-data.mjs'
 // @ts-ignore — vanilla JS module
 import {
   FLEET_TEAM_FROM_ROLE,
@@ -139,7 +132,7 @@ import { ACTIVITY_DELIVERY_STAGES } from '../../shared/activity-delivery-counter
 import { chatFilterAgentRows, fleetAgentExactName, fleetAgentListed, formatFleetAgentSpawnOptions, getFleetAgentNickColor } from './FleetAgentDirectoryModel'
 import { clickColumn, normalizeAgentsView, type AgentPanelView } from './fleet-agent-panel-order'
 import { choiceTaskChips } from './fleet-task-inbox.mjs'
-import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
+import { answerChoiceTask, dismissChoiceTask, useFleetAgents, useFleetAgentsSelection, useFleetChatAgents, useFleetEvents, useFleetIdentity, useFleetTasks, useFleetThinking, useFleetCompacting, useFleetContext, useFleetStatusTargets, useFleetFilterHasMatchingAgent, useSuggestions, clearGroup, sendMessage, receiveFilterEvents, resolveFleetAgentLabelIds, ensureFleetAgentsHeld, fetchRecentCorrespondents, findAgentsByName, findFleetAgents, loadAwakeFleetAgents, loadNextAgentsPage, injectOptimisticEvent, updateOptimisticEvent, removeOptimisticEvent, searchFleet, getFleetSearchContinuation } from '../fleet-data-adapter'
 import { rankSearchResults } from '../fleet/search-query'
 import { semanticSearchRequest, threadSearchRequests } from '../fleet/thread-search-request.mjs'
 // @ts-ignore — vanilla JS module
@@ -153,6 +146,7 @@ import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
 import { dropPillOnTarget, commitRegisteredChatFilterDrop, chatInsertBus, filterDropPreview, chipContentStore, focusExistingAgentChat, defaultAgentChatTarget } from './FleetPillShape'
 import { fleetFilterForPillDrop } from './fleet-pill-drop-filter'
+import { applyFilterPreviewWithIntent, type FleetChatShapeRecord, type FleetFilterIntentEditor } from './fleet-filter-intent-telemetry'
 import {
   addedPreviewTerms,
   buildFilterPreview,
@@ -167,7 +161,7 @@ import {
 } from './fleet-filter-drop-preview'
 import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
-import { useHeldOrder } from './held-order'
+import { useHeldRows } from './held-order'
 
 import { FleetPanelButtonGroup, type PanelMaximizeControl } from './FleetPanelChrome'
 import { ChatToFile } from './ChatToFile'
@@ -233,22 +227,25 @@ import {
   FleetAgentDirectoryList,
   FleetAgentDirectoryNameColumn,
   getFleetAgentDirectoryRows,
+  toFleetAgentDirectoryRow,
   fleetAgentLabelColor,
 } from './FleetAgentDirectoryRow'
+import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, AgentMoveReview, moveProjectRows, useAgentProjectMove } from './AgentProjectMove'
 import {
   clearChatDisplayedUnreadSenders,
-  enlargeUnreadRail,
-  expandUnreadRailToCompact,
   finishUnreadRailDrag,
-  foldUnreadRail,
   getSharedDisplayedUnreadSenders,
   getUnreadAgentRailRows,
   INITIAL_UNREAD_RAIL_STATE,
   normalizeUnreadRailVisibilityMode,
+  nextUnreadRailMode,
   resetUnreadRailIfEmpty,
+  sizeUnreadRail,
+  UNREAD_RAIL_MODES,
   setChatDisplayedUnreadSenders,
   shouldShowUnreadRail,
   subscribeDisplayedUnreadSenders,
+  type UnreadRailMode,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
 import { isUnreadForMe } from '../fleet/inbox-threads'
@@ -440,6 +437,9 @@ function addTap(el: Element | null | undefined, fn: (e: Event) => void) {
     fn(e)
   })
 }
+
+/** Roomy's text, in px over Font size in Settings. */
+const ROOMY_TEXT_STEP = 2
 
 /** What can be open over a chat and closes on Escape: a picture, an agent's
  *  mode menu, a link's preview, a Conversational menu, an agent's card. */
@@ -1670,6 +1670,34 @@ function ContextBadge({ percent }: { percent?: number }) {
   )
 }
 
+type VoiceStripStatus = { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null }
+
+function VoiceStrip({ voiceStatus }: { voiceStatus: VoiceStripStatus }) {
+  const VoiceStatusElement = voiceStatus?.action ? 'button' : 'span'
+  return (
+    <VoiceStatusElement
+      className="fleet-voice-strip"
+      data-voice-strip={voiceStatus.action ?? 'info'}
+      title={voiceStatus.title ?? undefined}
+      type={voiceStatus.action ? 'button' : undefined}
+      onPointerDown={voiceStatus.action ? (e: React.PointerEvent<HTMLElement>) => e.stopPropagation() : undefined}
+      onMouseDown={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
+        // Keep focus off the textarea so tapping resume/details never opens a
+        // mobile keyboard. Cancelling touch pointerdown also loses the tap in WebKit.
+        e.preventDefault()
+      } : undefined}
+      onClick={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
+        e.stopPropagation()
+        e.preventDefault()
+        activateVoiceIndicatorStatus()
+      } : undefined}
+      style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
+    >
+      {voiceStatus.text}
+    </VoiceStatusElement>
+  )
+}
+
 /**
  * ThinkingStatus — one status line per agent (thinking / compacting /
  * hibernating). The slot reserves one row of height unconditionally so the line
@@ -1689,7 +1717,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   itemCount: number
   escalationState?: Record<string, { level: number; confirmed: number }>
   suggestions: Suggestion[]
-  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | null } | null
+  voiceStatus?: VoiceStripStatus | null
 }) {
   // Build status display from server-authoritative agent status field.
   // thinkingAgents/compactingAgents are pre-filtered to chat targets and provide elapsed timestamps.
@@ -1756,27 +1784,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
     })
   }, [statusKeysStr])
 
-  const voiceStatusEl = voiceStatus ? (
-    <span
-      className="fleet-voice-strip"
-      data-voice-strip={voiceStatus.action ?? 'info'}
-      title={voiceStatus.title ?? undefined}
-      onPointerDown={voiceStatus.action ? (e) => {
-        // Keep focus off the textarea so tapping resume/details never opens a
-        // mobile keyboard or steals focus from reading.
-        e.stopPropagation()
-        e.preventDefault()
-      } : undefined}
-      onClick={voiceStatus.action ? (e) => {
-        e.stopPropagation()
-        e.preventDefault()
-        activateVoiceIndicatorStatus()
-      } : undefined}
-      style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
-    >
-      {voiceStatus.text}
-    </span>
-  ) : null
+  const voiceStatusEl = voiceStatus ? <VoiceStrip voiceStatus={voiceStatus} /> : null
 
   return (
     <div style={{
@@ -2023,6 +2031,7 @@ function makeCtx(agents: any[], tasks: any[], preambleMacros: Record<string, str
   }
   return {
     viewerIsHuman,
+    viewerId: getHumanId(),
     agentLabel,
     agentFullName,
     agentPrettyName,
@@ -2560,68 +2569,67 @@ function readerIsAwayFromTail(log: HTMLElement | null) {
   return !!log && !log.hasAttribute('data-chat-tail-pinned')
 }
 
-function ActivityFoldControls({ host, deadline, onCollapse, onExpire, onKeepOpen }: {
-  host: HTMLElement
-  deadline: number
-  onCollapse: (event: React.SyntheticEvent) => void
-  onExpire: () => void
-  onKeepOpen: () => void
-}) {
-  const badge = host.querySelector(':scope > .activity-detail > .activity-badge')
-  const stop = useRef<() => void>(() => {})
-  const [seconds, setSeconds] = useState<number | null>(null)
-  useLayoutEffect(() => {
-    let timer: ReturnType<typeof setTimeout>
-    let returned: MutationObserver | undefined
-    stop.current = () => {
-      clearTimeout(timer)
-      returned?.disconnect()
-    }
-    const expire = () => {
-      stop.current()
-      setSeconds(null)
-      onExpire()
-    }
-    const tick = () => {
-      const left = deadline - historyNow()
-      if (left > 0) {
-        setSeconds(Math.ceil(left / 1000))
-        // A history copy's clock runs at its own speeds, stops and is dragged.
-        timer = setTimeout(tick, hasHistoryClock ? 200 : left % 1000 || 1000)
-        return
-      }
-      // Folding under a reader who has scrolled up either moves the text they
-      // are reading or leaves blank space below the last line. Wait until the
-      // chat is following again, when the last line holds the bottom. Every
-      // waiting card hears that together, so they fold in one frame. The
-      // button keeps its width without the count: it floats beside the text,
-      // which would wrap again.
-      const log = host.closest<HTMLElement>('.fleet-chat-log-anchored')
-      if (!log || !readerIsAwayFromTail(log)) return expire()
-      setSeconds(0)
-      returned = new MutationObserver(() => { if (!readerIsAwayFromTail(log)) expire() })
-      returned.observe(log, { attributes: true, attributeFilter: ['data-chat-tail-pinned'] })
-    }
-    tick()
-    return () => stop.current()
-  }, [deadline, host, onExpire])
-  const finish = (action: () => void) => {
-    stop.current()
-    setSeconds(null)
-    action()
+// A card waiting for its reader folds when they are back at the newest message.
+// One too far above to be drawn there can't fold itself, so as they leave, what
+// was due is no longer open, and it is folded when it is next drawn.
+function forgetDueActivityCards(expandedRows: Set<string>, activityAutoFoldSeconds: number) {
+  for (const key of expandedRows) {
+    if (!key.startsWith('["auto-open"')) continue
+    if (JSON.parse(key)[2] + activityAutoFoldSeconds * 1000 <= historyNow()) expandedRows.delete(key)
   }
-  const keepOpen = (event: React.SyntheticEvent) => {
+}
+
+function mountActivityFoldCountdown(host: HTMLElement, deadline: number, onExpire: () => void, onKeepOpen: () => void) {
+  const badge = host.querySelector(':scope > .activity-detail > .activity-badge')
+  const cancel = host.ownerDocument.createElement('button')
+  cancel.type = 'button'
+  cancel.className = 'activity-fold-keep-open'
+  cancel.setAttribute('aria-label', 'Cancel automatic collapse')
+  cancel.title = 'Keep this activity open'
+  cancel.textContent = 'Cancel'
+  const count = host.ownerDocument.createElement('span')
+  cancel.append(count)
+  badge?.append(cancel)
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let returned: MutationObserver | undefined
+  const stop = () => {
+    clearTimeout(timer)
+    returned?.disconnect()
+    cancel.removeEventListener('pointerup', keepOpen)
+    cancel.removeEventListener('click', keepOpenWithKeyboard)
+    cancel.remove()
+  }
+  const keepOpen = (event: MouseEvent) => {
     stopEventPropagation(event)
-    finish(onKeepOpen)
+    stop()
+    onKeepOpen()
     if (event.type === 'click') host.querySelector<HTMLElement>(':scope > .fold-collapse-shell > button')?.focus({ preventScroll: true })
   }
-  return <>
-    <LcCollapseButton host={host} onCollapse={(event: React.SyntheticEvent) => finish(() => onCollapse(event))} />
-    {seconds !== null && badge && createPortal(<button type="button" className="activity-fold-keep-open"
-      aria-label="Cancel automatic collapse" title="Keep this activity open"
-      onPointerUp={keepOpen} onClick={event => { if (event.detail === 0) keepOpen(event) }}>Cancel
-      <span style={seconds > 0 ? undefined : { visibility: 'hidden' }}> · {seconds || 1}s</span></button>, badge)}
-  </>
+  const keepOpenWithKeyboard = (event: MouseEvent) => { if (event.detail === 0) keepOpen(event) }
+  cancel.addEventListener('pointerup', keepOpen)
+  cancel.addEventListener('click', keepOpenWithKeyboard)
+  const expire = () => {
+    stop()
+    onExpire()
+  }
+  const tick = () => {
+    const left = deadline - historyNow()
+    if (left > 0) {
+      count.textContent = ` · ${Math.ceil(left / 1000)}s`
+      // History can pause, change speed, or jump ahead.
+      timer = setTimeout(tick, hasHistoryClock ? 200 : left % 1000 || 1000)
+      return
+    }
+    // Keep the same width while waiting for the reader to return to the tail.
+    const log = host.closest<HTMLElement>('.fleet-chat-log-anchored')
+    if (!log || !readerIsAwayFromTail(log)) return expire()
+    count.textContent = ' · 1s'
+    count.style.visibility = 'hidden'
+    returned = new MutationObserver(() => { if (!readerIsAwayFromTail(log)) expire() })
+    returned.observe(log, { attributes: true, attributeFilter: ['data-chat-tail-pinned'] })
+  }
+  tick()
+  return stop
 }
 
 function setReasoningExpanded(fold: HTMLElement, open: boolean) {
@@ -2766,7 +2774,8 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
     if (kind === 'activity-prose') {
       control = fold.querySelector(':scope > .activity-header')
       const liveAt = Number(fold.dataset.liveActivityAt)
-      if (activityAutoFoldSeconds > 0 && liveAt > 0 && !expandedRows.has(key) && !expandedRows.has(closedKey)) {
+      const work = fold.classList.contains('roomy-work')
+      if (!work && activityAutoFoldSeconds > 0 && liveAt > 0 && !expandedRows.has(key) && !expandedRows.has(closedKey)) {
         const proposed = liveAt + activityAutoFoldSeconds * 1000
         // The row is drawn again on every arrival in its group. A card still
         // open for its countdown stays open while the reader is scrolled up,
@@ -2786,6 +2795,12 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       if (expandedRows.has(key) || deadline) setActivityProseExpanded(fold, true)
       clicked = event => {
         event.stopPropagation()
+        if (work) {
+          const open = fold.classList.contains('collapsed')
+          setActivityProseExpanded(fold, open)
+          remember(open)
+          return
+        }
         setActivityProseExpanded(fold, true)
         expandedRows.delete(closedKey)
         remember(true)
@@ -2838,11 +2853,13 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       control?.addEventListener('pointerdown', stopActivityPress)
       control?.addEventListener('pointerup', stopActivityPress)
     }
+    let stopCountdown: (() => void) | undefined
     const onCollapse = (event: any) => {
       stopEventPropagation(event)
       const scroller = foldScroller(fold)
       const keepTail = kind === 'activity-prose' && scroller?.hasAttribute('data-chat-tail-pinned')
       const controlY = keepTail ? null : collapseControlY(shell.querySelector('.semantic-operation-collapse') as HTMLElement | null)
+      stopCountdown?.()
       if (control) remember(false)
       if (kind === 'activity-prose') {
         expandedRows.add(closedKey)
@@ -2861,21 +2878,12 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       expandedRows.delete(autoOpenKey)
       closeFold(fold, kind)
     }
-    let reactRoot: ReturnType<typeof createRoot> | undefined
     let unmountNative: (() => void) | undefined
-    if (resultPortals) {
-      const button = deadline
-        ? <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
-            onExpire={onExpire} onKeepOpen={() => remember(true)} />
-        : <LcCollapseButton host={fold} onCollapse={onCollapse} />
-      resultPortals.push(createPortal(button, shell, key))
-    } else if (deadline) {
-      reactRoot = createRoot(shell)
-      reactRoot.render(
-        <ActivityFoldControls host={fold} deadline={deadline} onCollapse={onCollapse}
-          onExpire={onExpire} onKeepOpen={() => remember(true)} />,
-      )
-    } else {
+    // The Roomy heading remains the toggle when open.
+    const usesFloatingControl = !fold.classList.contains('roomy-work')
+    if (usesFloatingControl && resultPortals) {
+      resultPortals.push(createPortal(<LcCollapseButton host={fold} onCollapse={onCollapse} />, shell, key))
+    } else if (usesFloatingControl) {
       // Plain DOM button avoids spawning a React root + microtask layout flush
       // for every collapsed fold in every chat row.
       const nativeBtn = shell.ownerDocument.createElement('button')
@@ -2897,6 +2905,9 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         nativeBtn.remove()
       }
     }
+    // A row restores its folds in a layout effect. Native controls are
+    // removed immediately, before the same shell can be wired again.
+    if (deadline) stopCountdown = mountActivityFoldCountdown(fold, deadline, onExpire, () => remember(true))
     roots.push({ unmount: () => {
       control?.removeEventListener('click', clicked)
       if (kind === 'activity-prose') {
@@ -2905,7 +2916,7 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       }
       delete shell.dataset.foldMounted
       unmountNative?.()
-      reactRoot?.unmount()
+      stopCountdown?.()
     } })
   })
   return roots
@@ -3249,9 +3260,11 @@ export const ChatMessageRow = memo(function ChatMessageRow({
 
   useLayoutEffect(() => {
     if (!processed.includes('data-compare-passages=')) return
-    return addCompareContext(divRef.current!, itemKey, tldaRenderMarkdown)
+    // A source line break in the paper is a soft wrap.
+    return addCompareContext(divRef.current!, itemKey, (text, macros) => renderMarkdownUtil(esc(text), macros, { breaks: false }))
   }, [processed, itemKey])
 
+  const lastWorkText = useRef('')
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {
     const t0 = probe.isEnabled('chat') ? performance.now() : 0
@@ -3261,6 +3274,14 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     const reportedIds = reportedActivityIdsRef.current
     const newlyRendered: Array<{ from?: string; _dbId?: string; timestamp?: string }> = []
     el.querySelectorAll<HTMLElement>('.chat-activity-card').forEach(card => {
+      if (card.classList.contains('roomy-work')) {
+        const summary = card.querySelector<HTMLElement>('.activity-latest-prose')
+        const text = summary?.textContent || ''
+        if (summary && (lastWorkText.current || summary.classList.contains('roomy-live')) && lastWorkText.current !== text) {
+          summary.classList.add('roomy-updated')
+        }
+        lastWorkText.current = text
+      }
       if (!card.dataset.browserMountedAtMs) {
         card.dataset.browserMountedAtMs = String(mountedAtMs)
       }
@@ -3446,7 +3467,6 @@ type FleetChatMountedProps = {
   maximize?: PanelMaximizeControl
   senderDragCanvas?: FleetChatDragCanvas
   links?: Partial<ChatLinkActions>
-  projects?: readonly ProjectMoveChoice[]
   browseSidebarOpen?: boolean
   onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
@@ -3462,7 +3482,6 @@ function FleetChatInner({
   maximize,
   senderDragCanvas,
   links,
-  projects: providedProjects,
   onSelectConversationalAgent,
   showUnreadRail,
 }: FleetChatMountedProps & { showUnreadRail: boolean }) {
@@ -3569,7 +3588,6 @@ function FleetChatInner({
     const unsubPres = subscribeChatPresentation(bump)
     return () => { unsubTrial(); unsubPres() }
   }, [])
-  void convStoreTick
   const trialEnabled = isConversationalTrialEnabled({ prefEnabled: prefTrialEnabled })
   const primaryTargetRaw = sendTargets[0] || null
   const primaryAgent = useMemo(() => {
@@ -3579,6 +3597,9 @@ function FleetChatInner({
       ?? null
   }, [agentById, agents, primaryTargetRaw])
   const primaryAgentId = primaryAgent?.id ? String(primaryAgent.id) : primaryTargetRaw
+  const moveTarget = sendTargets.length === 1 && !primaryAgent?.human ? primaryAgent : null
+  const [moveReview, setMoveReview] = useState<{ id: string; project: string } | null>(null)
+  useEffect(() => setMoveReview(null), [filterKey, sendTargetsKey])
   const activeConversationalParticipantIds = useMemo(() => {
     const ids = new Set<string>()
     for (const target of sendTargets) {
@@ -3601,9 +3622,12 @@ function FleetChatInner({
     agentId: primaryAgentId,
     panelKey: String(shape.id),
   })
-  const isConversational = trialEnabled && presentation === 'conversational'
+  const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
+  const focusKey = JSON.stringify([surface, sendTargets.length === 1 ? primaryAgentId : filterKey])
+  const roomyFocus = useMemo(() => roomy ? getRoomyFocus(focusKey) : null, [roomy, focusKey, convStoreTick])
+  const isConversational = !roomy && surface === 'index' && trialEnabled && presentation === 'conversational'
   useEffect(() => {
-    if (!isConversational) return
+    if (!roomy) return
     activeConversationalChatCount += 1
     document.body.classList.add('conv-chat-active')
     return () => {
@@ -3612,44 +3636,12 @@ function FleetChatInner({
         document.body.classList.remove('conv-chat-active')
       }
     }
-  }, [isConversational])
+  }, [roomy])
   const [convDetailsOpen, setConvDetailsOpen] = useState(false)
   const [convCreatingChat, setConvCreatingChat] = useState(false)
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
   const [convPendingMint, setConvPendingMint] = useState<PendingFreshMint | null>(null)
   const [convComposerMultiline, setConvComposerMultiline] = useState(false)
-  const [convMoveOpen, setConvMoveOpen] = useState(false)
-  const [convMoveSimFailure, setConvMoveSimFailure] = useState(false)
-  const [convMoveState, setConvMoveState] = useState<MoveLifecycleState>({ status: 'idle' })
-  const [convPendingDirectMove, setConvPendingDirectMove] = useState<ProjectMoveChoice | null>(null)
-  const [convFetchedProjects, setConvFetchedProjects] = useState<ProjectMoveChoice[]>([])
-  const convMoveTimerRef = useRef<number | null>(null)
-  const availableMoveProjects = useMemo<readonly ProjectMoveChoice[]>(
-    () => (providedProjects && providedProjects.length > 0 ? providedProjects : convFetchedProjects),
-    [providedProjects, convFetchedProjects],
-  )
-  useEffect(() => {
-    if (!trialEnabled || (providedProjects && providedProjects.length > 0) || convFetchedProjects.length > 0) return
-    let cancelled = false
-    fetch('/api/projects')
-      .then(res => (res.ok ? res.json() : null))
-      .then(data => {
-        if (cancelled || !data) return
-        const entries = Array.isArray(data)
-          ? data.map((p: any) => ({ key: String(p.name || p.key || ''), title: String(p.title || p.name || p.key || '') }))
-          : Object.entries(data).map(([k, v]: [string, any]) => ({ key: k, title: String(v?.title || v?.name || k) }))
-        setConvFetchedProjects(entries.filter(p => p.key))
-      })
-      .catch(() => { /* project list fetch for canvas move dialog is best-effort */ })
-    return () => { cancelled = true }
-  }, [trialEnabled, providedProjects, convFetchedProjects.length])
-  useEffect(() => () => {
-    if (convMoveTimerRef.current !== null) window.clearTimeout(convMoveTimerRef.current)
-  }, [])
-  const [convMovedRecord, setConvMovedRecord] = useState<SimulatedMovedAgentRecord | null>(() => getSimulatedAgentMove(primaryAgentId))
-  useEffect(() => {
-    setConvMovedRecord(getSimulatedAgentMove(primaryAgentId))
-  }, [primaryAgentId, convStoreTick])
   const { statusTargetIds, hibernatingAgents } = useFleetStatusTargets(dnfFilter, frameId)
   // The chat owns its subscription-fed event buffer.
   const chatEventBufferKey = dnfFilter ? `chat:${shape.id}` : null
@@ -4015,13 +4007,13 @@ function FleetChatInner({
     activityGroupCache.current.clear()
   }
 
-  const { chatMessages, conversationalDetails, convHasRunningTool } = useMemo(() => {
+  const { chatMessages: messages, conversationalDetails, convHasRunningTool } = useMemo(() => {
     const chatSortTimer = probe.start('chat', 'chat-sort')
     const visible = visibleChatEvents(events, viewerIsHuman)
       .filter((m: any) => {
         const t = m.type
-        if (!isConversational && quietDmTraffic && quietTrafficHidesEvent(m)) return false
-        if (!isConversational && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
+        if (!roomyFocus && !isConversational && quietDmTraffic && quietTrafficHidesEvent(m)) return false
+        if (!roomyFocus && !isConversational && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
         return t === 'chat' || t === 'delegate' || t === 'task_done' || t === 'report' || t === 'activity' || t === 'kill-session' || t === 'interrupt' || t === 'terminal_attention' || t === 'terminal_card' || t === 'plan_approval' || t === 'timer'
       })
       .filter((m: any) => !m._timer) // skip legacy timer-expired messages (fired→_timerFired and cancelled→_timerCancelled still render)
@@ -4079,7 +4071,46 @@ function FleetChatInner({
       }
     })
     return { chatMessages: primary, conversationalDetails: mappedDetails, convHasRunningTool: hasRunningTool }
-  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds])
+  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
+  // Keep a quiet reply on screen if work resumes. Only remember answers
+  // still in this chat's window, and only for this visit.
+  const visit = useMemo(() => ({
+    shown: new Set<number>(), working: new Map<string, number>(),
+    lines: new Map() as ReturnType<typeof roomyConversation>['live'],
+    sent: null as { id: string; height: number; event: { _tempId?: string; _dbId?: number | string } } | null,
+  }), [focusKey])
+  const [quietTick, checkQuiet] = useState(0)
+  const working = useMemo(() => new Map([...thinkingAgents, ...compactingAgents]), [thinkingAgents, compactingAgents])
+  const transcript = useMemo(() => {
+    if (!roomyFocus) return null
+    const ended = new Set(hibernatingAgents)
+    for (const id of visit.working.keys()) if (!working.has(id)) ended.add(id)
+    return roomyConversation(messages, roomyFocus, {
+      reader: getHumanId(), working, ended, shown: visit.shown, previousLines: visit.lines, now: historyNow(),
+    })
+  }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
+  const chatMessages = transcript?.lines ?? messages
+  const sent = roomy && visit.sent
+  // The filtered echo carries the send id. The receipt binds the original
+  // event to its database id and drops its temporary id. Either can arrive
+  // first, and the space below the question must survive both and retries.
+  const sentItem = sent && chatMessages.find(m => m._tempId === sent.id
+    || (sent.event._dbId != null && m._dbId === sent.event._dbId))
+  const sentKey = sentItem && String(sentItem._dbId || sentItem._tempId)
+  const replySpace = useMemo(() => sent && sentKey ? { key: sentKey, height: sent.height } : undefined, [sent, sentKey])
+  useLayoutEffect(() => {
+    visit.working = working
+    visit.lines = transcript?.live ?? new Map()
+    if (transcript) visit.shown = new Set(transcript.lines
+      .filter(m => m._isText && !m._activity && m._dbId != null)
+      .map(m => m._dbId))
+  }, [visit, working, transcript])
+  const revisitAt = transcript?.revisitAt
+  useEffect(() => {
+    if (revisitAt == null || !Number.isFinite(revisitAt)) return
+    const timer = window.setTimeout(() => checkQuiet(tick => tick + 1), Math.max(0, revisitAt - historyNow()))
+    return () => window.clearTimeout(timer)
+  }, [revisitAt, quietTick])
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
 
@@ -4097,7 +4128,7 @@ function FleetChatInner({
   // Unread-per-sender for the rail (and the quiet single static dot on the
   // Conversational top-left thread-picker icon), read from the shared to-me
   // buffer only when either is active.
-  const watchOtherUnread = showUnreadRail || isConversational
+  const watchOtherUnread = showUnreadRail || roomy
   const railMe = railIdentity.name || railIdentity.id || ''
   const railEvents = useFleetEvents(
     watchOtherUnread ? unreadRailFilter(railMe) : null,
@@ -4209,7 +4240,10 @@ function FleetChatInner({
   // render between the indicator and the queue (they "jump the line"). The
   // status row is a real measured item so the anchored list remains the scroll
   // authority when status/suggestions change height.
-  type RawItem = { key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean }
+  type RawItem = {
+    key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean
+    turn?: boolean; afterGap?: boolean; own?: boolean; answer?: boolean; thinking?: string; choices?: Suggestion[]
+  }
   const msgLineCacheLimit = useMemo(
     () => Math.min(20_000, Math.max(1_000, chatMessages.length + 500)),
     [chatMessages.length],
@@ -4271,7 +4305,9 @@ function FleetChatInner({
       const aid = a0._dbId != null ? `db${a0._dbId}` : a0._tempId ? `tmp${a0._tempId}` : `${a0.from}:${a0.timestamp}`
       const key = `activity:${aid}`
       const groupSize = activityGroup.length
-      const cacheKey = activityGroupCacheKey(contentRenderKey, activityPreamble, activityMacros, activityGroup)
+      const active = a0._roomyWork === 'Working' ? transcript?.live.get(a0.from) : null
+      const roomyWork = !roomy ? null : active?.label || a0._roomyWork || ''
+      const cacheKey = activityGroupCacheKey(roomy ? `roomy:${!!active}:${roomyWork}:${contentRenderKey}` : contentRenderKey, activityPreamble, activityMacros, activityGroup)
       let html = activityGroupCache.current.get(cacheKey)
       const cached = html !== undefined
       if (html === undefined) {
@@ -4287,6 +4323,8 @@ function FleetChatInner({
         const card = renderActivityGroup(activityGroup, activityCtx, {
           proseFoldId: aid,
           foldReasoningOnly: activityAutoFoldSeconds > 0,
+          roomyWork,
+          liveWork: !!active,
         })
         html = card ? `<div class="chat-activity-inline-wrap">${card}</div>` : ''
         activityGroupCache.current.set(cacheKey, html)
@@ -4326,11 +4364,13 @@ function FleetChatInner({
     }
 
     let previousChatLineTimestamp: string | null = null
+    let previousSpeaker: string | null = null
     for (let i = 0; i < chatMessages.length; i++) {
       const m = chatMessages[i]
       if (m._activity) {
         if (activityGroup.length > 0 && (
           activityGroup[0].from !== m.from ||
+          activityGroup[0]._roomyWork !== m._roomyWork ||
           activityPreambleDoc(activityGroup[0]) !== activityPreambleDoc(m)
         )) flushActivity()
         activityGroup.push(m)
@@ -4563,7 +4603,6 @@ function FleetChatInner({
             textLength: String(renderM.text || '').length,
           })
         }
-        if (html && renderM.timestamp) previousChatLineTimestamp = renderM.timestamp
         chatLineCount++
         if (probe.isEnabled('chat')) {
           const dt = performance.now() - t0
@@ -4579,6 +4618,15 @@ function FleetChatInner({
         }
         if (html) {
           const item: RawItem = { key: itemKey, html }
+          if (roomy) {
+            item.own = m.from === ctx.viewerId
+            item.answer = !!m._isText
+            const followsWork = !!chatMessages[i - 1]?._roomyWork
+            item.turn = !followsWork && !!previousSpeaker && previousSpeaker !== m.from
+            item.afterGap = !followsWork && !!previousChatLineTimestamp && Date.parse(renderM.timestamp) - Date.parse(previousChatLineTimestamp) >= 5 * 60_000
+            previousSpeaker = m.from
+          }
+          if (renderM.timestamp) previousChatLineTimestamp = renderM.timestamp
           // Tag interrupt system_notices so they jump ahead of queued messages
           if (m._evType === 'system_notice' && m._isInterrupt) {
             item._interrupt = true
@@ -4617,7 +4665,7 @@ function FleetChatInner({
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary, roomy, transcript])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only
@@ -4733,9 +4781,25 @@ function FleetChatInner({
     if (firstQueuedIdx > 0) {
       items[firstQueuedIdx - 1] = { ...items[firstQueuedIdx - 1], _divider: true }
     }
-    items.push({ key: ANCHORED_STATUS_ITEM_KEY, html: '', _status: true })
+    if (!roomy) {
+      items.push({ key: ANCHORED_STATUS_ITEM_KEY, html: '', _status: true })
+    } else {
+      // A choice travels with its question. Standalone actions have no
+      // parent and stay available until resolved.
+      const lastQuestion = suggestionsPending.length ? items.map(item => item.own).lastIndexOf(true) : -1
+      for (const chip of suggestionsPending) {
+        const parent = chip.messageId == null ? items.length - 1 : items.findIndex(item => String(item.key) === String(chip.messageId))
+        if (parent < 0 || parent < lastQuestion) continue
+        const item = items[parent]
+        items[parent] = { ...item, choices: [...(item.choices || []), chip] }
+      }
+      for (const id of transcript?.thinking || []) {
+        if (statusTargetIds && !statusTargetIds.has(id)) continue
+        items.push({ key: 'thinking:' + id, html: '', thinking: id })
+      }
+    }
     return items
-  }, [rawItems])
+  }, [rawItems, roomy, suggestionsPending, transcript, statusTargetIds])
   const rawActivityItemKeys = useMemo(
     () => rawItems
       .filter(item => String(item.key).startsWith('activity:'))
@@ -4833,9 +4897,9 @@ function FleetChatInner({
     const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
     const beside = (shapeContainerRef.current || element).getBoundingClientRect()
     const at = element.getBoundingClientRect()
-    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId)
+    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId, 'press', { shapeId: String(shape.id), rect: beside })
       .catch(error => addToast({ title: `Could not open ${taskId}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
-  }, [addToast, editor])
+  }, [addToast, editor, shape.id])
 
   // A theorem, page or label recognized in the text of a message.
   const followRecognizedReference = useCallback((target: HTMLElement): boolean => {
@@ -5841,6 +5905,7 @@ function FleetChatInner({
   // This panel's composer text survives any shape recreation, and stays with
   // whom it was written to. See composerDraftStore.
   const composerDraftKey = chatDraftKey(shape.id, sendTargets)
+  useEffect(() => watchRejectedOutboxChats(composerDraftKey), [composerDraftKey, railIdentity.id])
   // Who the box sends to can also change within one conversation: the agent was
   // renamed, the agents list arrived, or the send target was picked by hand.
   const composerDraftHeldRef = useRef({ filterKey, untargeted: sendTargets.length === 0 })
@@ -5856,12 +5921,16 @@ function FleetChatInner({
   // Tracks which chat rows have been expanded (by item key) so the state
   // survives dangerouslySetInnerHTML re-renders.
   const expandedRowsRef = useRef<Set<string>>(new Set())
+  const onAtBottomChange = useCallback((next: boolean) => {
+    if (!next) forgetDueActivityCards(expandedRowsRef.current, activityAutoFoldSeconds)
+    setAtBottom(next)
+  }, [activityAutoFoldSeconds])
   useEffect(() => {
     setFleetEventsLiveTailPinned(shape.id, !userScrolledUpRef.current, chatEventBufferKey)
     return () => clearFleetEventsLiveTailPinned(shape.id, chatEventBufferKey)
   }, [shape.id, chatEventBufferKey])
 
-  const goToTail = useCallback((reason: string, detail?: { filterKey?: string }) => {
+  const goToTail = useCallback((reason: 'open' | 'filter-change' | 'jump-button', detail?: { filterKey?: string }) => {
     const prev = goToTailActiveRef.current
     if (prev) {
       // A new run supersedes the old one mid-flight; the old step aborts
@@ -5885,6 +5954,10 @@ function FleetChatInner({
     userScrolledUpRef.current = false
     viewportAnchorRef.current = null
     setFleetEventsLiveTailPinned(shape.id, true, chatEventBufferKey)
+    // MessageList already jumped once in its resetKey layout effect. The new
+    // run number cancels any older jump. Leave subsequent frames to the list
+    // so a drag during measurement stays where the reader left it.
+    if (reason === 'filter-change') return
     goToTailActiveRef.current = {
       run,
       reason,
@@ -6026,7 +6099,7 @@ function FleetChatInner({
       filterKey,
       bufferKey: chatEventBufferKey,
     })
-    goToTail('filter-change', { filterKey })
+    goToTail(first ? 'open' : 'filter-change', { filterKey })
   }, [filterKey, shape.id, goToTail, chatEventBufferKey])
 
   // Terminal card hover — mouseover on .lc-terminal-card shows the terminal overlay.
@@ -6075,7 +6148,7 @@ function FleetChatInner({
 
 	  const sendWithFailedRetry = useCallback(async (to: string, text: string, tempId: string, opts: any = {}, attempt = 1): Promise<boolean> => {
 	    try {
-	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId })
+	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId, keepOnRejection: attempt < 3 })
 	      if (result?.queued) {
 	        updateOptimisticEvent(tempId, { _failed: false, _queued: true }, chatEventBufferKey)
 	        return true
@@ -6173,6 +6246,13 @@ function FleetChatInner({
         e.stopPropagation()
         const tempId = dismissFailedBtn.dataset.dismissTempid
         if (tempId) removeOptimisticEvent(tempId)
+        return
+      }
+      const review = (e.target as HTMLElement).closest<HTMLElement>('button[data-review-move]')
+      if (review) {
+        e.stopPropagation()
+        const id = review.closest<HTMLElement>('[data-msg-from]')?.dataset.msgFrom
+        if (id && review.dataset.reviewMove) setMoveReview({ id, project: review.dataset.reviewMove })
         return
       }
       // Plan approval buttons
@@ -6823,6 +6903,8 @@ function FleetChatInner({
     () => classifyFleetComposerTrafficMode(filter, trafficMode, humanFilterLabel, composerAgentLabel),
     [filterKey, trafficMode, humanFilterLabel, composerAgentLabel],
   )
+  // Between you and one other: Roomy can leave out who is speaking.
+  const twoPeople = sendTargets.length === 1 && /^dm(-|$)/.test(composerTrafficMode)
   const selectComposerTrafficMode = useCallback((nextMode: ComposerTrafficFilterMode) => {
     if (!composerAgentLabel) return
     pendingFilterVoiceClaimRef.current = true
@@ -6835,6 +6917,18 @@ function FleetChatInner({
       },
     })
   }, [composerAgentLabel, editor, humanFilterLabel, shape.id, shape.type])
+  // Takes this chat to somebody else, showing as much as it shows now.
+  const moveChatToAgent = useCallback((name: string) => {
+    const chat = editor.getShape(shape.id) as unknown as FleetChatShapeRecord | undefined
+    if (!chat) return
+    pendingFilterVoiceClaimRef.current = true
+    editor.markHistoryStoppingPoint?.()
+    applyFilterPreviewWithIntent(
+      editor as unknown as FleetFilterIntentEditor, chat,
+      filterForFleetComposerTrafficMode(composerTrafficMode === 'agent' ? 'agent' : 'dm', humanFilterLabel, name) as [string, string][][],
+      null, undefined, { clearSendTargets: true },
+    )
+  }, [composerTrafficMode, editor, humanFilterLabel, shape.id])
   const cycleComposerTrafficMode = useCallback(() => {
     if (!composerAgentLabel) return
     selectComposerTrafficMode(nextFleetComposerTrafficMode(composerTrafficMode))
@@ -6848,22 +6942,13 @@ function FleetChatInner({
   // handler) so there's no memoization-induced staleness. Every submit trigger
   // uses this one path.
   const composerSend = (text: string, targets: string[]) => {
-    // In Conversational TLDA trial, detect direct move requests to the agent
-    // (e.g. "move yourself to <project>") and present the unified human-confirmed
-    // move card right beside the conversation without self-escalating permissions.
-    if (isConversational) {
-      const detectedMove = detectDirectMoveRequest(text, availableMoveProjects)
-      if (detectedMove) {
-        setConvPendingDirectMove(detectedMove)
-      }
-    }
     // The send gate lives below, after dispatch: the live path stays exactly as
     // it was, and only labels with no live match take the async branch.
     const dispatch = () => {
       clearComposerUploadFailures()
       expireClearedComposerDraft()
       const tempId = `opt-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      injectOptimisticEvent({
+      const event = {
         _tempId: tempId,
         type: 'chat',
         event_type: 'chat',
@@ -6875,10 +6960,17 @@ function FleetChatInner({
         text,
         timestamp: new Date().toISOString(),
         read: false,
-      }, chatEventBufferKey)
+      }
+      if (roomy && chatLogEl) {
+        const line = parseFloat(getComputedStyle(chatLogEl).fontSize) * 1.62
+        visit.sent = { id: tempId, event, height: Math.round(Math.min(chatLogEl.clientHeight / 3, 6 * line)) }
+      }
+      injectOptimisticEvent(event, chatEventBufferKey)
+      let queued = false
       const settlement = (async () => {
         const context = gatherViewerContext(editor, doc, shape.id, currentDocVersion(panel, editor))
-        if (context) await enrichContextWithSourceLines(context)
+        const viewportEdges = context?._viewportEdges
+        if (context) delete context._viewportEdges
         const bullets = consumeBulletContexts()
         if (bullets.length > 0 && context) {
           ;(context as any).bullets = bullets
@@ -6924,7 +7016,17 @@ function FleetChatInner({
           }
         }
         const refAttachments = buildRefAttachments(text, editor)
-        const sendOpts: any = context ? { context, _tempId: tempId } : { _tempId: tempId }
+        const sendOpts: any = {
+          context, _tempId: tempId, onQueued: () => { queued = true },
+          composer: { draftKey: composerDraftKey, bufferKey: chatEventBufferKey },
+        }
+        if (viewportEdges?.length) {
+          sendOpts.preparePayload = async (payload: { context: any }) => {
+            const enriched = { ...payload.context, _viewportEdges: viewportEdges }
+            await enrichContextWithSourceLines(enriched)
+            return { ...payload, context: enriched }
+          }
+        }
         if (refAttachments.length > 0) sendOpts.attachments = refAttachments
         if (doc?.projectName) sendOpts.preambleRef = { doc: doc.projectName, version: currentDocVersion(panel, editor) || null }
         // ONE send for the whole target set. `to` is a filter expression, so the
@@ -6932,7 +7034,7 @@ function FleetChatInner({
         // event, every recipient, instead of N independent sends nothing rejoins.
   	      return sendWithFailedRetry(targets.join('|'), text, tempId, sendOpts)
   	    })()
-  	    return { accepted: true as const, settlement }
+      return queued ? { accepted: true as const, settlement } : settlement
     }
     // The client roster is alive-only, so a send target with no roster match is
     // dead, missing, or mistyped — and dead is indistinguishable from unknown
@@ -7202,6 +7304,12 @@ function FleetChatInner({
   const [composerRecording, setComposerRecording] = useState(() => isRecording())
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
+  const voiceStatus = voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
+    text: voiceIndicator.stripText, title: voiceIndicator.stripTitle, action: voiceIndicator.stripAction,
+  } : null
+
+  // Dictation begun by the shortcut: its words appear in the box as you speak.
+  const convLiveVoice = composerRecording && voiceIndicator.isTarget
 
   const toggleComposerVoice = () => {
     const ta = inputRef.current as HTMLTextAreaElement | null
@@ -7212,64 +7320,70 @@ function FleetChatInner({
     toggleRecording()
   }
 
-  // --- Conversational deferred dictation (same audio stream & recognizer, hidden partial words) ---
-  const CONV_TRACE_BARS = 24
+  // --- Conversational dictation: the words stay hidden until you stop ---
+  // The waveform shares the space of the field, so the draft and its controls
+  // keep their places while listening.
   const [convDictating, setConvDictating] = useState(false)
-  const [convDictLevels, setConvDictLevels] = useState<number[]>(() => Array(CONV_TRACE_BARS).fill(0.06))
-  const [convDictElapsed, setConvDictElapsed] = useState(0)
-  const [convDictStatus, setConvDictStatus] = useState<{ kind: 'listening' | 'silence' | 'reconnecting' | 'error'; message: string }>({
-    kind: 'listening',
-    message: 'Listening…',
-  })
+  const [convDictFailure, setConvDictFailure] = useState<string | null>(null)
+  const [convDictRetry, setConvDictRetry] = useState(false)
+  const [convDictCapturing, setConvDictCapturing] = useState(false)
+  const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
+  const convMicFailure = convDictFailure || voiceStatus?.text
+  const showWave = convDictating && convDictCapturing && !convMicFailure
+  const convMicListening = convDictCapturing || (convLiveVoice && (voiceIndicator.glyphLabel === 'mic live' || voiceIndicator.glyph === 'waves'))
+  const convMicLabel = convMicNeedsTap ? 'Retry microphone'
+    : convMicListening ? 'Stop recording'
+    : convDictating || convLiveVoice ? 'Stop dictation' : 'Record'
+  const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convPreDictDraftRef = useRef('')
+  const convDictStoppingRef = useRef(false)
   const convDictBufferRef = useRef('')
-  const convDictStartedAtRef = useRef(0)
-  const convDictLastAudibleAtRef = useRef(0)
+  const convDictHeardAtRef = useRef(0)
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
-  const finishConversationalDictation = useCallback((mode: 'commit' | 'cancel') => {
+  const finishConversationalDictation = useCallback((then?: () => void, discard = false) => {
     if (!convDictatingRef.current) return
     convDictatingRef.current = false
+    convDictStoppingRef.current = true
     setConvDictating(false)
-    // Always stop/flush so any buffered trickle words land in convDictBufferRef
-    // before we release the accumulator and reveal the editable draft.
-    stopRecording()
-    if (convDictApplyRef.current) {
-      clearVoiceAccumulator(convDictApplyRef.current)
-      convDictApplyRef.current = null
+    setConvDictRetry(false)
+    setConvDictCapturing(false)
+    setConvDictFailure(null)
+    const putIn = () => {
+      convDictStoppingRef.current = false
+      // Always stop/flush so any buffered trickle words land in convDictBufferRef
+      // before we release the accumulator.
+      if (isRecording()) stopRecording()
+      if (convDictApplyRef.current) {
+        clearVoiceAccumulator(convDictApplyRef.current)
+        convDictApplyRef.current = null
+      }
+      const ta = inputRef.current as HTMLTextAreaElement | null
+      const words = convDictBufferRef.current
+      convDictBufferRef.current = ''
+      if (ta) {
+        if (!discard) insertDictation(ta, words)
+        setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
+      }
+      then?.()
     }
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    if (ta) {
-      const nextText = mode === 'commit'
-        ? mergeDictationIntoDraft(convPreDictDraftRef.current, convDictBufferRef.current)
-        : convPreDictDraftRef.current
-      ta.value = nextText
-      resizeComposerTextarea(ta)
-      ta.dispatchEvent(new Event('input', { bubbles: true }))
-      setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
-      ta.focus()
-      ta.setSelectionRange(ta.value.length, ta.value.length)
-    }
-    convDictBufferRef.current = ''
+    if (discard) return putIn()
+    // The last words may still be on their way back from the recognizer. It is
+    // waited for by itself once it has answered at all; a first word only just
+    // said has no answer yet, so give the last sound half a second.
+    const stop = () => { if (!submitWhenVoiceFinal(putIn)) putIn() }
+    const wait = convDictHeardAtRef.current + 500 - Date.now()
+    if (wait > 0) window.setTimeout(stop, wait)
+    else stop()
   }, [])
 
   const startConversationalDictation = useCallback(() => {
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    convPreDictDraftRef.current = ta?.value ?? ''
+    if (convDictStoppingRef.current) return
+    convDictHeardAtRef.current = 0
     convDictBufferRef.current = ''
-    const now = Date.now()
-    convDictStartedAtRef.current = now
-    convDictLastAudibleAtRef.current = now
-    setConvDictElapsed(0)
-    setConvDictLevels(Array(CONV_TRACE_BARS).fill(0.06))
-    setConvDictStatus({ kind: 'listening', message: 'Listening… partial words stay hidden until you stop' })
-
+    setConvDictFailure(null)
     const applyEdit = (from: number, to: number, insert: string) => {
       convDictBufferRef.current = applyDeferredDictationEdit(convDictBufferRef.current, from, to, insert)
-      if (String(insert || '').trim()) {
-        convDictLastAudibleAtRef.current = Date.now()
-      }
     }
     convDictApplyRef.current = applyEdit
     setVoiceAccumulator({
@@ -7277,72 +7391,104 @@ function FleetChatInner({
       getCursor: () => convDictBufferRef.current.length,
       label: 'conversational-dictation',
       disableMagicCommands: true,
+      field: inputRef.current,
+      // Another box took the microphone: what was said here stays here.
+      onTaken: () => {
+        convDictatingRef.current = false
+        convDictApplyRef.current = null
+        setConvDictating(false)
+        setConvDictRetry(false)
+        setConvDictCapturing(false)
+        setConvDictFailure(null)
+        const words = convDictBufferRef.current
+        convDictBufferRef.current = ''
+        if (inputRef.current) insertDictation(inputRef.current, words, false)
+      },
     })
     convDictatingRef.current = true
     setConvDictating(true)
     if (!isRecording()) toggleRecording()
   }, [])
 
-  const retryConversationalDictation = useCallback(() => {
-    const now = Date.now()
-    convDictLastAudibleAtRef.current = now
-    setConvDictStatus({ kind: 'listening', message: 'Retrying microphone…' })
-    if (isRecording()) restartRecording()
-    else toggleRecording()
-  }, [])
+  useEffect(() => {
+    if (!showWave) return
+    const bars = Array.from(convWaveRef.current?.children ?? []) as HTMLElement[]
+    const levels = bars.map(() => 0)
+    let sum = 0, samples = 0
+    const unsubLevel = onMicLevelChange((heard: number) => {
+      sum += heard
+      samples++
+      if (heard >= 0.035) convDictHeardAtRef.current = Date.now()
+    })
+    // Average the real input in quarter-second windows. Only the bars paint,
+    // never the transcript or the text field. Silence leaves a dotted baseline.
+    const paint = window.setInterval(() => {
+      levels.shift()
+      levels.push(samples ? sum / samples : 0)
+      samples = sum = 0
+      bars.forEach((bar, i) => {
+        bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(levels[i])).toFixed(2)})`
+      })
+    }, 250)
+    return () => {
+      unsubLevel()
+      window.clearInterval(paint)
+    }
+  }, [showWave])
 
   useEffect(() => {
     if (!convDictating) return
-    let lastSampleAt = 0
-    const unsubLevel = onMicLevelChange((level: number) => {
-      const now = performance.now()
-      if (level >= 0.03) convDictLastAudibleAtRef.current = Date.now()
-      if (now - lastSampleAt < 65) return
-      lastSampleAt = now
-      setConvDictLevels(prev => [...prev.slice(1), Math.max(0.06, Math.min(1, level))])
-    })
-    const interval = window.setInterval(() => {
-      const now = Date.now()
-      setConvDictElapsed(Math.max(0, Math.floor((now - convDictStartedAtRef.current) / 1000)))
-      const snap = getVoiceStatusSnapshot()
-      if (snap.audible || snap.level >= 0.03) convDictLastAudibleAtRef.current = now
-      if (snap.statusWord === 'mic dead' || snap.backend === 'none') {
-        setConvDictStatus({
-          kind: 'error',
-          message: snap.reason || 'Microphone unavailable — check permission or retry',
-        })
-      } else if (snap.statusWord === 'reconnecting' || snap.statusWord === 'buffered') {
-        setConvDictStatus({
-          kind: 'reconnecting',
-          message: snap.reason || 'Reconnecting recognizer… your speech is held',
-        })
-      } else if (snap.micWarning || (now - convDictLastAudibleAtRef.current >= 4500 && !convDictBufferRef.current.trim())) {
-        setConvDictStatus({
-          kind: 'silence',
-          message: snap.micWarning?.detail
-            ? `No audio detected (${snap.micWarning.detail})`
-            : 'No speech detected yet — keep speaking, or check your mic',
-        })
-      } else {
-        setConvDictStatus({
-          kind: 'listening',
-          message: 'Listening… tap Stop to review and edit before sending',
-        })
+    let failingSince = 0
+    const checkFailure = () => {
+      const voice = getVoiceStatusSnapshot()
+      setConvDictCapturing(voice.capturing)
+      if (voice.retryMic || voice.paused || voice.stopAfterRetry) {
+        failingSince = 0
+        setConvDictRetry(!voice.stopAfterRetry)
+        setConvDictFailure(voice.reason)
+        return
       }
-    }, 400)
-    return () => {
-      unsubLevel()
-      window.clearInterval(interval)
+      setConvDictRetry(false)
+      const failing = voice.statusWord === 'mic dead' || voice.backend === 'none'
+      if (!failing) { failingSince = 0; setConvDictFailure(null); return }
+      if (!failingSince) failingSince = Date.now()
+      // Starting up is not failing.
+      if (voice.backend !== 'none' && Date.now() - failingSince < 3000) return
+      finishConversationalDictation()
+      setConvDictFailure(voice.backend === 'none' ? 'Voice is off in Settings' : voice.reason || 'The microphone isn’t working')
     }
-  }, [convDictating])
+    const unsubInput = subscribeVoiceInput(checkFailure)
+    const unsubRecording = onRecordingChange((active: boolean) => {
+      if (!active) finishConversationalDictation()
+    })
+    checkFailure()
+    const watch = window.setInterval(checkFailure, 400)
+    return () => {
+      unsubInput()
+      unsubRecording()
+      window.clearInterval(watch)
+    }
+  }, [convDictating, finishConversationalDictation])
 
-  // If user switches to Working presentation while dictating, commit cleanly so
+  // Enter sends what you have said along with what is written.
+  useEffect(() => {
+    const ta = inputRef.current as HTMLTextAreaElement | null
+    if (!convDictating || !ta || _isTouchDevice) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      e.preventDefault()
+      e.stopPropagation()
+      finishConversationalDictation(() => composerVoiceTargetSnapshotRef.current?.()?.submitCurrent())
+    }
+    ta.addEventListener('keydown', onKey, true)
+    return () => ta.removeEventListener('keydown', onKey, true)
+  }, [convDictating, finishConversationalDictation])
+
+  // If user switches to Compact while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
-    if (!isConversational && convDictatingRef.current) {
-      finishConversationalDictation('commit')
-    }
-  }, [isConversational, finishConversationalDictation])
+    if (!roomy && convDictatingRef.current) finishConversationalDictation()
+  }, [roomy, finishConversationalDictation])
 
   useEffect(() => () => {
     if (convDictatingRef.current && convDictApplyRef.current) {
@@ -7352,20 +7498,13 @@ function FleetChatInner({
     }
   }, [])
 
-  // --- Conversational actions: New Chat, Switch Presentation, Unified Move ---
+  // --- Conversational actions: New Chat, Switch Presentation ---
   const primaryAgentLabel = (
     primaryAgent?.friendly_name
     || primaryAgent?.name
     || composerAgentLabel
-    || convMovedRecord?.agentName
     || (primaryTargetRaw ? formatReadableAgentTitle(primaryTargetRaw, primaryAgentId) : '')
   ).trim()
-  const hostedSeatReason = useMemo(() => {
-    if (!primaryAgent) return null
-    if (!isHostedNonDaemonSeat(primaryAgent)) return null
-    return `${primaryAgentLabel || primaryAgent.id} is a hosted seat without a local daemon workspace — start a New Chat to work inside a project.`
-  }, [primaryAgent, primaryAgentLabel])
-
   // Unread senders for David in OTHER threads (excludes currently open thread
   // and routine agent activity — drives at most one static dot on top-left icon).
   const otherUnreadSenderIds = useMemo(() => {
@@ -7398,16 +7537,6 @@ function FleetChatInner({
     }
   }, [convAddMenuOpen])
 
-  useEffect(() => {
-    if (!trialEnabled || surface !== 'index') return
-    const onOpenMove = () => {
-      setConvMoveState({ status: 'idle' })
-      setConvMoveOpen(true)
-    }
-    window.addEventListener('tlda:conv-open-move', onOpenMove)
-    return () => window.removeEventListener('tlda:conv-open-move', onOpenMove)
-  }, [trialEnabled, surface])
-
   const conversationalAgentOptions = useMemo<ConversationalAgentChoice[]>(() => {
     const out: ConversationalAgentChoice[] = []
     for (const a of agents) {
@@ -7426,24 +7555,22 @@ function FleetChatInner({
     return out
   }, [agents, otherUnreadSenderIds])
 
-  const switchConversationalPresentation = useCallback((next: ChatPresentation) => {
-    setChatPresentationOverride({
-      surface,
-      presentation: next,
-      agentId: primaryAgentId,
-      panelKey: String(shape.id),
-    })
-  }, [primaryAgentId, shape.id, surface])
-
   useEffect(() => {
-    if (!isConversational || convDictating) {
+    if (!roomy) {
       setConvComposerMultiline(false)
       return
     }
     const ta = inputRef.current
     if (!ta) return
-    const syncMultiline = () => {
+    const syncMultiline = (event?: Event) => {
       const val = ta.value || ''
+      // Live speech can retract the last few words. Keep the height those
+      // words occupied until the reader deletes text or sends the draft.
+      if (!val || (event instanceof InputEvent && event.inputType.startsWith('delete'))) {
+        ta.style.removeProperty('--conv-draft-height')
+      } else if (convLiveVoice) {
+        ta.style.setProperty('--conv-draft-height', ta.offsetHeight + 'px')
+      }
       if (!val.trim()) {
         setConvComposerMultiline(false)
         return
@@ -7457,13 +7584,13 @@ function FleetChatInner({
     }
     syncMultiline()
     ta.addEventListener('input', syncMultiline)
-    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(syncMultiline) : null
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => syncMultiline()) : null
     ro?.observe(ta)
     return () => {
       ta.removeEventListener('input', syncMultiline)
       ro?.disconnect()
     }
-  }, [isConversational, convDictating, composerHasText, primaryAgentId])
+  }, [roomy, composerHasText, primaryAgentId, convLiveVoice])
 
   useEffect(() => {
     if (!convPendingMint) return
@@ -7484,9 +7611,6 @@ function FleetChatInner({
   const selectConversationalAgent = useCallback((agentChoice: ConversationalAgentChoice) => {
     setConvNewChatError(null)
     setConvPendingMint(null)
-    setConvPendingDirectMove(null)
-    setConvMoveState({ status: 'idle' })
-    setConvMoveOpen(false)
     pendingFilterVoiceClaimRef.current = true
     editor.updateShape({
       id: shape.id,
@@ -7528,77 +7652,6 @@ function FleetChatInner({
       setConvCreatingChat(false)
     }
   }, [agents, convCreatingChat, editor, humanFilterLabel, onSelectConversationalAgent, shape.id, shape.type, surface])
-
-  const executeSimulatedMove = useCallback((target: ProjectMoveChoice, shouldFailThisAttempt: boolean, attempt = 1) => {
-    if (convMoveTimerRef.current !== null) {
-      window.clearTimeout(convMoveTimerRef.current)
-      convMoveTimerRef.current = null
-    }
-    const activeId = primaryAgentId || primaryAgentLabel || 'agent'
-    const activeName = primaryAgentLabel || activeId
-    const draftSnapshot = (inputRef.current as HTMLTextAreaElement | null)?.value ?? ''
-    setConvPendingDirectMove(null)
-    setConvMoveOpen(true)
-
-    const advance = (stepIndex: number) => {
-      if (shouldFailThisAttempt && stepIndex === 2) {
-        setConvMoveState({
-          status: 'failed',
-          failedStepIndex: stepIndex,
-          error: 'Simulated wake interruption before destination verification.',
-          targetProject: target.key,
-          targetTitle: target.title,
-          agentId: activeId,
-          agentName: activeName,
-          presentation,
-          draftSnapshot,
-          attempt,
-          simulated: true,
-        })
-        return
-      }
-      if (stepIndex >= SIMULATED_MOVE_STEPS.length) {
-        const record: SimulatedMovedAgentRecord = {
-          agentId: activeId,
-          agentName: activeName,
-          targetProject: target.key,
-          targetTitle: target.title,
-          presentation,
-          movedAt: new Date().toISOString(),
-          simulated: true,
-        }
-        recordSimulatedAgentMove(record)
-        setConvMovedRecord(record)
-        setConvMoveState({
-          status: 'done',
-          targetProject: target.key,
-          targetTitle: target.title,
-          agentId: activeId,
-          agentName: activeName,
-          presentation,
-          draftSnapshot,
-          attempt,
-          simulated: true,
-          openUrl: buildMovedProjectUrl(target.key, activeId, presentation),
-        })
-        return
-      }
-      setConvMoveState({
-        status: 'running',
-        stepIndex,
-        targetProject: target.key,
-        targetTitle: target.title,
-        agentId: activeId,
-        agentName: activeName,
-        presentation,
-        draftSnapshot,
-        attempt,
-        simulated: true,
-      })
-      convMoveTimerRef.current = window.setTimeout(() => advance(stepIndex + 1), 160)
-    }
-    advance(0)
-  }, [presentation, primaryAgentId, primaryAgentLabel])
 
   const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
     const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
@@ -7775,7 +7828,7 @@ function FleetChatInner({
     knownAgents: agents,
   })
   const isImpossibleFilter = filter.length > 0 && !filterHasMatchingAgent && !suppressTransientMintWarning
-  const emptyChatOnly = chatOnlyDmTraffic && !rawItems.length && !isImpossibleFilter
+  const emptyChatOnly = (roomy ? roomyFocus !== 'everything' : chatOnlyDmTraffic) && !rawItems.length && !isImpossibleFilter
   const emptyState = emptyChatOnly && chatEventBufferKey ? emptyChatOnlyState(chatEventBufferKey, historyBoundary) : null
   const emptyAfterFailedRead = !rawItems.length && !!chatEventBufferKey && filter.length > 0
     && chatHistoryStatus(chatEventBufferKey, historyBoundary) === 'error'
@@ -8749,6 +8802,40 @@ function FleetChatInner({
     if (!isRecording()) toggleRecording()
   }, [activeBullets])
 
+  // Purple lozenges per dragged file (picture glyph for images, document glyph
+  // otherwise), shown while a file is dragged over the field.
+  const dropGhost = (dragLozenges || shapeDropActive) && (
+    <div className="fleet-drop-ghost">
+      {(dragLozenges ?? ['file']).map((kind, i) => (
+        <span key={i} className="fleet-drop-lozenge">
+          {kind === 'image' ? (
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
+              <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
+              <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          ) : (
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
+              <path d="M4 1.5 H9.5 L13 5 V14 a0.5 0.5 0 0 1 -0.5 0.5 H4 a0.5 0.5 0 0 1 -0.5 -0.5 V2 a0.5 0.5 0 0 1 0.5 -0.5 Z" strokeLinejoin="round" />
+              <path d="M9.5 1.5 V5 H13" strokeLinejoin="round" />
+            </svg>
+          )}
+        </span>
+      ))}
+    </div>
+  )
+  const submitComposer = () => {
+    const target = composerVoiceTargetSnapshotRef.current?.()
+    if (!target) { sendTapLog('submit without composer handle'); return }
+    if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
+    sendTapLog('submit', { accepted: target.submitCurrent() })
+  }
+  // Roomy's + menu does what Compact's rail does, through the same actions.
+  const composerMenuAction = (action: string, value: string | null = null) => {
+    setConvAddMenuOpen(false)
+    activateComposerRailAction(action, value)
+  }
+
   return (
     <HTMLContainer
       style={{
@@ -8793,10 +8880,12 @@ function FleetChatInner({
           }
         }}
         onContextMenu={allowNativeLinkContextMenu}
-        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${isConversational ? ' fleet-chat-shape--conversational' : ''}`}
+        className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
         data-chat-presentation={presentation}
+        data-focus={roomyFocus ?? undefined}
         style={{
           ...fleetStyleVars,
+          ...(roomy ? readabilityStyleVars(undefined, ROOMY_TEXT_STEP) : {}),
           width: '100%',
           height: '100%',
           display: 'flex',
@@ -8843,28 +8932,24 @@ function FleetChatInner({
           </button>}
         </FleetPanelButtonGroup>
 
-        {isConversational && (
-          <ConversationalHeader
-            surface={surface}
-            agentId={primaryAgentId}
-            agentOptions={conversationalAgentOptions}
-            hasOtherUnread={otherUnreadSenderIds.size > 0}
-            presentation={presentation}
-            isCreatingChat={convCreatingChat}
-            newChatError={convNewChatError}
-            canMoveProject={!hostedSeatReason && availableMoveProjects.length > 0}
-            hostedReason={hostedSeatReason}
-            onSelectAgent={selectConversationalAgent}
-            onNewChat={() => handleConversationalNewChat()}
-            onSwitchPresentation={switchConversationalPresentation}
-            onOpenMoveSheet={() => { setConvMoveState({ status: 'idle' }); setConvMoveOpen(true) }}
-          />
-        )}
-
         <div
           className={filterOpen ? 'fleet-chat-body fleet-chat-body-filtering' : 'fleet-chat-body'}
           style={{ flex: 1, minHeight: 0, position: 'relative', display: 'flex', flexDirection: 'column' }}
         >
+          {roomyFocus && (
+            <ConversationalHeader
+              agentId={primaryAgentId}
+              chatAgent={moveTarget}
+              agentOptions={conversationalAgentOptions}
+              focus={roomyFocus}
+              onFocusChange={value => setRoomyFocus(focusKey, value)}
+              hasOtherUnread={otherUnreadSenderIds.size > 0}
+              isCreatingChat={convCreatingChat}
+              newChatError={convNewChatError}
+              onSelectAgent={selectConversationalAgent}
+              onNewChat={() => handleConversationalNewChat()}
+            />
+          )}
           {/* Filter editing covers the durable reader without replacing it. */}
           {filterOpen && (
             <div className="fleet-filter-mode-overlay" style={{ flexDirection: 'column' }}>
@@ -8882,20 +8967,27 @@ function FleetChatInner({
           )}
 
           <>
-              {showUnreadRail && !isConversational && (
+              {moveReview && (
+                <AgentMoveReview key={moveReview.id} agent={agentById.get(moveReview.id)}
+                  project={moveReview.project} close={() => setMoveReview(null)} />
+              )}
+              {showUnreadRail && !roomy && (
                 <FleetUnreadAgentRail
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
                   startDrag={startUnreadRailDrag}
+                  onSelectAgent={moveChatToAgent}
+                  chatAgent={moveTarget}
                   grabbing={unreadRailGrabbing}
                 />
               )}
               <MessageList
                 ref={anchoredListRef}
                 items={allItems}
+                replySpace={replySpace}
                 maximized={maximize?.maximized}
-                itemClassName={item => item._divider ? 'queue-divider' : ''}
-                isRowAction={isChatRowAction}
+                itemClassName={item => [item._divider && 'queue-divider', item.turn && 'conv-turn', item.afterGap && 'conv-gap', item.answer && 'conv-answer'].filter(Boolean).join(' ')}
+                isRowAction={roomy ? (el, tail) => !!el.closest('.roomy-work > .activity-header') || isChatRowAction(el, tail) : isChatRowAction}
                 prepareRow={fitKatexDisplayEquations}
                 onLayoutChange={scheduleFloatingCollapseForScroller}
                 onPaint={reportPaint}
@@ -8909,7 +9001,7 @@ function FleetChatInner({
                 historyBoundary={emptyState ? emptyState.historyBoundary : historyBoundary}
                 onTailWindowChange={onTailWindowChange}
                 onStartReached={(window, readerPull) => requestEarlierBufferedChatHistory(chatEventBufferKey, window, readerPull, emptyChatOnly)}
-                onAtBottomChange={setAtBottom}
+                onAtBottomChange={onAtBottomChange}
                 onTailModeChange={(followingTail, detail) => {
                   userScrolledUpRef.current = !followingTail
                   if (followingTail) viewportAnchorRef.current = null
@@ -8920,7 +9012,19 @@ function FleetChatInner({
                     ...detail,
                   })
                 }}
-                renderItem={(item) => item?._empty ? (
+                renderItem={(item) => <>
+                {item.thinking ? (
+                  <div className="chat-activity-inline-wrap">
+                    <div className="chat-activity-card roomy-work collapsed">
+                      <div className="activity-header">
+                        <span className="activity-latest-prose roomy-thinking">
+                          {statusTargetIds?.size !== 1 && <>{ctx.agentLabel(item.thinking)} </>}
+                          {compactingAgents.has(item.thinking) ? 'Summarizing the conversation' : 'Thinking'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ) : item?._empty ? (
                   (isConversational && !isImpossibleFilter && !emptyAfterFailedRead && emptyState?.status !== 'loading' && emptyState?.status !== 'limit') ? null : (
                   <div
                     style={{
@@ -8953,11 +9057,7 @@ function FleetChatInner({
                     itemCount={rawItems.length}
                     escalationState={escalationState}
                     suggestions={suggestionsPending}
-                    voiceStatus={voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
-                      text: voiceIndicator.stripText,
-                      title: voiceIndicator.stripTitle,
-                      action: voiceIndicator.stripAction,
-                    } : null}
+                    voiceStatus={voiceStatus}
                   />
                   )
                 ) : (
@@ -8974,50 +9074,28 @@ function FleetChatInner({
                     editor={editor}
                   />
                 )}
+                {item.choices && <div className="roomy-choices">
+                  {[...groupChips(item.choices)].map(([key, chips]) =>
+                    <SuggestionGroup key={key} chips={chips} agentName={ctx.agentLabel(suggestionTargetId(chips[0]))} />)}
+                </div>}
+                </>}
               />
             </>
+          {roomy && !atBottom && !filterOpen && (
+            <button
+              type="button"
+              className="fleet-go-bottom conv-to-bottom"
+              title="Go to bottom"
+              aria-label="Go to bottom"
+              onPointerDown={stopEventPropagation}
+              onClick={scrollToBottom}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" />
+              </svg>
+            </button>
+          )}
         </div>
-
-        {isConversational && convPendingDirectMove && (
-          <ConversationalDirectMoveCard
-            agentName={primaryAgentLabel || 'this agent'}
-            target={convPendingDirectMove}
-            hostedReason={hostedSeatReason}
-            onConfirm={() => executeSimulatedMove(convPendingDirectMove, convMoveSimFailure, 1)}
-            onDismiss={() => setConvPendingDirectMove(null)}
-          />
-        )}
-
-        {isConversational && (
-          <ConversationalMoveSheet
-            open={convMoveOpen}
-            agentName={primaryAgentLabel || 'agent'}
-            agentId={primaryAgentId}
-            presentation={presentation}
-            projects={availableMoveProjects}
-            hostedReason={hostedSeatReason}
-            hasDraft={composerHasText}
-            lifecycle={convMoveState}
-            simulateFailure={convMoveSimFailure}
-            onToggleSimulateFailure={setConvMoveSimFailure}
-            onStartMove={(target) => executeSimulatedMove(target, convMoveSimFailure, 1)}
-            onRetryMove={() => {
-              if (convMoveState.status === 'failed') {
-                setConvMoveSimFailure(false)
-                executeSimulatedMove(
-                  { key: convMoveState.targetProject, title: convMoveState.targetTitle },
-                  false,
-                  convMoveState.attempt + 1,
-                )
-              }
-            }}
-            onClose={() => {
-              if (convMoveTimerRef.current !== null) window.clearTimeout(convMoveTimerRef.current)
-              setConvMoveOpen(false)
-              setConvMoveState({ status: 'idle' })
-            }}
-          />
-        )}
 
         {isConversational && (
           <ConversationalActivityBar
@@ -9045,7 +9123,7 @@ function FleetChatInner({
             // Only a press on the text row itself takes the field: the rest of
             // the input area (address row, padding) is not a text field, and on
             // a tablet focusing one opens the keyboard.
-            if ((!isConversational || target.closest('.conv-composer-capsule')) && pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
+            if ((!roomy || target.closest('.conv-composer-capsule')) && pressIsOnTextRow(e.clientY, ta.getBoundingClientRect()) && target !== ta && !target.closest('.fleet-chat-send-hint') && document.activeElement !== ta) {
               ta.focus()
             }
           }}
@@ -9120,7 +9198,7 @@ function FleetChatInner({
               {reanimateStatus?.message && <span className="fleet-dead-reanimate-status">{reanimateStatus.message}</span>}
             </div>
           )}
-          {!deadTargetAgent && isConversational && usage?.notice}
+          {!deadTargetAgent && (isConversational || roomy) && usage?.notice}
           <input
             ref={imageFileInputRef}
             type="file"
@@ -9133,31 +9211,26 @@ function FleetChatInner({
               e.currentTarget.value = ''
             }}
           />
-          {isConversational ? (
-            <div className={`conv-composer-capsule${convDictating ? ' is-dictating' : ''}`}>
-              {convDictating && (
-                <ConversationalDictationBar
-                  levels={convDictLevels}
-                  elapsedSec={convDictElapsed}
-                  statusKind={convDictStatus.kind}
-                  statusMessage={convDictStatus.message}
-                  onStop={() => finishConversationalDictation('commit')}
-                  onCancel={() => finishConversationalDictation('cancel')}
-                  onRetry={retryConversationalDictation}
-                />
+          {roomy ? (
+            <div className="conv-composer-capsule">
+              {voiceStatus && !convDictFailure ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
+                <span className="conv-mic-failure" role="status">{convMicFailure}</span>
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
                   <button
                     type="button"
                     className={`conv-slot-btn conv-add-btn${convAddMenuOpen ? ' is-open' : ''}`}
-                    aria-label="Add"
-                    aria-expanded={convAddMenuOpen}
-                    title="Add"
-                    onClick={() => setConvAddMenuOpen(v => !v)}
+                    aria-label={convDictating ? 'Cancel dictation' : 'Add'}
+                    aria-expanded={convDictating ? undefined : convAddMenuOpen}
+                    title={convDictating ? 'Cancel dictation' : 'Add'}
+                    onClick={() => {
+                      if (convDictating) finishConversationalDictation(undefined, true)
+                      else setConvAddMenuOpen(v => !v)
+                    }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-                      <path d="M8 3v10M3 8h10" />
+                      <path d={convDictating ? 'M4 4l8 8M12 4l-8 8' : 'M8 3v10M3 8h10'} />
                     </svg>
                   </button>
                   {convAddMenuOpen && (
@@ -9166,35 +9239,58 @@ function FleetChatInner({
                         type="button"
                         role="menuitem"
                         className="conv-popover-item"
-                        onClick={() => {
-                          setConvAddMenuOpen(false)
-                          imageFileInputRef.current?.click()
-                        }}
+                        onClick={() => composerMenuAction('image')}
                       >
                         <span className="conv-popover-item-title">Add image</span>
                       </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        className="conv-popover-item"
-                        disabled={Boolean(hostedSeatReason) || availableMoveProjects.length === 0}
-                        title={hostedSeatReason || 'Move this agent into a project'}
-                        onClick={() => {
-                          setConvAddMenuOpen(false)
-                          setConvMoveState({ status: 'idle' })
-                          setConvMoveOpen(true)
-                        }}
-                      >
-                        <span className="conv-popover-item-title">Move to project…</span>
-                      </button>
-                      {hostedSeatReason && (
-                        <div className="conv-popover-hint">{hostedSeatReason}</div>
+                      {terminalComposerControls.map(control => (
+                        <button
+                          key={control.id}
+                          type="button"
+                          role="menuitem"
+                          className="conv-popover-item"
+                          disabled={!!control.unavailableReason}
+                          title={control.unavailableReason || undefined}
+                          onClick={() => composerMenuAction(`terminal-${control.id}`)}
+                        >
+                          <span className="conv-popover-item-title">{terminalComposerControls.length > 1 ? `${control.label} terminal` : 'Terminal'}</span>
+                        </button>
+                      ))}
+                      {surface === 'index' && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => { setConvAddMenuOpen(false); setFilterOpen(true) }}>
+                          <span className="conv-popover-item-title">Edit filter</span>
+                        </button>
+                      )}
+                      {(composerHasText || canUnclearComposer) && (
+                        <button type="button" role="menuitem" className="conv-popover-item" onClick={() => composerMenuAction('clear')}>
+                          <span className="conv-popover-item-title">{canUnclearComposer ? 'Restore cleared text' : 'Clear text'}</span>
+                        </button>
+                      )}
+                      {composerAgentLabel && (
+                        <div className="conv-segmented" role="group" aria-label="Traffic">
+                          {([['dm', 'Direct messages'], ['agent', 'All']] as const).map(([mode, label]) => (
+                            <button
+                              key={mode}
+                              type="button"
+                              className={composerTrafficMode.startsWith(mode) ? 'is-active' : ''}
+                              aria-pressed={composerTrafficMode.startsWith(mode)}
+                              onClick={() => composerMenuAction('traffic', mode)}
+                            >{label}</button>
+                          ))}
+                        </div>
                       )}
                     </div>
                   )}
                 </div>
 
                 <div className="conv-composer-field-slot">
+                  {dropGhost}
+                  {showWave && (
+                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true">
+                      {Array.from({ length: 32 }, (_, i) => <span key={i} />)}
+                    </span>
+                  )}
+                  <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
                     sendTargets={sendTargets}
                     agentNames={agentNames}
@@ -9205,7 +9301,7 @@ function FleetChatInner({
                     onDragOver={composerDragOver}
                     onPaste={composerPaste}
                     inputRef={inputRef}
-                    placeholder={primaryAgentLabel ? `Message ${primaryAgentLabel}` : 'Message'}
+                    placeholder={`Message ${sendTargets.length > 1 ? sendTargets.map(target => agentNames[target] || target).join(', ') : primaryAgentLabel}`.trim()}
                     isTouchDevice={_isTouchDevice}
                     draftKey={composerDraftKey}
                 draftFollows={composerDraftFollows}
@@ -9216,7 +9312,7 @@ function FleetChatInner({
                       backgroundColor: 'transparent',
                       border: 0,
                       padding: '6px 2px',
-                      fontSize: '16px',
+                      fontSize: composerFontSize(_isPhone),
                       color: 'inherit',
                       outline: 'none',
                       resize: 'none',
@@ -9231,25 +9327,36 @@ function FleetChatInner({
                 <div className="conv-composer-right-slot">
                   <button
                     type="button"
-                    className="conv-slot-btn conv-mic-btn"
+                    className={`conv-slot-btn conv-mic-btn${convMicListening ? ' is-listening' : ''}`}
                     onClick={() => {
                       setConvAddMenuOpen(false)
-                      startConversationalDictation()
+                      if (convDictating) {
+                        const { retryMic, paused } = getVoiceStatusSnapshot()
+                        if (retryMic || paused) toggleRecording()
+                        else finishConversationalDictation()
+                      }
+                      else if (convLiveVoice) toggleComposerVoice()
+                      else startConversationalDictation()
                     }}
-                    aria-label="Record"
-                    title="Record"
+                    aria-pressed={convMicListening}
+                    aria-label={convMicLabel}
+                    title={convMicLabel}
                   >
-                    <VoiceMicGlyph glyph={null} slashed={false} size={17} />
+                    {convDictating && !convMicNeedsTap ? (
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m3 8 3.5 3.5L13 5" />
+                      </svg>
+                    ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
                   </button>
                   <button
                     type="button"
-                    className="conv-slot-btn conv-send-btn"
-                    disabled={!composerHasText || sendTargets.length === 0}
+                    className={`conv-slot-btn conv-send-btn${composerHasText && sendTargets.length ? '' : ' is-empty'}`}
+                    disabled={sendTargets.length === 0 || !(composerHasText || convDictating)}
                     aria-label="Send"
                     title="Send"
                     onClick={() => {
-                      const target = composerVoiceTargetSnapshotRef.current?.()
-                      target?.submitCurrent()
+                      if (convDictating) finishConversationalDictation(submitComposer)
+                      else submitComposer()
                     }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -9261,29 +9368,7 @@ function FleetChatInner({
             </div>
           ) : (
           <div className="fleet-composer-line" style={{ position: 'relative' }}>
-            {/* Ghost drop preview — purple lozenges per dragged file (picture
-                glyph for images, document glyph otherwise) shown while a file is
-                dragged over the field. */}
-            {(dragLozenges || shapeDropActive) && (
-              <div className="fleet-drop-ghost">
-                {(dragLozenges ?? ['file']).map((kind, i) => (
-                  <span key={i} className="fleet-drop-lozenge">
-                    {kind === 'image' ? (
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                        <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-                        <circle cx="5.5" cy="6" r="1.3" fill="currentColor" stroke="none" />
-                        <path d="M2 12 L6 8 L9 11 L11 9 L14 12" strokeLinecap="round" strokeLinejoin="round" />
-                      </svg>
-                    ) : (
-                      <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3">
-                        <path d="M4 1.5 H9.5 L13 5 V14 a0.5 0.5 0 0 1 -0.5 0.5 H4 a0.5 0.5 0 0 1 -0.5 -0.5 V2 a0.5 0.5 0 0 1 0.5 -0.5 Z" strokeLinejoin="round" />
-                        <path d="M9.5 1.5 V5 H13" strokeLinejoin="round" />
-                      </svg>
-                    )}
-                  </span>
-                ))}
-              </div>
-            )}
+            {dropGhost}
             {/* One row over the field: the rail, bare field to press, the send target. */}
             <div className="fleet-composer-overlay">
             <SendHint
@@ -9291,18 +9376,14 @@ function FleetChatInner({
               inputRef={inputRef}
               recording={composerRecording}
               onToggleMic={toggleComposerVoice}
-              onSubmit={() => {
-                const target = composerVoiceTargetSnapshotRef.current?.()
-                if (!target) { sendTapLog('submit without composer handle'); return }
-                if (submitWhenVoiceFinal(() => target.submitCurrent())) { sendTapLog('submit waiting on dictation'); return }
-                sendTapLog('submit', { accepted: target.submitCurrent() })
-              }}
+              onSubmit={submitComposer}
               onInterruptTier={(tier) => runInterruptTierRef.current(tier, 'rail')}
               onActivateVoice={() => {
                 const ta = inputRef.current as HTMLTextAreaElement | null
                 if (ta) setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
               }}
               voiceGlyph={voiceIndicator.glyph ? { glyph: voiceIndicator.glyph, label: voiceIndicator.glyphLabel } : null}
+              retryMic={voiceIndicator.glyph === 'alert' && voiceIndicator.stripAction === 'resume'}
             />
             {/* Left gutter control cluster — terminal peek and traffic toggle
                 laid out as a tight flex row
@@ -9674,7 +9755,6 @@ export function FleetChatMounted({
   maximize,
   senderDragCanvas,
   links,
-  projects,
   browseSidebarOpen,
   onToggleBrowseSidebar,
   onJumpToProjects,
@@ -9710,7 +9790,6 @@ export function FleetChatMounted({
       maximize={maximize}
       senderDragCanvas={senderDragCanvas}
       links={links}
-      projects={projects}
       browseSidebarOpen={browseSidebarOpen}
       onToggleBrowseSidebar={onToggleBrowseSidebar}
       onJumpToProjects={onJumpToProjects}
@@ -9765,14 +9844,13 @@ type VoiceComposerIndicator = {
   glyphLabel: string | null
   stripText: string | null
   stripTitle: string | null
-  stripAction: 'resume' | 'details' | null
+  stripAction: 'resume' | 'details' | 'stop' | null
 }
 
 // This composer's slice of the voice indicator: only the voice target shows
 // anything, and only in composer mode. The store emits on real transitions,
 // so keystrokes and mic frames never re-render through here. Voice status
-// always renders in the shared footer status row (ThinkingStatus) rather than
-// switching between textarea ghost text and a separate strip row.
+// sits inside the capsule in Roomy and beside the status in Compact.
 function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement | null>): VoiceComposerIndicator {
   // What this composer shows. A change it does not show — the glyph flipping
   // between "mic live" and "hearing you" on another composer — keeps the same
@@ -9789,7 +9867,7 @@ function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement
       glyphLabel: isTarget ? snapshot.glyphLabel : null,
       stripText: statusText,
       stripTitle: statusText ? snapshot.statusTitle : null,
-      stripAction: statusText ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
+      stripAction: statusText ? (snapshot.statusAction as VoiceComposerIndicator['stripAction']) : null,
     }
   }, [inputRef])
   const [indicator, setIndicator] = useState(() => view(getVoiceIndicatorState()))
@@ -9853,6 +9931,7 @@ function SendHint({
   onInterruptTier,
   onActivateVoice,
   voiceGlyph,
+  retryMic,
 }: {
   sendTargets: string[]
   inputRef: React.RefObject<HTMLTextAreaElement | null>
@@ -9862,6 +9941,7 @@ function SendHint({
   onInterruptTier: (tier: number) => void
   onActivateVoice?: () => void
   voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
+  retryMic?: boolean
 }) {
   // kind: '' (hidden) | 'empty' (no text, show target) | 'newline' | 'enter'
   const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
@@ -10041,9 +10121,9 @@ function SendHint({
         type="button"
         ref={micRef}
         className="fleet-composer-mic-toggle"
-        aria-label={paused ? 'Resume dictation' : mic.label}
+        aria-label={retryMic ? 'Retry microphone' : paused ? 'Resume dictation' : mic.label}
         title={voiceGlyph?.label ?? mic.label}
-        aria-pressed={mic.ariaPressed}
+        aria-pressed={mic.ariaPressed && !retryMic}
         data-pointed={pointed === 'mic'}
         {...gestures}
         onClick={e => {
@@ -10134,137 +10214,233 @@ type UnreadRailStartDrag = (
   onDragComplete?: () => void,
 ) => void
 
+const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }> = {
+  folded: { label: 'Folded', lines: 'M3 6h6' },
+  compact: { label: 'Compact', lines: 'M3 3.5h6M3 6h6M3 8.5h6' },
+  enlarged: { label: 'Enlarged', lines: 'M1.5 1.5h9v9h-9zM3.5 4h5M3.5 6h5M3.5 8h5' },
+}
+
+type UnreadRailRow = ReturnType<typeof getUnreadAgentRailRows>[number]
+const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
+const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
+
 export function FleetUnreadAgentRailView({
   rows,
   startDrag,
+  onSelectAgent,
+  loadPeople,
+  findPeople,
+  chatAgent = null,
   grabbing = false,
 }: {
-  rows: ReturnType<typeof getUnreadAgentRailRows>
+  rows: UnreadRailRow[]
   startDrag: UnreadRailStartDrag
+  onSelectAgent: (name: string) => void
+  /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
+  loadPeople: () => Promise<any[]>
+  /** Anybody whose name contains this text. */
+  findPeople: (text: string) => Promise<any[]>
+  /** The agent this chat is with, when it's with just one. */
+  chatAgent?: any
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
   const [hovering, setHovering] = useState(false)
+  const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
+  const [findText, setFindText] = useState('')
+  const [found, setFound] = useState<{ text: string; rows: readonly UnreadRailRow[]; failed?: boolean }>({ text: '', rows: NO_RAIL_ROWS })
+  const railRef = useRef<HTMLDivElement>(null)
+  const findRef = useRef<HTMLInputElement>(null)
+  const { mode } = railState
+  const enlarged = mode === 'enlarged'
+  const move = useAgentProjectMove(chatAgent, mode !== 'folded')
+  const choosing = enlarged && move.choosing
+  const typed = enlarged ? findText.trim().toLowerCase() : ''
+  const finding = choosing ? '' : typed
+
+  // The projects take the names' place, in the full list. Afterwards the list is
+  // the size it was.
+  const compactBefore = useRef(false)
+  const chooseProject = () => {
+    compactBefore.current = mode === 'compact'
+    setRailState((prev) => sizeUnreadRail(prev, 'enlarged'))
+    move.setChoosing(true)
+  }
+  const wasChoosing = useRef(false)
+  useEffect(() => {
+    const over = wasChoosing.current && !choosing
+    wasChoosing.current = choosing
+    setFindText('')
+    if (choosing && !_isTouchDevice) findRef.current?.focus()
+    if (!over) return
+    move.setChoosing(false)
+    if (compactBefore.current) setRailState(finishUnreadRailDrag)
+  }, [choosing])
+
+  // Who was here last time shows at once, and the answer updates it.
+  useEffect(() => {
+    if (!enlarged) { setFindText(''); return }
+    let open = true
+    loadPeople().then(
+      agents => { if (open) setPeople({ rows: getFleetAgentDirectoryRows(agents) }) },
+      () => { if (open) setPeople(last => ({ ...last, failed: true })) },
+    )
+    return () => { open = false }
+  }, [enlarged, loadPeople])
 
   useEffect(() => {
-    if (rows.length === 0) {
-      setHovering(false)
-      setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
+    if (!finding) return
+    let live = true
+    const timer = setTimeout(() => {
+      findPeople(finding).then(
+        agents => { if (live) setFound({ text: finding, rows: agents.map(agent => toFleetAgentDirectoryRow(agent)) }) },
+        () => { if (live) setFound({ text: finding, rows: NO_RAIL_ROWS, failed: true }) },
+      )
+    }, 150)
+    return () => { live = false; clearTimeout(timer) }
+  }, [finding, findPeople])
+
+  // Escape closes the list. Without this the chat takes it as an interrupt.
+  useEffect(() => {
+    if (!enlarged) return
+    if (!_isTouchDevice) findRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      const focus = document.activeElement
+      if (focus && focus !== document.body && !railRef.current?.closest('.fleet-chat-shape')?.contains(focus)) return
+      e.preventDefault()
+      e.stopImmediatePropagation()
+      if (choosing) move.setChoosing(false)
+      else setRailState(finishUnreadRailDrag)
     }
-  }, [rows.length])
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [enlarged, choosing, move.setChoosing])
 
-  // Hold list order while hovering, dragging, or in enlarged touch-drag mode so
-  // unread sender targets never shift under the pointer or finger.
-  const heldRows = useHeldOrder(
-    rows,
-    railState.mode === 'enlarged' || (railState.mode === 'compact' && (hovering || grabbing)),
-    'unread-rail',
-    (row) => row.id || row.exactName,
-  )
+  // Unread first, then everybody else. While a pointer is on the list, or it's
+  // enlarged, names keep their places: one that's read stays, and new ones go
+  // at the end.
+  const everybody = useMemo(() => {
+    if (!enlarged) return rows
+    const unread = new Set(rows.map(unreadRailRowId))
+    return [...rows, ...people.rows.filter(row => !unread.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, people.rows])
+  const held = enlarged || (mode === 'compact' && (hovering || grabbing))
+  const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  // Names in the list match as you type; the rest follow from the server.
+  const matches = useMemo(() => {
+    if (!finding) return heldRows
+    const near = heldRows.filter(row => row.exactName.toLowerCase().includes(finding) || row.displayName.toLowerCase().includes(finding))
+    const ids = new Set(near.map(unreadRailRowId))
+    return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
+  }, [finding, found, heldRows])
+  const shownRows = useHeldRows(matches, held, finding, unreadRailRowId)
+  const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
+  const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
 
-  if (rows.length === 0) return null
+  // With nobody unread there's no compact list: only a faint dot, which opens the full one.
+  const nobody = !enlarged && heldRows.length === 0
+  useEffect(() => {
+    if (!nobody) return
+    setHovering(false)
+    setRailState((prev) => resetUnreadRailIfEmpty(prev, 0))
+  }, [nobody])
 
-  if (railState.mode === 'folded') {
-    return (
-      <div
-        className="fleet-unread-agent-rail"
-        data-rail-mode="folded"
-        aria-label="Unread conversations"
-      >
+  const showAt = (next: UnreadRailMode) => (e: React.MouseEvent) => {
+    stopEventPropagation(e)
+    setRailState((prev) => sizeUnreadRail(prev, next))
+  }
+  const pick = (row: UnreadRailRow) => {
+    onSelectAgent(row.exactName)
+    // Found who they wanted: the full list goes. The compact one stays for the next unread.
+    setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
+  }
+  return (
+    <div
+      ref={railRef}
+      className="fleet-unread-agent-rail"
+      data-rail-mode={mode}
+      aria-label="Unread conversations"
+      // A finger rests on nothing: only a mouse or pen can be over the list.
+      onPointerEnter={(e) => setHovering(e.pointerType !== 'touch')}
+      onPointerLeave={() => setHovering(false)}
+    >
+      {/* The same at every size, so nothing in it moves from under a pointer. */}
+      <div className="fleet-unread-rail-header" onPointerDown={stopEventPropagation}>
         <button
           type="button"
           className="fleet-unread-rail-chip"
-          data-rail-action="expand"
-          aria-expanded={false}
+          data-rail-action="next"
+          data-nobody={rows.length === 0 || undefined}
+          aria-expanded={mode !== 'folded'}
           aria-label={`${rows.length} unread ${rows.length === 1 ? 'sender' : 'senders'}`}
-          title="Show unread senders"
-          onPointerDown={(e) => stopEventPropagation(e)}
-          onClick={(e) => {
-            stopEventPropagation(e)
-            setRailState(expandUnreadRailToCompact)
-          }}
+          onClick={showAt(nobody ? 'enlarged' : nextUnreadRailMode(mode))}
         >
           <span className="fleet-unread-rail-dot" aria-hidden="true" />
-          <span className="fleet-unread-rail-count">{rows.length}</span>
+          <span className="fleet-unread-rail-count">{rows.length || '\u00a0'}</span>
         </button>
-      </div>
-    )
-  }
-
-  const enlarged = railState.mode === 'enlarged'
-  return (
-    <div
-      className="fleet-unread-agent-rail"
-      data-rail-mode={railState.mode}
-      aria-label="Unread conversations"
-      onPointerEnter={() => setHovering(true)}
-      onPointerLeave={() => setHovering(false)}
-    >
-      <div className="fleet-unread-rail-header">
-        {enlarged ? (
-          <button
-            type="button"
-            className="fleet-unread-rail-btn"
-            data-rail-action="compact"
-            aria-label="Compact unread list"
-            title="Compact unread list"
-            onPointerDown={(e) => stopEventPropagation(e)}
-            onClick={(e) => {
-              stopEventPropagation(e)
-              setRailState(expandUnreadRailToCompact)
+        {!nobody && <span className="fleet-unread-rail-sizes" role="group" aria-label="List size">
+          {UNREAD_RAIL_MODES.map((size) => (
+            <button
+              key={size}
+              type="button"
+              className="fleet-unread-rail-btn"
+              data-rail-action={size}
+              aria-label={UNREAD_RAIL_SIZES[size].label}
+              aria-pressed={mode === size}
+              disabled={size === 'compact' && mode !== size && rows.length === 0}
+              onClick={showAt(size)}
+            >
+              <svg viewBox="0 0 12 12" aria-hidden="true"><path d={UNREAD_RAIL_SIZES[size].lines} /></svg>
+            </button>
+          ))}
+        </span>}
+        {choosing && <AgentMoveHeading move={move} />}
+        {enlarged && (
+          <input
+            ref={findRef}
+            type="search"
+            className="fleet-unread-rail-find"
+            placeholder="Find"
+            aria-label="Find by name"
+            autoComplete="off"
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
+            value={findText}
+            onChange={(e) => setFindText(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key !== 'Enter' || !typed) return
+              const project = choosing && moveProjectRows(move.options, typed).find(p => p.canStart)
+              if (project) void move.pick(project)
+              else if (!choosing && shownRows[0]) pick(shownRows[0])
             }}
-          >
-            ⤡
-          </button>
-        ) : (
-          <button
-            type="button"
-            className="fleet-unread-rail-btn"
-            data-rail-action="enlarge"
-            aria-label="Enlarge unread list for dragging"
-            title="Enlarge for precision dragging"
-            onPointerDown={(e) => stopEventPropagation(e)}
-            onClick={(e) => {
-              stopEventPropagation(e)
-              setRailState(enlargeUnreadRail)
-            }}
-          >
-            ⤢
-          </button>
-        )}
-        <button
-          type="button"
-          className="fleet-unread-rail-btn"
-          data-rail-action="fold"
-          aria-label="Fold unread list"
-          title="Fold unread list"
-          onPointerDown={(e) => stopEventPropagation(e)}
-          onClick={(e) => {
-            stopEventPropagation(e)
-            setHovering(false)
-            setRailState(foldUnreadRail)
-          }}
-        >
-          −
-        </button>
-      </div>
-      <div className="fleet-unread-rail-rows">
-        {heldRows.map((row) => (
-          <FleetAgentDirectoryNameColumn
-            key={row.id || row.exactName}
-            row={row}
-            onAgentPointerDown={(event, agentRow) => startDrag(
-              event,
-              'agent',
-              agentRow.exactName,
-              agentRow.displayName,
-              agentRow.color,
-              undefined,
-              () => setRailState(finishUnreadRailDrag),
-            )}
           />
-        ))}
+        )}
       </div>
+      {mode !== 'folded' && (
+        <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
+          {choosing ? <AgentMoveProjects move={move} finding={typed} /> : shownRows.map((row) => (
+            <div key={unreadRailRowId(row)} className="fleet-unread-rail-row">
+              {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
+              <FleetAgentDirectoryNameColumn
+                row={row}
+                onAgentPointerDown={(event, agentRow) => startDrag(
+                  event,
+                  'agent',
+                  agentRow.exactName,
+                  agentRow.displayName,
+                  agentRow.color,
+                  () => pick(agentRow),
+                  () => setRailState(finishUnreadRailDrag),
+                )}
+              />
+            </div>
+          ))}
+          {failed && <div className="fleet-unread-rail-failed" role="alert">Couldn’t load</div>}
+        </div>
+      )}
+      {mode !== 'folded' && <AgentMoveLine move={move} onChoose={chooseProject} onStopChoosing={() => move.setChoosing(false)} />}
     </div>
   )
 }
@@ -10273,11 +10449,15 @@ function FleetUnreadAgentRail({
   unreadCounts,
   displayedUnreadSenderIds,
   startDrag,
+  onSelectAgent,
+  chatAgent,
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
+  onSelectAgent: (name: string) => void
+  chatAgent: any
   grabbing?: boolean
 }) {
   // Only agents with unread messages become rows, so only they are watched.
@@ -10294,6 +10474,10 @@ function FleetUnreadAgentRail({
     <FleetUnreadAgentRailView
       rows={unreadRows}
       startDrag={startDrag}
+      onSelectAgent={onSelectAgent}
+      loadPeople={fetchRecentCorrespondents}
+      findPeople={findAgentsByName}
+      chatAgent={chatAgent}
       grabbing={grabbing}
     />
   )

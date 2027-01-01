@@ -4,13 +4,17 @@ import { sendCanvasPageShapesToBack } from './shapes/document-pages'
 import { suppressFleetHudCameraTracking } from './wm/fleet-hud-state'
 
 type Camera = { x: number; y: number; z: number }
-type JumpOptions = { withSelection?: boolean; cameraOnly?: boolean }
+// Puts back what a jump changed besides the view, and answers with the way to
+// undo that in turn.
+type Restore = () => Restore | undefined
+type JumpOptions = { withSelection?: boolean; cameraOnly?: boolean; restore?: Restore }
 type Visit = {
   pageId: TLPageId
   camera: Camera
   landing?: Camera
   spatialDocumentId?: string
   selectedShapeIds?: TLShapeId[]
+  restore?: Restore
 }
 type History = { back: Visit[]; forward: Visit[]; landing?: Camera }
 type World = Pick<typeof import('./spatialDocumentWorld'), 'currentSpatialDocument' | 'spatialNavigationDocuments' | 'activateSpatialDocument'>
@@ -38,13 +42,14 @@ function snapshot(
   editor: Editor,
   { currentSpatialDocument, spatialNavigationDocuments }: World,
   landing: Camera | undefined,
-  { withSelection, cameraOnly }: JumpOptions,
+  { withSelection, cameraOnly, restore }: JumpOptions,
 ): Visit {
   const { x, y, z } = editor.getCamera()
   return {
     pageId: editor.getCurrentPageId(), camera: { x, y, z }, landing,
     ...(cameraOnly ? {} : { spatialDocumentId: currentSpatialDocument(editor, spatialNavigationDocuments(editor))?.id }),
     ...(withSelection ? { selectedShapeIds: editor.getSelectedShapeIds() } : {}),
+    ...(restore ? { restore } : {}),
   }
 }
 
@@ -66,7 +71,7 @@ export function beginJump(editor: Editor, options: JumpOptions = {}) {
   let current = before
   const arrive = ({ x, y, z }: Camera = editor.getCamera()) => {
     if (editor.isDisposed || history.get() !== current) return false
-    if (!options.withSelection && current === before && from.pageId === editor.getCurrentPageId()
+    if (!options.withSelection && !options.restore && current === before && from.pageId === editor.getCurrentPageId()
       && from.camera.x === x && from.camera.y === y && from.camera.z === z) return true
     current = { back: [...before.back, from], forward: [], landing: { x, y, z } }
     history.set(current)
@@ -103,6 +108,7 @@ export function followJump(editor: Editor, direction: 'back' | 'forward' | 'cent
   // panels. Keep that same scope on the inverse trip.
   const departing = snapshot(editor, world, state.landing, {
     withSelection: !!view.selectedShapeIds, cameraOnly: view.spatialDocumentId === undefined,
+    restore: view.restore?.(),
   })
   history.set({
     ...state, landing: view.landing,

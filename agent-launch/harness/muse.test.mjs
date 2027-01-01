@@ -135,6 +135,43 @@ test('fleet MCP configuration isolates identity and references native auth witho
   }
 })
 
+test('Muse Fleet login survives project MCP shadowing, including inherited names and resume', t => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'muse-project-mcp-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const cwd = path.join(dir, 'sub')
+  const source = path.join(dir, 'source', 'muse')
+  mkdirSync(cwd)
+  mkdirSync(path.join(dir, '.git'))
+  mkdirSync(source, { recursive: true })
+  const workspace = JSON.stringify({ mcpServers: { tlda: { command: 'project-command' } } })
+  writeFileSync(path.join(dir, '.mcp.json'), workspace)
+  writeFileSync(path.join(cwd, '.mcp.json'), JSON.stringify({ mcpServers: { tlda_fleet: { command: 'another-command' } } }))
+  const inherited = { command: 'personal-command' }
+  writeFileSync(path.join(source, 'settings.json'), JSON.stringify({ mcpServers: { tlda: inherited, tlda_fleet_2: inherited } }))
+  const env = { TMPDIR: dir, XDG_CONFIG_HOME: path.dirname(source), META_API_KEY: 'test', TLDA_ENV: 'testing' }
+  const opts = { model, cwd, env, permissionGrant: 'math', localAgentId: 'local:first', fleetId: 'fleet:first' }
+  const cmd = buildCmd(opts)
+  assert.match(cmd, /mcp__tlda_fleet_3__login/)
+  assert.match(cmd, /mcp__tlda_fleet_3__inbox/)
+  const target = path.join(dir, 'tlda-muse-launch', 'local%3Afirst', 'muse')
+  const settings = () => JSON.parse(readFileSync(path.join(target, 'settings.json'), 'utf8'))
+  const servers = settings().mcpServers
+  assert.deepEqual(servers.tlda_fleet_2, inherited)
+  assert.equal(servers.tlda, undefined)
+  assert.equal(servers.tlda_fleet_3.env.FLEET_ID, 'fleet:first')
+  assert.equal(servers.tlda_fleet_3.env.FLEET_LOCAL_ID, 'local:first')
+  assert.match(servers.tlda_fleet_3.args[0], /mcp-server\/index\.mjs$/)
+  const resumed = buildCmd({ ...opts, resumeId: 'previous' })
+  assert.doesNotMatch(resumed, /__login/)
+  assert.match(readFileSync(path.join(target, 'AGENTS.md'), 'utf8'), /mcp__tlda_fleet_3__/)
+  assert.equal(readFileSync(path.join(dir, '.mcp.json'), 'utf8'), workspace)
+  // The same launch directory can be reused after a move to a clean workspace.
+  mkdirSync(path.join(cwd, '.git'))
+  assert.match(buildCmd(opts), /mcp__tlda__login/)
+  assert.equal(settings().mcpServers.tlda.env.FLEET_ID, 'fleet:first')
+  assert.equal(existsSync(path.join(target, 'AGENTS.md')), false)
+})
+
 test('fleet MCP configuration withholds the browser from a math grant', t => {
   const dir = mkdtempSync(path.join(tmpdir(), 'muse-fleet-math-test-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

@@ -375,13 +375,19 @@ test('failure feedback clears on a thread switch and on message dispatch', async
     await React.act(failUpload)
     assert.equal(state.composerUploads.length, 1)
     const send = loadCallback('composerSend', {
-      clearComposerUploadFailures: state.clearComposerUploadFailures, isConversational: false,
+      clearComposerUploadFailures: state.clearComposerUploadFailures, roomy: false,
       expireClearedComposerDraft() {}, injectOptimisticEvent() {}, getHumanId: () => 'sender',
       chatEventBufferKey: 'chat', agents: [], gatherViewerContext: () => null,
+      composerDraftKey: 'chat:recipient',
       editor: null, doc: null, shape: { id: 'chat' }, currentDocVersion: () => null, panel: null,
-      consumeBulletContexts: () => [], buildRefAttachments: () => [], sendWithFailedRetry: async () => true,
+      consumeBulletContexts: () => [], buildRefAttachments: () => [],
+      sendWithFailedRetry: async (_to, _text, _tempId, opts) => { opts.onQueued(); return true },
     })
-    await React.act(async () => { await send('message', ['recipient']).settlement })
+    await React.act(async () => {
+      const sent = send('message', ['recipient'])
+      assert.equal(sent.accepted, true)
+      await sent.settlement
+    })
     assert.equal(state.composerUploads.length, 0)
   } finally {
     await React.act(async () => root.unmount())

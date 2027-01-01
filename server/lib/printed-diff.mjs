@@ -47,3 +47,12 @@ export function comparePrinted(historical, current) {
 export function locatePrintedPassages(targets, slots) {
   return ask({ passages: { targets, slots } })
 }
+
+/**
+ * The place in an old build that belongs level with a place in the current one
+ * (`levelPlaces` in printed-words.mjs), off the main thread. The pages of each
+ * are `{ path, number }`, and need not be all of them.
+ */
+export function levelPrinted(historical, current, at, reach) {
+  return ask({ level: { historical, current, at, reach } })
+}

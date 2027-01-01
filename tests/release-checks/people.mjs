@@ -166,6 +166,10 @@ export async function openPeople({ origin, appDir, dir }) {
     },
     /** What the agent writes in its own terminal, between tool calls. */
     helperWrites: text => activity({ tool: '_text', arg: text }),
+    helperStatus: activity => daemon.socket.send(JSON.stringify({
+      type: 'agent-status', agent_id: HELPER.id, activity, ts: new Date().toISOString(),
+    })),
+    helperAlive: alive => daemon.socket.send(JSON.stringify({ type: 'process-liveness', agent_id: HELPER.id, alive })),
     /** What the agent thinks before it acts, where its harness shows that. */
     helperThinks: text => activity({ tool: '_reasoning', arg: text, status: 'completed' }),
     startTool: (command, input = { command }, tool = 'Bash') => {

@@ -68,6 +68,7 @@ export function createBuildQueue({
   // admission, a rebuild of a settled row, or a `needs-rebase` refusal. It runs
   // after the admission is durable and its failure never fails the admission.
   onAccepted = async () => {},
+  onRebaseRequired = () => {},
 }, options = {}) {
   const configured = Number(options.maxConcurrency)
   const maxConcurrency = Number.isFinite(configured) && configured >= 1 ? configured : 2
@@ -132,7 +133,13 @@ export function createBuildQueue({
     // cancelled otherwise leaves no line naming what ended it.
     const why = result?.reason ? ` — ${result.reason}${result.by ? ` by ${result.by}` : ''}` : ''
     console.log(`[build-queue] ${row.project} ${row.revision}: ${terminal}${why}`)
-    await recordDisposition(jobFromRow(saved), terminal, result)
+    const job = jobFromRow(saved)
+    // A pending admission can become a refusal here, after its caller left.
+    // Signal it without waiting for a new submission inside this transition.
+    if (terminal === 'killed' && !job.startedOnce && result?.reason === 'needs-rebase') {
+      try { onRebaseRequired(job) } catch (error) { logError(job.name, error) }
+    }
+    await recordDisposition(job, terminal, result)
     console.log(
       `[build-queue] ${row.project}: settle -- store write ${stampedAt - beforeStoreSettleAt}ms,`
       + ` recordDisposition ${Date.now() - stampedAt}ms after the stamp`,
@@ -686,15 +693,16 @@ export function createBuildQueue({
   const runningPriorities = () => [...running].map(([id, job]) => ({
     id, name: job.name, sourceRevision: job.sourceRevision, viewed: job.viewed, osPriority: job.osPriority,
   }))
-  const isBuilding = project => store.list().some(row => row.project === project && ['pending', 'running'].includes(row.state))
-  const isBuildKindPending = (project, kind = 'build') => store.list().some(row => (
+  const isBuilding = project => store.list(null, project).some(row => (
+    row.project === project && ['pending', 'running'].includes(row.state)
+  ))
+  const isBuildKindPending = (project, kind = 'build') => store.list(null, project).some(row => (
     row.project === project && row.kind === kind && ['pending', 'running'].includes(row.state)
   ))
   const inspect = () => ({
     pending: store.list('pending').map(jobFromRow),
     running: store.list('running').map(jobFromRow),
     ring: store.ring(),
-    all: store.list().map(jobFromRow),
   })
 
   return {

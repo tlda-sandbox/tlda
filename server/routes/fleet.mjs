@@ -777,7 +777,7 @@ export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = mes
       }
       const now = Date.now()
       const limit = Math.max(1, Math.min(parseInt(req.query.limit) || 50, 500))
-      const roster = (await fleetStore.getAliveAgents?.() || []).map(projectAgentForClient)
+      const roster = (await fleetStore.getAliveAgents?.('httpRosterTruth') || []).map(projectAgentForClient)
       let filterAst = null
       if (req.query.filter) {
         try { filterAst = parseFilter(req.query.filter) } catch (e) { res.status(400).json({ error: `bad filter: ${e.message}` }); return }

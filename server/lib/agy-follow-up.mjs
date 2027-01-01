@@ -27,11 +27,16 @@ export function createAgyFollowUp({ route, fleetStore, startAgy, tell, setTimer 
     }), delay)?.unref?.()
   }
 
-  async function giveUp(agentId, entry, eventIds, why) {
+  async function giveUp(agentId, entry, eventIds, why, code) {
     const name = (await fleetStore.getAgent(agentId))?.friendly_name || agentId
     for (const eventId of eventIds) {
       entry.events.delete(eventId)
       const event = await fleetStore.getEventById(eventId)
+      // Preserve the first attempt's receipt while keeping a refused
+      // follow-up from being scheduled again on restart.
+      if (code === 'daily-limit' && event?.metadata?.hosted_dispatch?.[agentId]) {
+        await fleetStore.updateEventMetadata(eventId, { hosted_dispatch: { [agentId]: { followUpCode: code } } })
+      }
       // tlda's own notice about a task is news for whoever gave the task.
       const task = event?.from === 'fleet:tlda' && event.task_id ? await fleetStore.getTask(event.task_id) : null
       const to = event?.from === 'fleet:tlda' ? task?.delegated_by : event?.from
@@ -53,14 +58,22 @@ export function createAgyFollowUp({ route, fleetStore, startAgy, tell, setTimer 
         ? await startAgy({ ...target.resume, onlyIfIdle: true }, randomUUID())
         : { state: 'refused', reason: target?.problem || 'it is no longer routed to a Gemini cloud machine' }
       entry.last = result.reason || result.state
-      if (result.state === 'refused' && !PASSING.has(result.code)) await giveUp(agentId, entry, [...entry.events.keys()], `It cannot be woken: ${result.reason}.`)
+      if (result.state === 'refused' && !PASSING.has(result.code)) {
+        const why = result.code === 'daily-limit' ? result.reason : `It cannot be woken: ${result.reason}.`
+        await giveUp(agentId, entry, [...entry.events.keys()], why, result.code)
+      }
     }
     if (entry.events.size) schedule(agentId, entry)
     else following.delete(agentId)
   }
 
-  return function follow(agentId, eventId, at = now()) {
+  return function follow(agentId, eventId, dispatch, at = now()) {
     const entry = following.get(agentId)
+    if (dispatch?.code === 'daily-limit' || dispatch?.followUpCode === 'daily-limit') {
+      // A manual wake may have replaced an offline receipt already being followed.
+      entry?.events.delete(eventId)
+      return
+    }
     if (entry) {
       entry.events.set(eventId, entry.events.get(eventId) ?? at)
       entry.step = 0

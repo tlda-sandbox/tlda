@@ -264,6 +264,26 @@ test('RP resolution allows owning origin + approved readers and refuses untruste
   assert.throws(() => resolveWebAuthnRp({ origin: '', allowedOrigins: allowed }), /Origin header is required/)
 })
 
+test('an existing passkey loses its last-use time and keeps its counter', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'classroom-key-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const file = join(dir, 'classroom.db')
+  const old = new ClassroomStore(file)
+  old.upsertCourse({ id: 'example', title: 'Example', preferredName: 'Instructor' })
+  const key = { courseId: 'example', principalType: 'student', principalId: 'one', credentialId: 'mock', rpId: 'example.org' }
+  const { id } = old.savePasskey({ ...key, userHandle: 'example', publicKeyJwk: {}, alg: -7, signCount: 7 })
+  old.db.exec("ALTER TABLE classroom_passkeys ADD COLUMN last_used_at TEXT; UPDATE classroom_passkeys SET last_used_at='2026-01-01'")
+  old.close()
+  const store = new ClassroomStore(file)
+  t.after(() => store.close())
+  assert.equal(store.db.prepare('SELECT last_used_at FROM classroom_passkeys').get().last_used_at, null)
+  assert.equal(store.findActivePasskey(key).signCount, 7)
+  store.recordPasskeyUse({ id, signCount: 8 })
+  assert.equal(store.db.prepare('SELECT last_used_at FROM classroom_passkeys').get().last_used_at, null)
+  assert.equal(store.findActivePasskey(key).signCount, 8)
+  assert.ok(!Object.hasOwn(store.listPasskeys(key)[0], 'lastUsedAt'))
+})
+
 test('end-to-end Classroom passkey API: student & instructor enroll, sign-in, replay protection, cross-course isolation, cap, and revocation', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'classroom-webauthn-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -321,6 +341,7 @@ test('end-to-end Classroom passkey API: student & instructor enroll, sign-in, re
   assert.equal(verifyRes.status, 201)
   const { passkey } = await verifyRes.json()
   assert.equal(passkey.label, 'MacBook Touch ID')
+  assert.ok(!Object.hasOwn(passkey, 'lastUsedAt'))
 
   // Replay of same registration challenge fails (single-use atomic consume)
   const replayReg = await post('/courses/qtm285/passkeys/register/verify', { challenge: opts.challenge, credential: regPayload }, { 'x-tlda-student-token': aliceToken })
@@ -357,6 +378,7 @@ test('end-to-end Classroom passkey API: student & instructor enroll, sign-in, re
   assert.equal(authVerifyRes.status, 200)
   const authBody = await authVerifyRes.json()
   assert.equal(authBody.role, 'student')
+  assert.equal(store.db.prepare('SELECT sign_count FROM classroom_passkeys WHERE id=?').get(passkey.id).sign_count, 1)
   assert.equal(authBody.account.id, `student:${alice.id}`)
   assert.ok(typeof authBody.enrollmentToken === 'string' && authBody.enrollmentToken.length === 64)
   assert.ok(store.studentForToken(authBody.enrollmentToken)?.id === alice.id, 'issued student token resolves in ClassroomStore')

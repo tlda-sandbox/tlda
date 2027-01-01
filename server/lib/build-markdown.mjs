@@ -9,7 +9,8 @@
  * uses loadHtmlDocument and html-page shapes, same as for Quarto HTML.
  */
 
-import { firstDeclaredRoot } from '../../shared/document-roots.mjs'
+import { headingId } from '../../shared/markdown-section.mjs'
+import { firstDeclaredRoot, normalizeDocumentRoots } from '../../shared/document-roots.mjs'
 import MarkdownIt from 'markdown-it'
 import markdownItAnchor from 'markdown-it-anchor'
 import markdownItFootnote from 'markdown-it-footnote'
@@ -19,7 +20,7 @@ import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-norma
 import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync, readdirSync } from 'fs'
 import { join, basename, dirname, posix } from 'path'
 import { readProject, sourceDir as getSourceDir, outputDir as getOutputDir } from './project-store.mjs'
-import { listDocumentColumns, pageInfoFromDocumentColumns } from './document-columns.mjs'
+import { listDocumentColumns, markdownColumnFileForSource, pageInfoFromDocumentColumns } from './document-columns.mjs'
 import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
 import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
@@ -784,9 +785,12 @@ function installLineAnchorPlugin(md, explicitHeadingIds = new Map()) {
           token.attrSet('data-source-line', String(token.map[0] + 1))
           return original ? original(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
         }
+        // The name a link to the heading goes by, beside the line the app finds it by.
+        const name = type === 'heading_open' ? token.attrGet('id') : null
         token.attrSet('id', explicitHeadingId || lineId)
         const rendered = original ? original(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
-        return explicitHeadingId ? `<span id="${lineId}"></span>${rendered}` : rendered
+        const other = explicitHeadingId ? lineId : name
+        return other ? `<span id="${escAttr(other)}"></span>${rendered}` : rendered
       }
       return original ? original(tokens, idx, options, env, self) : self.renderToken(tokens, idx, options)
     }
@@ -815,26 +819,27 @@ function installMarkdownFileLinkify(md) {
   })
 }
 
-function markdownPathToHtmlPath(file) {
-  const clean = String(file || '').replace(/\\/g, '/').replace(/^\/+/, '')
-  return clean.replace(/\.(md|markdown)$/i, '.html')
-}
-
 function rewriteMarkdownHrefTargets(html, { projectName = null, sourceFile = null, mainFile = null } = {}) {
-  return html.replace(/\bhref="([^"]+\.(?:md|markdown)(?:[?#][^"]*)?)"/gi, (_m, href) => {
+  return html.replace(/\bhref="([^"]+\.(?:md|markdown|lean)(?:[?#][^"]*)?)"/gi, (_m, href) => {
     if (/^(?:[a-z][a-z0-9+.-]*:|\/\/|#)/i.test(href)) return `href="${escAttr(href)}"`
     const match = String(href).match(/^([^?#]+)(\?[^#]*)?(#.*)?$/)
     if (!match) return `href="${escAttr(href)}"`
-    const [, path, query = '', hash = ''] = match
+    const [, hrefPath, query = '', hash = ''] = match
+    let path = hrefPath
+    if (/\.lean$/i.test(path)) {
+      if (!projectName || !sourceFile || path.startsWith('/')) return _m
+      // markdown-it already escaped spaces and Unicode in the authored path.
+      try { path = decodeURIComponent(path) } catch { return _m }
+    }
     const targetSource = sourceFile
       ? posix.normalize(posix.join(posix.dirname(sourceFile.replace(/\\/g, '/')), path))
       : path
     if (targetSource.startsWith('../') || targetSource.startsWith('/')) return `href="${escAttr(href)}"`
     const normalizedMain = String(mainFile || '').replace(/\\/g, '/').replace(/^\/+/, '')
-    const targetHtml = targetSource === normalizedMain ? 'index.html' : markdownPathToHtmlPath(targetSource)
+    const targetHtml = markdownColumnFileForSource(targetSource, { defaultColumn: targetSource === normalizedMain })
     const next = projectName
       ? `/docs/${encodeURIComponent(projectName)}/${targetHtml.split('/').map(encodeURIComponent).join('/')}`
-      : markdownPathToHtmlPath(path)
+      : markdownColumnFileForSource(path)
     return `href="${escAttr(`${next}${query}${hash}`)}"`
   })
 }
@@ -878,13 +883,12 @@ export function renderMarkdownColumnHtml({ sourceBytes, source = sourceBytes?.to
     const match = line.match(/^#{1,6}\s+.*?\s+\{#([\w-]+)\}\s*$/)
     if (match) explicitHeadingIds.set(index, match[1])
   })
-  const slugify = s => s.toLowerCase().replace(/[^\w]+/g, '-').replace(/^-|-$/g, '')
   const processedSource = stripVolatileMarkdownMarkersForRender(renderSource)
     .replace(/(^#{1,6}[^\n]*?)\s*\{#[\w-]+\}/gm, '$1')
   const md = new MarkdownIt({ html: true, linkify: true, typographer: true })
     .use(mathPlugin)
     .use(markdownItFootnote)
-    .use(markdownItAnchor, { slugify })
+    .use(markdownItAnchor, { slugify: headingId })
   let mermaidIndex = 0
   const defaultFence = md.renderer.rules.fence || ((tokens, idx, options, env, self) => self.renderToken(tokens, idx, options))
   md.renderer.rules.fence = (tokens, idx, options, env, self) => {
@@ -979,14 +983,26 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
 
   mkdirSync(outDir, { recursive: true })
   const columns = await listDocumentColumns(name, { project, srcDir })
-  const closure = scanMarkdownDependencyClosure(mainFile, srcDir)
+  const markdownRoots = normalizeDocumentRoots(project.documentRoots)
+    .filter(root => root.format === 'markdown')
+    .map(root => root.path)
+  const assets = new Set()
+  const relevantFiles = new Set()
+  for (const root of new Set([mainFile, ...markdownRoots])) {
+    const closure = scanMarkdownDependencyClosure(root, srcDir)
+    for (const asset of closure.assets) assets.add(asset)
+    for (const file of closure.files) relevantFiles.add(file)
+  }
   // This document's table of contents is this document's headings. Merging
   // several documents' structure into one TOC is book assembly, and a book is a
   // declared format with a config file — not something a markdown project falls
   // into by linking to another file.
   const toc = markdownTocForSource(source, 1)
 
-  for (const rel of closure.assets) {
+  for (const rel of assets) {
+    // Linked Lean opens through the source reader. Keep it in the version
+    // above without publishing a second, raw copy under output/.
+    if (/\.lean$/i.test(rel)) continue
     const from = join(srcDir, rel)
     const to = join(outDir, rel)
     mkdirSync(dirname(to), { recursive: true })
@@ -1005,7 +1021,7 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
   // is not written out — it belongs to the project that owns it.
   writeFileSync(
     join(outDir, 'relevant-files.json'),
-    JSON.stringify({ generated_at: new Date().toISOString(), files: closure.files }, null, 2),
+    JSON.stringify({ generated_at: new Date().toISOString(), files: [...relevantFiles].sort() }, null, 2),
   )
 
   const pageInfo = pageInfoFromDocumentColumns(name, columns)

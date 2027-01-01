@@ -110,13 +110,16 @@ import {
 } from '../agent-runtime/daemon-guards.mjs'
 import { createGitSyncManager, syncRefusalIsCritical } from '../daemon/git-sync-manager.mjs'
 import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem, auditServerSourceHead } from '../daemon/completed-book-item.mjs'
-import { createGitProjectSync } from '../daemon/git-project-sync.mjs'
+import { createGitProjectSync, proposalNeedsRebase } from '../daemon/git-project-sync.mjs'
 import { createDaemonGitExecutor } from '../daemon/git-executor.mjs'
 import { rebuildLinkedProject } from '../daemon/project-rebuild.mjs'
 import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
+import { checkoutDestination, linkMintCheckout } from '../daemon/mint-checkout.mjs'
 import { requireServerQuietWindowClear } from '../shared/teaching-guard.mjs'
 import { resolveMintCwd } from '../daemon/mint-cwd.mjs'
 import { prepareProjectAgentDirectoryMove } from '../daemon/project-agent-directory-move.mjs'
+import { createAgentProjectMove } from '../daemon/agent-project-move.mjs'
+import { claudeSessionHome, createAgentMoveRpc, validateMove } from '../daemon/agent-move-rpc.mjs'
 import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
 import { actionForSymptom, notificationIsStale, performNotificationSymptomAction, suggestRestartDue } from '../daemon/notification-symptom-action.mjs'
 import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/deferred-notification-wakes.mjs'
@@ -160,7 +163,7 @@ import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeFor
 import { createCourseLockMirror, removeCourseLockFiles } from '../agent-launch/course-lock-file.mjs'
 import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { isEnforcedHarness } from '../shared/agent-mode.mjs'
-import { exitedPaneOutput, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
+import { exitedPaneOutput, findLiveSessionProcess, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
 import { mintSessionName, repoRoot, sanitizeSessionName } from '../agent-launch/identity.mjs'
 import { resolvePartialMintRuntime } from '../daemon/partial-mint-runtime-recovery.mjs'
 import { resolvePartialMintPermissionAuthority } from '../daemon/partial-mint-permission-authority.mjs'
@@ -170,7 +173,7 @@ import { compilePermissionGrant, normalizePermissionGrant, permissionClampLine, 
 import { bindAgentRoute } from '../agent-launch/route-binding.mjs'
 import { liveIdentityResolverMap } from '../agent-launch/live-identity-resolvers.mjs'
 import { resolveIdentityUntil } from '../agent-launch/resolve-identity-until.mjs'
-import { claudeProjectsBaseForConfig } from '../agent-launch/resume.mjs'
+import { claudeProjectsBaseForConfig, relocateClaudeSession } from '../agent-launch/resume.mjs'
 import {
   applyDaemonGrants,
   createPermissionLedger,
@@ -196,7 +199,7 @@ import {
   readProjectWorlds as readProjectSourceEnvironmentOwners,
 } from '../shared/project-worlds.mjs'
 import { agentCapFromConfig, createAgentCapGate } from '../daemon/agent-cap.mjs'
-import { createLaunchPressureThrottle } from '../daemon/launch-pressure-throttle.mjs'
+import { createLaunchPressureThrottle, mintPressureReporter } from '../daemon/launch-pressure-throttle.mjs'
 import { loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
 import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
@@ -737,6 +740,7 @@ const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
   statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
   log: message => log.warn(message),
 })
+const fetchSourceViewing = (signal = null) => daemonApi('GET', '/api/fleet/viewing', null, { signal })
 
 const sourceSync = createGitSyncManager({
   bindingsFile: SOURCE_BINDINGS_FILE,
@@ -757,7 +761,7 @@ const sourceSync = createGitSyncManager({
   // Missed-watch recovery scoping: the live viewing map, read over the
   // existing authenticated daemon API, so the sweep only stats trees someone
   // is looking at instead of polling every binding.
-  fetchViewing: () => daemonApi('GET', '/api/fleet/viewing'),
+  fetchViewing: fetchSourceViewing,
   // Commit-time actor stamp, answered from the ingester's edit records: the
   // newest unconsumed record whose content this commit carries
   // (`resolveCommittedEditor`). This also selects what to consume on admission.
@@ -782,8 +786,9 @@ const sourceSync = createGitSyncManager({
       recordSourceTiming('source-proposal-confirmation', { phase: 'start', project, revision, proposalRef, startedAt })
       const admitted = await sendMsgWithReply({ type: 'source-proposal-admit', project, revision, ref: proposalRef, retry_terminal: forceRebuild, ...(editedBy ? { editedBy } : {}), ...(explicitOperation ? { explicitOperation, teaching } : {}) }, { timeoutMs: PROPOSAL_ADMIT_CONFIRM_TIMEOUT_MS })
       if (!admitted?.ok) throw new Error(`${project}: server did not confirm proposal admission`)
-      log.info(`${project}: proposal admission confirmed id=${admitted.submissionId} state=${admitted.state} started_once=${admitted.startedOnce} lifecycle_present=${admitted.lifecyclePresent} reason=${admitted.terminalReason || 'none'}`)
-      outcome = 'confirmed'
+      outcome = proposalNeedsRebase(admitted) ? 'refused' : 'confirmed'
+      log.info(`${project}: proposal admission ${outcome} id=${admitted.submissionId} state=${admitted.state} started_once=${admitted.startedOnce} lifecycle_present=${admitted.lifecyclePresent} reason=${admitted.terminalReason || 'none'}`)
+      return admitted
     } catch (error) {
       outcome = error?.name === 'AbortError' || error?.code === 'ABORT_ERR' || error?.code === 'ERR_SOURCE_START_CANCELLED' ? 'cancelled' : 'error'
       errorText = redactUrlCredentials(error?.message || String(error))
@@ -900,11 +905,11 @@ function reportInvalidProjectSourceOwners(ownerMap) {
   })
 }
 
-function applyProjectWorldOwnership(reason) {
+function applyProjectWorldOwnership(reason, viewing = null) {
   const projectSourceOwners = readProjectSourceEnvironmentOwners(PROJECT_WORLDS_FILE)
   reportInvalidProjectSourceOwners(projectSourceOwners)
   projects = serverProjects.filter(project => projectBelongsToEnvironment(project, ACTIVE_ENV, projectSourceOwners))
-  sourceSync.sync(projects).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
+  sourceSync.sync(projects, { viewing }).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
   log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length} projects in ${ACTIVE_ENV}`)
 }
 
@@ -968,7 +973,7 @@ function daemonQuietWindowPrecheck(operation, project, teaching = {}) {
   })
 }
 
-async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null, kind = null, remote = null, branch = null, mirrorMode = null, sourceOwner = null, seedBranch = null, seedRevision = 'HEAD', documentRoots = null, forceRebuild = false, acceptContainedServerHistory = false, continueServerSourceHead = false, preflightOnly = false, restore = false, server = null, token = null, teaching = {} }, { completedRevision = null } = {}) {
+async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null, kind = null, remote = null, branch = null, mirrorMode = null, sourceOwner = null, seedBranch = null, seedRevision = 'HEAD', documentRoots = null, forceRebuild = false, acceptContainedServerHistory = false, continueServerSourceHead = false, preflightOnly = false, restore = false, server = null, token = null, teaching = {} }, { completedRevision = null, fromAcceptedHead = false } = {}) {
   if (!preflightOnly && (restore || projectMetadata?.name === project)) await daemonQuietWindowPrecheck('relink', project, teaching)
   if (!project || !sourceDir) throw new Error('project and sourceDir are required')
   assertLinkNamesThisDaemonsServer(project, server)
@@ -997,7 +1002,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
   }
 
   let auditedHeads = null
-  if (!status.alreadyLinked && !restore) {
+  if (!status.alreadyLinked && !restore && !fromAcceptedHead) {
     let serverHistoryContained = false
     if (continueServerSourceHead && acceptContainedServerHistory) {
       throw new Error(`${project} was not linked: continueServerSourceHead and acceptContainedServerHistory are different audits; name one`)
@@ -1133,7 +1138,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
       throw new Error(`${project} was not linked: ${linkHead !== auditedHeads.linkHead ? `the checkout's HEAD moved from ${auditedHeads.linkHead} to ${linkHead}` : `the server's accepted source head moved from ${auditedHeads.serverHead} to ${serverHead}`} after the audit; link again to audit the new state`)
     }
   }
-  const result = sourceSync.bindSource(project, sourceDir, {
+  const result = fromAcceptedHead && status.alreadyLinked ? { ...status.binding, linked: false } : sourceSync.bindSource(project, sourceDir, {
     // `branch` is the remote branch the poller follows; without it the
     // binding falls back to `main` whatever branch the link pushed.
     ...(!restore ? { kind, remote, branch: branch || undefined, mirrorMode, sourceOwner } : {}),
@@ -1143,6 +1148,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
     ...(effectiveRoots ? { documentRoots: effectiveRoots } : {}),
   })
   try {
+    if (fromAcceptedHead) await sourceSync.watchAcceptedCheckout(project, sourceDir)
     const registration = await sendMsgWithReply({
       type: 'source-bindings-set',
       source_bindings: sourceSync.bindingRecords(),
@@ -1154,6 +1160,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
     throw new Error(`${project} was not linked: its source binding could not be registered (${error.message})`)
   }
   serverProjects = [...serverProjects.filter(item => item.name !== project), projectMetadata]
+  if (fromAcceptedHead) return result
   // A restore registers the existing location only. Ordinary later sync and
   // branch refusals stay unchanged; this call must not start a recovery/settle.
   if (restore) return { ...result, restored: true, branch: restoredCheckout.branch, documentRoots: effectiveRoots }
@@ -1614,6 +1621,7 @@ const agentLiveness = createAgentLiveness({
         continue
       }
       observed.set(binding.id, running.has(binding.tmuxSession) ? LIVENESS_PROCESS.ALIVE : LIVENESS_PROCESS.DEAD)
+      if (!running.has(binding.tmuxSession)) void agentMoves.asleep(binding.id)
     }
     return observed
   },
@@ -1665,6 +1673,33 @@ const resolveMuseServeSend = createMuseServeSend({
   log,
 })
 
+async function guardAutomaticHibernation({ agentId, tmuxSession, thresholdSeconds }) {
+  const hold = (reason, detail = {}) => ({ held: true, reason, observedAtMs: Date.now(), ...detail })
+  if (!_serverReady) return hold('transport-reconciling')
+  const transport = transportProgress.inspect()
+  if (!transport.usable) return hold(transport.reason, { transport })
+  const process = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
+  // A harness that exited and left its pane at a bare shell is already down.
+  // Launches never replace a live pane, so without this the session sits
+  // forever: every wake fails on it and every hibernation holds
+  // (classroom-deputy-sol, 2026-12-05: 125 failed wakes in one night).
+  if (process.probed && !process.runtime && process.shellOnly) {
+    return { held: false, reason: 'shell-only-session', terminal: process.terminal, observedAtMs: Date.now() }
+  }
+  if (!process.probed || !process.runtime) return hold('working-process-unconfirmed')
+  if ((process.fleetId && process.fleetId !== agentId) ||
+      (process.daemonKey && process.daemonKey !== `${MACHINE_ID}:${ACTIVE_ENV}`)) {
+    return hold('working-process-owner-mismatch', { pid: process.runtimePid })
+  }
+  const activity = await agentStatus.inspectIdle(agentId, thresholdSeconds, tmuxSession)
+  if (activity.held) return activity
+  const inUse = seatInUse(process, activity.idleSeconds)
+  if (inUse) return hold(inUse, { pid: process.workPid ?? null, idleSeconds: activity.idleSeconds })
+  const latestTransport = transportProgress.inspect()
+  if (!_serverReady || !latestTransport.usable) return hold(latestTransport.reason, { transport: latestTransport })
+  return { ...activity, runtimePid: process.runtimePid, terminal: process.terminal }
+}
+
 terminalRpc = createTerminalRpc({
   tmuxArgs: TMUX_ARGS,
   log,
@@ -1676,32 +1711,8 @@ terminalRpc = createTerminalRpc({
     const state = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
     return state.probed && state.runtime ? { fleetId: state.fleetId || null, daemonKey: state.daemonKey || null } : null
   },
-  guardAutomaticHibernation: async ({ agentId, tmuxSession, thresholdSeconds }) => {
-    const hold = (reason, detail = {}) => ({ held: true, reason, observedAtMs: Date.now(), ...detail })
-    if (!_serverReady) return hold('transport-reconciling')
-    const transport = transportProgress.inspect()
-    if (!transport.usable) return hold(transport.reason, { transport })
-    const process = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
-    // A harness that exited and left its pane at a bare shell is already down.
-    // Launches never replace a live pane, so without this the session sits
-    // forever: every wake fails on it and every hibernation holds
-    // (classroom-deputy-sol, 2026-12-05: 125 failed wakes in one night).
-    if (process.probed && !process.runtime && process.shellOnly) {
-      return { held: false, reason: 'shell-only-session', terminal: process.terminal, observedAtMs: Date.now() }
-    }
-    if (!process.probed || !process.runtime) return hold('working-process-unconfirmed')
-    if ((process.fleetId && process.fleetId !== agentId) ||
-        (process.daemonKey && process.daemonKey !== `${MACHINE_ID}:${ACTIVE_ENV}`)) {
-      return hold('working-process-owner-mismatch', { pid: process.runtimePid })
-    }
-    const activity = await agentStatus.inspectIdle(agentId, thresholdSeconds, tmuxSession)
-    if (activity.held) return activity
-    const inUse = seatInUse(process, activity.idleSeconds)
-    if (inUse) return hold(inUse, { pid: process.workPid ?? null, idleSeconds: activity.idleSeconds })
-    const latestTransport = transportProgress.inspect()
-    if (!_serverReady || !latestTransport.usable) return hold(latestTransport.reason, { transport: latestTransport })
-    return { ...activity, runtimePid: process.runtimePid, terminal: process.terminal }
-  },
+  guardAutomaticHibernation,
+  pendingMove: id => mintStore.getByFleetId(id)?.launchRecipe?.move?.id,
   detectPrompt: promptPlan.detectPrompt,
   stripAnsi: promptPlan.stripAnsi,
   promptCooldowns: promptPlan.promptCooldowns,
@@ -1717,7 +1728,10 @@ terminalRpc = createTerminalRpc({
   onArmAgent: agentStatus.armAgent,
   onArmBySession: agentStatus.armBySession,
   onSessionInventoryChanged: reason => agentStatus.scanStatus(reason),
-  onSessionKilled: agentId => agentLiveness.noteSessionKilled(agentId),
+  onSessionKilled: agentId => {
+    agentLiveness.noteSessionKilled(agentId)
+    void agentMoves.asleep(agentId)
+  },
   onPlanModeSeen: promptPlan.scheduleCheckForPlanModePrompt,
   onPlanModeGone: promptPlan.clearPlanMode,
   hasPlanMode: promptPlan.hasPlanMode,
@@ -1974,6 +1988,7 @@ async function examineOneNeverJoinedRow(facts, source, liveSessionSet = null) {
         tmuxArgs: TMUX_ARGS,
         tmuxSocket: TMUX_SOCKET,
         projectsBase: claudeProjectsBaseForConfig(full.launchRecipe?.config || {}),
+        accounts: full.launchRecipe?.config?.accounts,
         processOwnedOnly: true,
       })
     } : null,
@@ -2237,6 +2252,7 @@ const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-
 
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
+  getProjectSourceDir: sourceSync.getSourceDir,
   onBeforeLaunch: launch => launchCap.reserve('mint', launch),
   onStartupProblem: sendStartupProblem,
   envName: ACTIVE_ENV,
@@ -2299,6 +2315,7 @@ daemonMintCore = createDaemonMintCore({
       // Read only by the claude adapter's exact session-file lookup; every other
       // resolver ignores the extra argument, like processOwnedOnly below.
       projectsBase: claudeProjectsBaseForConfig(params.config || {}),
+      accounts: params.config?.accounts,
       processOwnedOnly: true,
       deadlineMs: getMintRegistrationDeadlineMs(),
       isProcessAlive: () => mintProcessAlive({ processState: processFact }),
@@ -2450,17 +2467,48 @@ const wakeMint = createDaemonWakeCore({
   }),
 })
 
+const projectsHere = () => sourceSync.bindingRecords().map(({ project, sourceDir }) => ({ project, sourceDir }))
+const agentMoves = createAgentProjectMove({
+  store: mintStore,
+  ledger: permissionLedger,
+  wake: wakeOnAccount,
+  changed: agent_id => sendMsg({ type: 'agent-move-changed', agent_id }),
+  validate: move => validateMove(move, projectsHere),
+  alive: async facts => {
+    const session = facts.processState?.tmux_session
+    if (!session || sessionBoundOnlyToOthers(session, facts.fleetId)) return null
+    const sessions = await listRuntimeSessionNames({ tmuxSocket: TMUX_SOCKET })
+    if (!sessions.probed) return null
+    if (sessions.names.includes(session)) return true
+    // tmux can be gone while the harness is still exiting. It has to be
+    // absent from the process table too, including after a daemon restart.
+    try {
+      const survivor = await findLiveSessionProcess({
+        harness: facts.launchRecipe.kind, sessionId: facts.sessionId, mintId: facts.mintId,
+        fleetId: facts.fleetId, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
+      })
+      return survivor ? null : false
+    } catch { return null }
+  },
+  sessionHome: (facts, to) => claudeSessionHome(facts, to, readDaemonConfigForCwd(to)),
+  moveSession: relocateClaudeSession,
+  follow: facts => void jsonlIngestor.sync({ agentList: currentJsonlBindingAgents(), paths: [facts.sessionPath] })
+    .catch(error => log.error(`following ${facts.friendlyName} after a move failed: ${error.message}`)),
+  log,
+})
+
 // What a mint resolves before anything else: where it runs, which model, whose
 // agent it is, and so which seat it lands on. rpcMint takes its launch from this,
 // and the seat check before a mint (seat-usage with `mint`) reads the same, so
 // the two cannot disagree about which seat a mint uses.
-function resolveMintPlan(params = {}) {
+function resolveMintPlan(params = {}, projectConfig) {
   const cwd = resolveMintCwd({
     cwd: params.cwd,
     project: params.project,
-    getProjectSourceDir: project => sourceSync.getSourceDir(project),
+    checkoutBindingId: params.checkoutBindingId,
+    getProjectSourceDir: sourceSync.getSourceDir,
   })
-  const daemonConfig = readDaemonConfigForCwd(cwd)
+  const daemonConfig = projectConfig ?? readDaemonConfigForCwd(cwd)
   const spawnConfig = withDaemonModelAliases(loadDaemonLaunchConfig(), daemonConfig)
   const explicitKind = String(params.kind || '').trim().toLowerCase()
   const {
@@ -2536,14 +2584,7 @@ function mintLaneWarningFor(plan, params = {}) {
   })
 }
 
-async function rpcMint(params = {}) {
-  const plan = resolveMintPlan(params)
-  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
-  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
-  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
-  if (refusal) return refusal
-  const laneWarning = mintLaneWarningFor(plan, params)
-  if (laneWarning) log.warn(laneWarning)
+function resolveMintGrant({ cwd, daemonConfig, spawnConfig, requester, modelSpec }, permissionRequest) {
   const spawnerGrant = resolveSpawnerGrant({
     permissionLedger,
     requester,
@@ -2555,8 +2596,8 @@ async function rpcMint(params = {}) {
   const grantConfig = defaultProfile
     ? { ...spawnConfig, projectPermissionProfiles: { ...(spawnConfig.projectPermissionProfiles || {}), [cwd]: defaultProfile } }
     : spawnConfig
-  const grant = resolveSpawnGrant({
-    permissionRequest: params.permissionRequest,
+  return resolveSpawnGrant({
+    permissionRequest,
     requester,
     spawnerPermissionSet: compilePermissionGrant(grantConfig, spawnerGrant.permissionGrant, { cwd }),
     spawnerPermissionProfile: permissionGrantProfileName(spawnerGrant.permissionGrant),
@@ -2567,6 +2608,17 @@ async function rpcMint(params = {}) {
     config: grantConfig,
     cwd,
   })
+}
+
+async function rpcMint(params = {}) {
+  const plan = resolveMintPlan(params)
+  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
+  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
+  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
+  if (refusal) return refusal
+  const laneWarning = mintLaneWarningFor(plan, params)
+  if (laneWarning) log.warn(laneWarning)
+  const grant = resolveMintGrant(plan, params.permissionRequest)
   const mintClampLine = permissionClampLine(grant.permissionClamp)
   if (mintClampLine) {
     log.warn(`mint ${params.friendly_name || params.name || '(unnamed)'}: ${mintClampLine}`)
@@ -2653,13 +2705,15 @@ async function rpcMint(params = {}) {
   let facts
   try {
     facts = await daemonMintCore.mint({
+      project: params.project,
+      checkoutBindingId: params.checkoutBindingId,
       mint_id: params.mint_id || null,
       fleet_id: params.fleet_id || params.agent_id || null,
       name: params.friendly_name || params.name || null,
       metadata: mintMetadata,
       request_seat: !(params.fleet_id || params.agent_id),
       fail_if_not_fresh: failIfNotFresh,
-      onLifecycleEvent: params.onLifecycleEvent,
+      onLifecycleEvent: params.onLifecycleEvent ?? mintPressureReporter(params, sendMsg),
       launch: {
         name: params.friendly_name || params.name || null,
         model: params.model,
@@ -2847,6 +2901,7 @@ async function rpcWake(params = {}, { cause = 'unstated', local = false, notice 
       tmuxArgs: TMUX_ARGS,
       tmuxSocket: TMUX_SOCKET,
       projectsBase: claudeProjectsBaseForConfig(facts.launchRecipe?.config || {}),
+      accounts: facts.launchRecipe?.config?.accounts,
       processOwnedOnly: true,
       deadlineMs: getMintRegistrationDeadlineMs(),
       isProcessAlive: () => mintProcessAlive(facts),
@@ -2860,7 +2915,7 @@ async function rpcWake(params = {}, { cause = 'unstated', local = false, notice 
   }
   const previous = facts?.launchRecipe?.claudeCenter
   const started = new Date().toISOString()
-  const out = await wakeOnAccount({ ...params, notice })
+  const out = await agentMoves.wake({ ...params, notice })
   recordWakeClaudeCenter({ store: mintStore, mintId: facts?.mintId, center: claudeCenter, result: out })
   // Local wakes bypass the server move route. Only announce a confirmed
   // change, dated before the resume so a fresh refusal survives the reply.
@@ -3082,8 +3137,23 @@ const rpcRestart = createRestart({
   store: mintStore,
   killSession: args => terminalRpc.handlers['kill-session'](args),
   listSessions: () => terminalRpc.handlers['list-sessions'](),
-  wakeMint: params => wakeOnAccount(params),
+  wakeMint: agentMoves.wake,
   announceWake: woke => announceWakeBaseResolution(woke),
+})
+
+const agentMoveRpc = createAgentMoveRpc({
+  store: mintStore,
+  projectsHere,
+  ledger: permissionLedger,
+  cancel: agentMoves.cancel,
+  checkIdle: facts => guardAutomaticHibernation({ agentId: facts.fleetId, tmuxSession: facts.processState.tmux_session, thresholdSeconds: 5 }),
+  planFor: ({ facts, to, requester }) => {
+    const config = readDaemonConfigForCwd(to)
+    claudeSessionHome(facts, to, config)
+    const plan = resolveMintPlan({ cwd: to, model: facts.launchRecipe.model, kind: facts.launchRecipe.kind, claudeCenter: facts.launchRecipe.claudeCenter, requester }, config)
+    return resolveMintGrant(plan)
+  },
+  move: agentMoves.move,
 })
 
 const machineRpc = createMachineRpc({
@@ -3108,6 +3178,7 @@ machineRpc.register({
   'native-subagent-route-for-tool-use': ({ parent_agent_id, tool_use_id }) =>
     jsonlIngestor.nativeSubagentRouteForToolUse(parent_agent_id, tool_use_id),
   ...terminalRpc.handlers,
+  ...agentMoveRpc,
   'launch-failed-server-side': rpcLaunchFailedServerSide,
   'agent-retired': rpcAgentRetired,
   'set-agent-interaction-mode': rpcSetAgentInteractionMode,
@@ -3149,6 +3220,36 @@ machineRpc.register({
   'mirror-shadow-ref': shadowMirror.mirrorShadowRef,
   'project-git-remote': ({ project, operation, ...params }) => sourceSync.remoteOperation(project, operation, params),
   'source-sync-states': () => sourceSync.syncStates(),
+  'mint-checkout-preview': async params => {
+    const { existing } = await checkoutDestination(params, DAEMON_CONFIG_FILE)
+    return { ok: true, existing }
+  },
+  'mint-checkout': params => linkMintCheckout(params, {
+    sourceSync, daemonConfigFile: DAEMON_CONFIG_FILE,
+    checkPermission(cwd) {
+      // The target directory need not exist. The grant comes from this
+      // machine and its enclosing project configuration, before any fetch.
+      const plan = resolveMintPlan({ project: params.project, cwd, model: params.model, claudeCenter: params.claudeCenter, requester: params.requester })
+      resolveMintGrant(plan)
+    },
+    checkLaunch(cwd) {
+      const plan = resolveMintPlan({ project: params.project, cwd, model: params.model, claudeCenter: params.claudeCenter, requester: params.requester })
+      if (!plan.daemonConfig.default) throw new Error(`${params.project} has no default permission profile on this machine.`)
+      resolveMintGrant(plan)
+      const refusal = agentLauncher.mintGuidanceRefusal({
+        cwd, config: plan.daemonConfig, checkout: true,
+        kind: plan.modelSpec.harness, claudeCenter: plan.mintClaudeCenter,
+      })
+      if (refusal) throw new Error(refusal.error)
+    },
+    async linkSource({ project, sourceDir, documentRoots }) {
+      const projectMetadata = await daemonApi('GET', `/api/projects/${encodeURIComponent(project)}`)
+      if (projectMetadata?.name !== project || projectMetadata.archived || projectMetadata.sourceOwner) {
+        throw new Error(`${project} is no longer an active independent project.`)
+      }
+      return rpcLinkProjectSource({ project, sourceDir, documentRoots, projectMetadata }, { fromAcceptedHead: true })
+    },
+  }),
   'project-source-directory': ({ project }) => {
     const sourceDir = sourceSync.getSourceDir(project)
     if (!sourceDir) throw new Error(`${project}: no linked checkout on this machine`)
@@ -3469,6 +3570,9 @@ async function handleServerMessage(msg) {
     if (msg.type === 'rpc') return handleRpc(msg)
     return
   }
+  if (msg.type === 'source-proposal-refused') {
+    return sourceSync.proposalRefused(msg)
+  }
   if (msg.type === 'head-changed' || msg.type === 'HeadChanged') {
     try {
       await sourceSync.headChanged(msg.project, msg.revision || msg.sourceRevision || null)
@@ -3498,9 +3602,13 @@ async function handleServerMessage(msg) {
     })
     if (msg.connection_attempt_id && msg.connection_attempt_id !== currentAttemptId) return
     _serverReady = true
-    serverProjects = await loadLocallyBoundProjects()
+    const [metadata, viewing] = await Promise.all([
+      loadLocallyBoundProjects(),
+      fetchSourceViewing(AbortSignal.timeout(750)).catch(() => null),
+    ])
     if (shutdownStarted) return
-    applyProjectWorldOwnership('daemon-welcome')
+    serverProjects = metadata
+    applyProjectWorldOwnership('daemon-welcome', viewing)
     for (const project of msg.projects || msg.project_heads || []) {
       const name = project.name || project.project
       const revision = project.sourceRevision || project.revision || project.head || null
@@ -3516,6 +3624,7 @@ async function handleServerMessage(msg) {
       .catch(error => log.error(`desired JSONL tail reconciliation failed: ${error?.stack || error?.message || error}`))
     if (shutdownStarted || !_serverReady || currentAttemptId !== `${BOOT_ID}:${brokerConnectionSeq}`) return
     void reconcileJsonlProcessBindings('daemon-welcome')
+    agentMoves.reconnect()
     agentLiveness.declareAll()
     agentStatus.declareActivity()
     await agentLiveness.checkAll()

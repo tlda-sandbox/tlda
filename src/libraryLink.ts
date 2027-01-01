@@ -193,6 +193,11 @@ export async function openLibraryFromLocation() {
   const target = libraryLinkTarget(window.location.href, window.location.href)
   if (!target || openedLibraryFromLocation) return
   openedLibraryFromLocation = true
+  if (await whenCanvasReady()) openLibrary(target)
+}
+
+/** Whether the canvas, with the document and the reader's panels on it, came up in ten seconds. */
+export async function whenCanvasReady() {
   const started = Date.now()
   let mainReadyAt = 0
   while (Date.now() - started < 10_000) {
@@ -201,16 +206,11 @@ export async function openLibraryFromLocation() {
     const hud = getHudEditor()
     const hasDoc = Boolean(main && getDocumentPageBounds(main))
     const cameraRestored = Boolean((window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt)
-    if (main && hud && (hasDoc || cameraRestored || Date.now() - mainReadyAt > 3_000)) {
-      openLibrary(target)
-      return
-    }
-    if (main && !hud && Date.now() - mainReadyAt > 4_000) {
-      openLibrary(target)
-      return
-    }
+    if (main && hud && (hasDoc || cameraRestored || Date.now() - mainReadyAt > 3_000)) return true
+    if (main && !hud && Date.now() - mainReadyAt > 4_000) return true
     await new Promise(resolve => window.setTimeout(resolve, 150))
   }
+  return false
 }
 
 /**

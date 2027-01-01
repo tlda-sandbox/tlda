@@ -71,6 +71,26 @@ test('a launch that never logs in fails with login-timeout five minutes past the
   assert.deepEqual(await settled(wait), { ok: false, reason: 'login-timeout' })
 })
 
+test('a long memory hold cannot use up the login window before the process starts', async () => {
+  const c = clock()
+  const librarian = new SpawnLibrarian({ loginDeadlineMs: 60_000, ...c })
+  const first = librarian.awaitLogin({ id: 'fleet:a', name: 'a' })
+  const second = librarian.awaitLogin({ id: 'fleet:b', name: 'b' })
+  librarian.setLaunchHeld('fleet:a', true)
+  c.advance(61_000)
+  librarian.setLaunchHeld('fleet:b', true)
+  c.advance(30 * 60_000)
+  assert.equal(await settled(first), 'pending')
+  assert.equal(await settled(second), 'pending')
+  librarian.setLaunchHeld('fleet:a', false)
+  librarian.setLaunchHeld('fleet:b', false)
+  c.advance(30_000)
+  librarian.observeLogin({ id: 'fleet:a' })
+  assert.deepEqual(await settled(first), { ok: true, agent: { id: 'fleet:a' } })
+  c.advance(5 * 60_000)
+  assert.deepEqual(await settled(second), { ok: false, reason: 'login-timeout' })
+})
+
 test('a real launch failure past the deadline still settles at once', async () => {
   const c = clock()
   const librarian = new SpawnLibrarian({ loginDeadlineMs: 60_000, ...c })

@@ -434,6 +434,90 @@ setting, or one that does not load, every agent post waits for approval; an
 empty list protects nothing. A person running `class-publish` directly is never
 held.
 
+### Checked course publication
+
+A course that pins `STUDENT_SHA256` in its Pages workflow keeps its release
+checks outside the student site. The publisher reads `class-publish.json`
+from the tlda configuration directory. It locates the reviewed files on the
+publishing machine.
+
+```json
+{
+  "tools": "/path/to/private/checks",
+  "course": "/path/to/course",
+  "policy": "/path/to/private/reviewed-workflow",
+  "headers": "/path/to/private/header-cleaner.py"
+}
+```
+
+The trusted tools directory supplies `course_release.py`, `private_gate.py`
+and the `controls/` directory with the checker, solution rules and issued
+solution list pinned by the private gate. The policy directory supplies
+`standard.yml`. The header cleaner exports `reviewed_headers` for the
+course's TeX and JavaScript macros. Keep these files outside the site.
+For a private rehearsal, `CLASS_PUBLISH_CONFIG` selects an alternate settings
+file.
+
+For a checked course the publisher runs `python3 -B bin/check-deck-pages.py`
+from the course directory with the final `static/book` directory as its
+argument. The check compares the deck sources with the student pages after
+cleaning. A missing script or nonzero exit stops publication. A whole-book
+run uses the checker and deck sources from the selected course commit.
+
+For a private whole-book check, add a `rehearsal` object to that file.
+Set `course` and `issued` to the local repositories for the course and
+the issued site. Set `nodeDir` to the directory containing Node on the
+compute node and `rRoot` to the course runtime with `lib/` for R packages
+and `native/` for their shared libraries. Set `appDir` to a built app
+revision on the same node. Its book renderer provides and verifies the
+notebook runtime. Use absolute paths.
+
+When preparing a different destination, set `rehearsal.destinationConfig`
+to its publication configuration directory. The publisher applies that
+destination's app settings and asset paths to the issued shell and keeps
+the landing page and its app link within the site. When replacing the book
+inventory, it also follows same-origin links under `/static/book/` and
+rewrites them relative to each page so they stay on the destination site.
+
+```sh
+node bin/class-check-book.mjs <course-commit> --plan
+node bin/class-check-book.mjs <course-commit>
+node bin/class-check-book.mjs <course-commit> --job <allocation>
+```
+
+The plan lists what the committed schedule selects. The second command
+renders that selection through `qtm-run` and checks for each fresh page,
+reading view and handout before staging any files against the issued
+site's local HEAD. The existing publication checks run on the assembled
+tree. Only a passing run leaves a private student directory beside the
+configuration file. None of these commands contacts a publication remote.
+
+Use `--job` for an existing Slurm allocation with two CPUs and 12 GiB
+available for the book. An interrupted build can continue on another
+allocation by repeating the command with the new job number. The compute
+node saves a page under the printed private `~/qtm-runs/` directory only
+after its companion files, reader and handout, where applicable, are
+complete. Changing the course revision, schedule, plan, renderer or
+configured runtime paths starts a fresh set. All publication checks still
+run on the whole assembled site.
+
+To replace the inventory in a private whole-book build, set
+`rehearsal.chapters` to the complete list of standalone chapter source
+paths, such as `chapters/appendix.qmd`. These readings join the generated
+schedule. Unscheduled pages and downloads stay only where linked. A link
+to a retired chapter or unreleased solution stops the build. Review the
+printed omissions and link check. The verified `pages.yml` stays beside
+the private `student/` directory, outside the student files.
+
+Use `class-publish <remote> --refresh <project> --stage-only` to review a
+served item without committing or pushing. The publisher checks the entire
+assembled tree, including downloads, encoded cells, both schedules and prior
+releases. It derives the upload fingerprint from the checked student files,
+including `.nojekyll`, and compares every staged Git blob. The Pages workflow
+is the only extra file. A dry run stops before assembly and cannot verify the
+resulting site. Review the proposed changes and the printed tree ID before
+publishing.
+
 ### Lean companions for a paper
 
 A LaTeX project's Lean proofs live under `checks/`, directly or in any

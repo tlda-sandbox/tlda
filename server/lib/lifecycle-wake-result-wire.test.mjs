@@ -14,6 +14,8 @@ import test from 'node:test'
 import Database from 'better-sqlite3'
 import WebSocket from 'ws'
 
+import { cloudSessionFleetId } from '../../shared/cloud-session-identity.mjs'
+import { createCloudJoin } from './cloud-join.mjs'
 import { FleetStore } from './fleet-store.mjs'
 import { openBrokerDaemon } from './test-support/broker-daemon.mjs'
 
@@ -35,13 +37,18 @@ async function unusedPort() {
   return port
 }
 
-async function startServer(t, { replyWaitMs }) {
+async function startServer(t, { replyWaitMs, cloudMachines, seed }) {
   const dir = mkdtempSync(join(tmpdir(), 'tlda-lifecycle-wake-'))
   const dbPath = join(dir, 'fleet.db')
   const store = new FleetStore(dbPath, { taskDoc: false })
   const now = new Date().toISOString()
-  for (const id of [CALLER, SLEEPER]) await store.upsertAgent({ id, friendly_name: id.slice(6), labels: [], registered_at: now, last_seen: now, dead: false, metadata: { kind: 'claude' } })
-  store.setAgentDaemonRoute(SLEEPER, 'mini:testing')
+  const agent = id => ({ id, friendly_name: id.slice(6), labels: [], registered_at: now, last_seen: now, dead: false, metadata: { kind: 'claude' } })
+  await store.upsertAgent(agent(CALLER))
+  if (seed) await seed(store)
+  else {
+    await store.upsertAgent(agent(SLEEPER))
+    store.setAgentDaemonRoute(SLEEPER, 'mini:testing')
+  }
   store.close()
   const port = await unusedPort()
   const natsPort = await unusedPort()
@@ -49,6 +56,7 @@ async function startServer(t, { replyWaitMs }) {
   const configDir = join(dir, 'config')
   mkdirSync(configDir, { recursive: true })
   writeFileSync(join(configDir, 'server.yaml'), [
+    ...(cloudMachines ? [`cloudMachines: ${JSON.stringify(cloudMachines)}`] : []),
     'tokenGating: true', 'tokensFromEnvironmentOnly: true', 'broker:',
     `  url: nats://127.0.0.1:${natsPort}`, '  user: tlda-server', '  passwordEnv: TLDA_BROKER_PASSWORD',
     `  clientWebsocketUrl: ws://127.0.0.1:${wsPort}`, '  maxBytes: 8388608', '  maxAge: 2h', '  duplicateWindow: 2m', '  ackWait: 30s', '',
@@ -97,13 +105,16 @@ async function startServer(t, { replyWaitMs }) {
     await new Promise((resolve, reject) => { ws.once('open', resolve); ws.once('error', reject) })
     return ws
   }
-  const openDaemon = async answerWake => {
-    daemons.push(await openBrokerDaemon({ brokerHttpUrl: `http://127.0.0.1:${port}`, token: TOKEN, dir, reply: msg => msg.op === 'wake' ? answerWake(msg) : null }))
+  const openDaemon = async (answerWake, wakeOp = 'wake') => {
+    const daemon = await openBrokerDaemon({ brokerHttpUrl: `http://127.0.0.1:${port}`, token: TOKEN, dir,
+      reply: msg => msg.op === wakeOp ? answerWake(msg) : null })
+    daemons.push(daemon)
+    return daemon
   }
   return { dbPath, open, openDaemon }
 }
 
-async function lifecycleWake(open) {
+async function lifecycleWake(open, agent = 'wake-sleeper') {
   const ws = await open('/ws/fleet')
   const id = randomUUID()
   const operationId = `${CALLER}:mcp-spawn:${randomUUID()}`
@@ -117,7 +128,7 @@ async function lifecycleWake(open) {
     })
   })
   // What the MCP lifecycle wake sends.
-  ws.send(JSON.stringify({ type: 'spawn', id, from: CALLER, operation_id: operationId, agent: 'wake-sleeper', fresh: false, await_ready: true }))
+  ws.send(JSON.stringify({ type: 'spawn', id, from: CALLER, operation_id: operationId, agent, fresh: false, await_ready: true }))
   return { reply: await reply, operationId }
 }
 
@@ -131,6 +142,61 @@ test('a wake settled inside the window replies with the daemon\'s result', { ski
   assert.equal(reply.result.ok, true, JSON.stringify(reply))
   assert.equal(reply.result.resumed, true)
   assert.notEqual(reply.result.status, 'pending')
+})
+
+test('a manual AGY wake retries an unsent refusal once and dates a replayed uncertain result', { skip: SKIP, timeout: 180_000 }, async t => {
+  const machine = 'agy-cloud-wire'
+  const launch = { name: 'cloud-sleeper', daemonKey: 'mini:testing', projectId: randomUUID(), operationId: randomUUID(), launchedBy: CALLER }
+  const workspaceId = randomUUID()
+  const conversationId = randomUUID()
+  const agentId = cloudSessionFleetId(workspaceId, 'agy')
+  const cloudMachines = { [machine]: { provider: 'agy', launch: { daemonKey: launch.daemonKey, projectId: launch.projectId } } }
+  let eventId
+  const { open, openDaemon, dbPath } = await startServer(t, { replyWaitMs: 20_000, cloudMachines, seed: async store => {
+    const join = createCloudJoin({ machines: cloudMachines, fleetStore: store })
+    await join.claim(agentId, workspaceId, machine, launch)
+    const agent = store.getAgent(agentId)
+    agent.metadata = { ...agent.metadata, shell: null, mintSubscriptionsWrittenAt: new Date().toISOString() }
+    store.commitCloudAgentLogin({ agent, expectedMachine: machine, expectedSession: workspaceId, daemonKey: `${machine}:testing` })
+    store.bindAgyConversation({ agentId, machine, workspaceId, operationId: launch.operationId, conversationId })
+    eventId = (await store.insertEventRecord({ type: 'chat', from: CALLER, to: agentId,
+      text: 'Unread work', timestamp: new Date().toISOString(), unread: true }, { notify: false })).id
+  } })
+  const dispatch = () => {
+    const db = new Database(dbPath, { readonly: true })
+    try { return JSON.parse(db.prepare('SELECT metadata FROM events WHERE id = ?').get(eventId).metadata).hosted_dispatch[agentId] }
+    finally { db.close() }
+  }
+  const wake = async () => (await lifecycleWake(open, agentId)).reply.result
+  const offline = await wake()
+  assert.equal(offline.ok, false)
+  assert.match(offline.error, /No AGY launcher connected on mini:testing/)
+  const refused = dispatch()
+  assert.equal(refused.code, 'launcher-offline')
+
+  const proof = Promise.withResolvers()
+  const sent = Promise.withResolvers()
+  const daemon = await openDaemon(request => { sent.resolve(request); return proof.promise }, 'agy-cloud-start')
+  const retry = wake()
+  try {
+    const request = await Promise.race([sent.promise, retry.then(result => assert.fail(`Wake replayed the old refusal: ${result.error}`))])
+    assert.notEqual(request.id, refused.id)
+    assert.equal(request.conversationId, conversationId)
+    assert.equal(request.onlyIfIdle, true)
+    const concurrent = await wake()
+    assert.equal(concurrent.ok, false)
+    assert.match(concurrent.error, /Prior dispatch may have reached the provider/)
+  } finally { proof.resolve({ state: 'unknown', reason: 'provider-turn-unconfirmed' }) }
+
+  const uncertain = await retry
+  assert.equal(uncertain.ok, false)
+  const previous = dispatch()
+  assert.equal(previous.state, 'unknown')
+  const replay = await wake()
+  assert.equal(replay.reason, uncertain.reason)
+  assert.ok(replay.error.includes(`Fleet recorded the prior dispatch at ${previous.updatedAt}.`))
+  assert.deepEqual(dispatch(), previous)
+  assert.equal(daemon.rpcs.filter(({ op }) => op === 'agy-cloud-start').length, 1)
 })
 
 test('a wake settled after the window replies pending under its operation id, and the caller is told the outcome', { skip: SKIP, timeout: 180_000 }, async (t) => {

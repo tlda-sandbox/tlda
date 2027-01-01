@@ -216,7 +216,7 @@ test('voiceStatusLabel returns 8-char "mic dead" on getUserMedia failures and au
   mockGetUserMedia = async () => makeMockStream([makeMockTrack()])
 
   await __test.startDeepgramMic()
-  assert.equal(__test.healthLabel(), 'mic unavailable; tap to retry')
+  assert.equal(__test.healthLabel(), 'mic unavailable — tap to retry')
   assert.equal(__test.livenessStatus(), 'no-input')
   assert.equal(__test.statusLabel(), 'mic dead')
   assert.equal(hudVoiceState(), 'mic dead')
@@ -274,7 +274,7 @@ test('voiceStatusLabel returns "mic dead" on worklet frame timeout and track.one
   __test.resetForVoiceTest()
 })
 
-test('get-user-media-resolved logs track metadata and track.onmute / track.onunmute immediately flip HUD between "mic dead" and "mic live"', async () => {
+test('track mute stops the live indicator until a new frame arrives after unmute', async () => {
   __test.resetForVoiceTest()
   __test.forceDeepgram()
   __test.setRecording(true)
@@ -331,7 +331,7 @@ test('get-user-media-resolved logs track metadata and track.onmute / track.onunm
   assert.equal(__test.livenessStatus(), 'no-input')
   assert.equal(__test.statusLabel(), 'mic dead')
 
-  // Unmute track: HUD immediately flips back to 'mic live':
+  // Unmute alone does not prove that a fresh audio frame has arrived.
   __test.setRecognizerStatus('connected')
   track.muted = false
   track.onunmute()
@@ -341,6 +341,9 @@ test('get-user-media-resolved logs track metadata and track.onmute / track.onunm
     label: 'AirPods Pro Hands-Free',
     readyState: 'live',
   })
+  assert.equal(__test.livenessStatus(), 'no-input')
+  assert.equal(hudVoiceState(), 'mic dead')
+  __test.workletMessage({ pcm: new Int16Array(128).buffer })
   assert.equal(__test.livenessStatus(), 'live')
   assert.equal(__test.healthLabel(), 'mic live; waiting for speech')
   assert.equal(__test.statusLabel(), 'mic live')

@@ -821,16 +821,8 @@ async function validateSpawnRequest(opts = {}) {
   if (!result.ok) return { error: result.error, warnings: [] };
   const daemonConfig = readDaemonConfig();
   const config = withDaemonModelAliases({}, daemonConfig);
-  const reserved = new Set([
-    'agent', 'fresh', 'refresh', 'respawn', 'name', 'model', 'cwd', 'permission',
-    'permissions', 'policy', 'permissionRequest', 'iLikeToLiveDangerously', 'mode', 'kind', 'force', 'machine',
-  ]);
-  const kwargs = { ...(opts.modelOptions && typeof opts.modelOptions === 'object' && !Array.isArray(opts.modelOptions) ? opts.modelOptions : {}) };
-  for (const [key, value] of Object.entries(opts)) {
-    if (!reserved.has(key) && value != null && value !== '') kwargs[key] = value;
-  }
   try {
-    const normalized = normalizeSpawnModelKwargs({ model, ...kwargs }, { config });
+    const normalized = normalizeSpawnModelKwargs({ model, ...spawnModelOptionsFromArgs(opts) }, { config });
     // A warned value is still a legal choice. It launches, and it says so.
     return { error: null, warnings: normalized.warnings };
   } catch (e) {
@@ -2239,6 +2231,7 @@ export function getFleetTools() {
         type: 'object',
         properties: {
           project: { type: 'string', description: 'The tlda project the file is in.' },
+          withdraw: { type: 'string', description: 'Supply only project and withdraw (one option_id from list_options) to withdraw your own pending, unstarred, unranked proposal. Keeps it under include_superseded. Sends no chat.' },
           file: { type: 'string', description: 'Project-relative target path. In a batch, file="…" on the edit or nearest enclosing heading takes precedence.' },
           source_file: { type: 'string', description: 'Local Markdown path. Use ## Shorten {.edit} with ### Before {.before} and ### Tighter {.option why="Avoid repetition."}. Use more .option headings for alternatives. A single outer code fence is removed. Omit inline before and after.' },
           selector: { type: 'string', description: 'Optional Markdown selector or bare heading ID in source_file. The default includes all edits.' },
@@ -2366,6 +2359,20 @@ export function getFleetTools() {
       },
     },
     // ---- Messaging ----
+    ...(process.env.FLEET_HARNESS === 'claude' ? [{
+      name: 'request_project_move',
+      mutates: 'yes',
+      description: 'Ask one person in chat to confirm moving this Claude agent into another linked project on its machine. The move waits for the current turn to finish and resumes the same conversation. Sending the request does not authorize a move.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          to: { type: 'string', description: 'The person asking you to move.' },
+          project: { type: 'string', description: 'Destination project name.' },
+        },
+        required: ['to', 'project'],
+        additionalProperties: false,
+      },
+    }] : []),
     {
       name: 'chat',
       mutates: 'yes',
@@ -4472,6 +4479,23 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
 
   // ==== Messaging ====
 
+  if (name === 'request_project_move') {
+    if (!claudeHarness()) return { isError: true, content: [{ type: 'text', text: 'Only Claude conversations can move between projects.' }] };
+    const from = activeAgentId();
+    const project = args.project?.trim();
+    if (!from || !project || !args.to) return { isError: true, content: [{ type: 'text', text: 'A logged-in agent, one person and a destination project are required.' }] };
+    try {
+      const result = await mcpFleetTransport.durable('chat', {
+        from, to: args.to, max_recipients: 1,
+        message: `Move me to ${project}?`, metadata: { requested_project: project },
+      });
+      if (!result?.event_ids?.length && !result?.queued) throw new Error(result?.error || 'The server did not confirm the request.');
+      return { content: [{ type: 'text', text: `Move request ${result.queued ? 'queued' : 'sent'} to ${args.to}. The move needs their confirmation.` }] };
+    } catch (error) {
+      return { isError: true, content: [{ type: 'text', text: `Could not request the move to ${project}. ${error.message}` }] };
+    }
+  }
+
   if (name === 'chat_mark') {
     if (!activeAgentId()) return { content: [{ type: 'text', text: 'Cannot mark: not logged in. Call login() first.' }], isError: true };
     const eventId = Number(String(args.message_id ?? '').replace(/^[a-z_]+#/i, ''));
@@ -4561,6 +4585,19 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
   }
 
   if (name === 'compare') {
+    if (args.withdraw !== undefined) {
+      try {
+        if (!args.project || typeof args.withdraw !== 'string' || !args.withdraw.trim()
+          || Object.keys(args).some(key => key !== 'project' && key !== 'withdraw')) {
+          throw new Error('Supply only project and withdraw (one option_id from list_options).');
+        }
+        const caller = await passageCaller();
+        const result = await passageRequest(args.project, '/withdraw', { option_id: args.withdraw, author: caller.id });
+        return { content: [{ type: 'text', text: `Withdrew ${result.option_id} from ${result.slot_id}. It remains in list_options with include_superseded.` }] };
+      } catch (e) {
+        return { content: [{ type: 'text', text: `Could not withdraw: ${e.message}` }], isError: true };
+      }
+    }
     const to = args.to || 'fleet:skip';
     let comparison;
     try {
@@ -5913,6 +5950,10 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         return data.ok
           ? { content: [{ type: 'text', text: `wake ${label}: a turn was queued into cloud session ${data.dispatch?.sessionId || '(unknown)'} (${data.status}${data.dispatch?.duplicate ? ', already queued for this message' : ''}); it is not delivered until that session runs it.` }] }
           : { content: [{ type: 'text', text: `Lifecycle wake failed: ${data.error}` }], isError: true };
+      }
+      if (data.ok && data.channel === 'agy-cloud-cli' && data.dispatch?.duplicate) {
+        const at = data.dispatch.updatedAt || data.dispatch.createdAt;
+        if (at) return { content: [{ type: 'text', text: `Fleet confirmed an earlier inbox turn for ${label} at ${at}.` }] };
       }
       if (data.error) {
         // A wake that did not work is where the reader must be shown the
@@ -8057,6 +8098,7 @@ export function formatDroppedUnionWarning(dropped = [], reachedIds = []) {
 // would be replacing honesty with paraphrase).
 export function spawnMailboxIsError(data) {
   if (!data || typeof data !== 'object') return true;
+  if (data.status === 'failed' && data.expired) return false;
   if (data.status === 'failed' || data.status === 'indeterminate' || data.status === 'unknown') return true;
   return data.status === 'completed' && !!data.live && data.live.state !== 'live';
 }
@@ -8098,10 +8140,15 @@ export function formatSpawnMailboxStatus(data) {
     if (data.status === 'pending') return `AGY startup for ${label} is pending. Fleet can store work now. Poll mint-mailbox ${data.mailbox_id} for the join result.`;
     if (data.status === 'expired') return `AGY startup for ${label} had no verdict by ${data.deadline_at}. The launch may still finish. Poll mint-mailbox ${data.mailbox_id} again.`;
     if (data.status === 'failed') return `AGY could not start ${label}. ${data.error || data.reason}`;
-    if (data.status === 'indeterminate') return `AGY startup for ${label} is indeterminate. ${data.error || data.reason} The reservation remains in Fleet.`;
+    if (data.status === 'indeterminate') return `AGY startup for ${label} is indeterminate. ${data.error || data.reason} Fleet kept the reservation when the launch went unconfirmed.`;
+  }
+  if (data.status === 'expired' || data.expired) {
+    const last = data.launch_hold ? ` ${data.launch_hold}` : '';
+    return `⏳ ${label} has no launch verdict yet.${last} The mailbox deadline did not cancel the request. Poll mint-mailbox ${data.mailbox_id} for the outcome.`;
   }
   switch (data.status) {
     case 'pending': {
+      if (data.launch_hold) return `⏳ ${label} is waiting. ${data.launch_hold} Poll mint-mailbox ${data.mailbox_id} for the outcome.`;
       const waited = data.waited_ms != null ? `${Math.round(data.waited_ms / 1000)}s in` : 'launching';
       const bound = data.remaining_ms != null
         ? `verdict due within ~${Math.round(data.remaining_ms / 1000)}s (bounded: this id stops being pending at ${data.deadline_at || 'its deadline'})`
@@ -8117,10 +8164,6 @@ export function formatSpawnMailboxStatus(data) {
       return `✅ ${label} joined.${task}${renamed} Addressable now — chat or delegate to ${data.agent_id}.`;
     }
     case 'failed': {
-      if (data.expired) {
-        const waited = data.waited_ms != null ? ` in ${Math.round(data.waited_ms / 1000)}s` : '';
-        return `❌ No launch verdict for ${label}${waited}: stuck, not slow — the mailbox deadline passed with no answer from the launch. Check the daemon/box; re-mint rather than wait.`;
-      }
       return `❌ Launch of ${label} failed: ${data.error || data.reason || 'no reason recorded'}. This will not resolve — re-mint rather than wait. The minted task is retracted; verify in tasks().`;
     }
     case 'indeterminate':

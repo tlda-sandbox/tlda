@@ -39,7 +39,7 @@ function harness() {
     // socket-transition tracker, the dropout ring, and the backlog drain timer.
     _bridgeTransitions: { opened: detail => transitions.push({ opened: detail }), closed: detail => transitions.push({ closed: detail }) },
     _voiceTransitions: { record: (type, reason) => transitions.push({ type, reason }) },
-    stopDeepgramBacklogDrain() {},
+    stopDeepgramBacklogDrain() {}, noteVoiceEvent() {}, voiceConnectionLost() {},
     WebSocket: Socket, URL, deepgramBridgeUrl: () => 'wss://example.invalid',
     showRecordingHud() {}, vlog(msg, data) { logs.push({ msg, data }) }, showDontSpeak() {},
     recordingTranscriptError() {},

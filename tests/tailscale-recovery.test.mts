@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import test from 'node:test'
+import { runInNewContext } from 'node:vm'
 import { JSDOM } from 'jsdom'
 import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -488,6 +489,58 @@ test('SW policy bypasses /api/*, /ws/*, /sync/*, health probes, and caches SPA s
   assert.equal(appAssetCacheControl('/app/dist/sw.js'), 'no-cache')
   assert.equal(spaFallbackRefusal('/sw.js'), 'service-worker')
 })
+
+type NavigationEvent = {
+  request: { url: string; method: 'GET'; mode: 'navigate' }
+  respondWith(response: Promise<Response>): void
+  waitUntil(work: Promise<unknown>): void
+}
+
+for (const scenario of [
+  { name: 'a full offline cache', failedFetches: 0, writeFails: true, expected: 'current shell', requests: 1, writes: 1 },
+  { name: 'a connection restored during opening', failedFetches: 1, writeFails: false, expected: 'current shell', requests: 2, writes: 1 },
+  { name: 'a connection still down', failedFetches: 2, writeFails: false, expected: 'older shell', requests: 2, writes: 0 },
+]) {
+  test(`the opening shell handles ${scenario.name}`, async () => {
+    const origin = 'https://example.test'
+    const html = (text: string) => new Response(text, { headers: { 'content-type': 'text/html' } })
+    const handlers = new Map<string, (event: NavigationEvent) => void>()
+    let attemptedFetches = 0
+    let attemptedWrites = 0
+    runInNewContext(buildSwSource(), {
+      URL, Headers, Response, AbortController, setTimeout, clearTimeout,
+      console: { warn: () => {} },
+      fetch: async () => {
+        if (++attemptedFetches <= scenario.failedFetches) throw new TypeError('Connection is down')
+        return html('current shell')
+      },
+      self: {
+        location: { origin },
+        registration: { scope: `${origin}/` },
+        addEventListener: (name: string, handler: (event: NavigationEvent) => void) => handlers.set(name, handler),
+      },
+      caches: { open: async () => ({
+        match: async () => html('older shell'),
+        put: async () => {
+          attemptedWrites++
+          if (scenario.writeFails) throw new DOMException('Cache storage is full', 'QuotaExceededError')
+        },
+      }) },
+    })
+    const handleFetch = handlers.get('fetch')
+    assert.ok(handleFetch)
+    const cacheWork: Promise<unknown>[] = []
+    const response = await new Promise<Response>(resolve => handleFetch({
+      request: { url: `${origin}/?project=notes`, method: 'GET', mode: 'navigate' },
+      respondWith: resolve,
+      waitUntil: work => cacheWork.push(work),
+    }))
+    assert.equal(await response.text(), scenario.expected)
+    await Promise.all(cacheWork)
+    assert.equal(attemptedFetches, scenario.requests)
+    assert.equal(attemptedWrites, scenario.writes)
+  })
+}
 
 test('recovery panel renders distinct states and PrefsTab search exposes Tailscale device setup', async () => {
   const dom = new JSDOM('<!doctype html>', { url: 'https://tlda.example-tailnet.ts.net/', pretendToBeVisual: true })

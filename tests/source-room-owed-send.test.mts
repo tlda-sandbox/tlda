@@ -156,7 +156,7 @@ function fixture() {
       setStatus: (value: string) => statuses.push(value), setStatusText: (value: string) => statuses.push(value),
       setSourceConnectionNotice: (value: string) => statuses.push(value),
       setHeldConflictFile: () => {}, setServerConflictFiles: () => {}, setCheckedRevision: () => {}, withDelivered, buildQueuedRef: { current: false }, normalizeFile: (f: string) => f,
-      loadedSourceRevisionRef: { current: null }, savedTextRef: { current: '' },
+      roomTextRef: { current: null }, setChoiceKeepsBoth: () => {}, loadedSourceRevisionRef: { current: null }, savedTextRef: { current: '' },
       sourceRoomApplyingRemoteRef: { current: false }, sourceRoomRemoteUpdateRef: { current: false },
       sourceRoomDisconnectReasonRef: { current: '' },
       sourceRoomReconnectRef: { current: '' },

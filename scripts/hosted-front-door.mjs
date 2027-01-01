@@ -16,11 +16,14 @@ const UPSTREAM_TIMEOUT_MS = 120_000
 const FORWARDED = ['content-type', 'accept', 'mcp-protocol-version', 'mcp-method', 'mcp-name']
 const sha256 = value => createHash('sha256').update(value).digest()
 
-export function createFrontDoor({ token, upstream, perMinute = 600, maxInFlight = 32, log = console.log, now = Date.now }) {
-  if (!/^[a-f0-9]{64}$/.test(token || '')) throw new Error('front door: the token must be 64 lowercase hex digits')
+export function createFrontDoor({ token, tokens, upstream, perMinute = 600, maxInFlight = 32, log = console.log, now = Date.now }) {
+  const list = tokens !== undefined ? (token !== undefined ? [token, ...tokens] : [...tokens]) : [token]
+  if (!Array.isArray(list) || !list.length) throw new Error('front door: at least one token is required')
+  for (const value of list) if (!/^[a-f0-9]{64}$/.test(value || '')) throw new Error('front door: the token must be 64 lowercase hex digits')
+  if (new Set(list).size !== list.length) throw new Error('front door: tokens must be distinct')
   const target = new URL(PATH, upstream)
   if (target.protocol !== 'http:' || !['127.0.0.1', '[::1]', 'localhost'].includes(target.hostname)) throw new Error('front door: the upstream must be http on this machine')
-  const expected = sha256(`Bearer ${token}`)
+  const expected = list.map(value => ({ value, digest: sha256(`Bearer ${value}`) }))
   let inFlight = 0, windowStart = 0, used = 0, refused = 0
 
   const server = http.createServer({ headersTimeout: 10_000, requestTimeout: 30_000, maxHeaderSize: 16 * 1024 }, (req, res) => {
@@ -29,7 +32,12 @@ export function createFrontDoor({ token, upstream, perMinute = 600, maxInFlight 
       res.writeHead(status, { 'cache-control': 'no-store', connection: 'close', ...headers }).end()
     }
     if (req.url !== PATH) return refuse(404)
-    if (!timingSafeEqual(sha256(req.headers.authorization || ''), expected)) return refuse(401, { 'www-authenticate': 'Bearer' })
+    const incoming = sha256(req.headers.authorization || '')
+    let matched = null
+    for (const candidate of expected) {
+      if (timingSafeEqual(incoming, candidate.digest)) matched = candidate.value
+    }
+    if (!matched) return refuse(401, { 'www-authenticate': 'Bearer' })
     if (req.method !== 'POST') return refuse(405, { allow: 'POST' })
     if (req.headers.origin || req.headers['content-encoding']) return refuse(403)
     if (now() - windowStart >= 60_000) { windowStart = now(); used = 0 }
@@ -47,7 +55,7 @@ export function createFrontDoor({ token, upstream, perMinute = 600, maxInFlight 
     req.on('end', () => {
       if (res.headersSent) return
       const body = Buffer.concat(chunks)
-      const headers = { authorization: `Bearer ${token}`, 'content-length': body.length }
+      const headers = { authorization: `Bearer ${matched}`, 'content-length': body.length }
       for (const name of FORWARDED) if (req.headers[name] !== undefined) headers[name] = req.headers[name]
       const forward = http.request(target, { method: 'POST', headers, timeout: UPSTREAM_TIMEOUT_MS }, reply => {
         res.writeHead(reply.statusCode, { 'cache-control': 'no-store', 'content-type': reply.headers['content-type'] || 'application/json' })
@@ -74,10 +82,12 @@ export function createFrontDoor({ token, upstream, perMinute = 600, maxInFlight 
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  const { FRONT_DOOR_PORT, FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_UPSTREAM } = process.env
+  const { FRONT_DOOR_PORT, FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_GEMINI_TOKEN_FILE, FRONT_DOOR_UPSTREAM } = process.env
   const port = Number(FRONT_DOOR_PORT)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('front door: FRONT_DOOR_PORT must be a port number')
-  const server = createFrontDoor({ token: readFileSync(FRONT_DOOR_TOKEN_FILE, 'utf8').trim(), upstream: FRONT_DOOR_UPSTREAM })
+  const files = [FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_GEMINI_TOKEN_FILE].filter(Boolean)
+  if (!files.length) throw new Error('front door: at least one token file is required')
+  const server = createFrontDoor({ tokens: files.map(file => readFileSync(file, 'utf8').trim()), upstream: FRONT_DOOR_UPSTREAM })
   // Loopback only. Whatever publishes the public hostname connects from here.
   server.listen(port, '127.0.0.1', () => console.log(`[front-door] 127.0.0.1:${port} -> ${new URL(PATH, FRONT_DOOR_UPSTREAM)}`))
 }

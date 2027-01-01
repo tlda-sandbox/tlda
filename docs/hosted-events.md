@@ -123,18 +123,58 @@ fleetChat:
   mode: local
 chatLogin:
   maxAgents: 50
+documentRead: true
+chatProjects: [my-paper, my-other-paper]
+chatMessages: all
 ```
 
 `recipientId` identifies the connector in this file only. No agent needs to exist
 for it, and none is created. Keep it stable: chats belong to it. `maxAgents`
-counts living chat agents, defaults to 50 and accepts 1 through 1000. `chatLogin`
-cannot be combined with `claudeCloud`, `openaiCloud`, `paperAssistant` or
-`leanBuildProjects`.
+counts living chat agents, defaults to 50 and accepts 1 through 1000. Optional
+`prefix` (`claude-ai`, the default, or `gemini`) chooses the enrolled recipient
+ID prefix (`fleet:<prefix>-<24 hex>`) and generated name (`<prefix>-<8 hex>`).
+Dedicated tokens are `TLDA_CHAT_LOGIN_TOKEN` (Claude) and
+`TLDA_GEMINI_CHAT_LOGIN_TOKEN` (Gemini); the front door checks whichever token
+files are present and forwards the matching bearer token to `/mcp/hosted`.
+`chatLogin` cannot be combined with `claudeCloud`, `openaiCloud`,
+`paperAssistant` or `leanBuildProjects`.
 
 - Connecting and listing tools creates nothing. `login({name?})` creates one
-  `fleet:claude-ai-<24 hex>` agent and returns its `session_key`.
+  `fleet:<prefix>-<24 hex>` agent and returns its `session_key`.
   A chosen name is stored as `chat-<name>`, so a chat cannot take a name that
   other mail or tasks are addressed to.
+- A chat never reads agents' recorded activity (their commands and results) or
+  students' work: Classroom hand-ins and drafts, finished views of them, and files
+  on messages that name them. Nor does it read the marks on a document that a course's
+  assignments use, since students can write there; one that no assignment names yet
+  counts as ordinary. If the server cannot tell, everything is refused. This holds
+  for every `chatLogin` binding and has no setting. Messages stay readable, including
+  anything somebody quoted in one, and a file is recognised only if its message names
+  the work or the project: a picture posted without either is not.
+- `chatProjects` lists, by exact name, the projects a chat can read. A project that
+  is not on the list is refused, a new one included, and without a list a chat reads
+  none. Within a project it gets the paper: the TeX, bibliographies, styles, figures,
+  PDFs and Lean. Notes declared as documents beside a TeX paper are not part of it; a
+  project with no TeX document is what it declares. Nothing comes from a folder of
+  working files (`scratch/`, `history/`, `notes/`, `drafts/`, `reviews/`, `audit/`,
+  handovers), and no letter, referee report or file uploaded into the project does.
+- `chatMessages` sets which fleet messages a chat can read and send:
+  - Omitted: refuses every message tool (`inbox`, `ack_inbox`, `attachment`,
+    `reply`, `chat`, `roster`, `thread`, `search`, `tasks`) and omits them from
+    the tool list so a forgotten setting never opens anything.
+  - `"all"`: preserves full fleet-message access (still excluding activity and
+    withheld views/attachments).
+    Add `chatMessagesSince: "2026-12-22T00:00:00-05:00"` (a quoted time with its
+    zone) to have it read only messages, attachments and tasks from then on.
+  - `"own"`: limits reads to this connector's own conversations (`thread` only
+    for this connector's own chat agents or messages, no `search`, no `tasks`,
+    no `task_id`), hides private fields on `roster`, and requires
+    `chatExcludedAgentsFile` (an owner-only mode `0600` regular file of
+    canonical `fleet:…` IDs, one per line). Sending (`chat` / `reply`) refuses
+    any agent in that file, any class/student-project agent, and any non-own
+    agent whose `registered_at` is missing or newer than the file's mtime
+    (reloaded live when the file is renewed; missing, empty, symlinked,
+    group/world-accessible, or malformed files fail closed).
 - Every other tool requires that `session_key`, which selects the agent, its
   inbox, its receipts and its name as sender. A missing or unknown key gets a
   tool error saying what to do, and no inbox is read.
@@ -161,6 +201,9 @@ environment) for the testing server only, edits the binding's permissions and
 limit in place, and removes the binding and token together.
 
 ### Public front door
+
+For the owner's own claude.ai chats, put [the door](claude-door.md) in front of
+this proxy instead of publishing it. It adds a sign-in and keeps the token here.
 
 claude.ai connects from Anthropic's servers over the public internet on port 443,
 so it cannot use a tailnet address. `scripts/hosted-front-door.mjs` is a small

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { sendFleetPush } from './fleet-socket-access.mjs'
-import { agentRowChanged, agentRowToSend, changedDaemonCapabilities, createOutageRowLedger, createRoutedDaemonKeys, daemonCapabilityEntries, routedDaemonKeySet, seedAgentKeys, sendDaemonCapabilities, stableAgentKey } from './agent-broadcast-key.mjs'
+import { agentRowChanged, agentRowToSend, changedDaemonCapabilities, createOutageRowLedger, createRoutedDaemonKeys, daemonCapabilityEntries, seedAgentKeys, sendDaemonCapabilities, stableAgentKey } from './agent-broadcast-key.mjs'
 import { createDaemonTransport } from './daemon-transport.mjs'
 
 // A row in the broadcast's shape: the volatile stamps are the projection time
@@ -155,6 +155,8 @@ test('the map goes where agent rows go: through the fleet push gate', () => {
   assert.deepEqual(JSON.parse(open.frames[0]), { event: 'daemon-capabilities', data: { snapshot: false, entries: { 'mini:testing': null } } })
 })
 
+const routedDaemonKeySet = rows => new Set(rows.map(row => row.route_daemon_key).filter(Boolean))
+
 test('the map names only daemons that route a live agent', () => {
   const rows = [{ id: 'fleet:a', route_daemon_key: 'mini:testing' }, { id: 'fleet:b', route_daemon_key: 'mini:testing' }, { id: 'fleet:c', route_daemon_key: null }]
   const entries = daemonCapabilityEntries(routedDaemonKeySet(rows), key => ({ terminalInputAllowed: key === 'mini:testing', transport: null }))
@@ -190,7 +192,7 @@ test("a daemon flip through the server's real transport projection resends no ro
 test("a daemon whose last agent is retired leaves the map once the death invalidates the cache", async () => {
   let alive = [{ id: 'fleet:only', route_daemon_key: 'air:testing' }, { id: 'fleet:m', route_daemon_key: 'mini:testing' }]
   let reads = 0
-  const routed = createRoutedDaemonKeys(async () => { reads += 1; return alive })
+  const routed = createRoutedDaemonKeys(async () => { reads += 1; return routedDaemonKeySet(alive) })
   const entry = () => ({ terminalInputAllowed: true, transport: null })
   const lastCaps = new Map()
   changedDaemonCapabilities(lastCaps, daemonCapabilityEntries(await routed.get(), entry))

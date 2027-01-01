@@ -14,7 +14,17 @@ import { createHmac } from 'crypto'
 
 const router = Router()
 
-const API_URL = 'https://cloud.myscript.com/api/v4.0/iink/batch'
+const API_URL = process.env.MYSCRIPT_API_URL || 'https://cloud.myscript.com/api/v4.0/iink/batch'
+
+/** Whether this server can read handwriting at all. Keys only; never their values. */
+export function recognizeConfigured(env = process.env) {
+  return Boolean(env.MYSCRIPT_APP_KEY && env.MYSCRIPT_HMAC_KEY)
+}
+
+// The page asks before it offers reading: no key, no offer.
+router.get('/', (_req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ok: true, available: recognizeConfigured() })
+})
 
 router.post('/', async (req, res) => {
   const APP_KEY = process.env.MYSCRIPT_APP_KEY

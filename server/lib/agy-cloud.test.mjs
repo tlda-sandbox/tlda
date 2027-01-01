@@ -14,8 +14,9 @@ import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './a
 import { createCloudJoin } from './cloud-join.mjs'
 import { createCloudLaunch } from './cloud-launch.mjs'
 import { createCloudMachineWake, dispatchOffBrokerWakes } from './cloud-machine-wake.mjs'
+import { fleetRosterStatus } from './fleet-roster-truth.mjs'
 import { buildSpawnMailboxStatus } from './spawn-mailbox-status.mjs'
-import { createDaemonRpcSender } from './spawn-launch-rpc.mjs'
+import { createDaemonRpcSender, NoDaemonError } from './spawn-launch-rpc.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-agy-cloud-'))
 process.env.TLDA_CONFIG_DIR = root
@@ -42,7 +43,9 @@ function setup(t, run = () => started, machines = legacy) {
   const mailboxes = new MailboxLibrarian()
   const spawns = new SpawnLibrarian({ loginDeadlineMs: 1000 })
   const cloudJoin = createCloudJoin({ machines, fleetStore: store })
-  const start = agyProcessStart(async (...request) => { calls.push(request); return run(calls.length, ...request) })
+  const observations = []
+  const start = agyProcessStart(async (...request) => { calls.push(request); return run(calls.length, ...request) },
+    (...args) => observations.push(args))
   const timers = [], told = []
   const wake = createCloudMachineWake({ machines, fleetStore: store, startAgy: start,
     tell: async (...message) => told.push(message), setTimer: fn => { timers.push(fn) } })
@@ -67,7 +70,7 @@ function setup(t, run = () => started, machines = legacy) {
     const event = await mail(msg.agent, { task: msg.message }, 'delegate')
     return { reply: { task_id: 'task-1', delegate_event_id: event } }
   } })
-  return { timers, told, mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes }
+  return { timers, told, mint, store, launch, login, mail, calls, reports, warnings, wake, cloudJoin, mailboxes, observations }
 }
 
 test('AGY launch is opt-in, project-specific, and cannot forward instructions or choose its own daemon', async t => {
@@ -418,10 +421,35 @@ test('a wrong account confirmation on resume leaves mail unread and cannot trigg
   await tick()
   const event = { sourceEventId: await mail(id) }
   assert.equal((await wake.notify(id, event)).status, 'unknown')
-  assert.equal((await wake.notify(id, event)).dispatch.duplicate, true)
+  assert.equal((await wake.notify(id, event, { retryUnsent: true })).dispatch.duplicate, true)
   assert.equal(calls.length, 2)
   assert.equal(calls[1][2].account, account)
   assert.equal(store.isUnreadPending(event.sourceEventId, id), true)
+})
+
+test('an ordinary notification keeps an unsent AGY refusal for an explicit wake to retry', async t => {
+  const { launch, login, wake, mail, calls } = setup(t, n => {
+    if (n === 2) throw new NoDaemonError('launcher', 'testing')
+    return started
+  })
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const event = { sourceEventId: await mail(id) }
+  const refused = await wake.notify(id, event)
+  assert.equal(refused.dispatch.code, 'launcher-offline')
+  const repeated = await wake.notify(id, event)
+  assert.equal(repeated.dispatch.id, refused.dispatch.id)
+  assert.equal(repeated.dispatch.duplicate, true)
+  assert.equal(calls.length, 2)
+
+  const woke = await wake.notify(id, event, { retryUnsent: true })
+  assert.equal(woke.status, 'started')
+  assert.equal(calls[2][2].onlyIfIdle, true)
+  const earlier = await wake.notify(id, event, { retryUnsent: true })
+  assert.equal(earlier.dispatch.id, woke.dispatch.id)
+  assert.equal(earlier.dispatch.duplicate, true)
+  assert.equal(calls.length, 3)
 })
 
 test('mail committed after the login inbox check and a repeated wake share a single dispatch, even on a mismatch', async t => {
@@ -504,6 +532,74 @@ test('same-workspace attempts and other hosted transports retain their own order
   assert.deepEqual(before, ['a', 'c'])
   assert.ok(starts.indexOf('b') > starts.indexOf('a'))
   assert.ok(starts.indexOf('d') > starts.indexOf('c'))
+})
+
+const dailyLimit = { state: 'refused', reason: 'daily-limit', refusedAt: '2027-01-01T01:20:26.122Z' }
+const reset = /Google's daily limit.*3 a\.m\. EST on January 1.*midnight Pacific/
+
+test('the daily limit fails a new start promptly and gives the next Pacific midnight in Eastern time', async t => {
+  const { launch, store, reports, mailboxes } = setup(t, () => dailyLimit)
+  const pending = await launch(args)
+  await tick()
+  const status = await buildSpawnMailboxStatus(mailboxes.get(pending.mailbox_id))
+  assert.equal(status.status, 'failed')
+  assert.match(status.error, reset)
+  assert.ok(store.getAgent(pending.agent_id).dead)
+  assert.equal(reports.length, 1)
+  for (const [refusedAt, expected] of [
+    ['2027-01-01T08:00:00Z', /3 a\.m\. EST on January 2/],
+    ['2027-07-01T06:59:59Z', /3 a\.m\. EDT on July 1/],
+    ['2027-03-14T07:59:59Z', /4 a\.m\. EDT on March 14/],
+    ['2027-11-07T06:59:59Z', /2 a\.m\. EST on November 7/],
+  ]) {
+    const start = agyProcessStart(async () => ({ ...dailyLimit, refusedAt }))
+    assert.match((await start(config)).reason, expected)
+  }
+})
+
+test('a daily limit on a wake or follow-up leaves mail unread without retries, including after restart', async t => {
+  for (const first of [true, false]) {
+    const { launch, login, store, mail, wake, calls, timers, told } = setup(t, n =>
+      n === 1 ? started : !first && n === 2 ? { state: 'unknown' } : dailyLimit)
+    const { agent_id: id } = await launch(args)
+    login(id)
+    await tick()
+    const eventId = await mail(id)
+    const source = { sourceEventId: eventId }
+    const failures = await dispatchOffBrokerWakes([{ to: id, source }], () => wake.notify(id, source))
+    if (first) {
+      assert.match(failures.get(id).reason, reset)
+      assert.match((await wake.notify(id, source, { retryUnsent: true })).reason, reset)
+    } else {
+      timers.shift()()
+      await tick()
+      assert.match(told[0][1], reset)
+    }
+    assert.equal(store.getAgent(id).metadata.agy_launch.conversationId, conversationId)
+    assert.ok(await store.isUnreadPending(eventId, id))
+    assert.equal(calls.length, first ? 2 : 3)
+    assert.equal(timers.length, 0)
+    await createCloudMachineWake({ machines: legacy, fleetStore: store, startAgy: async () => started,
+      tell: async () => {}, setTimer: fn => { timers.push(fn) } }).resumeFollowing()
+    assert.equal(timers.length, 0)
+  }
+})
+
+test('a daily limit on an explicit wake stops the pending offline follow-up for that mail', async t => {
+  const { launch, login, mail, wake, calls, timers } = setup(t, n => {
+    if (n === 2) throw new NoDaemonError('launcher', 'testing')
+    return n === 1 ? started : dailyLimit
+  })
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const source = { sourceEventId: await mail(id) }
+  assert.equal((await wake.notify(id, source)).dispatch.code, 'launcher-offline')
+  assert.match((await wake.notify(id, source, { retryUnsent: true })).reason, reset)
+  timers.shift()()
+  await tick()
+  assert.equal(calls.length, 3)
+  assert.equal(timers.length, 0)
 })
 
 test('only a pre-send failure or explicit refusal frees the name. A disconnect after send holds it', async t => {
@@ -663,6 +759,57 @@ test('a Gemini mint refuses an unknown effort, and Claude and Gemini models each
   assert.deepEqual(offer.models.find(model => model.alias === 'neon').efforts, ['low', 'medium', 'high', 'xhigh'])
   assert.equal(offer.models.length, 4)
   assert.doesNotMatch(JSON.stringify(geminiCloudOffer(machinesFor(named), () => true)), /author/, 'account names stay out of it')
+})
+
+test('a verified busy refusal signals work and leaves the message unread for an idle follow-up', async t => {
+  const busy = { state: 'refused', reason: 'conversation-busy', conversationId }
+  const { launch, login, mail, wake, store, timers, calls, observations } = setup(t, n => n === 1 ? started
+    : n === 2 ? { ...busy, providerState: 'working' } : n === 3 ? { ...busy, providerState: 'tool_use' } : started)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  const eventId = await mail(id)
+  const result = await wake.notify(id, { sourceEventId: eventId })
+  assert.equal(result.status, 'refused')
+  assert.equal(result.delivered, false)
+  assert.match(result.reason, /No inbox prompt was submitted/)
+  assert.ok(!JSON.stringify(result).includes(conversationId))
+  const receipt = [id, { workspaceId: calls[0][2].workspaceId, conversationId }]
+  assert.deepEqual(observations, [receipt])
+  await timers.shift()()
+  assert.deepEqual(observations, [receipt, receipt])
+  assert.ok(await store.isUnreadPending(eventId, id))
+  await timers.shift()()
+  assert.equal(calls[3][2].onlyIfIdle, true)
+  assert.equal(calls[3][2].conversationId, conversationId)
+  assert.equal(observations.length, 2)
+})
+
+test('blocked, unverified, legacy and mismatched refusals do not show a worker as active', async () => {
+  const workspaceId = randomUUID()
+  const busy = { state: 'refused', reason: 'conversation-busy' }
+  for (const result of [busy, { ...busy, conversationId, providerState: 'waiting' },
+    { ...busy, conversationId: randomUUID(), providerState: 'working' },
+    { ...busy, providerState: 'working' },
+    { state: 'unknown', reason: 'provider-release-unverified', conversationId, providerState: 'working' }]) {
+    const start = agyProcessStart(async () => result, () => assert.fail('unexpected working observation'))
+    const response = await start({ ...config, workspaceId, conversationId }, randomUUID())
+    assert.equal(response.state, result.state)
+  }
+})
+
+test('a Gemini agent with unknown turn status still gets mail through its saved conversation', async t => {
+  const { launch, login, mail, wake, store, calls } = setup(t)
+  const { agent_id: id } = await launch(args)
+  login(id)
+  await tick()
+  store.refreshAgentLiveness(id, { kind: 'ai', status: 'hibernating',
+    evidence: { liveness: 'dead', liveness_source: 'cloud-mcp-disconnected' } })
+  assert.equal(fleetRosterStatus(store.getAgent(id)), 'unknown')
+  const result = await wake.notify(id, { sourceEventId: await mail(id) })
+  assert.equal(result.status, 'started')
+  assert.equal(calls.length, 2)
+  assert.equal(calls[1][2].conversationId, conversationId)
 })
 
 test('an unread message gets a further turn on the same conversation, asked for only if it is idle, also after a restart', async t => {

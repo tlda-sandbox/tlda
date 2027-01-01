@@ -17,6 +17,7 @@ import {
   isReaderMarkdownPath,
   isReaderTexPath,
   renderActivityGroup,
+  roomyActivityLabel,
   renderEditDiff,
 } from '../src/fleet/activity-render.mjs'
 import { activityEventMessage } from '../agent-runtime/activity-send.mjs'
@@ -151,6 +152,60 @@ test('a collapsed activity preview has one expand button and puts the agent in t
   assert.match(header, /Latest line/)
   assert.doesNotMatch(header, /Example Agent|activity-signal|First line/)
   assert.match(html, /class="activity-agent [^"]*">Example Agent<\/span>/)
+})
+
+test('a Roomy turn has one plain disclosure, with the commands in the detail only', () => {
+  const context = { ...ctx, agentLabel: () => 'gardener', getNickClass: () => '', getAgents: () => [] }
+  const group = ['one.md', 'two.md'].map(file_path => ({
+    from: 'fleet:agent', _toolName: 'Read', _toolStatus: 'completed', _toolArg: file_path, _toolInput: { file_path },
+  }))
+  const render = roomyWork => renderActivityGroup(group, context, { proseFoldId: 'example', roomyWork })
+  const done = render('Worked for 3 minutes')
+  assert.equal(done.match(/class="activity-header"/g)?.length, 1)
+  assert.match(done, /class="activity-latest-prose">Worked for 3 minutes</)
+  assert.match(done, /one\.md/)
+  assert.match(done, /two\.md/)
+  assert.deepEqual([...done.matchAll(/class="tool-name">([^<]+)</g)].map(m => m[1]), ['Reading one.md', 'Reading two.md'])
+  assert.doesNotMatch(render(''), /activity-header/)
+  assert.doesNotMatch(render(undefined), /roomy-work/)
+})
+
+test('opened Roomy work keeps the live descriptions, one per call, above the command and result', () => {
+  const context = { ...ctx, agentLabel: () => 'example', getNickClass: () => '', getAgents: () => [] }
+  const step = { from: 'fleet:agent', _toolCallId: 'b', _toolName: 'Bash',
+    _toolInput: { command: 'ls beds', description: 'Check the two beds' }, _toolArg: 'ls beds' }
+  const calls = [
+    { from: step.from, _toolCallId: 'a', _toolName: 'tlda/thread', _toolInput: {} },
+    { ...step, _toolStatus: 'started' },
+    { ...step, _toolStatus: 'completed', _toolResult: { line: 'north' } },
+  ]
+  const opened = renderActivityGroup(calls, context, { roomyWork: 'Worked' })
+  assert.deepEqual([...opened.matchAll(/class="tool-name">([^<]+)</g)].map(m => m[1]), ['Reading a conversation', 'Checking the two beds'])
+  assert.match(opened, /Checking the two beds[\s\S]*code-card-bash[\s\S]*north/)
+  const annotated = { ...step, _toolInput: { command: 'echo "a # b" # a note' } }
+  const bash = renderActivityGroup([annotated], context, { roomyWork: 'Worked' })
+  const code = bash.match(/<pre class="code-bash[^>]*>(.*?)<\/pre>/s)[1]
+  assert.match(code, /a # b/)
+  assert.doesNotMatch(code, /a note/)
+  assert.match(renderActivityGroup(calls, context), /class="tool-name">tlda\/thread</)
+})
+
+test('Roomy names the current activity without commands, paths or filter syntax', () => {
+  const label = (name, input) => roomyActivityLabel({ _toolName: name, _toolInput: input })
+  const command = 'cat notes/chapter.tex'
+  assert.equal(label('Bash', { command, description: command }), 'Running a command')
+  assert.equal(label('Bash', { command, description: 'git status' }), 'Running a command')
+  assert.equal(roomyActivityLabel({ _isText: true, _text: 'I ran `cat notes/chapter.tex`.' }), '')
+  assert.equal(roomyActivityLabel({ _toolName: '_reasoning', _toolArg: 'mcp__tlda__thread()' }), '')
+  assert.equal(label('Bash', { command, description: 'Check the layout, then change the caption' }), 'Checking the layout')
+  assert.equal(label('Bash', { command, description: 'Read notes/chapter.tex and check the references' }), 'Reading chapter.tex')
+  assert.equal(label('Bash', { command, description: 'Build the paper: inspect warnings' }), 'Building the paper')
+  assert.equal(label('Read', { file_path: '/tmp/plots/image.png' }), 'Looking at a picture')
+  assert.equal(label('Edit', { file_path: '/tmp/paper/notes.md' }), 'Editing notes.md')
+  assert.equal(label('tlda/search', { query: 'from:author since:1h' }), 'Looking back through messages')
+  assert.equal(label('tlda/search', { query: 'weather' }), 'Searching for “weather”')
+  assert.equal(roomyActivityLabel({ _toolName: '_reasoning', _toolArg: '**Checking spacing**\nHere is a detail.' }), 'Checking spacing')
+  assert.equal(roomyActivityLabel({ _isText: true, _text: 'The image is too tall. I can resize it.' }), 'The image is too tall.')
 })
 
 test('the reader-text predicates are one decision, and they are narrow', () => {

@@ -83,6 +83,16 @@ export function formatMemoryPressureHoldReason({ operation, name, reading, raise
   return `${who} waiting: host memory pressure is raised (kern.memorystatus_vm_pressure_level=${reading?.level} [${label}], threshold >=${raisedLevel}, observed at ${reading?.observedAt || 'unknown'}); holding new agent launch until pressure drops`
 }
 
+// Only the two pressure transitions belong on the requester's mailbox.
+export function mintPressureReporter({ agent_id, mailbox_id }, send) {
+  if (!agent_id || !mailbox_id) return
+  return (event, { reading } = {}) => {
+    if (event !== 'launch-waiting' && event !== 'launch-resumed') return
+    send({ type: 'mint-pressure', agent_id, mailbox_id,
+      level: event === 'launch-waiting' ? reading.level : null, observed_at: reading?.observedAt })
+  }
+}
+
 export function createLaunchPressureThrottle({
   probePressure = probeHostMemoryPressure,
   raisedLevel = DEFAULT_RAISED_PRESSURE_LEVEL,
@@ -141,10 +151,10 @@ export function createLaunchPressureThrottle({
     let holdReason = null
     let lastReportedLevel = null
 
-    function status(event, reason) {
+    function status(event, reason, reading) {
       log(reason)
       try {
-        launch.onLifecycleEvent?.(event, { operation, name, reason })
+        launch.onLifecycleEvent?.(event, { operation, name, reason, reading })
       } catch (error) {
         log(`${who} could not report ${event}: ${error.message}`)
       }
@@ -157,7 +167,7 @@ export function createLaunchPressureThrottle({
       holdReason = formatMemoryPressureHoldReason({ operation, name, reading, raisedLevel })
       if (lastReportedLevel !== reading.level) {
         lastReportedLevel = reading.level
-        status('launch-waiting', holdReason)
+        status('launch-waiting', holdReason, reading)
         onHold?.({ operation, name, reading, reason: holdReason })
       }
       const elapsed = now() - startedAt

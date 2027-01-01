@@ -1,7 +1,6 @@
 /**
  * Conversational TLDA — pure state, opt-in gating, presentation persistence,
- * signal-vs-noise event classification, deferred dictation draft merging, and
- * unified Move-to-Project state modeling.
+ * signal-vs-noise event classification, and deferred dictation.
  *
  * Strictly opt-in and reversible: production defaults stay 100% unchanged
  * unless explicitly enabled via `?conversational=1` (persisted per tab in
@@ -9,12 +8,15 @@
  * `conversational-tlda-trial` preference (default `false`).
  */
 
+import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
+import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
+import { roomyActivityLabel } from './activity-render.mjs'
+
 export type ChatPresentation = 'conversational' | 'working'
 export type ChatSurface = 'index' | 'canvas'
 
 const SESSION_TRIAL_KEY = 'tlda:conversational-trial:v1'
 const PRESENTATION_STORE_KEY = 'tlda:conversational-presentation:v1'
-const MOVED_AGENT_STORE_KEY = 'tlda:conversational-moved-agents:v1'
 
 const trialListeners = new Set<() => void>()
 const presentationListeners = new Set<() => void>()
@@ -75,6 +77,7 @@ export function subscribeConversationalTrial(listener: () => void): () => void {
 /** An agent's choice is kept apart for the front page (`byAgent`) and for
  *  papers (`byAgentOnCanvas`): one made in one place is not made in the other. */
 interface PresentationMap {
+  roomyFocus?: Record<string, FocusSalience>
   byAgentOnCanvas: Record<string, ChatPresentation>
   byAgent: Record<string, ChatPresentation>
   byPanel: Record<string, ChatPresentation>
@@ -88,6 +91,7 @@ function readPresentationMap(storage: Pick<Storage, 'getItem'> | null = safeLoca
     if (!raw) return empty
     const parsed = JSON.parse(raw)
     return {
+      ...(parsed?.roomyFocus && typeof parsed.roomyFocus === 'object' ? { roomyFocus: parsed.roomyFocus } : {}),
       byAgent: parsed?.byAgent && typeof parsed.byAgent === 'object' ? { ...parsed.byAgent } : {},
       byAgentOnCanvas: parsed?.byAgentOnCanvas && typeof parsed.byAgentOnCanvas === 'object' ? { ...parsed.byAgentOnCanvas } : {},
       byPanel: parsed?.byPanel && typeof parsed.byPanel === 'object' ? { ...parsed.byPanel } : {},
@@ -102,6 +106,20 @@ function writePresentationMap(map: PresentationMap, storage: Pick<Storage, 'setI
   try {
     storage.setItem(PRESENTATION_STORE_KEY, JSON.stringify(map))
   } catch { /* storage quota exceeded or private mode */ }
+}
+
+// Use the existing per-conversation presentation preference. The device's
+// Focus setting still controls ink strength and tickers in all panels.
+export function getRoomyFocus(key: string, storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): FocusSalience {
+  const value = readPresentationMap(storage).roomyFocus?.[key]
+  return isFocusSalience(value) ? value : 'discussion-thinking'
+}
+
+export function setRoomyFocus(key: string, value: FocusSalience, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage()) {
+  const map = readPresentationMap(storage)
+  map.roomyFocus = { ...map.roomyFocus, [key]: value }
+  writePresentationMap(map, storage)
+  for (const listener of presentationListeners) listener()
 }
 
 function agentChoices(map: PresentationMap, surface: ChatSurface): Record<string, ChatPresentation> {
@@ -242,55 +260,6 @@ export function subscribeChatPresentation(listener: () => void): () => void {
   return () => { presentationListeners.delete(listener) }
 }
 
-export interface SimulatedMovedAgentRecord {
-  agentId: string
-  agentName: string
-  targetProject: string
-  targetTitle: string
-  presentation: ChatPresentation
-  movedAt: string
-  simulated: true
-}
-
-export function recordSimulatedAgentMove(
-  record: SimulatedMovedAgentRecord,
-  storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage(),
-): void {
-  if (!storage) return
-  try {
-    const raw = storage.getItem(MOVED_AGENT_STORE_KEY)
-    const map = raw ? JSON.parse(raw) : {}
-    map[record.agentId] = record
-    storage.setItem(MOVED_AGENT_STORE_KEY, JSON.stringify(map))
-    // Preserve chosen presentation across the move on the canonical agent id,
-    // in the paper it moves to as well as where it was.
-    for (const surface of ['index', 'canvas'] as const) {
-      setChatPresentationOverride({
-        surface,
-        presentation: record.presentation,
-        agentId: record.agentId,
-        storage,
-      })
-    }
-  } catch { /* storage unavailable in sandbox */ }
-}
-
-export function getSimulatedAgentMove(
-  agentId: string | null | undefined,
-  storage: Pick<Storage, 'getItem'> | null = safeLocalStorage(),
-): SimulatedMovedAgentRecord | null {
-  if (!agentId || !storage) return null
-  try {
-    const raw = storage.getItem(MOVED_AGENT_STORE_KEY)
-    if (!raw) return null
-    const map = JSON.parse(raw)
-    const rec = map?.[agentId]
-    return rec && typeof rec === 'object' ? (rec as SimulatedMovedAgentRecord) : null
-  } catch { /* malformed move cache ignored */
-    return null
-  }
-}
-
 export type ConversationalEventBucket = 'primary' | 'detail' | 'unrelated'
 
 function parseEventMeta(event: any): Record<string, any> | null {
@@ -370,6 +339,131 @@ export function classifyConversationalEvent(
   return 'detail'
 }
 
+type WorkLine = { start: string; label: string; until: number; recent: string[] }
+
+// Keep just the last ten distinct lines for the current, open turn. The
+// existing quiet timer picks up the newest event after a burst.
+export function workLineAt(start: string, item: any, prior: WorkLine | undefined, now: number) {
+  const next = roomyActivityLabel(item)
+  const until = now + (next && item._isText ? 5000 : 2000)
+  if (!prior || prior.start !== start) {
+    const label = next || (item._isText ? 'Writing' : 'Thinking')
+    return { line: { start, label, until, recent: [label] }, revisitAt: Infinity }
+  }
+  if (!next || prior.recent.includes(next)) return { line: prior, revisitAt: Infinity }
+  if (now < prior.until) return { line: prior, revisitAt: prior.until }
+  return { line: { start, label: next, until, recent: [...prior.recent.slice(-9), next] }, revisitAt: Infinity }
+}
+
+// A turn runs to the next message addressed to that speaker. History has
+// no idle events. Only the open end of each speaker's conversation needs
+// the live status or a short wait for more words.
+export function roomyConversation(events: any[], focus: FocusSalience, {
+  reader, working = new Map(), ended = new Set(), shown = new Set(), previousLines, now = Date.now(),
+}: {
+  reader?: string | null
+  working?: ReadonlyMap<string, number>
+  ended?: ReadonlySet<string>
+  shown?: ReadonlySet<number>
+  previousLines?: ReadonlyMap<string, WorkLine>
+  now?: number
+} = {}) {
+  const live = new Map<string, WorkLine>()
+  const thinking = new Set(working.keys())
+  let revisitAt = Infinity
+  if (focus === 'everything') return { lines: events, live, thinking, revisitAt }
+
+  type Turn = { work: any[]; reply?: any }
+  const turns = new Map<string, Turn>()
+  // Insert the work together, just above the reply, without reordering
+  // interleaved messages from other people.
+  const before = new Map<any, any[]>()
+  const answers = new Set<any>()
+  const talk = new Set<any>()
+  function finish(from: string, atEnd = false) {
+    const turn = turns.get(from)
+    if (!turn) return
+    turns.delete(from)
+    const { work, reply } = turn
+    const since = working.get(from)
+    if (reply && (atEnd || (since != null && Date.parse(reply.timestamp) >= since))) thinking.delete(from)
+    const last = work.at(-1)
+    if (!last) return
+    const current = atEnd && !ended.has(from)
+    const running = current && since != null && !reply
+    let answer
+    if (last._isText && !reply) {
+      const received = last._liveActivityReceivedAt ?? (running ? Date.parse(last.timestamp) : 0)
+      const due = received + 4000
+      if (current && received && now < due && !shown.has(last._dbId)) {
+        revisitAt = Math.min(revisitAt, due)
+      } else {
+        answer = work.pop()
+        answers.add(answer)
+        if (since != null && Date.parse(answer.timestamp) >= since) thinking.delete(from)
+      }
+    }
+    if (focus !== 'discussion-thinking' || !work.length) return
+    const start = work[0]
+    const elapsed = Date.parse((answer || reply || last).timestamp) - Date.parse(start.timestamp)
+    const minutes = Math.round(elapsed / 60_000)
+    const active = !answer && !reply && (running || (current && last._isText))
+    if (active) {
+      thinking.delete(from)
+      const next = workLineAt(String(start._dbId ?? start.timestamp), last, previousLines?.get(from), now)
+      live.set(from, next.line)
+      revisitAt = Math.min(revisitAt, next.revisitAt)
+    }
+    if ((answer || reply) && work.every(item => item._isReasoning || item._toolName === '_reasoning')) return
+    const label = active ? 'Working' : elapsed >= 60_000
+      ? `Worked for ${minutes} minute${minutes === 1 ? '' : 's'}` : 'Worked'
+    before.set(reply || answer || start, work.map(item => ({ ...item, _roomyWork: label })))
+  }
+
+  for (const event of events) {
+    const { from, recipients, type } = event
+    if (type === 'timer' || type === 'terminal_card') continue
+    if (type === 'chat' || type === 'delegate' || type === 'interrupt' || type === 'kill-session') {
+      for (const id of recipients || []) if (id !== from) finish(id)
+    }
+    if (!event._activity) {
+      talk.add(event)
+      if (type === 'chat' && reader && recipients?.includes(reader) && !event._failed) {
+        const turn: Turn = turns.get(from) ?? { work: [] }
+        turn.reply ??= event
+        turns.set(from, turn)
+      }
+      continue
+    }
+    if (eventIsInputRequest(event, parseEventMeta(event)) || /ask.?user|request.?user.?input/i.test(event._toolName || '') ||
+      event._failed || event._viewCompletion?.status === 'failed') {
+      talk.add(event)
+      continue
+    }
+    if (event._isText && (!event._text?.trim() || isFullyMarked(event._text))) continue
+    // A new busy timestamp can be another burst in the very same turn.
+    // Splitting here created an extra work card that vanished on idle.
+    const turn: Turn = turns.get(from) ?? { work: [] }
+    turn.work.push(event)
+    turns.set(from, turn)
+    // Quiet can end before the turn does. Never take a line back once
+    // the reader has seen it on this visit.
+    if (event._isText && shown.has(event._dbId)) {
+      turn.reply = undefined
+      finish(from)
+    }
+  }
+  for (const from of turns.keys()) finish(from, true)
+  const lines = []
+  for (const event of events) {
+    const group = before.get(event)
+    if (group) lines.push(...group)
+    if (answers.has(event)) lines.push({ ...event, _activity: false, text: event._text })
+    else if (talk.has(event)) lines.push(event)
+  }
+  return { lines, live, thinking, revisitAt }
+}
+
 export function partitionConversationalEvents<T>(
   events: readonly T[],
   activeParticipantIds: ReadonlySet<string> | null,
@@ -411,43 +505,6 @@ export function isHostedNonDaemonSeat(agent: {
   return false
 }
 
-export interface ProjectMoveChoice {
-  key: string
-  title: string
-}
-
-const DIRECT_MOVE_PATTERNS = [
-  /\b(?:please\s+)?move\s+(?:yourself|this(?:\s+chat|\s+conversation|\s+agent)?|us|over)?\s*(?:in)?to\s+(?:the\s+)?(?:project\s+)?["'`]?([a-z0-9][a-z0-9 _.-]{1,60})["'`]?/i,
-  /\b(?:please\s+)?switch\s+(?:yourself|this(?:\s+chat|\s+agent)?)?\s*to\s+(?:the\s+)?project\s+["'`]?([a-z0-9][a-z0-9 _.-]{1,60})["'`]?/i,
-  /\b(?:please\s+)?take\s+(?:this|yourself|us)\s+(?:in)?to\s+(?:the\s+)?(?:project\s+)?["'`]?([a-z0-9][a-z0-9 _.-]{1,60})["'`]?/i,
-]
-
-export function detectDirectMoveRequest(
-  rawText: string,
-  projects: readonly ProjectMoveChoice[],
-): ProjectMoveChoice | null {
-  const text = String(rawText || '').trim()
-  if (!text || projects.length === 0) return null
-  for (const re of DIRECT_MOVE_PATTERNS) {
-    const match = text.match(re)
-    if (!match?.[1]) continue
-    const candidate = match[1].trim().replace(/[?.!,;:]+$/, '').trim().toLowerCase()
-    if (!candidate) continue
-    // Exact key or title match first
-    const exact = projects.find(p => p.key.toLowerCase() === candidate || p.title.toLowerCase() === candidate)
-    if (exact) return exact
-    // Prefix or whole-word substring match (longest key/title first so specific matches win)
-    const sorted = [...projects].sort((a, b) => b.key.length - a.key.length)
-    const partial = sorted.find(p => {
-      const k = p.key.toLowerCase()
-      const t = p.title.toLowerCase()
-      return candidate.startsWith(k) || candidate.startsWith(t) || k === candidate.replace(/\s+/g, '-')
-    })
-    if (partial) return partial
-  }
-  return null
-}
-
 export function buildNewChatAgentName(existingNames: Iterable<string>): string {
   const taken = new Set<string>()
   for (const n of existingNames) {
@@ -472,76 +529,26 @@ export function applyDeferredDictationEdit(buffer: string, from: number, to: num
   return buffer.slice(0, safeFrom) + String(insert ?? '') + buffer.slice(safeTo)
 }
 
-export function mergeDictationIntoDraft(existingDraft: string, spokenBuffer: string): string {
-  const base = String(existingDraft || '')
-  const spoken = String(spokenBuffer || '').trim()
-  if (!spoken) return base
-  if (!base.trim()) return spoken
-  const sep = /[\s\n]$/.test(base) ? '' : ' '
-  return `${base}${sep}${spoken}`
+/** The spoken words as they go in between `before` and `after`, spaced from both. */
+export function dictationBetween(before: string, spoken: string, after: string): string {
+  const words = String(spoken || '').trim()
+  if (!words) return ''
+  return (before && !/\s$/.test(before) ? ' ' : '') + words + (after && !/^[\s.,;:!?)\]]/.test(after) ? ' ' : '')
 }
 
-export type MoveStepId = 'finishing_turn' | 'moving_workspace' | 'waking' | 'verifying'
-
-export interface MoveStepDescriptor {
-  id: MoveStepId
-  label: string
-}
-
-export const SIMULATED_MOVE_STEPS: readonly MoveStepDescriptor[] = [
-  { id: 'finishing_turn', label: 'Finishing current turn' },
-  { id: 'moving_workspace', label: 'Updating project label, workspace cwd & human-clamped permissions' },
-  { id: 'waking', label: 'Waking agent with migrated session' },
-  { id: 'verifying', label: 'Verifying destination workspace' },
-]
-
-export type MoveLifecycleState =
-  | { status: 'idle' }
-  | {
-      status: 'running'
-      stepIndex: number
-      targetProject: string
-      targetTitle: string
-      agentId: string
-      agentName: string
-      presentation: ChatPresentation
-      draftSnapshot: string
-      attempt: number
-      simulated: true
-    }
-  | {
-      status: 'failed'
-      failedStepIndex: number
-      error: string
-      targetProject: string
-      targetTitle: string
-      agentId: string
-      agentName: string
-      presentation: ChatPresentation
-      draftSnapshot: string
-      attempt: number
-      simulated: true
-    }
-  | {
-      status: 'done'
-      targetProject: string
-      targetTitle: string
-      agentId: string
-      agentName: string
-      presentation: ChatPresentation
-      draftSnapshot: string
-      attempt: number
-      simulated: true
-      openUrl: string
-    }
-
-export function buildMovedProjectUrl(targetProject: string, agentId: string, presentation: ChatPresentation): string {
-  const params = new URLSearchParams()
-  params.set('project', targetProject)
-  params.set('conversational', '1')
-  if (agentId) params.set('chatAgent', agentId)
-  params.set('chatPresentation', presentation)
-  return `/?${params.toString()}`
+/** Puts spoken words in at the cursor, as one step that Undo takes back out.
+ *  Without `focus`, for when you have gone on to write somewhere else. */
+export function insertDictation(field: HTMLTextAreaElement, spoken: string, focus = true): void {
+  const { value, selectionStart: from, selectionEnd: to } = field
+  const words = dictationBetween(value.slice(0, from), spoken, value.slice(to))
+  if (!words) return
+  if (focus) {
+    field.focus({ preventScroll: true })
+    // Deprecated, and still the only edit a page can make that Undo knows about.
+    if (document.execCommand('insertText', false, words)) return
+  }
+  field.setRangeText(words, from, to, 'end')
+  field.dispatchEvent(new Event('input', { bubbles: true }))
 }
 
 /**

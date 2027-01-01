@@ -47,10 +47,7 @@ export function ToolNameHud() {
       top: 12,
       left: '50%',
       transform: 'translateX(-50%)',
-      background: state.color,
-      color: '#fff',
-      padding: '4px 14px',
-      borderRadius: 12,
+      color: state.color,
       fontSize: 13,
       fontWeight: 500,
       opacity: state.fading ? 0 : 0.85,
@@ -59,7 +56,6 @@ export function ToolNameHud() {
       zIndex: 9999,
       whiteSpace: 'nowrap',
       letterSpacing: '0.03em',
-      boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
     }}>
       {state.label}
     </div>

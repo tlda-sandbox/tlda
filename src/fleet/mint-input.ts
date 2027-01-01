@@ -119,15 +119,16 @@ export function resolveMintMachineKey(typed: string | null | undefined, daemonKe
 }
 
 /** Every option a mint offers, in row order: machine, the model's options, seat. */
-export function mintOptionSpecs({ modelOptions = {}, machines = [], defaultMachine = '', accounts = [], defaultAccount = '' }: {
+export function mintOptionSpecs({ modelOptions = {}, machines = [], machineTyped = false, defaultMachine = '', accounts = [], defaultAccount = '' }: {
   modelOptions?: MintOptionSpecs
   machines?: string[]
+  machineTyped?: boolean
   defaultMachine?: string | null
   accounts?: string[]
   defaultAccount?: string | null
 }): MintOptionSpecs {
   const out: MintOptionSpecs = {}
-  if (machines.length > 1 || machines.includes(CLOUD_MACHINE)) {
+  if (machineTyped || machines.length > 1 || machines.includes(CLOUD_MACHINE)) {
     const displayByKey = mintMachineDisplayNames(machines)
     const displayMachines = machines.map(m => displayByKey.get(m) || m)
     const resolvedDefault = defaultMachine ? (displayByKey.get(defaultMachine) || defaultMachine) : ''
@@ -167,11 +168,35 @@ export function splitMintOptions(options: Record<string, string>): { machine: st
   return { machine: machine || undefined, seat: seat || undefined, modelOptions }
 }
 
-/** The labelled row: each option with the value it will use, typed or default. */
-export function mintOptionLabels(specs: MintOptionSpecs, options: Record<string, string>): Array<{ key: string; value: string; typed: boolean }> {
+/**
+ * The option a pos-4 prefix is typing: the key before its colon, or — before
+ * any colon — the one option the prefix uniquely names (`eff` is effort).
+ */
+export function mintActiveOptionKey(prefix: string, specs: MintOptionSpecs): string | null {
+  if (!prefix) return null
+  const colon = prefix.indexOf(':')
+  if (colon >= 0) {
+    const key = prefix.slice(0, colon)
+    return Object.prototype.hasOwnProperty.call(specs, key) ? key : null
+  }
+  const lower = prefix.toLowerCase()
+  const keys = Object.keys(specs).filter(name => name.toLowerCase().startsWith(lower))
+  return keys.length === 1 ? keys[0] : null
+}
+
+/**
+ * The labelled row: each option with the value it will use, typed or default.
+ * An option being typed shows what is typed — including nothing yet after its
+ * colon — never its default: the default only reads as chosen once the token
+ * is left alone.
+ */
+export function mintOptionLabels(specs: MintOptionSpecs, options: Record<string, string>, activePrefix = ''): Array<{ key: string; value: string; typed: boolean }> {
+  const activeKey = mintActiveOptionKey(activePrefix, specs)
+  const activeValue = activePrefix.includes(':') ? activePrefix.slice(activePrefix.indexOf(':') + 1) : ''
   return Object.entries(specs).map(([key, spec]) => {
-    const typed = options[key]
-    return { key, value: typed || spec.default || '', typed: Boolean(typed) }
+    if (key === activeKey) return { key, value: activeValue, typed: true }
+    const present = Object.prototype.hasOwnProperty.call(options, key)
+    return { key, value: present ? options[key] : spec.default || '', typed: present }
   })
 }
 
@@ -194,24 +219,36 @@ export function mintOptionCandidates(prefix: string, specs: MintOptionSpecs): st
   return Object.keys(specs[key]?.values || {}).filter(value => !typed || value.toLowerCase().startsWith(typed))
 }
 
-/** Put the cursor on one option: its token moves to the end, emptied, so its values are offered. */
-export function focusMintOption(input: string, key: string, defaults: [string, string, string]): string {
-  const parsed = parseMintInput(input)
-  const kept = optionTokens(parsed).filter(token => !token.startsWith(`${key}:`))
-  return [...filledPositional(parsed, 3, defaults), ...kept, `${key}:`].join(' ')
+export function mintSelection(text: string, start = text.length, end = start) {
+  return { text, start, end }
 }
 
-/**
- * Put the cursor on one field (1 project, 2 name, 3 model, 4 options). The
- * cursor is always at the end of the text, so the options typed so far go
- * before a field being edited.
- */
-export function moveToMintField(input: string, pos: number, defaults: [string, string, string]): string {
+/** Complete just the token under the cursor, retaining any fields after it. */
+export function completeMintToken(input: string, start: number, candidate: string) {
+  const prefix = applyMintCandidate(input.slice(0, start), candidate)
+  const suffix = input.slice(start).replace(/^\S*/, '')
+  return mintSelection(prefix + suffix, prefix.length)
+}
+
+/** Select the effective value so the choices open without erasing it. */
+export function focusMintOption(input: string, key: string, defaults: [string, string, string]) {
+  const token = Array.from(input.matchAll(/\S+/g)).reverse().find(match => match[0].startsWith(`${key}:`))
+  if (token) return mintSelection(input, token.index + key.length + 1, token.index + token[0].length)
   const parsed = parseMintInput(input)
-  const options = optionTokens(parsed)
-  if (pos > 3) return [...filledPositional(parsed, 3, defaults), ...(options.length ? options : ['effort:'])].join(' ')
-  const typed = [parsed.project, parsed.name || '', parsed.model || ''][pos - 1]
-  return [...options, ...filledPositional(parsed, pos - 1, defaults), typed].join(' ')
+  return mintSelection([...filledPositional(parsed, 3, defaults), ...optionTokens(parsed), `${key}:`].join(' '))
+}
+
+/** Select an existing field in place. Only a missing field needs preceding defaults. */
+export function moveToMintField(input: string, pos: number, defaults: [string, string, string]) {
+  const tokens = Array.from(input.matchAll(/\S+/g))
+  if (pos > 3) {
+    const last = tokens.reverse().find(match => match[0].includes(':'))
+    return focusMintOption(input, last?.[0].split(':')[0] || 'effort', defaults)
+  }
+  const token = tokens.filter(match => !match[0].includes(':'))[pos - 1]
+  if (token) return mintSelection(input, token.index, token.index + token[0].length)
+  const parsed = parseMintInput(input)
+  return mintSelection([...optionTokens(parsed), ...filledPositional(parsed, pos - 1, defaults), ''].join(' '))
 }
 
 function optionTokens(parsed: MintInput): string[] {

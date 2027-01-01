@@ -6,14 +6,12 @@
 //   node tests/classroom-marking.browser.mjs [--dist /path/to/dist] [--shots <folder>]
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import http from 'node:http'
-import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { Transform } from 'node:stream'
 import { chromium } from 'playwright'
 import { strToU8, zipSync } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
+import { classroomSite } from './helpers/classroom-site.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const flag = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? null : process.argv[at + 1] }
@@ -29,32 +27,8 @@ const start = async () => {
 }
 await start()
 
-// The page and the server on one address, as on the class server.
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.json': 'application/json', '.wasm': 'application/wasm' }
-const site = http.createServer((request, response) => {
-  const { pathname } = new URL(request.url, origin)
-  const file = path.join(dist, path.normalize(pathname === '/' ? '/classroom.html' : pathname))
-  if (!/^\/(api|docs|sync)\//.test(pathname) && fs.existsSync(file) && fs.statSync(file).isFile()) {
-    response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' })
-    const at = { http: origin, ws: origin.replace('http', 'ws') }
-    return response.end(!file.endsWith('classroom.html') ? fs.readFileSync(file)
-      : fs.readFileSync(file, 'utf8').replace(/window\.__TLDA_CONFIG__=.*?<\/script>/, `window.__TLDA_CONFIG__=${JSON.stringify({ name: 'marking', database: at, store: at, licenseKey: '', pages: 'store', frontend: 'classroom', basePath: '/' })}</script>`))
-  }
-  request.pipe(http.request({ port: behind, path: request.url, method: request.method, headers: request.headers }, answer => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response) })
-    .on('error', () => response.destroy()))
-})
-// How long what is drawn takes to reach the server: a poor connection's.
-let lag = 0
-const slowly = () => new Transform({ transform(chunk, _encoding, done) { setTimeout(done, lag, null, chunk) } })
-site.on('upgrade', (request, socket, head) => {
-  const through = net.connect(behind, '127.0.0.1', () => {
-    through.write(`${request.method} ${request.url} HTTP/1.1\r\n${request.rawHeaders.reduce((text, value, i) => text + value + (i % 2 ? '\r\n' : ': '), '')}\r\n`)
-    through.write(head); socket.pipe(slowly()).pipe(through).pipe(socket)
-  })
-  for (const end of [socket, through]) end.on('error', () => { socket.destroy(); through.destroy() })
-})
-await new Promise(resolve => site.listen(0, '127.0.0.1', resolve))
-const origin = `http://localhost:${site.address().port}`
+const site = await classroomSite({ dist, port: () => behind })
+const { origin } = site
 
 const { store } = backend
 store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
@@ -193,10 +167,10 @@ try {
   await mouse(480)
   await count(shape(page, 'draw'), 1, 'it can be written on')
   // Next goes on only once the server has the marking.
-  lag = 1500
+  site.lag = 1500
   await panel.getByRole('button', { name: 'Next', exact: true }).click()
   await panel.getByText('Bo', { exact: true }).waitFor()
-  lag = 0
+  site.lag = 0
   await state('Ada', 'graded')
   await openWork('Ada')
   await panel.getByText('Saved', { exact: true }).waitFor()
@@ -236,7 +210,7 @@ try {
   console.log('ok: without a license, the work and a line about its marks are still there')
 } finally {
   await browser.close()
-  site.closeAllConnections?.(); site.close()
+  site.close()
   await backend.close()
   fs.rmSync(dir, { recursive: true, force: true })
 }

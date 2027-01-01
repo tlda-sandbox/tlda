@@ -36,19 +36,23 @@ const tidy = text => text
  * found in one of `texts`, or null. When it is printed in several places, the
  * one nearest `line`.
  */
-export function sectionAround(texts, shown, { file, line = 1, names }) {
+export function sectionAround(texts, shown, { file, line = 1, names, revisions }) {
   const wanted = shown.map(text => letters(text).text).filter(Boolean)
-  for (const text of texts) {
+  for (const [index, text] of texts.entries()) {
     if (typeof text !== 'string') continue
     const read = sections(text, file).map(section => { const words = readable(section.source, file, names); return { ...section, words, ...letters(words) } })
       .sort((a, b) => Math.abs(a.line - line) - Math.abs(b.line - line))
-    for (const passage of wanted) for (const { words, text: all, at } of read) {
+    for (const passage of wanted) for (const { words, text: all, at, line: heading } of read) {
       const from = all.indexOf(passage)
       if (from < 0 || all.indexOf(passage, from + 1) >= 0) continue
       const before = words.slice(0, at[from]), after = words.slice(at[from + passage.length - 1] + 1)
       // A star of its own is left behind where the passage starts or ends inside italics.
       const whole = side => ((side.match(/\*/g) ?? []).length % 2 ? side.replace(/^\*|\*$/, '') : side)
-      return { before: tidy(whole(before)).trimStart(), after: tidy(whole(after)).trimEnd() }
+      const sides = { before: tidy(whole(before)).trimStart(), after: tidy(whole(after)).trimEnd() }
+      if (!revisions) return sides
+      // In a batch, the space between two changes belongs to both arrows.
+      // Locate it in the readable section, including any leading heading.
+      return { ...sides, revision: revisions[index], heading, end: tidy(words).trimStart().length - tidy(after).length }
     }
   }
   return null

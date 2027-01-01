@@ -7,6 +7,7 @@ import { join, dirname, relative, sep, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import { ClassroomStore } from './lib/classroom-store.mjs'
+import { classroomProfiles } from './lib/classroom-profiles.mjs'
 import { initAuth } from './lib/auth.mjs'
 import { classroomFiles } from './lib/classroom-files.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
@@ -115,8 +116,9 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   // the one back end they are configured with. Anyone reading a page may
   // report; entries are size-limited per request and the file rotates.
   app.post('/api/log', express.json({ limit: '256kb', type: ['application/json', 'text/plain'] }), createClientLogHandler({ clientLogFile }))
-  app.use(express.json({ limit: '50mb' }))
   const principalFor = req => (app.locals.resolveClassroomPrincipal || classroomPrincipal)(req, store)
+  app.use('/api/classroom/profiles', classroomProfiles({ store, directory: files.projectDir('.pictures'), principalFor }))
+  app.use(express.json({ limit: '50mb' }))
   const roomAccess = (req, roomId) => {
     const overlay = studentOverlayRoomOwner(roomId)
     const document = bookRoomOf(overlay?.bookRoomId || roomId).replace(/^doc-/, '')

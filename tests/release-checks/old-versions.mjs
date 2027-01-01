@@ -56,18 +56,17 @@ export async function prepare({ copy, appDir, dir }) {
   const [hash, newest] = await twoDrafts(PROJECT, 'A paper with a history', { [FILE]: paper('First') }, { [FILE]: paper('Second') })
   const [figuredHash] = await twoDrafts(FIGURED, 'A paper with a figure', THEN, NOW)
   // A page of a document of its own, which gets its presses in a frame.
-  await createProject(copy.origin, { name: FRAMED, title: 'A page in a frame', files: [['notes.md', `# Garden\n\n${`${TEXT.repeat(4)}\n\n`.repeat(12)}## Frost\n\n${`${TEXT.repeat(4)}\n\n`.repeat(6)}`]] })
+  await createProject(copy.origin, { name: FRAMED, title: 'A page in a frame', files: [['notes.md', `# Garden\n\nBefore [the frost](#frost).\n\n${`${TEXT.repeat(4)}\n\n`.repeat(12)}## Frost\n\n${`${TEXT.repeat(4)}\n\n`.repeat(6)}`]] })
   // Somebody proposes a wording for a sentence on the last page.
   const proposed = await fetch(`${copy.origin}/api/projects/${PROJECT}/passage-options`, {
     method: 'POST', headers: { 'content-type': 'application/json' },
     body: JSON.stringify({ file: FILE, before: `\\section{Soil}\\label{sec:soil}\nSecond draft. ${TEXT.trim()}`, after: `\\section{Soil}\\label{sec:soil}\nSecond draft. The \\textbf{north} bed dried out first, so I moved the hose.`, why: 'Shorter.', author: 'fleet:gardener', author_name: 'gardener', edited: false }),
   })
   if (!proposed.ok) throw new Error(`the edit for the Edits column was refused: ${(await proposed.text()).slice(0, 200)}`)
-  const { slot_id: slot } = await proposed.json()
+  const { slot_id } = await proposed.json()
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await people.helperSays(`The first draft is [the first draft](/?project=${PROJECT}&history=${hash}&page=2), or ${PROJECT}@${hash}.`)
-  // As `compare` puts it: a sentence halfway through a section, and one after it.
-  await people.helperSays(`**\`${FILE}\`, line 5.** Says why. · [Open in Edits](/?project=${PROJECT}&edits=${slot})\n\n**Option, not in the paper** (**added**)\n\n> Second draft. **It was a dry week.**`)
+  await people.helperSays(`**\`${FILE}\`, line 11.** Shorter. · [Open in Edits](/?project=${PROJECT}&edits=${slot_id})\n\n**Option, not in the paper**\n\n> § Soil. Second draft. The north bed dried out first, so I moved the hose.`)
   return { project: PROJECT, hash, newest, figuredHash, people, close: () => people.close() }
 }
 
@@ -132,7 +131,8 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
   const press = async locator => {
     // A newcomer is told how to set up their workspace, over the tabs on a small screen.
     const notice = locator.page().locator('.fleet-hud-diagnostic button').first()
-    if (await notice.isVisible()) await pressOn(notice)
+    // It can go by itself meanwhile.
+    if (await notice.isVisible()) await (touch ? notice.tap({ timeout: 2000 }) : notice.click({ timeout: 2000 })).catch(() => {})
     await pressOn(locator)
   }
   const look = () => page.evaluate(whereIs)
@@ -532,6 +532,105 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
     if (Math.max(...tops) - Math.min(...tops) > 40) problems.push(`the edit moved about the column while it was used and put back: ${tops.join(', ')}`)
     return problems
   })
+  await step('using an edit doesn’t say the paper has changed, and somebody else’s change does', async () => {
+    // Until a save is in, the server finds the edit's place gone. Here that lasts as long as on a slow machine.
+    // It answers from the version before, in which what was used isn't printed.
+    let slowUntil = 0
+    const last = new Map()
+    const late = async route => {
+      const response = await route.fetch(), body = await response.json(), asked = route.request().url()
+      if (Date.now() >= slowUntil) last.set(asked, body)
+      const before = last.get(asked)
+      await route.fulfill({ response, json: Date.now() < slowUntil && before ? { ...before, slots: before.slots.map(slot => ({ ...slot, stale: true, ...(slot.options && { options: slot.options.filter(option => !option.is_live) }) })) } : body })
+    }
+    const url = /\/passage-options\?/
+    await page.route(url, late)
+    try {
+      const below = await editBelow()
+      if (!below) return ['nothing said there was an edit below']
+      await press(below)
+      const place = page.locator('.edits-col__slot--open'), problems = [], button = name => page.locator('.edits-col').getByRole('button', { name, exact: true })
+      const says = () => place.getByText('the paper has changed here since').count()
+      await button('Use this').waitFor(); await sleep(1500)
+      slowUntil = Date.now() + 9000
+      await press(button('Use this'))
+      while (Date.now() < slowUntil) { if (await says()) { problems.push('it said so of the reader’s own change'); break } await sleep(100) }
+      await until(() => button('Put back').count(), 30_000); await sleep(Math.max(0, slowUntil - Date.now()) + 2000)
+      await press(button('Put back')); await sleep(6000)
+      slowUntil = Infinity
+      await open('&edits=1')
+      if (!await until(async () => await page.locator('.edits-col').getByText(/no longer match/).count() || await says(), 20_000)) problems.push('nothing said so of somebody else’s')
+      return problems
+    } finally { await page.unroute(url, late) }
+  })
+  await step('an edit is all on the screen, however close in the paper was', async () => {
+    const problems = [], camera = () => page.evaluate(() => {
+      const editor = window.__tldraw_editor__, { x, z } = editor.getCamera()
+      return { x, z, middle: editor.getViewportPageBounds().center.y }
+    })
+    const inChat = page.locator('.fleet-chat-log a', { hasText: 'Open in Edits' }).first(), use = page.locator('.edits-col').getByRole('button', { name: 'Use this', exact: true }).first()
+    const trials = [{ closer: 1 }]
+    if (screen === 'iphone') trials.push({ closer: 1.6 })
+    if (screen === 'laptop') trials.push({ closer: 1, move: 'zoom' }, { closer: 1, move: 'pan' })
+    for (const { closer, move } of trials) {
+      await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
+      await bringIn(inChat)
+      await page.evaluate(closer => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(), { w, h } = editor.getViewportScreenBounds(), to = z * closer; editor.setCamera({ x: x + w / 2 / to - w / 2 / z, y: y + h / 2 / to - h / 2 / z, z: to }) }, closer)
+      await sleep(500); await bringIn(inChat)
+      const was = await camera()
+      await press(inChat)
+      await use.waitFor(); await sleep(2500)
+      const off = await use.evaluate(button => {
+        const parts = [button, ...button.closest('.edits-col__option').querySelectorAll('.edits-col__label, .edits-col__splice')]
+        return parts.map(part => part.getBoundingClientRect()).filter(({ left, right }) => left < 0 || right > innerWidth).map(({ left, right }) => `${Math.round(left)} to ${Math.round(right)}`)
+      })
+      if (off.length) problems.push(`${closer} times as close, parts of it are off the screen, which is ${width} wide: ${off.join(', ')}`)
+      if (move) {
+        await page.evaluate(move => {
+          const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera()
+          editor.setCamera(move === 'zoom' ? { x, y, z: z * 1.25 } : { x: x + 80 / z, y, z })
+        }, move)
+        await sleep(500)
+      }
+      const reading = await camera()
+      await press(page.locator('[data-testid="column-edits-toggle"]'))
+      await sleep(1000)
+      const now = await camera(), expected = move ? reading : was
+      const when = move ? `after the reader's ${move}` : `${closer} times as close`
+      if (Math.abs(now.z / expected.z - 1) > 0.01) problems.push(`${when}, closing it left the zoom at ${now.z.toFixed(2)}, not ${expected.z.toFixed(2)}`)
+      if (Math.abs(now.x - expected.x) * now.z > 2) problems.push(`${when}, closing it left x at ${now.x}, expected ${expected.x}`)
+      if (Math.abs(now.middle - reading.middle) * now.z > 2) problems.push(`${when}, closing it moved the middle line from ${reading.middle} to ${now.middle}`)
+    }
+    return problems
+  })
+  // The page can be drawn from the new version before the edits are read again.
+  await step('an edit you used is still yours to put back when the paper is drawn before the edits are read', async () => {
+    const below = await editBelow()
+    if (!below) return ['nothing said there was an edit below']
+    await press(below)
+    const place = page.locator('.edits-col__slot--open')
+    await place.waitFor(); await sleep(1500)
+    const inView = async button => {
+      const box = await button.boundingBox()
+      await page.evaluate(([dx, dy]) => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x: x + dx / z, y: y + dy / z, z }) }, [width / 2 - box.x, height / 2 - box.y])
+      await sleep(500)
+    }
+    const use = place.getByRole('button', { name: 'Use this', exact: true }), putBack = place.getByRole('button', { name: 'Put back', exact: true })
+    const says = () => place.locator('.edits-col__close').innerText()
+    await inView(use)
+    const list = url => url.pathname.endsWith('/passage-options') && !url.searchParams.has('summary')
+    const drawn = page.waitForResponse(response => response.request().method() === 'POST' && new URL(response.url()).pathname.endsWith('/passage')).then(() => sleep(9000))
+    await page.route(list, async route => { await drawn; await route.continue().catch(() => {}) })
+    await press(use)
+    await drawn
+    if (!await until(() => putBack.count(), 30_000)) return ['Put back never came']
+    await sleep(2000)
+    const said = await says(), problems = /^1 edit/.test(said) ? [] : [`the edit just used was forgotten: its place says “${said}”`]
+    await page.unroute(list)
+    await inView(putBack); await press(putBack)
+    if (!await until(() => use.count(), 60_000)) problems.push('Put back didn’t take it out again')
+    return problems
+  })
   await step('Show diff says where the changes are, and a press goes to one', async () => {
     await open(`&history=${hash}`)
     const problems = await beside()
@@ -550,31 +649,15 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       return editor.getCurrentPageShapes().some(({ meta, y }) => meta?.diffTrigger && y > view.y && y < view.maxY)
     })
     if (!await until(seen)) problems.push('pressing it didn’t bring a change into view')
-    return problems
-  })
-  await step('a change sent in chat can be read where it would go, in a card that stays its size', async () => {
-    await open(screen === 'iphone' ? '' : '&fleetLayout=both-margins')
-    const text = page.locator('.compare-card__scroll').first()
-    await text.waitFor({ timeout: 60_000 })
-    // On a phone the chat is wider than the clear part of the screen.
-    if (screen !== 'iphone') await bringIn(text)
-    const now = () => text.evaluate(scroll => {
-      const quote = scroll.parentElement, change = scroll.querySelector('.compare-card__change')
-      return {
-        off: Math.round(change.getBoundingClientRect().top - quote.getBoundingClientRect().top), height: quote.getBoundingClientRect().height,
-        alone: change.getBoundingClientRect().height, above: scroll.scrollTop, below: scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop, chat: scroll.closest('.fleet-chat-log').scrollTop,
-      }
-    })
-    const problems = [], first = await now()
-    if (first.off < 0 || first.off > 14) problems.push(`it opened ${first.off} px from the change`)
-    if (first.height > first.alone + 40) problems.push(`the card grew to ${first.height} px for a change of ${first.alone}`)
-    if (first.below < 40) problems.push('there is nothing to read after the change')
-    if (screen !== 'laptop') return problems
-    await text.hover()
-    await page.mouse.wheel(0, 30)
-    if (!await until(async () => (await now()).above > first.above)) problems.push('it doesn’t scroll')
-    const then = await now()
-    if (then.chat !== first.chat || then.height !== first.height) problems.push('scrolling in it moved the chat, or its size')
+    await page.locator('button', { hasText: /^Edits/ }).first().evaluate(button => button.click())
+    await sleep(2500)
+    const columns = () => page.locator('.column-lane-header').innerText().then(text => text.replace(/\s+/g, ' '), () => 'none')
+    const before = await columns()
+    await page.reload()
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    if (!/Edits/.test(before) || !await until(async () => (await columns()).startsWith(before.split(' ‹')[0]), 20_000)) problems.push(`reloading took away what was open: “${before}” became “${await columns()}”`)
+    await page.locator('.column-lane-header button', { hasText: hash.slice(0, 7) }).first().evaluate(tab => tab.click())
+    if (!await until(() => page.evaluate(comparisonMarks).then(marks => marks.length), 30_000)) problems.push('Show diff was off after a reload')
     return problems
   })
   await step('with cameras linked, the other person sees the old version you open, and nobody else does', async () => {
@@ -649,6 +732,12 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
         return page.locator('.toc-item .toc-title:visible', { hasText: 'Soil' }).first()
       }
       problems.push(...await takesAlong('a heading in the contents', heading))
+      for (let times = 0; times < 3; times++) {
+        await Promise.all([page, other].map((where, i) => where.evaluate(y => { dispatchEvent(new WheelEvent('wheel')); const editor = window.__tldraw_editor__, { x, z } = editor.getCamera(); editor.setCamera({ x, y: -y, z }) }, 300 + times * 100 + i * 900)))
+        await sleep(2000)
+        const apart = Math.round(await middle(page) - await middle(other))
+        if (Math.abs(apart) > 5) problems.push(`two who moved at once ended ${apart} apart`)
+      }
       const back = page.getByRole('button', { name: 'Back', exact: true }).first()
       // A phone's contents don't always leave something to go back to.
       if (screen !== 'iphone' || await until(() => back.isEnabled(), 3000)) problems.push(...await takesAlong('Back', back, 1500))
@@ -695,6 +784,8 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
         page: () => page,
         ...Object.fromEntries(['click', 'tap'].map(way => [way, async () => {
           await page.frameLocator('iframe').first().locator('p').nth(2)[way]()
+          // The press comes to the app as a message.
+          await sleep(100)
           await page.evaluate(() => { const editor = window.__tldraw_editor__, { x, y, z } = editor.getCamera(); editor.setCamera({ x, y: y - 600, z }) })
         }])),
       })))
@@ -703,6 +794,33 @@ export async function run({ browser, browserOrigin: origin, project, hash, newes
       await theirs.close()
       await page.evaluate(() => localStorage.removeItem('tlda-camera-linked'))
     }
+  })
+  await step('a link to a heading by its name goes to it', async () => {
+    await page.goto(`${origin}/?project=${FRAMED}&name=reader`)
+    await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
+    await sleep(2000)
+    await page.evaluate(() => { const editor = window.__tldraw_editor__, { x } = editor.getCamera(); editor.setCamera({ x, y: 0, z: 1 }) })
+    await sleep(500)
+    const frame = page.frameLocator('iframe').first()
+    const there = async () => { const box = await frame.locator('h2', { hasText: 'Frost' }).boundingBox(); return box && box.y > 0 && box.y < height }
+    return await there() ? ['the heading was on the screen before the press'] : (await press(frame.locator('a', { hasText: 'the frost' })), await until(there)) ? [] : ['the heading isn’t on the screen']
+  })
+  await step('a phone’s first visit fits the words, however late they come', async () => {
+    if (screen !== 'iphone') return []
+    const problems = []
+    for (const late of [0, 1500]) {
+      const theirs = await browser.newContext(contextOptions), first = await theirs.newPage()
+      try {
+        if (late) await first.route(url => /page-\d+\.svg$/.test(url.pathname), async route => { await sleep(late); await route.continue().catch(() => {}) })
+        await first.goto(`${origin}/?project=${project}&name=reader`)
+        const fits = async () => first.evaluate(() => {
+          const texts = [...document.querySelectorAll('.tl-canvas .svg-page-content text')].map(text => text.getBoundingClientRect()).filter(({ width, top }) => width && top < innerHeight)
+          return texts.length > 0 && Math.abs(Math.min(...texts.map(({ left }) => left))) < 6 && Math.abs(Math.max(...texts.map(({ right }) => right)) - innerWidth) < 6
+        })
+        if (!await until(fits, 20_000)) problems.push(late ? 'with the page late, its words don’t fill the width' : 'its words don’t fill the width')
+      } finally { await theirs.close() }
+    }
+    return problems
   })
   await step('someone else opening the paper takes nothing away', async () => {
     await open(`&history=${hash}`)

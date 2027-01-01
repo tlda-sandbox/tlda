@@ -37,7 +37,7 @@ const UPLOAD = '/srv/tlda/uploads/1795000000000-dummy.bin'
 const URL_ = `${SERVER}/api/file?path=${encodeURIComponent(UPLOAD)}`
 const fetched = []
 let respond = () => new Response(bytes)
-globalThis.fetch = async (url, options = {}) => { fetched.push({ url: String(url), redirect: options.redirect, signal: options.signal }); return respond() }
+globalThis.fetch = async (url, options = {}) => { fetched.push({ url: String(url), redirect: options.redirect, signal: options.signal }); return respond(String(url)) }
 
 const { resolveInboxMessage } = await import('./fleet-tools.mjs')
 const { FleetStore } = await import('../server/lib/fleet-store.mjs')
@@ -51,10 +51,12 @@ const resolvers = {
 // Inserts the event and returns its row as the server would send it: from the
 // reader's own inbox when the reader is a recipient, else from the raised view.
 let tick = 0
-async function event(refs, _id, { recipients = ['fleet:reader'], from = 'fleet:sender', att = {} } = {}) {
+async function event(refs, _id, { recipients = ['fleet:reader'], from = 'fleet:sender', att = {}, additional = [] } = {}) {
   const timestamp = new Date(Date.now() - 60_000 + ++tick).toISOString()
-  const { id } = await store.insertEventRecord({ type: 'chat', timestamp, from, to: recipients, text: 'file {{att:0}}', unread: true,
-    metadata: { priority: 'important', inline_attachments: [{ id: 0, type: 'file', name: 'dummy.bin', url: URL_, path: UPLOAD, sha256, size: bytes.length, ...att }], ...(refs ? { recipient_refs: refs } : {}) } }, { notify: false })
+  const inline_attachments = [{ id: 0, type: 'file', name: 'dummy.bin', url: URL_, path: UPLOAD, sha256, size: bytes.length, ...att }, ...additional]
+  const text = inline_attachments.map(attachment => `file {{att:${attachment.id}}}`).join('\n')
+  const { id } = await store.insertEventRecord({ type: 'chat', timestamp, from, to: recipients, text, unread: true,
+    metadata: { priority: 'important', inline_attachments, ...(refs ? { recipient_refs: refs } : {}) } }, { notify: false })
   const rows = recipients.includes('fleet:reader')
     ? store.getInboxDeliveriesLimited('fleet:reader', 200, 10_000_000)
     : store.getUnreadRaisedFleetWide(new Date(Date.now() - 3600_000).toISOString(), 100)
@@ -89,6 +91,28 @@ test('an authorized daemonless reader still fetches, verifies and gets its own p
   assert.ok(path, all)
   assert.equal(createHash('sha256').update(readFileSync(path)).digest('hex'), sha256)
   assert.equal(fetched.length, 1)
+})
+
+test('one inbox message with two main.tex attachments shows two readable paths', async () => {
+  fetched.length = 0
+  const second = Buffer.from('different synthetic TeX\n')
+  const secondUrl = `${SERVER}/api/file?path=second-main.tex`
+  const attachment = { id: 1, type: 'file', name: 'main.tex', url: secondUrl,
+    size: second.length, sha256: createHash('sha256').update(second).digest('hex') }
+  const ref = { state: 'skipped', reader_fetch: true }
+  respond = url => new Response(url === secondUrl ? second : bytes)
+  try {
+    const row = await event({ 'fleet:reader': { attachments: { 0: ref, 1: ref } } }, 0, {
+      att: { name: 'main.tex' }, additional: [attachment],
+    })
+    const rendered = JSON.stringify(await resolveInboxMessage(row, resolvers))
+    const paths = [...rendered.matchAll(/(\/[^\s"\\]*inbox-refs\/[^\s"\\]*main\.tex)/g)].map(match => match[1])
+    assert.equal(paths.length, 2, rendered)
+    assert.notEqual(paths[0], paths[1])
+    assert.deepEqual(readFileSync(paths[0]), bytes)
+    assert.deepEqual(readFileSync(paths[1]), second)
+    assert.equal(fetched.length, 2)
+  } finally { respond = () => new Response(bytes) }
 })
 
 test('a human recipient with no ref of its own, beside an agent co-recipient that has one, still gets the upload', async () => {

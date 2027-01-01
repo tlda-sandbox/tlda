@@ -147,21 +147,14 @@ export function agentRowChanged(lastKeys, row) {
   return true
 }
 
-// The daemons that route at least one of these agents.
-export function routedDaemonKeySet(agentRows) {
-  const keys = new Set()
-  for (const agent of agentRows || []) if (agent?.route_daemon_key) keys.add(agent.route_daemon_key)
-  return keys
-}
-
-// The routed-daemon set, read from the roster once and kept until something
+// The routed-daemon set, read from the worker once and kept until something
 // that can change it (a route set, a death, a revival, a daemon transition)
 // invalidates it, so building the map does not re-read the roster each time.
-export function createRoutedDaemonKeys(readAgents) {
+export function createRoutedDaemonKeys(readKeys) {
   let keys = null
   return {
     async get() {
-      keys ??= routedDaemonKeySet(await readAgents())
+      keys ??= await readKeys()
       return keys
     },
     invalidate() { keys = null },

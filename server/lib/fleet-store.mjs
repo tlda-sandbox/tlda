@@ -57,6 +57,7 @@ import { createTaskDocMaterializer } from './task-doc-materializer.mjs';
 import { CHAT_HISTORY_EVENT_TYPES, agentSpansCover, earlierBound, laterBound, resolveNameAt } from './fleet-history.mjs';
 import { appendSlowQueryLine } from './slowquery-log.mjs';
 import { fleetTableRow } from './fleet-roster-page.mjs';
+import { courseLockRows } from './course-lock-rows.mjs';
 
 export { CHAT_HISTORY_EVENT_TYPES } from './fleet-history.mjs';
 
@@ -1778,7 +1779,7 @@ export class FleetStore {
   }
 
   // Match-list length at or below which a windowed text search skips its
-  // rowid bounds; see matchListIsShort in _searchAllOnce. Negative: never.
+  // rowid bounds; see skipCandidateBounds in _searchAllOnce. Negative: never.
   static SEARCH_SHORT_MATCH_LIST = 5000;
 
   // Standard SELECT for events — aliases from_id so consumers always see `from`,
@@ -2052,7 +2053,9 @@ export class FleetStore {
     this._getAgent = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.id = ?`);
     // A daemon's agents are the ones it most recently reported as its own.
     this._getAgentsByCloudSession = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE json_extract(agents.metadata, '$.cloud_session_id') = @session`);
-    this._getAgentsByDaemonKey = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND agents.id IN (SELECT agent_id FROM agent_daemon_routes WHERE daemon_key = @daemonKey)`);
+    // Read the route already joined by agent id. Scanning all historical
+    // routes for a list of ids costs more than visiting the living agents.
+    this._getAgentsByDaemonKey = this.db.prepare(`SELECT ${AGENT_SELECT} ${AGENT_JOIN} WHERE agents.dead = 0 AND route.daemon_key IS @daemonKey`);
     // No ORDER BY: among several dead rows sharing one friendly_name (death frees
     // the name, so repeats accumulate) `.get()` returns whichever row the query
     // plan visits first. Live names are unique, so this only bites all-dead
@@ -2977,6 +2980,7 @@ export class FleetStore {
     this._aliveAgentById = this._aliveAgentRegistry.index('byId', a => a.id);
     this._aliveAgentByName = this._aliveAgentRegistry.index('byName', a => a.friendly_name || []);
     this._aliveAgentByLabel = this._aliveAgentRegistry.index('byLabel', a => labelsForAgent(a));
+    this._aliveAgentByDaemon = this._aliveAgentRegistry.index('byDaemon', a => a.route_daemon_key || []);
     this._aliveAgentRosterView = this._aliveAgentRegistry.view(
       () => true,
       { key: 'fleet-roster:alive', compare: compareAgentsForRoster }
@@ -2994,7 +2998,7 @@ export class FleetStore {
 
   _reloadAgentRegistry() {
     if (!this._agentRegistry || !this._aliveAgentRegistry) return;
-    const rows = this._getAliveAgents.all().map(r => this.projectAgentDaemonRoute(this._hydrateAgent(r)));
+    const rows = this._getAliveAgents.all().map(r => this._hydrateAgent(r));
     const ids = new Set(rows.map(a => a.id));
     const aliveIds = new Set(rows.filter(isFleetRosterAgent).map(a => a.id));
     this._agentRegistry.bulk(s => {
@@ -3323,7 +3327,7 @@ export class FleetStore {
       runtime_status: runtimeProjection(agent.id) || agent.runtime_status || null,
     })
     const hydrateCandidates = rows => rows
-      .map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)))
+      .map(row => this._hydrateAgent(row))
       .filter(isFleetRosterAgent)
     // Self-delivery escape hatch for mailbox completions (screenshot): the
     // completion is addressed owner→owner and the sender exclusion would
@@ -3753,6 +3757,15 @@ export class FleetStore {
       .map(row => ({ namespace: row.namespace, owner: row.owner, selectorHash: row.selector_hash, accountHash: row.account_hash,
         recipientId: row.recipient_id, template: JSON.parse(row.template_json) }))
       .filter(row => { const agent = this.getAgent(row.recipientId); return !!agent && !agent.dead; });
+  }
+
+  // Every recipient ID ever enrolled under one connector's owner, including
+  // retired chats, so `chatMessages: "own"` can read that connector's own
+  // historical conversations without crossing into another connector's chats.
+  listHostedOwnerLabelRecipientIds(namespace, owner) {
+    return this.db.prepare('SELECT recipient_id FROM hosted_owner_labels WHERE namespace = ? AND owner = ? ORDER BY created_at')
+      .all(namespace, owner)
+      .map(row => row.recipient_id);
   }
 
   // Every stored callback, for the re-verification sweep. It reads rows the
@@ -4478,13 +4491,13 @@ export class FleetStore {
   getAgentsByCloudSession(session) {
     if (!session) return [];
     return this._getAgentsByCloudSession.all({ session: String(session) })
-      .map(r => this.projectAgentDaemonRoute(this._hydrateAgent(r)));
+      .map(r => this._hydrateAgent(r));
   }
 
   getAgentsByDaemonKey(daemonKey) {
     if (!daemonKey) return [];
     return this._getAgentsByDaemonKey.all({ daemonKey })
-      .map(r => this.projectAgentDaemonRoute(this._hydrateAgent(r)));
+      .map(r => this._hydrateAgent(r));
   }
 
   projectAgentDaemonRoute(agent) {
@@ -4505,7 +4518,7 @@ export class FleetStore {
 
   getAgent(id) {
     const row = this._getAgent.get(id);
-    return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
+    return row ? this._hydrateAgent(row) : null;
   }
 
   // P1 mint linkage: the shell row whose daemon reported this mint. Mint ids
@@ -5024,20 +5037,15 @@ export class FleetStore {
       // It needs the same derived fields, including the current refusal.
       row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
     }
-    return row ? this.projectAgentDaemonRoute(this._hydrateAgent(row)) : null;
-  }
-
-  findAgentStored(query) {
-    if (!query) return null;
-    let row = this._getAgent.get(query);
-    if (!row) {
-      row = this._getLiveAgentsByFriendlyName.get(query) || this._livingLastHolder(query) || this._getAgentByName.get(query);
-    }
     return row ? this._hydrateAgent(row) : null;
   }
 
+  findAgentStored(query) {
+    return this.findAgent(query);
+  }
+
   getAllAgents() {
-    return this._getAllAgents.all().map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return this._getAllAgents.all().map(row => this._hydrateAgent(row));
   }
 
   // Alive agents whose login never completed. Not part of the live roster — they are
@@ -5296,6 +5304,26 @@ export class FleetStore {
     throw new Error(`No available friendly-name variant for "${requested}"`);
   }
 
+  // These reads use the maintained roster's membership and order. Only the
+  // answer crosses the worker boundary, so no unused agent is runtime-stamped.
+  getCourseLockRows(inputs) {
+    return courseLockRows({ ...inputs, agents: this.getAliveAgents() });
+  }
+
+  getRoutedDaemonKeys() {
+    this._ensureAgentRegistryLoaded();
+    return new Set(this._aliveAgentByDaemon.keys());
+  }
+
+  getRosterHead(limit) {
+    const roster = this.getAliveAgents();
+    return { agents: roster.slice(0, limit), matched: roster.length };
+  }
+
+  getRosterHeadIds(limit) {
+    return this.getAliveAgents().slice(0, limit).map(agent => agent.id);
+  }
+
   getAliveAgents() {
     this._ensureAgentRegistryLoaded();
     // Highest-frequency roster read (store-agents / agents panel /
@@ -5312,7 +5340,7 @@ export class FleetStore {
   // query) and across requests is bounded by reanimate-then-relist, which
   // re-queries anyway.
   getDeadAgents() {
-    return this._getDeadAgents.all().map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return this._getDeadAgents.all().map(row => this._hydrateAgent(row));
   }
 
   // The three reads `/api/fleet-table` needs, in one crossing of the worker
@@ -5391,21 +5419,17 @@ export class FleetStore {
       SELECT ${this._AGENT_SELECT} ${this._AGENT_JOIN}
       WHERE agents.id IN (${placeholders})
     `).all(...unique);
-    return rows.map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return rows.map(row => this._hydrateAgent(row));
   }
 
   getLiveAgentsByFriendlyName(friendlyName) {
     if (!friendlyName) return [];
-    return this._getLiveAgentsByFriendlyName.all(String(friendlyName)).map(row => this.projectAgentDaemonRoute(this._hydrateAgent(row)));
+    return this._getLiveAgentsByFriendlyName.all(String(friendlyName)).map(row => this._hydrateAgent(row));
   }
 
-  // The live human holding this name, or null. Deliberately NOT
-  // getLiveAgentsByFriendlyName filtered by `human`: that one applies
-  // projectAgentDaemonRoute, which rewrites route/display fields when an agent
-  // has a daemon route, and the login path this serves writes the row straight
-  // back through upsertAgent. Hydrated but unprojected is what that write
-  // needs. At most one row can exist — idx_agents_live_name makes a second
-  // live holder of a name unrepresentable.
+  // The live human holding this name, or null. The login path writes the row
+  // straight back through upsertAgent, so it omits the joined daemon route.
+  // idx_agents_live_name permits only one live holder.
   getLiveHumanByFriendlyName(friendlyName) {
     if (!friendlyName) return null;
     const row = this._getLiveHumanByFriendlyName.get(String(friendlyName));
@@ -5444,7 +5468,10 @@ export class FleetStore {
       JOIN recipients r ON r.event_id = e.id
       WHERE e.from_id = ?
         AND e.type IN ('chat', 'amend', 'delegate', 'report')
-        AND r.agent_id IN (${placeholders})
+        -- Unary + keeps SQLite from probing (event_id, agent_id) once per
+        -- candidate human for every sent event. Seek by event_id alone and
+        -- test the actual recipients against the list. Both sides are text.
+        AND +r.agent_id IN (${placeholders})
       ORDER BY e.timestamp DESC, e.id DESC
       LIMIT 1
     `).get(caller, ...candidates);
@@ -6201,7 +6228,7 @@ export class FleetStore {
 
   // Cloud dispatch receipts belong to the canonical notification event. They
   // survive transport-operation pruning and do not form another queue/store.
-  claimHostedDispatch({ recipientId, eventId, routeKey, mode, agyLaunch, timerFiring }) {
+  claimHostedDispatch({ recipientId, eventId, routeKey, mode, agyLaunch, timerFiring, retryUnsent = false }) {
     return this.db.transaction(() => {
       const agent = this.getAgent(recipientId);
       const event = this.getEventById(eventId);
@@ -6221,14 +6248,17 @@ export class FleetStore {
       const previous = metadata.hosted_dispatch?.[recipientId];
       const prior = firing && firing !== previous?.firing ? null : previous;
       if (prior && prior.routeKey !== routeKey) throw new Error('Cloud event was already dispatched through another configured route');
-      if (prior) return { claimed: false, dispatch: prior.state === 'dispatching' ? { ...prior, state: 'unknown', reason: 'Prior dispatch may have reached the provider; no automatic retry' } : prior };
+      // Only the server's pre-send check can produce launcher-offline. An
+      // explicit wake may replace that refusal in the same claim transaction.
+      const retrying = retryUnsent && agyLaunch && prior?.state === 'refused' && prior.code === 'launcher-offline';
+      if (prior && !retrying) return { claimed: false, dispatch: prior.state === 'dispatching' ? { ...prior, state: 'unknown', reason: 'Prior dispatch may have reached the provider; no automatic retry' } : prior };
       if (!this.isUnreadPending(eventId, recipientId)) throw new Error('Cloud event is no longer unread');
       const dispatch = { id: crypto.randomUUID(), routeKey, mode, ...(firing && { firing }), state: 'dispatching', createdAt: new Date().toISOString() };
       // Merge-patching the previous occurrence would inherit its error fields.
       this._replaceEventMetadata.run({ id: eventId, metadata: JSON.stringify({
         ...metadata, hosted_dispatch: { ...metadata.hosted_dispatch, [recipientId]: dispatch },
       }) });
-      return { claimed: true, dispatch };
+      return { claimed: true, dispatch, ...(retrying && { retrying: true }) };
     })();
   }
 
@@ -8668,6 +8698,31 @@ export class FleetStore {
     return FleetStore.hydrateEvents(rows);
   }
 
+  // A mailbox with fewer names can have much more mail. Compare bounded
+  // walks of the covering indexes, remembering counts across both directions
+  // of one conversation. At the cap the smaller set of ids wins the tie.
+  _mailVolumeProbe() {
+    const cap = 20_000;
+    const sent = this.db.prepare(
+      'SELECT count(*) AS n FROM (SELECT 1 FROM events INDEXED BY idx_events_from WHERE from_id = ? LIMIT ?)');
+    const received = this.db.prepare(
+      'SELECT count(*) AS n FROM (SELECT 1 FROM recipients INDEXED BY idx_recipients_agent_ts WHERE agent_id = ? LIMIT ?)');
+    const volumes = new Map();
+    const volumeOf = (stmt, id, limit) => {
+      const key = `${stmt === sent ? 's' : 'r'}:${id}:${limit}`;
+      if (!volumes.has(key)) volumes.set(key, stmt.get(id, limit).n);
+      return volumes.get(key);
+    };
+    return (from, to) => {
+      const out = from.reduce((n, id) => n + volumeOf(sent, id, cap), 0);
+      // Once the recipient reaches the sender's count, a one-to-one
+      // comparison is settled, even when the sender wrote only a few rows.
+      const limit = from.length === 1 && to.length === 1 ? out : cap;
+      const incoming = to.reduce((n, id) => n + volumeOf(received, id, limit), 0);
+      return incoming < out || (incoming === out && to.length < from.length);
+    };
+  }
+
   /**
    * The events of a conversation BETWEEN two agent sets, as SQL.
    *
@@ -8745,10 +8800,6 @@ export class FleetStore {
     // multi-id range cannot come back in timestamp order without a sort of
     // every row it matched (see _queryAgentEventsForSearch).
     //
-    // The volume probe reads at most VOLUME_PROBE entries of a covering index,
-    // so it is bounded however busy the agent is; past the cap both ends count
-    // as equally busy and the end with fewer ids is walked.
-    //
     // idx_events_from_type_ts does not make the probe redundant. A direction
     // branch still carries a recipient test (`EXISTS ... rc.agent_id IN`) that
     // no events index contains, so a sent walk on (from_id, type) stops at the
@@ -8756,17 +8807,7 @@ export class FleetStore {
     // party; from a busy sender who rarely did, it reads every row of that type
     // they sent. The terminal branch below has no such test and is bounded by the
     // new index alone.
-    const VOLUME_PROBE = 20_000;
-    const sentVolume = this.db.prepare(
-      `SELECT count(*) AS n FROM (SELECT 1 FROM events INDEXED BY idx_events_from WHERE from_id = ? LIMIT ${VOLUME_PROBE})`);
-    const receivedVolume = this.db.prepare(
-      `SELECT count(*) AS n FROM (SELECT 1 FROM recipients INDEXED BY idx_recipients_agent_ts WHERE agent_id = ? LIMIT ${VOLUME_PROBE})`);
-    const volumes = new Map();
-    const volumeOf = (stmt, id) => {
-      const key = `${stmt === sentVolume ? 's' : 'r'}:${id}`;
-      if (!volumes.has(key)) volumes.set(key, stmt.get(id).n);
-      return volumes.get(key);
-    };
+    const preferReceived = this._mailVolumeProbe();
     const branches = [];
     const params = [];
     // Sender-and-type walks go one branch per type on idx_events_from_type_ts
@@ -8799,12 +8840,10 @@ export class FleetStore {
       params.push(to, ...from, ...receivedParams, ...tailParams, limit);
     };
     const direction = (from, to) => {
-      const sent = from.reduce((n, id) => n + volumeOf(sentVolume, id), 0);
-      const received = to.reduce((n, id) => n + volumeOf(receivedVolume, id), 0);
-      if (sent < received || (sent === received && from.length <= to.length)) {
-        for (const id of from) sentBranch(id, to);
-      } else {
+      if (preferReceived(from, to)) {
         for (const id of to) receivedBranch(id, from);
+      } else {
+        for (const id of from) sentBranch(id, to);
       }
     };
     direction(a, b);
@@ -9005,6 +9044,12 @@ export class FleetStore {
     // contains it as text. Anything else may be escaped: an empty needle is in
     // every string, and all rows are tested.
     const labelNeedle = /^[ !#-\[\]-~]+$/.test(q) ? q : '';
+    // SQLite LIKE folds ASCII as it compares, without lowercasing each
+    // entire JSON list. Keep literal matching for wildcards and patterns
+    // over SQLite's 50,000-byte limit. json_each still checks exact labels.
+    const labelFilter = labelNeedle && labelNeedle.length <= 49_998 && !/[%_]/.test(labelNeedle)
+      ? "labels LIKE '%' || ? || '%'"
+      : 'instr(lower(labels), ?) > 0';
     const rows = this.db.prepare(`
       SELECT id, coalesce(last_seen, registered_at, '') AS seen_at,
              NULL AS from_ts, NULL AS to_ts, 0 AS by_label FROM agents
@@ -9033,7 +9078,7 @@ export class FleetStore {
              NULL AS from_ts, NULL AS to_ts, 1
         FROM agents, json_each(CASE WHEN json_valid(agents.labels) THEN agents.labels ELSE '[]' END) AS label
         -- Which rows can match is read from idx_agents_labels alone.
-        WHERE agents.rowid IN (SELECT rowid FROM agents WHERE instr(lower(labels), ?) > 0)
+        WHERE agents.rowid IN (SELECT rowid FROM agents WHERE ${labelFilter})
           AND lower(label.value) = ?
     `).all(...idAliases, q, q, labelNeedle, q);
     // Lineage stack first — its order is occupancy order, which is what a
@@ -9370,7 +9415,7 @@ export class FleetStore {
     // and timestamps disagree a little, which only moves this choice, never
     // the bounds or the rows.
     const shortMatchList = FleetStore.SEARCH_SHORT_MATCH_LIST;
-    const matchListIsShort = (table, rowTable, tsIndex) => {
+    const skipCandidateBounds = (table, rowTable, tsIndex) => {
       if (shortMatchList < 0) return false;
       try {
         const firstIdFrom = ts => this.db.prepare(
@@ -9384,8 +9429,15 @@ export class FleetStore {
         ).get();
         const lo = since ? firstIdFrom(since) : ends.lo;
         const hi = before ? (firstIdFrom(before) ?? ends.hi) : ends.hi;
-        const cap = Math.min(shortMatchList, Math.floor(((hi ?? 0) - (lo ?? 0)) / 300));
+        const width = (hi ?? 0) - (lo ?? 0);
+        const cap = Math.min(shortMatchList, Math.floor(width / 300));
         if (!(cap > 0)) return false;
+        // Once the probe is at its cap and the window spans most of the
+        // event log, computing exact min/max ids walks millions of timestamp
+        // entries to exclude few matches. Only omit the candidate bounds.
+        // The date predicates still precede ranking and LIMIT, and phrase
+        // top-ups and required senders keep their exact bounds.
+        if (rowTable === 'events' && cap === shortMatchList && width > (ends.hi - ends.lo) / 2) return true;
         return this.db.prepare(
           `SELECT count(*) AS n FROM (SELECT 1 FROM ${table} WHERE ${table} MATCH ? LIMIT ?)`
         ).get(ftsQuery, cap + 1).n <= cap;
@@ -9460,14 +9512,24 @@ export class FleetStore {
       // Then the read is those senders' sent mail and nothing else -- not the
       // received mail of every id the filter mentions, which the filter would
       // reject row by row after reading it.
-      const senderSpans = conjunctiveSenderSpans(messageFilterAst) || (fromOnly && hasAgent ? searchSpans : null);
+      const requiredSenders = conjunctiveSenderSpans(messageFilterAst);
+      const senderSpans = requiredSenders || (fromOnly && hasAgent ? searchSpans : null);
       // `from: tlda & to: X`: a name that is also a label reaches everybody who
       // carries it, hundreds of agents, and reading what each of them sent took
       // seconds to find one agent's mail. When the filter also says who every
       // row was sent to, and they are fewer, read what they received instead.
       const recipientSpans = conjunctiveRecipientSpans(messageFilterAst);
-      const readReceived = !!recipientSpans && (!senderSpans || recipientSpans.length < senderSpans.length);
       if (effectiveHistoryMode && !taskId && (pairRead || hasAgent)) {
+        const recipientPage = !!recipientSpans && (!senderSpans || recipientSpans.length < senderSpans.length);
+        // A one-to-one filter has one range either way. When both constraints
+        // are in SQL, drive it from the quieter mailbox. Keep the sender's
+        // original time bounds: a bound also chooses which end LIMIT starts at.
+        let singleRecipient = null;
+        if (!pairRead && messageFilterSql && requiredSenders?.length === 1 && recipientSpans?.length === 1) {
+          const preferReceived = this._mailVolumeProbe();
+          if (preferReceived([requiredSenders[0].id], [recipientSpans[0].id])) singleRecipient = recipientSpans[0].id;
+        }
+        const readReceived = recipientPage || singleRecipient != null;
         // A pair read is the whole result set, so it is one bounded query rather
         // than a union of each participant's traffic that something downstream
         // has to narrow. See _queryPairEventsForSearch for what that cost.
@@ -9495,12 +9557,12 @@ export class FleetStore {
           // walk. Filtering afterwards instead would spend the page budget on
           // rows belonging to a different holder and hand back a short answer
           // with nothing to say what had been cut.
-          : (readReceived ? recipientSpans : senderSpans || searchSpans).flatMap(span => {
+          : (recipientPage ? recipientSpans : senderSpans || searchSpans).flatMap(span => {
             const sinceTs = laterBound(since, span.from_ts);
             const untilTs = earlierBound(before, span.to_ts);
             if (sinceTs && untilTs && sinceTs >= untilTs) return [];
             return this._queryAgentEventsForSearch({
-              agent: span.id,
+              agent: singleRecipient ?? span.id,
               types: eventTypes,
               excludeTypes: excludeNotificationAttempts ? ['notification_attempt'] : null,
               excludeToolActivity,
@@ -9679,7 +9741,7 @@ export class FleetStore {
         // The phrase top-up keeps the bounds: its LIMIT applies before the
         // window filter, so there they decide which rows come back.
         const eCandidateBounded = !!eRowidClauses.length && hasEventPreFilter && !perTypeHistory
-          && (boundsBySender || !matchListIsShort(searchTable, 'events', 'idx_events_ts'));
+          && (boundsBySender || !skipCandidateBounds(searchTable, 'events', 'idx_events_ts'));
         // The pool cut keeps the ORDER BY's head, so the head must look like
         // the JS ranking's verdict, not FTS rank alone: the ranker's type
         // bonuses (chat +90 over task_done +55) dwarf bm25 differences, and a
@@ -9854,7 +9916,7 @@ export class FleetStore {
       }
       const hasSessionPreFilter = !effectiveHistoryMode && sClauses.length > 0;
       const sCandidateBounded = !!sRowidClauses.length && hasSessionPreFilter
-        && !matchListIsShort('session_entries_fts', 'session_entries', 'idx_session_entries_ts');
+        && !skipCandidateBounds('session_entries_fts', 'session_entries', 'idx_session_entries_ts');
       const sessionPreWhere = [...sClauses, ...(sCandidateBounded ? sRowidClauses : [])].join(' AND ');
       const sessionSql = effectiveHistoryMode ? `
         SELECT s.id, s.agent_id, s.session_id, s.role, s.timestamp, s.text,

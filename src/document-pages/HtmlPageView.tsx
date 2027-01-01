@@ -39,6 +39,7 @@ import type { PreviewUrl } from '../hooks/docVersionReload'
 import { setHtmlHeadingOutline } from '../htmlHeadingOutline'
 import { attachFleetHudDocumentWheel } from '../overlays/fleet-hud-wheel'
 import { attachFramedPinch } from '../framedPinch'
+import { attachFramedZoomShortcut } from '../framedZoomShortcut'
 import { canvasWheelDelta } from '../canvasWheel'
 
 // A Paper ⇄ Lean name: its preview eye and its click.
@@ -1072,6 +1073,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
         const pencil = attachBrowsePencilGestures(editor, doc, iframe)
         const wheel = viewportId ? () => {} : attachFleetHudDocumentWheel(editor, doc)
         const pinch = attachFramedPinch(doc, iframe)
+        const zoomShortcut = attachFramedZoomShortcut(editor, doc)
         const isPaperLean = Boolean(project?.projectName && PAPER_LEAN_URL_RE.test(shape.props.url || ''))
         // A Paper ⇄ Lean section is generated from the Lean, which is read on
         // the canvas and never edited from it: it has no source to open.
@@ -1133,7 +1135,7 @@ function HtmlPageComponent({ shape: storedShape, gestalt = false, host }: { shap
           })
         }
         const leanHover = () => { if (leanEyeTimer) clearTimeout(leanEyeTimer); leanEyes() }
-        detach = () => { pencil(); wheel(); pinch(); source(); leanSource(); leanTypes(); leanHover() }
+        detach = () => { pencil(); wheel(); pinch(); zoomShortcut(); source(); leanSource(); leanTypes(); leanHover() }
       }
     }
     iframe.addEventListener('load', attach)

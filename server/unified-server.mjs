@@ -56,7 +56,7 @@ import { inboxTaskBriefs } from '../shared/task-brief.mjs'
 import { fleetSearchLimit } from '../shared/fleet-search-limits.mjs'
 import { GUIDANCE_PROJECT } from '../shared/guidance-project.mjs'
 import { agentRowToSend, changedDaemonCapabilities, createOutageRowLedger, createRoutedDaemonKeys, daemonCapabilityEntries, seedAgentKeys, sendDaemonCapabilities } from './lib/agent-broadcast-key.mjs'
-import { createFilterSubscriptions } from './lib/filter-subscriptions.mjs'
+import { createCatchUpReader, createFilterSubscriptions } from './lib/filter-subscriptions.mjs'
 import { adoptClickedSourceDocument, clickedSourceOwner } from './lib/clicked-source-owner.mjs'
 import { companionViewFormat } from './lib/reader-companion.mjs'
 import { spaFallbackRefusal } from '../shared/spa-fallback-refusal.mjs'
@@ -148,7 +148,6 @@ import { sendDaemonHelloProjectHeads } from './lib/daemon-hello-project-heads.mj
 import { bookNeighboursForMember, configuredPrimaryBook, deriveBookCollections, mayBeLinkedBookMember, servedMemberTitle } from './lib/book-collections.mjs'
 import { unpostedDecks, withUnpostedDecks } from './lib/unposted-decks.mjs'
 import { courseLocationWarnings } from './lib/course-location-warning.mjs'
-import { courseLockRows } from './lib/course-lock-rows.mjs'
 import { clearSourceSyncConflicts, clearSourceSyncRefusal, describeStuckEntry, recordSourceSyncConflicts, recordSourceSyncRefusal, sourceConflictOwner, staleSourceSyncEntries } from './lib/source-sync-conflicts.mjs'
 import { createSourceRoomDaemon, sourceRoomDaemonKey } from './lib/source-room-daemon.mjs'
 import { sourcePartsIndex } from './lib/source-parts-index.mjs'
@@ -165,11 +164,11 @@ import { createAttendedExecutorGitApp } from './lib/attended-executor-git.mjs'
 import { parseHistorySeedRef } from '../shared/history-seed-ref.mjs'
 import { selfBaseUrl } from '../shared/self-base-url.mjs'
 import { listProposalRefs, parseDaemonProposalRef } from './lib/git-proposals.mjs'
-import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposalAdmissionHandler } from './lib/source-proposal-admission.mjs'
+import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposalAdmissionHandler, notifyProposalRefused } from './lib/source-proposal-admission.mjs'
 import { admitDaemonHeartbeat } from './lib/daemon-heartbeat-admission.mjs'
 import { annotateIdleFreshness } from './lib/trusted-idle-freshness.mjs'
 import { trustedIdleEntry } from './lib/trusted-idle.mjs'
-import projectRoutes from './routes/projects.mjs'
+import projectRoutes, { projectReadFilter } from './routes/projects.mjs'
 import { createInFlightRequestTracker } from './lib/in-flight-request-tracker.mjs'
 import { attachProjectInfoObservation } from './lib/http-project-info-observation.mjs'
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
@@ -203,6 +202,7 @@ import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMach
 import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
 import { agyCloudAvailability, agyProcessStart, createAgyCloudLaunch } from './lib/agy-cloud.mjs'
 import { createHostedDocuments } from './lib/hosted-documents.mjs'
+import { studentProjects } from './lib/hosted-chat-limits.mjs'
 import { hostedCompletionOwner, needsLocalAttachmentCopy, ownMailboxCompletionOwner } from './lib/hosted-completion-delivery.mjs'
 import { readerFetchRefRecord } from './lib/reader-fetch-ref.mjs'
 import { createHostedEventsRouter, requestMetaTracer } from './routes/hosted-events.mjs'
@@ -223,7 +223,7 @@ import { arePrefChanges } from '../shared/pref-changes.mjs'
 import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
-import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveNameAt } from './lib/fleet-history.mjs'
+import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
 import { FleetStoreClient } from './lib/fleet-store-client.mjs'
 import { FleetSearchClient } from './lib/fleet-search-client.mjs'
 import { appendSlowQueryLine } from './lib/slowquery-log.mjs'
@@ -243,13 +243,13 @@ import { previewWatchFailure } from './lib/preview-integration.mjs'
 import { createAgentRuntimeStatusStore, RUNTIME_KIND, RUNTIME_STATUS } from './lib/agent-runtime-status.mjs'
 import { createHumanPresenceTracker } from './lib/human-presence.mjs'
 import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs'
-import { createMintProgressNotice } from './lib/mint-owner-notice.mjs'
+import { createMintProgressNotice, recordMintPressure } from './lib/mint-owner-notice.mjs'
 import { startupProblemText, whoStarted } from './lib/agent-startup-problem.mjs'
 import { createViewingPresence } from './lib/viewing-presence.mjs'
 import { createPresenceContext } from './lib/presence-context.mjs'
 import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
 import { pendingNativeSubagentNotifications, sanitizeNativeSubagentNamePart } from './lib/native-subagent-notifications.mjs'
-import { resolveSpawnMachine, mintableProjects, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
+import { resolveSpawnMachine, mintableProjects, machineProjectChoices, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
 import { admitNeverJoinedVerdict, notifyOwningDaemonOfFailure } from './lib/never-joined-admission.mjs'
 import { announceDeadIdentityLogin, deadIdentityRefusal } from './lib/dead-identity-login.mjs'
 import { cancelStartupWaiters, isRetiredDuringLaunch } from './lib/kill-during-startup.mjs'
@@ -563,7 +563,7 @@ initSyncRooms(PROJECTS_DIR, {
   onShapeChanged: emitShapeChangedDebounced,
   assertRoomAvailable: assertProjectRoomRestored,
 })
-initBuildDispatcher()
+initBuildDispatcher({ onRebaseRequired: job => notifyProposalRefused(daemonConnections, job) })
 
 // Fleet store (SQLite-backed agent registry + chat).
 // TLDA_FLEET_DB overrides the default path — used by integration tests
@@ -710,56 +710,7 @@ function logWsClose(kind, ws, code, reason) {
   }
 }
 
-// Name provenance: stamp each event/result row with the friendly name its
-// sender/recipient ACTUALLY held at the row's timestamp (via name_history),
-// plus the current name when it has since changed. Resolution lives here on the
-// server where the DB is — the MCP and client just display fromName/toName and
-// always pair them with the durable fleet id. Mutates rows in place and returns
-// them. A null period name means the agent was nameless then (reach it by id).
-// A thread is a few dozen agents talking across thousands of rows, so the same
-// ids repeat constantly and the work should be proportional to the agents, not
-// to the rows. One call fetches every participant's name spans and current
-// name; everything after that is in memory. Nothing outlives the request, so a
-// rename has nothing to invalidate.
-//
-// This replaced a per-row lookup that ran `nameAt` + `getAgent` for each of
-// from/to/agentId on every row, against a limit of 5,000 — up to 30,000
-// synchronous point queries to render one events reply, each `getAgent`
-// hydrating an entire agent to read one column.
-//
-// The historical name is time-dependent and must NOT be memoized on id alone:
-// that would collapse an agent's distinct historical names into whichever
-// resolved first and silently rewrite history in every thread view. Resolving
-// against the spans keeps every instant distinct.
-async function stampNames(rows) {
-  if (!Array.isArray(rows)) return rows
-  const names = await fleetStore.nameSpansFor(
-    rows.flatMap(r => [r.from, ...(r.recipients || []), r.agentId]),
-  )
-  const nameAt = (id, timestamp) => {
-    const entry = names.get(id)
-    const at = resolveNameAt(entry, timestamp)
-    const current = entry?.current ?? null
-    return { at, now: current !== at ? current : null }
-  }
-  const stamp = (r, id, nameKey, nowKey) => {
-    if (!id) return
-    const { at, now } = nameAt(id, r.timestamp)
-    r[nameKey] = at
-    if (now !== null) r[nowKey] = now
-  }
-  for (const r of rows) {
-    stamp(r, r.from, 'fromName', 'fromNameNow')
-    // Every recipient keeps its own name-at-time, so a group send renders each
-    // member with the name that member actually held when it was sent — the
-    // same provenance the single recipient had, not a current-name lookup.
-    const recipients = r.recipients || []
-    r.toNames = recipients.map(id => nameAt(id, r.timestamp).at)
-    r.toNamesNow = recipients.map(id => nameAt(id, r.timestamp).now)
-    stamp(r, r.agentId, 'agentName', 'agentNameNow')
-  }
-  return rows
-}
+const stampNames = rows => stampFleetNames(fleetStore, rows)
 
 // A source project's new head reaches the open source-Part windows onto its
 // changed paths through the destinations' existing narrow reload signal
@@ -962,9 +913,8 @@ async function syncCourseLock(daemonKey) {
   const courseProject = configuredPrimaryBook()
   const knownProjects = (await listProjects()).map(project => project.name)
   const { collections } = courseProject ? await deriveBookCollections() : { collections: [] }
-  const rows = courseLockRows({
+  const rows = await fleetStore.getCourseLockRows({
     daemonKey, courseProject, knownProjects, collections,
-    agents: await fleetStore.getAliveAgents(),
     parents: app.locals.projectPickerParents?.() || {},
   })
   await sendDaemonEphemeral(daemonKey, 'sync-course-lock', { courseProject, rows }, { timeoutMs: 10_000 })
@@ -1179,17 +1129,19 @@ function markAgentNotAlive(agentId, detail = {}) {
   return durableWrite
 }
 
-// An agent with no daemon to report its process -- a cloud session -- is alive
-// while its own MCP process holds a socket logged in as it. The grace keeps a
-// transport reconnect from reading as the session ending.
+// A cloud seat has no process monitor. Its MCP connection and verified
+// observations of a working remote turn share one reconnect grace period.
 const daemonlessSeatPresence = createIdentitySocketPresence({
   socketKey: '_tldaDaemonlessSeatId',
   graceMs: 60_000,
-  onPresent: (agentId, atMs) => markAgentAlive(agentId, atMs, { source: 'cloud-mcp-connected' }),
-  onAbsent: (agentId, atMs) => {
+  onPresent: (agentId, atMs, source = 'cloud-mcp-connected') => markAgentAlive(agentId, atMs, { source }),
+  onAbsent: (agentId, atMs, observation) => {
     // A seat retired meanwhile was already recorded dead; this is no verdict on it.
     void fleetStore.getAgent(agentId).then(agent => {
-      if (agent && !agent.dead) return markAgentNotAlive(agentId, { source: 'cloud-mcp-disconnected', reason: 'cloud-mcp-socket-closed', atMs })
+      if (!agent || agent.dead) return
+      return markAgentNotAlive(agentId, observation
+        ? { source: 'agy-observation-expired', reason: 'agy-observation-expired', atMs }
+        : { source: 'cloud-mcp-disconnected', reason: 'cloud-mcp-socket-closed', atMs })
     }).catch(e => console.error(`[liveness] cloud seat ${agentId} disconnect not recorded: ${e?.message || e}`))
   },
 })
@@ -1719,9 +1671,9 @@ function logSpawnDaemonMiss(machineId, context, detail = {}) {
   console.error(`[spawn-route] no routable daemon at spawn after welcome: machine_id=${machineId} age_ms=${ageMs} has_ws=${detail.hasWs ?? 'unknown'} ready_state=${detail.readyState ?? 'unknown'} route=${detail.route || 'unknown'} context=${context}`)
 }
 
-// When a daemon WS drops, fail any in-flight RPCs that targeted it. The
-// HTTP caller decides whether to retry. A short grace prevents one heartbeat
-// flap from synchronously rejecting every in-flight request for that daemon.
+// When a daemon WS drops, give most in-flight RPCs a short reconnect grace.
+// AGY keeps its original deadline so a late durable receipt can resolve the
+// same request after the daemon reconnects.
 function failPendingRpcsForDaemon(machineId, envName, reason = 'daemon disconnected') {
   const key = daemonAddress(machineId, envName)
   if (pendingRpcFailureTimers.has(key)) return
@@ -1731,7 +1683,7 @@ function failPendingRpcsForDaemon(machineId, envName, reason = 'daemon disconnec
     if (dws && dws.readyState === 1) return
     rejectMatchingWsRequests(
       pendingRpcs,
-      entry => entry.machine_id === machineId && entry.env_name === envName,
+      entry => entry.machine_id === machineId && entry.env_name === envName && entry.type !== 'rpc:agy-cloud-start',
       // The transport disappeared; no handler returned a failure verdict.
       // Keep the reason, but classify by the known condition so the durable
       // sender retries after reconnect regardless of the broker's wording.
@@ -1953,6 +1905,7 @@ setShadowMirrorHandler(mirrorShadowViaDaemon)
 
 // Filter subscriptions — a chat is a filter, and the server answers it.
 //
+const readSubscriptionCatchUp = createCatchUpReader(fleetSearchStore)
 const filterSubscriptions = createFilterSubscriptions({
   getAgentsByIds: async (agentIds) => {
     const ids = [...new Set((agentIds || []).filter(Boolean))]
@@ -2578,7 +2531,7 @@ const _lastDaemonCapabilities = new Map()
 let _daemonCapabilitiesChanged = false
 // The daemons that route at least one live agent: every socket that receives
 // rows sees every live agent, so these are the daemons the map may name.
-const _routedDaemonKeys = createRoutedDaemonKeys(async () => await fleetStore?.getAliveAgents?.() || [])
+const _routedDaemonKeys = createRoutedDaemonKeys(() => fleetStore.getRoutedDaemonKeys())
 // `routes` when the set of daemons routing a live agent may have changed: a
 // route set, a death or a revival, a daemon transition.
 function noteDaemonCapabilitiesChanged({ routes = false } = {}) {
@@ -2610,7 +2563,7 @@ async function daemonCapabilitiesSnapshot() {
 let _agentKeysSeeded = null
 function seedAgentBroadcastKeys(pendingIds) {
   _agentKeysSeeded ??= (async () => {
-    const agents = await fleetStore.getAliveAgents() || []
+    const agents = await fleetStore.getAliveAgents('seedAgentBroadcastKeys') || []
     const subscriptionsByOwner = await fleetStore.getSubscriptionsByOwners?.(agents.map(agent => agent.id)) || {}
     // Never seed an agent with a change waiting, whether it was pending when
     // this broadcast began or was queued while the store read was out.
@@ -2924,7 +2877,7 @@ function deliverSpawnOutcomeFailure(entry, detail, pendingAgentId) {
 // delivers, saying it could not look, because a missing pane must never turn
 // into a missing notice.
 function deliverSpawnNoAnswer(entry, detail) {
-  if (entry.kind !== 'spawn' || !entry.ownerId) return
+  if (entry.kind !== 'spawn' || !entry.ownerId || entry.meta.launchHold) return
   const label = detail.label || entry.meta?.name || entry.meta?.agentId || 'mint'
   const agentId = detail.agentId || entry.meta?.agentId || null
   const observed = async () => {
@@ -2949,7 +2902,7 @@ function deliverSpawnNoAnswer(entry, detail) {
   // Not optional-chained, for the same reason the launch-failure delivery is not:
   // a delivery that silently no-ops when the method is missing reproduces the
   // exact defect it exists to close.
-  Promise.resolve(observed()).then(terminal => chatMintProgress(
+  Promise.resolve(observed()).then(terminal => !entry.meta.launchHold && chatMintProgress(
     entry,
     // Worded as what it is: a launch still in progress. Ending this with the
     // label `login-timeout` read as a failure, and on 2026-11-11 a caller killed
@@ -3397,10 +3350,69 @@ async function performDelegate(msg) {
 // (cloud-machine-wake.mjs). Nothing unread is refused by name there.
 async function wakeCloudMachineAgent(agent) {
   const [newest] = await fleetStore.getInboxDeliveriesLimited(agent.id, 1, 1, { view: 'recent' })
-  const result = await cloudMachineWake.notify(agent.id, newest ? { sourceEventId: newest.id } : {})
+  const result = await cloudMachineWake.notify(agent.id, newest ? { sourceEventId: newest.id } : {}, { retryUnsent: true })
   const label = agent.friendly_name || agent.id
-  if (!result.ok) return { ok: false, agent: label, agent_id: agent.id, channel: result.channel, reason: result.reason, error: `no turn was queued into ${label}'s cloud session: ${result.reason}` }
+  if (!result.ok) {
+    const dispatch = result.dispatch
+    const previousAt = result.channel === 'agy-cloud-cli' && dispatch?.duplicate && (dispatch.updatedAt || dispatch.createdAt)
+    const recorded = previousAt ? `\nFleet recorded the ${dispatch.state === 'refused' ? 'refusal' : 'prior dispatch'} at ${previousAt}.` : ''
+    return { ok: false, agent: label, agent_id: agent.id, channel: result.channel, reason: result.reason,
+      error: `no turn was queued into ${label}'s cloud session: ${result.reason}${recorded}` }
+  }
   return { ok: true, agent: label, agent_id: agent.id, ...result }
+}
+
+// Who is asking a daemon to start or move an agent, for it to work out what they may grant.
+const spawnRequester = caller => ({
+  id: caller.id,
+  name: caller.friendly_name || caller.name || undefined,
+  human: !!caller.human,
+  permissionGrant: caller.metadata?.permissionGrant || undefined,
+  daemonId: caller.route_daemon_key || undefined,
+})
+
+const projectTitle = async name => (name ? (await readProject(name))?.title || name : null)
+
+async function agentMoveStatus(id, machine) {
+  const { move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
+  return { move: move ? { ...move, title: await projectTitle(move.project) } : null }
+}
+
+// Only a commit notification (including one replayed on reconnect) can
+// change the saved project. Several projects can share the same folder.
+async function recordAgentMove(id, machine) {
+  const { saved, cwd, permissionGrant, move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
+  if (move?.state !== 'moved' || !saved || saved !== move.project || !cwd || !permissionGrant) return
+  const agent = await fleetStore.getAgent(id)
+  if (!agent || agent.dead || agent.route_daemon_key !== machine) return
+  const labels = withProjectLabel(agent.labels, saved)
+  const changed = labels.length !== agent.labels.length || !agent.labels.includes(`project:${saved}`)
+  const meta = agent.metadata
+  const update = meta?.project !== saved || meta?.cwd !== cwd || JSON.stringify(meta?.permissionGrant) !== JSON.stringify(permissionGrant)
+  if (changed) await fleetStore.mutateAgentLabels(id, 'replace', labels, { actorId: SERVER_OWNER_ID })
+  if (update) await fleetStore.updateAgentMeta(id, { project: saved, cwd, permissionGrant })
+  if (changed || update) broadcastState(id)
+}
+
+// Where an agent can go, and the other projects with why not, for somebody who looks for one by name.
+async function agentMoveOptions(agent, caller, mayRead) {
+  if (agent.human || agent.dead) return { projects: [] }
+  const { seat, daemonless } = await agentRouteOrError(agent)
+  if (daemonless) return { projects: [] }
+  const pending = { projects: [], pending: true }
+  if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return pending
+  let options
+  try {
+    options = await sendDaemonEphemeral(seat.daemon_key, 'agent-move-options', { fleet_id: agent.id, requester: spawnRequester(caller) })
+  } catch (rpcErr) {
+    if (isTransientRpcError(rpcErr)) return pending
+    if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return { projects: [] }
+    throw rpcErr
+  }
+  if (options.pending) return pending
+  if (!options.here) return { projects: [] }
+  const visible = (await listProjects()).filter(p => mayRead(p.name))
+  return { projects: machineProjectChoices(visible, options), uncommitted: options.uncommitted, ...await agentMoveStatus(agent.id, seat.daemon_key) }
 }
 
 async function performSpawnRelay(caller, msg) {
@@ -3458,7 +3470,11 @@ async function performSpawnRelay(caller, msg) {
   const machineId = route.machine_id
   if (fresh && project) {
     const record = await readProject(project)
-    if (!record || !mintableProjects([record], Object.values(readSourceBindingRegistry().bindings || {}), route).length) {
+    const bindings = sourceBindingsForProject(project)
+    if (msg.checkoutUser && !bindings.some(b => b.daemonKey === machine && b.bindingId === msg.checkoutBindingId)) {
+      throw new Error(`The checkout for ${project} has changed. Choose the project again.`)
+    }
+    if (!record || !mintableProjects([record], bindings, route).length) {
       throw new Error(`Project "${project}" is not an active project bound on ${route.machine_id}:${route.env_name}`)
     }
   }
@@ -3478,6 +3494,7 @@ async function performSpawnRelay(caller, msg) {
       name: spawnName,
       agentId: targetAgentId,
       machineId,
+      ...(pendingAgentId && { daemonKey: `${machineId}:${route.env_name}` }),
       fresh: !!fresh,
       respawn: refresh ? false : resolved.respawn,
       refresh: !!refresh,
@@ -3643,6 +3660,8 @@ async function performSpawnRelay(caller, msg) {
   }
   const spawnRequest = {
     agent_id: targetAgentId,
+    ...(pendingAgentId && { mailbox_id: mailbox.id }),
+    ...(msg.checkoutUser && { checkoutBindingId: msg.checkoutBindingId }),
     friendly_name: reservedFriendlyName || undefined,
     pretty_name: pendingAgentId ? (requestedPrettyName ?? undefined) : undefined,
     name: resolved.name || undefined,
@@ -3659,13 +3678,7 @@ async function performSpawnRelay(caller, msg) {
     ...(force ? { force: true } : {}),
     // The Claude account the person chose; the daemon refuses an undeclared one.
     ...(claudeCenter ? { claudeCenter } : {}),
-    requester: {
-      id: caller.id,
-      name: caller.friendly_name || caller.name || undefined,
-      human: !!caller.human,
-      permissionGrant: caller.metadata?.permissionGrant || undefined,
-      daemonId: caller.route_daemon_key || undefined,
-    },
+    requester: spawnRequester(caller),
     // Whose agent this is (server/lib/mint-person.mjs); the daemon bills a new
     // Claude agent to that person's account when one is configured.
     for: forPerson,
@@ -4378,7 +4391,7 @@ function agentDaemonAddress(agent) {
 async function usageLimitMoveFor(agent, choices, daemonKey) {
   if (!agent?.usage_limit || !choices?.current) return { usage_limit_moves: [], usage_limit_move: null }
   const evidence = choices.accounts?.some(row => !('limited' in row))
-    ? limitEvidenceAgents(await fleetStore.getAliveAgents(), agent.id)
+    ? limitEvidenceAgents(await fleetStore.getAliveAgents('usageLimitMoveFor'), agent.id)
     : []
   const limited = await limitedAccounts(evidence, async other => {
     const { seat } = await agentRouteOrError(other)
@@ -4750,10 +4763,20 @@ const requestLeanBuild = createLeanBuildRequest({
   repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
 })
-const startAgy = agyProcessStart(sendDaemonEphemeral)
+const startAgy = agyProcessStart(sendDaemonEphemeral, (agentId, { workspaceId, conversationId }) => {
+  // A resume may take minutes. Ignore receipts for a retired or rebound worker.
+  void fleetStore.getAgent(agentId).then(agent => {
+    const launch = agent?.metadata?.agy_launch
+    if (agent && !agent.dead && launch?.workspaceId === workspaceId && launch.conversationId === conversationId) {
+      daemonlessSeatPresence.observe(agentId, 'agy-provider-working')
+    }
+  }).catch(e => console.error(`[liveness] could not record Gemini activity for ${agentId}: ${e?.message || e}`))
+})
 const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy,
   tell: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata) }) : null
+const studentProject = studentProjects(classroomStore)
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
+  studentProject,
   environment: hostedEnvironment,
   requestLeanBuild,
   fleetStore,
@@ -4772,7 +4795,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
   documents: createHostedDocuments({ serverUrl: getServerUrl(), configDir: CONFIG_DIR,
-    environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR,
+    environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR, studentProject, courseProject: name => classroomStore.isCourseDoc(name),
     sendChat: payload => dispatchInternalChat(payload, { hostedDocumentCompletionOwner: payload.from }) }),
 }) : null
 // An owner label's subscriptions outlive a restart but the in-memory binding
@@ -7369,6 +7392,19 @@ app.use('/docs', async (req, res, next) => {
       return res.status(404).json({ error: 'Not found' })
     }
 
+    const shadowPdf = filePath.match(/^history\/shadow-([a-f0-9]{7,40})\/([^/]+)\.pdf$/)
+    if (shadowPdf && hasSourceMapping(project)) {
+      const [, version, texBase] = shadowPdf
+      try {
+        const { ensureVersionPdf } = await import('./lib/ensure.mjs')
+        const { path } = await ensureVersionPdf(name, texBase, version, { response: res })
+        res.set('Cache-Control', 'no-cache')
+        return await sendArtifactFile(res, path, { dotfiles: 'allow' })
+      } catch (e) {
+        return res.status(e.status || 502).json({ error: 'PDF unavailable', detail: e.message })
+      }
+    }
+
     const histPath = join(PROJECTS_DIR, name, filePath)
     // An old page is served the way its current self is: with the bridge, so
     // it sizes its frame and carries the same instrumentation.
@@ -7631,13 +7667,25 @@ app.use('/docs', async (req, res, next) => {
         })
       }
       try {
-        const { ensure, currentCtx } = await import('./lib/ensure.mjs')
-        const built = await ensure(currentCtx(name, texBase), `${texBase}.pdf`)
+        const { ensureVersionPdf, savedProjectPdf } = await import('./lib/ensure.mjs')
+        const saved = req.query.saved
         res.set('Cache-Control', 'no-cache')
-        return await sendArtifactFile(res, built, { dotfiles: 'allow' })
+        if (saved !== undefined && saved !== 'latest') {
+          if (typeof saved !== 'string' || !/^\d+(?:\.\d+)?$/.test(saved)) {
+            return res.status(400).json({ error: 'Invalid saved PDF date' })
+          }
+          const pdf = await savedProjectPdf(name, texBase, saved)
+          if (!pdf) return res.status(404).json({ error: 'That saved PDF is unavailable' })
+          return await sendArtifactFile(res.attachment(pdf.filename), pdf.path, { dotfiles: 'allow' })
+        }
+        const { path, href, savedAt } = await ensureVersionPdf(name, texBase, undefined, {
+          response: res, savedOnly: saved === 'latest',
+        })
+        if (savedAt) return res.redirect(307, href)
+        return await sendArtifactFile(res, path, { dotfiles: 'allow' })
       } catch (e) {
         console.error(`[live] PDF export failed: ${name}/${texBase}: ${e.message}`)
-        return res.status(502).json({ error: 'PDF unavailable', detail: e.message })
+        return res.status(e.status || 502).json({ error: 'PDF unavailable', detail: e.message })
       }
     }
   }
@@ -8043,11 +8091,14 @@ async function proposalReached(name, revision) {
   const git = await lifecycle.gitRepository()
   return git.isAncestor(revision, await git.head(name))
 }
-app.locals.projectSyncHealth = name => computeProjectSyncHealth(name, {
-  bindings: sourceBindingsForProject(name),
+const syncCheck = name => ({
   connected: daemonKey => daemonConnections.has(daemonKey),
   askDaemon: (daemonKey, project) => sendDaemonEphemeral(daemonKey, 'project-git-remote', { project, operation: 'sync-state' }, { timeoutMs: 10000 }),
   reached: revision => proposalReached(name, revision),
+})
+app.locals.projectSyncHealth = name => computeProjectSyncHealth(name, {
+  ...syncCheck(name),
+  bindings: sourceBindingsForProject(name),
   keptPublications: () => keptPublicationTransactions(name),
 })
 app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
@@ -8066,6 +8117,59 @@ app.locals.mintableProjectNames = async (userId, machine = null) => {
   const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
+}
+async function mintCheckout(caller, { machine = null, project, revision: selected, apply, model, claudeCenter, operationId }) {
+  const metadata = await readProject(project)
+  if (!metadata || metadata.name !== project || metadata.archived || metadata.sourceOwner) {
+    throw new Error(`${project} needs an active project with its own source checkout.`)
+  }
+  assertProjectRestored(metadata)
+  if (apply) await requireTeachingOperation('relink', { target: project })
+  const documentRoots = (metadata.documentRoots || []).map(root => typeof root === 'string' ? root : root.path)
+  if (!documentRoots.length) throw new Error(`${project} has no declared document roots to link.`)
+  const git = await (await sourceLifecycleStore(project, { existingProject: metadata })).gitRepository()
+  const revision = await git.head(project)
+  if (!revision) throw new Error(`${project} has no hosted source revision.`)
+  const moved = head => Object.assign(new Error(`${project} now has revision ${head}. Confirm the new revision before cloning.`), {
+    code: 'checkout-revision-changed',
+  })
+  if (apply && selected !== revision) throw moved(revision)
+  const route = machine === 'cloud' ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
+  if (!route) throw new Error('Cloud agents have no checkout.')
+  const key = `${route.machine_id}:${route.env_name}`
+  if (apply) {
+    if (machine !== key || !operationId) throw new Error('Select a machine and revision before cloning.')
+    const requester = { id: caller.id, human: !!caller.human, name: caller.friendly_name }
+    const reply = await sendDaemonEphemeral(key, 'mint-checkout', {
+      project, documentRoots, revision, model, claudeCenter, requester, operationId,
+    }, { timeoutMs: 120000 }).catch(async error => {
+      // The hosted head can also advance while the daemon fetches it.
+      const head = await git.head(project)
+      if (head && head !== revision) throw moved(head)
+      throw error
+    })
+    if (!reply?.ok || reply.project !== project || reply.revision !== revision || !reply.bindingId ||
+      !sourceBindingsForProject(project).some(b => b.daemonKey === key && b.bindingId === reply.bindingId)) {
+      throw new Error(reply?.error || `${key} did not confirm a linked checkout for ${project} at ${revision}.`)
+    }
+    return { machine: key, revision, linked: true, bindingId: reply.bindingId }
+  }
+  const { date } = await git.readCommitMeta(revision)
+  if (!date) throw new Error(`Could not read the commit time for ${revision}.`)
+  const preview = await sendDaemonEphemeral(key, 'mint-checkout-preview', { project, documentRoots }, { timeoutMs: 10000 })
+  if (!preview?.ok) throw new Error(preview?.error || `${key} did not confirm a clone folder.`)
+  const check = syncCheck(project)
+  const others = await Promise.all(sourceBindingsForProject(project).filter(b => b.daemonKey !== key).map(async binding => {
+    const health = await computeProjectSyncHealth(project, {
+      ...check, bindings: [binding],
+      askDaemon: async (...args) => {
+        const state = await check.askDaemon(...args)
+        return state?.state === 'saving' ? { state: 'unknown' } : state
+      },
+    })
+    return { machine: binding.daemonKey, sync: health.sync }
+  }))
+  return { machine: key, revision, date, existing: preview.existing, others }
 }
 app.locals.projectPickerParents = () => {
   const parents = {}
@@ -9552,6 +9656,40 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  // Refuse before a write can turn a guest into a registered person, and
+  // before returning any cached durable reply from another connection.
+  if (((type === 'hibernate-session' && msg.move_id) || ['move-agent-now', 'agent-move-status', 'agent-move-options', 'move-agent-project', 'clear-agent-project-move'].includes(type))
+      && (!ws._tldaHumanId || ws._tldaAgentId || ws._tldaGuest)) {
+    if (type === 'agent-move-options') reply({ ok: true, projects: [] })
+    else error('only a person signed in to the app can move an agent')
+    return
+  }
+  // A checkout and its subsequent durable spawn must belong to the same
+  // signed-in person, including on replay. Check before storing a guest or
+  // returning a result recorded on another connection.
+  if (type === 'mint-checkout' || (type === 'spawn' && (msg.checkoutUser || msg.checkoutBindingId))) {
+    const request = access?.request
+    const humanId = ws._tldaHumanId
+    if (!humanId || ws._tldaAgentId || ws._tldaGuest || msg.checkoutUser !== humanId ||
+        !request || resolveIdentity(extractToken(request))?.kind !== 'operator' ||
+        typeof msg.project !== 'string' || !projectReadFilter(request, app.locals)(msg.project)) {
+      if (id) sendFleetResponseFrame(ws, { id, error: 'Cloning requires the signed-in person who selected this project and access to its source.' })
+      return
+    }
+    const caller = await fleetStore.getAgent(humanId)
+    if (!caller?.human || caller.dead) {
+      if (id) sendFleetResponseFrame(ws, { id, error: 'Cloning requires a registered person.' })
+      return
+    }
+    if (type === 'mint-checkout') {
+      try { reply(await mintCheckout(caller, msg)) } catch (e) { error(e) }
+      return
+    }
+    if (!msg.fresh || msg.cwd || !msg.machine || typeof msg.checkoutBindingId !== 'string' || !msg.checkoutBindingId) {
+      error('The confirmed checkout is missing. Choose the project again.')
+      return
+    }
+  }
   try { await guestPeople.beforeMessage(ws, type) } catch (e) { error(e); return }
   if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
     if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })
@@ -9771,13 +9909,14 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (type === 'fleet-roster-truth') {
-    const agents = await fleetStore.getAliveAgents?.() || []
-    const totals = await fleetStore.getAgentSummary?.() || { total: agents.length }
+    const limit = Math.max(1, Math.min(Number(msg.limit) || 50, 500))
+    const { agents, matched } = await fleetStore.getRosterHead(limit)
+    const totals = await fleetStore.getAgentSummary?.() || { total: matched }
     reply({
       totals,
-      agents: agents.slice(0, Math.max(1, Math.min(Number(msg.limit) || 50, 500))).map(agentWithDaemonCapabilities),
-      shown: Math.min(agents.length, Math.max(1, Math.min(Number(msg.limit) || 50, 500))),
-      matched: agents.length,
+      agents: agents.map(agentWithDaemonCapabilities),
+      shown: Math.min(matched, limit),
+      matched,
       wholeFleet: totals,
     })
     return
@@ -10991,7 +11130,7 @@ async function dispatchFleetWsMessage(ws, msg) {
           : null
         const narrowed = searchAgent || resolvedAgentIds.length ? filtered : null
         const ids = named === null && narrowed === null
-          ? (await fleetStore.getAliveAgents()).slice(0, msg.limit || 50).map(agent => agent.id)
+          ? await fleetStore.getRosterHeadIds(msg.limit || 50)
           : named && narrowed ? named.filter(id => narrowed.includes(id)) : named || narrowed || []
         const results = await stampNames(await agentIdentityRows(ids.slice(0, msg.limit || 50)))
         reply({ results, context: {}, unresolvedNames: [...unresolvedNames] })
@@ -11630,6 +11769,18 @@ async function dispatchFleetWsMessage(ws, msg) {
     // connection, never in caller-controlled JSON. Check the actual resolved set
     // here, before heartbeat, insert or delivery; an earlier preview can change.
     if (ws._authorizeFleetRecipients) await ws._authorizeFleetRecipients(recipients)
+    if (metadata?.requested_project != null) {
+      const sender = from && await fleetStore.getAgent(from)
+      if (!sender || sender.human || sender.dead || from !== ws._tldaAgentId || from !== ws._tldaLaunchPrincipal) {
+        error('Only a logged-in agent can request its own move.'); return
+      }
+      if (recipients.length !== 1 || !(await fleetStore.getAgent(recipients[0]))?.human) {
+        error('Send a move request to one person.'); return
+      }
+      const project = metadata.requested_project
+      const record = typeof project === 'string' && await readProject(project)
+      if (!record || record.archived) { error('That project is unavailable.'); return }
+    }
     if (metadata?.reply_to !== undefined) {
       const reference = Number.isSafeInteger(metadata.reply_to) && metadata.reply_to > 0
         ? await fleetStore.getEventById(metadata.reply_to) : null
@@ -12730,20 +12881,25 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   // ---- hibernate-session ----
-  if (type === 'hibernate-session') {
+  if (type === 'hibernate-session' || type === 'move-agent-now') {
+    if (type === 'move-agent-now' && (typeof msg.move_id !== 'string' || !msg.move_id.trim())) {
+      error('Move now requires the pending move ID')
+      return
+    }
     const { agent: agentQuery } = msg
     const agent = await fleetStore.findAgent(agentQuery)
     if (!agent) { error('agent not found'); return }
     const { seat, error: seatError } = await agentRouteOrError(agent)
     if (!seat) { error(seatError); return }
     try {
-      const condition = msg.automatic_hibernation
+      const condition = msg.move_id ? { idle_seconds: 5 } : msg.automatic_hibernation
       if (condition !== undefined && (!Number.isSafeInteger(condition?.idle_seconds) || condition.idle_seconds <= 0)) {
         error('automatic hibernation requires a positive integer idle_seconds threshold')
         return
       }
       const result = await sendDaemonDurable(seat.daemon_key, 'kill-session', {
         ...terminalRpcPayload(agent, seat),
+        ...(msg.move_id ? { move_id: msg.move_id } : {}),
         ...(condition !== undefined ? { automatic_hibernation: { idle_seconds: condition.idle_seconds, requested_at_ms: Date.now() } } : {}),
       }, hibernateRpcOptions(condition !== undefined))
       if (result?.held || result?.unknown) {
@@ -12885,6 +13041,36 @@ async function dispatchFleetWsMessage(ws, msg) {
         broadcastState,
       })
       reply(moved)
+    } catch (e) { error(e.message) }
+    return
+  }
+
+  // The caller authorizes a new move once. Status and Cancel address the
+  // machine's existing record without reconstructing the original request.
+  if (['agent-move-options', 'agent-move-status', 'move-agent-project', 'clear-agent-project-move'].includes(type)) {
+    const agent = await fleetStore.findAgent(msg.agent)
+    if (!agent) { error('agent not found'); return }
+    try {
+      if (type === 'agent-move-options') {
+        const caller = await fleetStore.getAgent(ws._tldaHumanId)
+        if (!caller?.human || caller.dead) { reply({ ok: true, projects: [] }); return }
+        reply({ ok: true, ...await agentMoveOptions(agent, caller, projectReadFilter(ws._fleetAccess.request, app.locals)) })
+        return
+      }
+      if (agent.human || agent.dead) { error('only a living agent can be moved'); return }
+      const { seat, error: seatError } = await agentRouteOrError(agent)
+      if (!seat) { error(seatError); return }
+      if (type === 'move-agent-project') {
+        const caller = await fleetStore.getAgent(ws._tldaHumanId)
+        if (!caller?.human || caller.dead) { error('only a person signed in to the app can move an agent'); return }
+        const mayRead = projectReadFilter(ws._fleetAccess.request, app.locals)
+        const record = typeof msg.project === 'string' && mayRead(msg.project) ? await readProject(msg.project) : null
+        if (!record || record.archived) { error(`there is no active project ${msg.project}`); return }
+        await sendDaemonDurable(seat.daemon_key, type, { fleet_id: agent.id, project: record.name, requester: spawnRequester(caller) }, launchRpcOptions())
+      } else if (type === 'clear-agent-project-move') {
+        await sendDaemonDurable(seat.daemon_key, type, { fleet_id: agent.id, move_id: msg.move_id })
+      }
+      reply({ ok: true, ...await agentMoveStatus(agent.id, seat.daemon_key) })
     } catch (e) { error(e.message) }
     return
   }
@@ -13332,23 +13518,24 @@ async function dispatchFleetWsMessage(ws, msg) {
           requestId: `subscribe:${randomUUID()}`, caller: humanId, surface: 'subscribe-filter',
           connection: ws._wsSessionId || null, subId, window, page,
         })
+        const reader = {
+          serverOwnerId: SERVER_OWNER_ID, serverOwnerName: SERVER_OWNER_NAME,
+          readerId: humanId || SERVER_OWNER_ID,
+        }
         const readHistory = ({ after = null, page }) => {
           const _requestContext = historyContext(page)
           const startedAt = performance.now()
-          return filterSubscriptions.history(filter || null, {
-            humanId, humanName, limit: window, before: msg.before || null, beforeId: msg.beforeId, after,
-            // history() walks newest-first and cuts at `limit`, so it asks for
-            // newest-first — from SQL, not by reversing an array afterwards.
-            // Blocks carry their own exact agent list per time range, so the
-            // query is that disjunction. `agentIds` remains for the callers that
-            // still hand a flat set.
-            queryPage: ({ before, beforeId, blocks, agentIds, limit, viewer }) =>
-              blocks?.length
-                ? fleetSearchStore.queryChatHistoryBlocks({ blocks, before, beforeId, limit, order: 'desc', continuation: true, viewer, _requestContext })
-                : fleetSearchStore.queryChatHistory({ before, agents: agentIds || [], limit, order: 'desc', _requestContext }),
-          }).then(result => {
-            // One line per slow subscription read, beside its per-pass request
-            // lines: how many passes and rows it took to keep `window` rows.
+          const fields = { humanId, humanName, limit: window }
+          const read = after
+            ? readSubscriptionCatchUp({ ...fields, filter: filter || null, after, reader, _requestContext })
+            : filterSubscriptions.history(filter || null, {
+                ...fields, before: msg.before || null, beforeId: msg.beforeId,
+                queryPage: bounds => fleetSearchStore.queryChatHistoryBlocks({
+                  ...bounds, order: 'desc', continuation: true, _requestContext,
+                }),
+              })
+          return read.then(result => {
+            // Count passes inside the worker as well as across the wire.
             const ms = performance.now() - startedAt
             if (ms >= Number(process.env.TLDA_SEARCH_REQUEST_LOG_MS || 1000)) {
               appendSlowQueryLine({
@@ -13384,11 +13571,16 @@ async function dispatchFleetWsMessage(ws, msg) {
           && afterBootId !== SERVER_BOOT_ID && Number.isFinite(Date.parse(msg.after))
           ? new Date(Date.parse(msg.after) - CATCH_UP_OVERLAP_MS).toISOString()
           : null
+        // Catch-up is an optimization. Its worker deadline covers the whole
+        // walk, so a cold walk can time out even when a normal window works.
+        // Catch only that first read: a failed full window must reach the panel.
         const historyRead = catchUpFrom
-          ? readHistory({ after: catchUpFrom, page: 'catch-up' }).then(page =>
-            !page.hasMore && !page.truncated && page.events.length < window
-              ? { ...page, catchUp: true }
-              : readHistory({ page: 'catch-up-overflow' }))
+          ? readHistory({ after: catchUpFrom, page: 'catch-up' })
+              .catch(error => {
+                console.warn('[filter-subs] catch-up failed, reading full window:', error.message)
+                return null
+              })
+              .then(page => page?.catchUp ? page : readHistory({ page: 'catch-up-overflow' }))
           : readHistory({ page: msg.before ? 'older' : 'window' })
         // Deliberately after reply(): the subscription is live from the moment
         // subscribe() returns, so an event arriving during this query is pushed
@@ -13396,30 +13588,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         // would open a window where an event is in neither stream.
         historyRead.then(async page => {
           if (ws.readyState !== 1) return
-          // Chronological for the panel, which renders oldest at the top. This
-          // is the one place the page is turned around, and it is turning around
-          // a list the walker built, not undoing a sort the database did.
-          // Read state is per recipient, so history has to be resolved for the
-          // agent who is looking — otherwise a group message reads as "read" for
-          // everyone the moment a single recipient opens it.
-          const events = await fleetStore.resolveChatRows(page.events.slice().reverse(), {
-            serverOwnerId: SERVER_OWNER_ID, serverOwnerName: SERVER_OWNER_NAME,
-            readerId: humanId || SERVER_OWNER_ID,
-          })
-          // Name-at-send for every participant. HISTORY only: a live push's
-          // name-at-send IS the current name, so the renderer's fallback is
-          // already right there, and stamping it would be work per event for no
-          // difference. Without this the panel had no stamps at all and every
-          // historical line resolved its participants against the CURRENT
-          // roster — dynamic scope, so the same line read differently depending
-          // on when it was opened, and a participant since gone from the roster
-          // rendered as a bare `fleet:` address.
-          //
-          // Cost is per DISTINCT PARTICIPANT in the page, not per row and not
-          // per agent in the fleet: `nameSpansFor` chunks the ids and runs two
-          // index-driven queries — `idx_name_history_fleet` on
-          // (fleet_id, from_ts), and the `agents` primary key.
-          await stampNames(events)
+          const events = page.catchUp ? page.events : await resolveSubscriptionEvents(fleetStore, page.events, reader)
           sendFleetPush(ws, { event: 'filter-events', data: {
             subId, events, reason: 'history',
             requestBefore: msg.before || null, requestBeforeId: msg.beforeId ?? null,
@@ -14005,10 +14174,12 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     } finally {
       projectListTimer?.({ project_count: projectRows?.length ?? null })
     }
+    const viewing = viewingPresence.connectionContexts()
     await sendDaemonHelloProjectHeads({
       ws, daemonKey, daemonConnections, projectRows,
       sourceBindings: source_bindings,
       projectsDir: getProjectsDir(),
+      isViewed: project => isViewedFromViewing(viewing, project),
       startTiming: (project, projectIndex) => startHelloOperationTiming(projectHeadTrace, 'git.head', {
         phase: 'project-heads',
         project,
@@ -14320,6 +14491,12 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   // Recording it here does not restore server-owned route authority, which is
   // what that commit set out to remove. The daemon still decides where the agent
   // is; the server is told, and writes down what it is told.
+  if (type === 'agent-move-changed') {
+    const agent = await fleetStore.getAgent(msg.agent_id)
+    if (agent?.route_daemon_key === ws._daemonKey) await recordAgentMove(msg.agent_id, ws._daemonKey)
+    return
+  }
+
   if (type === 'agent-route') {
     if (!fleetStore) return
     const routeAgentId = msg.agent_id
@@ -14589,6 +14766,14 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     } catch (e) {
       console.error(`[fleet-daemon] plan-mode-prompt write: ${e.message}`)
     }
+    return
+  }
+
+  if (type === 'mint-pressure') {
+    const entry = mailboxLibrarian.get(msg.mailbox_id)
+    const hold = recordMintPressure(entry, ws._daemonKey, msg, spawnLibrarian)
+    if (hold) await chatMintProgress(entry, `**\`${entry.meta.name}\` is waiting.** ${hold}`,
+      { type: 'mint_pressure', mailbox_id: entry.id, agent_id: entry.meta.agentId })
     return
   }
 

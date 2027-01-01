@@ -146,6 +146,16 @@ export function flushComposerDraft(key: string, text: string) {
   persist()
 }
 
+/** Save an outstanding voice edit only if its source still matches the draft. */
+export function flushComposerDraftIfUnchanged(key: string, before: string, text: string): boolean {
+  hydrate()
+  const saved = changed.has(key) ? null : readSaved()
+  const current = saved ? saved.get(key) : drafts.get(key)
+  if ((current?.text ?? '') !== before) return false
+  flushComposerDraft(key, text)
+  return true
+}
+
 /** Flush any pending debounced draft writes synchronously (e.g. before mobile app switch / eviction). */
 export function flushAllComposerDrafts() {
   // Only write when this tab actually has a pending debounced edit; an idle tab

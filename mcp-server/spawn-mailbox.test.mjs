@@ -82,14 +82,27 @@ test('a failed mailbox preserves the launch error and says re-mint', async () =>
   assert.match(result.content[0].text, /re-mint rather than wait/)
 })
 
-test('an expired mailbox reads stuck, not slow', async () => {
+test('an active memory hold survives the mailbox deadline without inviting a duplicate', async () => {
+  for (const status of ['pending', 'expired']) {
+    installMailboxStub({ status, mailbox_id: 'mailbox:1', requested_name: 'writer', agent_id: 'fleet:abc',
+      launch_hold: 'High memory pressure on laptop. Launch queued.' })
+    const result = await handleFleetTool('mint-mailbox', { mailbox_id: 'mailbox:1' })
+    assert.equal(result.isError, undefined)
+    assert.match(result.content[0].text, /writer.*High memory pressure on laptop/)
+    assert.doesNotMatch(result.content[0].text, /No record|re-mint|still launching/)
+    if (status === 'expired') assert.match(result.content[0].text, /did not cancel/)
+  }
+})
+
+test('the mailbox deadline cannot establish a failed launch', async () => {
   installMailboxStub({
     ok: true, mailbox_id: 'mailbox:1', status: 'failed', expired: true, reason: 'deadline-exceeded',
     agent_id: 'fleet:abc', requested_name: 'agent-x', error: 'deadline exceeded', waited_ms: 300_000,
   })
   const result = await handleFleetTool('spawn-mailbox', { mailbox_id: 'mailbox:1' })
-  assert.equal(result.isError, true)
-  assert.match(result.content[0].text, /stuck, not slow/)
+  assert.equal(result.isError, undefined)
+  assert.match(result.content[0].text, /did not cancel/)
+  assert.doesNotMatch(result.content[0].text, /re-mint/)
 })
 
 test('an unknown mailbox id is reported honestly', async () => {

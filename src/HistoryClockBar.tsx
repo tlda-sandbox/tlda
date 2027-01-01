@@ -1,9 +1,12 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import {
   getHistoryClock,
+  getShowsCorrections,
+  hasCorrections,
   historyConfig,
   seekHistoryClock,
   setHistoryClockPlaying,
+  setShowsCorrections,
   subscribeHistoryClock,
 } from './historyClock'
 // The version bar's look; this is the same kind of control.
@@ -32,6 +35,21 @@ function TourButtons({ tour }: { tour: Tour }) {
             <button type="button" className="shadow-scrubber-action" onClick={() => tour.rideTour('left')}>Back to where I left</button>
           </>}
     </span>
+  )
+}
+
+function WordingButton() {
+  const corrected = useSyncExternalStore(subscribeHistoryClock, getShowsCorrections)
+  return (
+    <button
+      type="button"
+      className="shadow-scrubber-action history-wording"
+      aria-pressed={corrected}
+      title={corrected
+        ? 'Dictated messages are shown with their mistakes corrected. Click for what the dictation heard.'
+        : 'Dictated messages are shown as the dictation heard them. Click for the corrected text.'}
+      onClick={() => setShowsCorrections(!corrected)}
+    >{corrected ? 'Text: corrected' : 'Text: as dictated'}</button>
   )
 }
 
@@ -89,6 +107,7 @@ export function HistoryClockBar() {
         <span className="history-clock-time">
           <span className="history-clock-day">{day.format(now)}</span> {timeOfDay.format(now)}
         </span>
+        {hasCorrections && <WordingButton />}
         {tour?.tourHasStops && <TourButtons tour={tour} />}
       </div>
     </div>

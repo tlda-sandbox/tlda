@@ -27,8 +27,8 @@ function open(t) {
     return id
   }
   // Every statement a call prepares, with its plan.
-  const plans = fn => {
-    const prepare = store.db.prepare, seen = []
+  const plans = (fn, seen = []) => {
+    const prepare = store.db.prepare
     store.db.prepare = sql => { seen.push(sql); return prepare(sql) }
     try { fn() } finally { store.db.prepare = prepare }
     return seen.map(sql => planOf(sql)).join('\n')
@@ -79,6 +79,47 @@ test('a label in a search selects its holders, living and dead, whatever charact
   assert.match(plans(() => ids('reviewers')), /SCAN agents USING COVERING INDEX idx_agents_labels/)
 })
 
+test('an ordinary name search does not lowercase every label list and retains exact, ordered spans', t => {
+  const { store, add, plans } = open(t)
+  const long = 'z'.repeat(50_000)
+  add('fleet:c', { labels: ['Team', 'a_b', 'a%b', long] })
+  add('fleet:b', { labels: ['team-2', 'axb'] })
+  add('fleet:a', { labels: ['TEAM'], dead: 1 })
+  add('fleet:d', { name: 'team' })
+  const seen = []
+  const plan = plans(() => {
+    assert.deepEqual(store.resolveAgentSpans('TEAM'), [
+      { id: 'fleet:a', from_ts: null, to_ts: null, byLabel: true },
+      { id: 'fleet:c', from_ts: null, to_ts: null, byLabel: true },
+      { id: 'fleet:d', from_ts: '2026-01-01T00:00:00Z', to_ts: null },
+    ])
+  }, seen)
+  assert.match(plan, /SCAN agents USING COVERING INDEX idx_agents_labels/)
+  assert.doesNotMatch(seen.join('\n'), /lower\(labels\)/i)
+  for (const label of ['a_b', 'a%b', long]) assert.deepEqual(store.resolveAgentSelector(label), ['fleet:c'])
+})
+
+test('a daemon lookup reads the joined routes of living agents once, in roster order', t => {
+  const { store, add, planOf } = open(t)
+  for (const id of ['b', 'dead', 'elsewhere', 'a', 'no-route']) {
+    add('fleet:' + id, { dead: Number(id === 'dead') })
+    if (id !== 'no-route') store.setAgentDaemonRoute('fleet:' + id, id === 'elsewhere' ? 'other:test' : 'here:test')
+  }
+  const expected = ['fleet:b', 'fleet:a'].map(id => store.getAgent(id))
+  store.takeStatementTotals()
+  const rows = store.getAgentsByDaemonKey('here:test')
+  assert.deepEqual(rows, expected)
+  assert.equal(store.takeStatementTotals().statements, 1)
+  assert.doesNotMatch(planOf(store._getAgentsByDaemonKey.source), /SCAN (agent_daemon_routes|route)/)
+  assert.deepEqual(store.getAgentsByDaemonKey('absent:test'), [])
+  store.takeStatementTotals()
+  const batch = store.getAgentsByIds(['fleet:a', 'fleet:b', 'fleet:no-route'])
+  assert.equal(store.takeStatementTotals().statements, 1)
+  assert.deepEqual(batch.map(row => [row.id, row.route_present, row.route_daemon_key]), [
+    ['fleet:a', true, 'here:test'], ['fleet:b', true, 'here:test'], ['fleet:no-route', false, null],
+  ])
+})
+
 test('people and free names have their own indexes, and never-logged-in agents are not read again', t => {
   const { store, add, plans, planOf } = open(t)
   add('fleet:p', { human: 1 }); add('fleet:q', { human: 1, dead: 1 }); add('fleet:a'); add('fleet:s', { metadata: { shell: 1 } })
@@ -109,6 +150,32 @@ test('an agents list with no filter counts the never-logged-in agents without se
   const found = await readFleetRoster(store, { filter: 's2' })
   assert.deepEqual(sent, [0, 0, 2])
   assert.deepEqual([found.agents.map(a => a.id), found.totals.pending], [['fleet:s2'], 2])
+})
+
+test('last human contact checks the recipients of each sent event and preserves group and timestamp ties', t => {
+  const { store, send, plans } = open(t)
+  const humans = ['fleet:b', 'fleet:a', ...Array.from({ length: 3000 }, (_, i) => `fleet:person-${i}`)]
+  const latest = () => store.resolveMostRecentSpokenHuman('fleet:agent', humans)
+  const check = expected => {
+    const actual = latest()
+    // Run the same lookup with the previous recipient predicate.
+    const prepare = store.db.prepare
+    store.db.prepare = sql => prepare(sql.replace('+r.agent_id IN', 'r.agent_id IN'))
+    try { assert.equal(actual, latest()) } finally { store.db.prepare = prepare }
+    assert.equal(actual, expected)
+  }
+
+  const at = '2026-01-03T00:00:00Z'
+  send('chat', 'fleet:agent', ['fleet:peer'], { at })
+  check(null)
+  send('chat', 'fleet:agent', ['fleet:peer', 'fleet:b', 'fleet:a'], { at })
+  check('fleet:a')
+  send('delegate', 'fleet:b', ['fleet:agent'], { at })
+  check('fleet:b')
+  send('report', 'fleet:agent', ['fleet:a'], { at })
+  send('activity', 'fleet:agent', ['fleet:b'], { at })
+  check('fleet:a')
+  assert.match(plans(latest), /SEARCH r USING COVERING INDEX \S+ \(event_id=\?\)/)
 })
 
 test('unread mail is counted and paged from the unread rows alone', t => {

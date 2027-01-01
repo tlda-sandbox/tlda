@@ -60,7 +60,7 @@ test('a deck history column is moved below the live deck once the editor mounts'
     getViewportPageBounds: () => ({ x: 0, y: 0, w: 1000, h: 800 }),
     getShapePageBounds: () => null,
     getShapeUtil: () => ({}),
-    store: { listen: () => () => {}, query: { records: () => ({ get: () => [] }) } },
+    store: { listen: () => () => {}, allRecords: () => [], query: { records: () => ({ get: () => [] }) } },
   }, { get: (target: Record<PropertyKey, unknown>, key) => (key in target ? target[key] : () => undefined) }) as unknown as Editor
   const editorRef = { current: null as Editor | null }
   let latest: ReturnType<typeof useShadowOverlay> | null = null

@@ -163,6 +163,34 @@ test('the async closure agrees on execution reads', async () => {
 })
 
 for (const [name, scan] of [['sync', scanMarkdownDependencyClosure], ['async', scanMarkdownDependencyClosureAsync]]) {
+  test(`${name}: Markdown links include named Lean sources as leaves inside the project`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'tlda-lean-links-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const root = join(dir, 'project')
+    mkdirSync(join(root, 'proofs'), { recursive: true })
+    writeFileSync(join(root, 'index.md'), [
+      '[proof](proofs/Main.lean#L2)',
+      '<a href="proofs/Main.lean?source">same proof</a>',
+      '[remote](https://example.com/proofs/Other.lean)',
+      '~~~markdown',
+      '[example](proofs/Other.lean)',
+      '~~~',
+      '`[example](proofs/Other.lean)`',
+      '[outside](../outside.lean)',
+      '[alias](escape.lean)',
+    ].join('\n'))
+    writeFileSync(join(root, 'proofs/Main.lean'), 'import proofs.Other\n-- [other](Other.lean)\n')
+    writeFileSync(join(root, 'proofs/Other.lean'), '')
+    writeFileSync(join(dir, 'outside.lean'), '')
+    symlinkSync('../outside.lean', join(root, 'escape.lean'))
+    const closure = await scan('index.md', root)
+    assert.deepEqual(closure.files, ['index.md', 'proofs/Main.lean'])
+    assert.deepEqual(closure.assets, ['proofs/Main.lean'])
+    assert.deepEqual(closure.missing, [])
+    writeFileSync(join(root, 'index.qmd'), '[proof](proofs/Main.lean)')
+    assert.deepEqual((await scan('index.qmd', root)).assets, [])
+  })
+
   test(`${name}: a homework chunk's ../data read is the course data file, as Quarto runs it`, async t => {
     const root = mkdtempSync(join(tmpdir(), 'tlda-homework-data-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))

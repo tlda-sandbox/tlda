@@ -1848,6 +1848,7 @@ export function createDispatcherWithOptions(transport, options = {}) {
     recordAdmission,
     checkBeforeAdmit: refuseConflictingLiveRoots,
     recordDisposition: (job, state, result) => recordDisposition(job, state, result, sinks),
+    onRebaseRequired: options.onRebaseRequired,
     onAccepted: accepted => emitAcceptedSourceEdit(accepted, sinks.emitGlobalEvent),
     async getCurrentHead(name) {
       return (await (await sourceLifecycleStore(name)).gitRepository()).head(name)
@@ -2245,7 +2246,7 @@ export function routeAttendedBuilds({ fallback, remote, revision }) {
   }
 }
 
-export function initBuildDispatcher() {
+export function initBuildDispatcher({ onRebaseRequired } = {}) {
   if (activeDispatcher) return activeDispatcher
   const config = loadServerConfig()
   const executorUrl = config.buildExecutor?.url || null
@@ -2259,6 +2260,7 @@ export function initBuildDispatcher() {
   }
   const buildInfo = readBuildInfo(join(dirname(fileURLToPath(import.meta.url)), '..', 'build-info.json'))
   activeDispatcher = createDispatcherWithOptions(buildTransportFor(config), {
+    onRebaseRequired,
     maxConcurrency: config.buildMaxConcurrency,
     priority: config.buildPriority,
     stallTimeoutMs: config.buildStallTimeoutMs,

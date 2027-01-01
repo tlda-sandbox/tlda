@@ -93,6 +93,7 @@ test('notice: file, count, line of each region, both sides named, whole-file cho
   assert.equal(notice.theirsName, 'the accepted version (abcdef0)')
   assert.equal(notice.reported, 'Server reports a conflict on this file from overleaf-sync via overleaf at 2026-11-14T09:00:00Z')
   assert.match(notice.choice, /whole file/)
+  assert.match(conflictNotice({ file: 'a.tex', mode: 'held', regions: [], choiceKeepsBoth: true }).choice, /only the lines you both changed/)
 })
 
 test('notice in marker mode: regions with ranges; the choice fills every region', () => {

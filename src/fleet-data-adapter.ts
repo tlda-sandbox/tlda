@@ -21,6 +21,7 @@ import {
   loadNextAgentsPage,
   holdFleetAgentsForFilter,
   ensureFleetAgentsHeld,
+  lookUpFleetAgents,
   needsIdentity as _needsIdentity,
   login as _login,
   registerHuman as _registerHuman,
@@ -1155,6 +1156,27 @@ export async function searchFleet(query: string, limit = 50, filters: FleetSearc
   }
 }
 
+const isSomebodyElse = (id: string) => !!id && id !== getHumanId() && id !== 'fleet:tlda'
+
+/** Everybody who has written to this person in the last month, newest first. */
+export async function fetchRecentCorrespondents(): Promise<any[]> {
+  await ensureInit()
+  const contacts: Array<{ agentId?: unknown }> = (await _fleetEphemeral('agent-contacts', {}))?.contacts || []
+  const ids = contacts.map(contact => String(contact.agentId || '')).filter(isSomebodyElse)
+  const pages = []
+  for (let i = 0; i < ids.length; i += 100) pages.push(lookUpFleetAgents(ids.slice(i, i + 100)))
+  const byId = new Map((await Promise.all(pages)).flat().map((agent: any) => [agent.id, agent]))
+  return ids.map(id => byId.get(id)).filter(Boolean)
+}
+
+/** Anybody whose name contains this text, retired ones last. */
+export async function findAgentsByName(text: string): Promise<any[]> {
+  const found = (await searchFleet(text, 30, { eventType: 'agent', throwOnError: true }))
+    .filter(row => row?.friendly_name && isSomebodyElse(String(row.agentId || '')))
+    .map(row => ({ id: String(row.agentId), friendly_name: row.friendly_name, dead: !!row.status?.dead }))
+  return [...found.filter(agent => !agent.dead), ...found.filter(agent => agent.dead)]
+}
+
 export async function fetchSharedDocs(): Promise<Array<{ doc: string; title: string; path: string; agent: string; agent_name: string; shared_at: string }>> {
   try {
     const res = await fetch(`${DASHBOARD_URL}/api/shared-docs`)
@@ -1178,7 +1200,15 @@ export async function fetchSharedDocs(): Promise<Array<{ doc: string; title: str
  * changes; this re-fetches `/api/projects` on that event so the spawn form's
  * project list updates without a manual reload.
  */
-export interface FleetProjectChoice { name: string; title?: string; pickerParent?: string | null; archived?: boolean }
+export interface FleetMachineProject {
+  name: string
+  title?: string
+  local: boolean
+  here: boolean
+  canStart: boolean
+  reason?: string
+}
+export interface FleetProjectChoice extends Partial<FleetMachineProject> { name: string; pickerParent?: string | null; archived?: boolean }
 
 function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
   const [projects, setProjects] = useState<FleetProjectChoice[]>([])
@@ -1197,7 +1227,7 @@ function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string
     if (mintUserId !== undefined && !mintUserId) { setProjects([]); setLoading(false); setError(''); return }
     setLoading(true)
     setError('')
-    const query = mintUserId ? `?purpose=mint&user=${encodeURIComponent(mintUserId)}${mintMachine ? `&machine=${encodeURIComponent(mintMachine)}` : ''}` : ''
+    const query = mintUserId ? `?purpose=mint&include=checkout&user=${encodeURIComponent(mintUserId)}${mintMachine ? `&machine=${encodeURIComponent(mintMachine)}` : ''}` : ''
     return fetch(`/api/projects${query}`)
       .then(async r => {
         const data = await r.json()
@@ -1207,7 +1237,8 @@ function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string
       .then((data: any) => {
         if (request !== requestId.current) return
         const list = Array.isArray(data) ? data : (data.projects || [])
-        setProjects(list.map((p: any) => ({ name: p.name, title: p.title, pickerParent: p.pickerParent, archived: p.archived }))
+        setProjects(list.map(({ name, title, pickerParent, archived, local, here, canStart, reason }: FleetProjectChoice) =>
+          ({ name, title, pickerParent, archived, local, here, canStart, reason }))
           .sort((a: FleetProjectChoice, b: FleetProjectChoice) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       })
       .catch(e => { if (request === requestId.current) { setError(e.message); console.warn('[fleet] projects fetch failed:', e.message) } })

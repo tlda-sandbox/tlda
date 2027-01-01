@@ -77,6 +77,8 @@ export function buildSwSource({ bundle = null, bundleFileNames = [], buildHash =
 const CACHE_PREFIX = 'tlda-shell-'
 const CACHE_NAME = ${JSON.stringify(`tlda-shell-${hash}`)}
 const PRECACHE_ASSETS = ${JSON.stringify(precacheAssets, null, 2)}
+const NAVIGATION_RETRY_DELAY_MS = 250
+const NAVIGATION_RETRY_TIMEOUT_MS = 1000
 
 ${policySource}
 
@@ -92,6 +94,21 @@ async function cleanHtmlShellResponse(response) {
   const docPolicy = response.headers.get('document-policy')
   if (docPolicy) headers.set('document-policy', docPolicy)
   return new Response(body, { status: 200, statusText: 'OK', headers })
+}
+
+async function retryOpeningNavigation(request) {
+  // A device can open the app while its connection is still coming up. Keep
+  // the retry within this navigation, before an offline page starts running.
+  await new Promise(resolve => setTimeout(resolve, NAVIGATION_RETRY_DELAY_MS))
+  const controller = new AbortController()
+  const timeout = setTimeout(() => controller.abort(), NAVIGATION_RETRY_TIMEOUT_MS)
+  try {
+    return await fetch(request, { cache: 'no-store', signal: controller.signal })
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timeout)
+  }
 }
 
 self.addEventListener('install', (event) => {
@@ -140,22 +157,29 @@ self.addEventListener('fetch', (event) => {
   if (action === 'bypass') return
 
   if (action === 'navigate-shell') {
-    event.respondWith((async () => {
-      const shellUrl = shellCacheKey()
+    const shellUrl = shellCacheKey()
+    const network = (async () => {
       try {
-        const response = await fetch(event.request)
-        if (shouldCacheNavigationResponse(response)) {
-          const cache = await caches.open(CACHE_NAME)
-          await cache.put(shellUrl, await cleanHtmlShellResponse(response))
-        }
-        return response
+        return await fetch(event.request)
       } catch {
-        const cache = await caches.open(CACHE_NAME)
-        const cached = (await cache.match(shellUrl)) || (await caches.match(shellUrl))
-        if (cached) return cached
-        throw new Error('Offline and no cached SPA shell available')
+        return retryOpeningNavigation(event.request)
       }
-    })())
+    })()
+    event.waitUntil(network.then(async response => {
+      if (!shouldCacheNavigationResponse(response)) return
+      const shell = await cleanHtmlShellResponse(response)
+      const cache = await caches.open(CACHE_NAME)
+      await cache.put(shellUrl, shell)
+    }).catch(error => {
+      console.warn('[tlda-sw] could not save the current app shell:', error?.name)
+    }))
+    event.respondWith(network.then(async response => {
+      if (response) return response
+      const cache = await caches.open(CACHE_NAME)
+      const cached = (await cache.match(shellUrl)) || (await caches.match(shellUrl))
+      if (cached) return cached
+      throw new Error('Offline and no cached SPA shell available')
+    }))
     return
   }
 

@@ -360,6 +360,23 @@ test('automatic busy condition holds at the actual kill handler without invoking
   assert.equal(h.calls.some(args => args[0] === 'kill-session'), false)
 })
 
+test('Move now uses guarded Hibernate and rechecks both the turn and the queued move before stopping', async t => {
+  isolatePaneInputLock(t)
+  for (const reason of ['harness-turn-open', 'activity-binding-unknown', 'cancelled', 'idle']) {
+    let pending = 'first'
+    const h = killHarness(async () => {
+      if (reason === 'cancelled') pending = 'second'
+      return { held: !['idle', 'cancelled'].includes(reason), runtimePid: '1234', reason }
+    }, { pendingMove: id => id === 'fleet:a' && pending })
+    const result = await h.rpc.handlers['kill-session']({ ...automatic, move_id: 'first' })
+    if (reason === 'idle') assert.equal(result.hibernated, true)
+    else {
+      assert.equal(result.held, true)
+      assert.deepEqual(h.calls, [])
+    }
+  }
+})
+
 function isolatePaneInputLock(t) {
   const dir = mkdtempSync(join(tmpdir(), 'hibernate-input-'))
   const previousDir = process.env[PANE_INPUT_LOCK_ENV_DIR]

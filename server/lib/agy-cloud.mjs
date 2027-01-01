@@ -19,6 +19,19 @@ const RESUME_TIMEOUT_MS = 300_000
 // awaitLogin waits five more minutes after this before it gives up.
 const LOGIN_DEADLINE_MS = 420_000
 
+// The two coasts change their clocks at different instants. Find the next
+// Pacific midnight first, then show that instant on the Eastern clock.
+function dailyLimitReason(refusedAt) {
+  const hour = 3_600_000
+  const pacific = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Los_Angeles', hour: '2-digit', hourCycle: 'h23' })
+  let reset = (Math.floor(refusedAt / hour) + 1) * hour
+  while (pacific.format(reset) !== '00') reset += hour
+  const eastern = { timeZone: 'America/New_York' }
+  const time = new Date(reset).toLocaleTimeString('en-US', { ...eastern, hour: 'numeric', timeZoneName: 'short' }).replace(' AM', ' a.m.')
+  const date = new Date(reset).toLocaleDateString('en-US', { ...eastern, month: 'long', day: 'numeric' })
+  return `Google's daily limit, back at ${time} on ${date} (midnight Pacific). Remote environment time is used up.`
+}
+
 // Only offer a picker when the deployment identifies a single named AGY
 // machine. A connection is observable here. Login is verified at start.
 export function agyCloudAvailability(machines, daemonConnections) {
@@ -36,7 +49,7 @@ export function agyCloudAvailability(machines, daemonConnections) {
 
 // The launcher starts a process. Its fixed prompt gets the work through Fleet.
 // Never forward caller options, mail, credentials or raw terminal output.
-export function agyProcessStart(send) {
+export function agyProcessStart(send, onWorking) {
   return async ({ daemonKey, projectId, workspaceId, conversationId, model, account, onlyIfIdle }, requestId) => {
     const params = { projectId, workspaceId, ...(conversationId && { conversationId }),
       ...(model !== undefined && { model }), ...(account !== undefined && { account }), ...(onlyIfIdle && { onlyIfIdle }) }
@@ -51,6 +64,20 @@ export function agyProcessStart(send) {
       return { state: 'unknown', reason: `No confirmed AGY start result from ${daemonKey}. No retry.` }
     }
     const detail = reasons.has(result?.reason) ? ` (${result.reason})` : ''
+    if (result?.state === 'refused' && result.reason === 'daily-limit') {
+      const at = Date.parse(result.refusedAt)
+      if (!Number.isFinite(at)) return { state: 'unknown', reason: 'AGY did not confirm the refusal time.' }
+      return { state: 'refused', code: result.reason, reason: dailyLimitReason(at) }
+    }
+    if (result?.state === 'refused' && result.reason === 'conversation-busy') {
+      // Older launchers and blocked conversations can both report busy
+      // without proving work. A refusal never acknowledges a new turn.
+      if (conversationId && result.conversationId === conversationId &&
+          (result.providerState === 'working' || result.providerState === 'tool_use')) {
+        onWorking?.(cloudSessionFleetId(workspaceId, 'agy'), { workspaceId, conversationId })
+      }
+      return { state: 'refused', code: result.reason, reason: `AGY launcher on ${daemonKey} saw a busy conversation (conversation-busy). No inbox prompt was submitted.` }
+    }
     if (result?.state === 'refused') return { state: 'refused', ...(detail && { code: result.reason }), reason: `AGY launcher on ${daemonKey} refused the start${detail}` }
     if (result?.state !== 'started' || result.verified !== true || result.projectId !== projectId ||
         (account !== undefined && result.account !== account) ||

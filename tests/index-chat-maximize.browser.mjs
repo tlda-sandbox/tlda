@@ -84,14 +84,14 @@ async function openIndex(t, viewport, mobile, dead = false, { voice = false } = 
 
 test('Focus tiers switch cleanly across all eight palettes while leaving discussion and settings control invariant', async t => {
   const { page, chat } = await openIndex(t, { width: 1100, height: 760 }, false)
-  const settingsBtn = page.getByRole('button', { name: 'Settings', exact: true })
-  await settingsBtn.click()
+  const settingsBtn = page.locator('.doc-panel-tab--gear')
+  await page.locator('.phone-toc-btn').click()
   const focusGroup = page.getByRole('group', { name: 'Focus', exact: true })
   const everythingBtn = focusGroup.getByRole('button', { name: 'Everything', exact: true })
   const discussionThinkingBtn = focusGroup.getByRole('button', { name: 'Discussion + thinking', exact: true })
   const discussionBtn = focusGroup.getByRole('button', { name: 'Discussion', exact: true })
   const family = page.getByRole('combobox', { name: 'Theme', exact: true })
-  const font = page.getByRole('spinbutton', { name: 'Font size', exact: true })
+  const font = page.getByLabel('Font size', { exact: true })
   const timestamp = chat.locator('.chat-ts').first()
   await timestamp.waitFor()
   const palettes = new Set()
@@ -362,7 +362,7 @@ const boxes = () => {
   return {
     chat: rect('.index-top-chat .fleet-chat-shape'),
     topEdge: rect('.index-top-chat .index-chat-top-edge'),
-    railHead: rect('.index-top-chat .fleet-unread-rail-header, .index-top-chat .fleet-unread-rail-chip'),
+    railHead: rect('.index-top-chat .fleet-unread-rail-header'),
     buttons: rect('.index-top-chat .fleet-btn-group'),
     restore: rect('.index-top-chat .fleet-maximize-btn'),
     composer: rect('.index-top-chat .fleet-chat-input-area'),

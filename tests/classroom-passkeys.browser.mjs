@@ -76,7 +76,7 @@ try {
 
   // 1. A student joins and makes a passkey.
   await page.goto(`${baseUrl}/classroom.html?workspace=classroom-register&course=qtm285`, { waitUntil: 'domcontentloaded' })
-  await page.getByLabel('Name', { exact: true }).fill('Ada Lovelace')
+  await page.getByLabel('Name you go by').fill('Ada Lovelace')
   await page.getByLabel('University email').fill('ada@school.example')
   await page.getByRole('button', { name: 'Join', exact: true }).click()
   await page.getByRole('button', { name: 'Make a passkey' }).click()
