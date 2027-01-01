@@ -27,6 +27,12 @@ test('a changed sentence says what it was, and one beside it is not blended with
   assert.deepEqual(says(look(now, first, 'one.tex', B2)), [['no']])
 })
 
+test('words beside an equation were there if they were, whatever else of their sentence has changed', () => {
+  const sentence = where => `The sugar in a jar of quinces is\n\\[ s = 2 q \\]\nwhere $q$ is ${where}.`
+  const was = paper({ 'one.tex': sentence('the weight of the fruit'), 'two.tex': D }), now = paper({ 'one.tex': sentence('the weight of the cooked fruit'), 'two.tex': D })
+  assert.deepEqual(says(look(now, was, 'one.tex')), [['yes'], ['changed', 'where $q$ is the weight of the fruit.']])
+})
+
 test('words that moved to another file were there, and it says where', () => {
   const now = paper({ 'one.tex': [A, C, D].join('\n'), 'two.tex': `Nothing here is about fruit.\n\n${B}` })
   assert.deepEqual(look(now, old, 'two.tex', B).parts.map(({ found, where }) => [found, where]), [['yes', 'one.tex']])

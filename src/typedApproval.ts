@@ -56,6 +56,16 @@ function joined(ranges: Range[]): Range[] {
 
 export type Known = { text: string; sentences: SentenceState[] }
 
+/** An equation and the words around it are approved apart, and written as the one sentence they are, which is approved if all of it is. */
+export function wholeSentences(sentences: SentenceState[]): Array<[from: number, to: number, approved: boolean]> {
+  const all: Array<[number, number, boolean]> = []
+  for (const [from, to, approved, , , joins] of sentences) {
+    const last = joins && all.at(-1)
+    if (last) { last[1] = to; last[2] &&= approved } else all.push([from, to, approved])
+  }
+  return all
+}
+
 /**
  * What to approve in `after`, which is `before` with `steps` done to it: the
  * sentences this person had a hand in, with those they approved on either side,
@@ -65,7 +75,7 @@ export function approvedAfter(before: Known, after: Known, steps: Step[]): Range
   const follow = (approved: (sentence: SentenceState) => boolean | undefined) =>
     followTyping(before.sentences.filter(approved).map(([a, b]) => [a, b]), steps, before.sentences.filter(([, , , broken]) => broken).map(([from]) => from))
   const followed = follow(([, , own, , theirs]) => own || theirs)
-  const all = after.sentences.map(([a, b]) => [a, b] as Range)
+  const all = wholeSentences(after.sentences).map(([a, b]) => [a, b] as Range)
   const theirs = new Set(typedSentences(after.text, all, followed).map(([from]) => from))
   const whole = new Set(typedSentences(after.text, all, { ...follow(([, , own]) => own), touched: [[0, after.text.length]] }).map(([from]) => from))
   const together = (n: number) => !!all[n] && !!all[n - 1] && !followed.cuts.some(at => at >= all[n - 1][1] && at <= all[n][0])

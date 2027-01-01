@@ -227,8 +227,8 @@ function usedBy(own, text) {
  * is what it says, `uses` the commands in it, `files` those it prints, and
  * `inside` the conditionals around it. One with a display in it comes as
  * several: each display, which says so as `display`, and the words before,
- * between and after them. Three words or more of those have `own`, what they
- * say by themselves.
+ * between and after them. Those have `own`, what they say by themselves, which
+ * is `telling` from three words up. All but the first have `joins`.
  */
 export function texSentences(text) {
   const tokens = texTokens(text)
@@ -248,8 +248,8 @@ export function texSentences(text) {
     const says = own => own.map(({ t }) => t).join('\u001f')
     const all = usedBy(whole, text), key = says(whole)
     pieces.forEach(({ own, display }, piece) => {
-      const its = pieces.length === 1 ? { key, ...all } : display ? { key: says(own), ...usedBy(own, text) } : { key: `${key}\u001e${piece}`, ...all, ...(own.filter(({ t }) => isWord(t)).length > 2 && { own: says(own) }) }
-      sentences.push({ from: own[0].from, to: own.at(-1).to, tokens: own, ...its, ...(display && { display }), inside: [...conditions] })
+      const its = pieces.length === 1 ? { key, ...all } : display ? { key: says(own), ...usedBy(own, text) } : { key: `${key}\u001e${piece}`, ...all, own: says(own), telling: own.filter(({ t }) => isWord(t)).length > 2 }
+      sentences.push({ from: own[0].from, to: own.at(-1).to, tokens: own, ...its, ...(display && { display }), ...(piece > 0 && { joins: true }), inside: [...conditions] })
     })
     start = end
   }

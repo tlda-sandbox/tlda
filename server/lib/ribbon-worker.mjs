@@ -90,7 +90,7 @@ async function versionTimes(at, commits) {
   return versions
 }
 
-/** One file of a version: its text, and each sentence with whether it is approved, whether something is gone from before it, and whether somebody else approved it. */
+/** One file of a version: its text, and each sentence with whether it is approved, whether something is gone from before it, whether somebody else approved it, and whether it goes on the sentence before it. */
 async function sentences(job) {
   const { paper, documents, others } = await workOut(job)
   if (!documents.length || !paper.texts.has(job.file)) return { version: paper.commit, text: null, sentences: [] }
@@ -98,7 +98,7 @@ async function sentences(job) {
   const theirs = others.map(other => together(other.documents).answer)
   return {
     version: paper.commit, text: paper.texts.get(job.file),
-    sentences: (version.byFile.get(job.file) ?? []).map(({ from, to, index }) => [from, to, answer.state[index]?.status === 'approved', answer.breaks.has(index), theirs.some(({ state }) => state[index]?.status === 'approved')]),
+    sentences: (version.byFile.get(job.file) ?? []).map(({ from, to, index, joins }) => [from, to, answer.state[index]?.status === 'approved', answer.breaks.has(index), theirs.some(({ state }) => state[index]?.status === 'approved'), !!joins]),
   }
 }
 
