@@ -3,7 +3,7 @@
 set -eu
 umask 077
 . "$(dirname "$0")/class.conf"
-status() { printf '%s update %s\n' "$(date '+%F %T')" "$*" > "$STATUS/update.txt.new" && mv -f "$STATUS/update.txt.new" "$STATUS/update.txt"; }
+status() { ( umask 022; printf '%s update %s\n' "$(date '+%F %T')" "$*" > "$STATUS/update.txt.new" && mv -f "$STATUS/update.txt.new" "$STATUS/update.txt" ); }   # readable by the agents, who are not the class account
 [ -f "$DROP/release.tar.gz" ] && [ -f "$DROP/release.sha256" ] || exit 0
 [ -d "$CLASS_ROOT/app" ] || exit 0
 want=$(awk '{print $1}' "$DROP/release.sha256")

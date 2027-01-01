@@ -8,7 +8,7 @@ umask 077
 term=$CLASS_ROOT/$TERM_NAME
 day=$(date +%F)
 dst=$term/backups/$day
-status() { printf '%s backup %s\n' "$(date '+%F %T')" "$*" > "$STATUS/backup.txt.new" && mv -f "$STATUS/backup.txt.new" "$STATUS/backup.txt"; }
+status() { ( umask 022; printf '%s backup %s\n' "$(date '+%F %T')" "$*" > "$STATUS/backup.txt.new" && mv -f "$STATUS/backup.txt.new" "$STATUS/backup.txt" ); }   # readable by the agents, who are not the class account
 [ -f "$term/classroom.db" ] || { status "skipped: no database yet"; exit 0; }
 touch "$term/started"   # from now on a missing database is an error, not a new start
 trap 'status "FAILED"' EXIT
