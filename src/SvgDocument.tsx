@@ -1006,8 +1006,19 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     projectPageNumber: routedDeckFile ? undefined : routedProjectPageNumber,
   }), [projectName, presentationDocument, routedDeckFile, routedProjectPageNumber, layoutVersion])
 
+  const lastCanvasEditAt = useRef(-Infinity)
+  const canvasReloadState = useCallback(() => {
+    const sync = syncStatusRef.current
+    return {
+      connected: sync.status === 'synced-remote' && sync.connectionStatus === 'online',
+      settleMs: Math.max(0, 2000 - (performance.now() - lastCanvasEditAt.current)),
+      pointing: !!editorRef.current?.inputs.getIsPointing(),
+    }
+  }, [])
+
   // Volatile panel state — toggles, loading flags, history, etc.
   const panelContextValue = useMemo(() => ({
+    canvasReloadState,
     previewUpdatesPaused,
     pendingPreviewVersion,
     heldPreviewUrls,
@@ -1037,7 +1048,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
     bridgeToHash,
     bridgeUpperPinned,
     onPinBridgeUpper: bridgeVisible ? pinUpperToCompare : undefined,
-  }), [previewUpdatesPaused, pendingPreviewVersion, heldPreviewUrls, previewUrls, previewResuming, togglePreviewUpdates, document.format, proofMode, proofLoading, proofDataReady, toggleProof, role, panelsLocal, togglePanelsLocal, buildErrors, buildWarnings, timelineActive, toggleTimeline, shadowVisible, shadowActiveVersion, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, toggleWholeDocumentDiff, bridgeVisible, bridgeBuilds.length, handOffCleanup, bridgeFromHash, bridgeToHash, bridgeUpperPinned, pinUpperToCompare])
+  }), [canvasReloadState, previewUpdatesPaused, pendingPreviewVersion, heldPreviewUrls, previewUrls, previewResuming, togglePreviewUpdates, document.format, proofMode, proofLoading, proofDataReady, toggleProof, role, panelsLocal, togglePanelsLocal, buildErrors, buildWarnings, timelineActive, toggleTimeline, shadowVisible, shadowActiveVersion, wholeDocumentDiffVisible, wholeDocumentDiffLoading, wholeDocumentDiffError, toggleWholeDocumentDiff, bridgeVisible, bridgeBuilds.length, handOffCleanup, bridgeFromHash, bridgeToHash, bridgeUpperPinned, pinUpperToCompare])
 
   // Hide non-owned fleet shapes (belong to another user or orphans). Owned fleet
   // shapes must remain visible to custom WM viewports; the HUD renders from the
@@ -1532,6 +1543,9 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
           ;(window as unknown as { __tldraw_editor__: Editor }).__tldraw_editor__ = editor
           editorRef.current = editor
           onEditorMount?.(editor)
+          const stopWatchingCanvasEdits = editor.store.listen(() => {
+            lastCanvasEditAt.current = performance.now()
+          }, { source: 'user', scope: 'document' })
           // A hidden shape must not stay selected. TLDraw refuses to SELECT a
           // hidden shape (hit-testing checks isShapeHidden) but never DESELECTS
           // one that becomes hidden later, and the selection foreground draws
@@ -2117,6 +2131,7 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
             // so every existing consumer is unaffected.
             onEditorRelease?.(editor)
             cleanupProjectLayerModel()
+            stopWatchingCanvasEdits()
             stopPruningSelection()
             stopPageSelection()
             cleanupFleetPillReclaimer()

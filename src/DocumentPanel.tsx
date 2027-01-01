@@ -16,6 +16,7 @@ import { CornerButtonSlider } from './CornerButtonSlider'
 import { isPhoneViewport } from './phoneViewport'
 import { log } from './logger'
 import { getPref, subscribePref } from './preferences'
+import { NewVersionNotice } from './NewVersionNotice'
 
 import './DocumentPanel.css'
 import { HTML_PAGE_FORMATS } from '../shared/document-formats.mjs'
@@ -847,10 +848,11 @@ export function PhoneOverlay({ opens }: { opens?: string } = {}) {
     }
   }, [showTocButton])
 
-  if (!showTocButton) return null
+  if (!showTocButton) return <NewVersionNotice />
 
   return (
     <>
+      {!menuOpen && <NewVersionNotice />}
       {/* Menu toggle — top right, rendered only while the panel is closed.
           There is no ✕ state: dismissal is click-off (see the
           close-on-outside effect in DocumentPanel), so a close glyph would

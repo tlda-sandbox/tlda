@@ -230,6 +230,7 @@ function sameMessageListItem(a: MessageListItem, b: MessageListItem): boolean {
 export type MessageListHandle = {
   scrollToTail: () => void
   isAtTail: () => boolean
+  shouldPreserveScroll: () => boolean
   // Put a row at the top of the view; false when that row is not loaded.
   scrollToKey: (key: string) => boolean
 }
@@ -964,7 +965,12 @@ export function MessageList<T extends MessageListItem>({
     setTailMode(false, () => scrollSnapshot(top, modelTopRef.current, 'anchor-restore'))
   }, [maximized, itemKeys, resetKey, scrollSnapshot, scrollToTail, setModelTop, setTailMode])
 
-  useImperativeHandle(ref, () => ({ scrollToTail, isAtTail, scrollToKey }), [isAtTail, scrollToTail, scrollToKey])
+  useImperativeHandle(ref, () => ({
+    scrollToTail,
+    isAtTail,
+    shouldPreserveScroll: () => !tailModeRef.current || pendingDepartureRef.current || pendingScrollRestoreRef.current !== null,
+    scrollToKey,
+  }), [isAtTail, scrollToTail, scrollToKey])
 
   useEffect(() => () => {
     if (followOffSettleTimerRef.current) window.clearTimeout(followOffSettleTimerRef.current)
@@ -1199,12 +1205,24 @@ export function MessageList<T extends MessageListItem>({
         startOf: (key: string) => chatScrollStartOf(itemKeys, heightOf, key),
       })
       if (decision.action === 'restore' && decision.top != null) {
-        setModelTop(decision.top)
+        const { anchorKey, anchorOffset } = pendingRestore
+        if (typeof anchorKey === 'string' && typeof anchorOffset === 'number' && !heightByKeyRef.current.has(anchorKey)) {
+          // On a cold mount the default height can put this offset past the
+          // anchor. Measurement then treats the anchor's growth as entirely
+          // above the viewport and carries the reader into a different row.
+          const row = rowElsRef.current.get(anchorKey)
+          const measuredHeight = row && cssHeightFromRowRect(row, row.getBoundingClientRect(), detectCssScale(sensorRef.current))
+          const estimatedHeight = Math.max(ANCHORED_ESTIMATED_ROW_HEIGHT, anchorOffset + 1)
+          heightByKeyRef.current.set(anchorKey, measuredHeight && measuredHeight > 0 ? measuredHeight : estimatedHeight)
+          setHeightVersion(version => version + 1)
+        }
+        setModelTop(decision.top, { clampToTail: false })
         // setModelTop arms the follow-off settle timer, but the reader was
         // already away from the tail before the reload — commit that now,
         // or a live arrival inside the settle window yanks back to the tail.
         setTailMode(false, () => scrollSnapshot(decision.top as number, modelTopRef.current, 'reload-restore'))
         pendingScrollRestoreRef.current = null
+        if (scrollerRef.current) recenterSensor(scrollerRef.current)
         return
       }
       if (decision.action === 'hold') {

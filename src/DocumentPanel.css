@@ -2876,6 +2876,43 @@ body.phone-mode.phone-bar-visible .tlui-layout__bottom {
 
 
 /* TOC toggle button — top right, small */
+.new-version-notice {
+  position: fixed;
+  top: calc(10px + env(safe-area-inset-top) + var(--tlda-vv-top, 0px));
+  right: calc(58px + env(safe-area-inset-right) + var(--tlda-vv-right, 0px));
+  z-index: var(--tlda-z-top-control);
+  min-width: 44px;
+  min-height: 44px;
+  max-width: min(260px, calc(100vw - 76px));
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: rgba(0, 0, 0, 0.85);
+  font: inherit;
+  font-size: 12px;
+  text-align: right;
+  opacity: 0.52;
+  cursor: pointer;
+  pointer-events: auto;
+  animation: new-version-in 650ms ease-out;
+}
+
+.new-version-notice:hover, .new-version-notice:focus-visible {
+  opacity: 1;
+}
+
+html[data-theme="dark"] .new-version-notice,
+.tl-theme__dark .new-version-notice { color: rgba(255, 255, 255, 0.85); }
+
+@keyframes new-version-in {
+  from { opacity: 0; }
+  to { opacity: 0.52; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .new-version-notice { animation: none; }
+}
+
 .phone-toc-btn {
   display: none;
 }
