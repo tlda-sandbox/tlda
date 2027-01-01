@@ -140,7 +140,6 @@ export class ClassroomStore {
         transports_json TEXT,
         label TEXT NOT NULL,
         created_at TEXT NOT NULL,
-        last_used_at TEXT,
         revoked_at TEXT,
         UNIQUE(course_id, rp_id, credential_id)
       );
@@ -162,6 +161,10 @@ export class ClassroomStore {
       CREATE INDEX IF NOT EXISTS idx_classroom_webauthn_challenges_expires
         ON classroom_webauthn_challenges(expires_at);
     `)
+    if (this.db.pragma('table_info(classroom_passkeys)').some(column => column.name === 'last_used_at')) {
+      // Older servers still select this column if a deployment is rolled back.
+      this.db.exec('UPDATE classroom_passkeys SET last_used_at=NULL WHERE last_used_at IS NOT NULL')
+    }
     const courseColumns = new Set(this.db.pragma('table_info(courses)').map(column => column.name))
     if (!courseColumns.has('preferred_name')) this.db.exec('ALTER TABLE courses ADD COLUMN preferred_name TEXT')
     if (!courseColumns.has('pronouns')) this.db.exec('ALTER TABLE courses ADD COLUMN pronouns TEXT')
@@ -622,7 +625,7 @@ export class ClassroomStore {
   listPasskeys({ courseId, principalType, principalId }) {
     return this.db.prepare(`SELECT id, course_id AS courseId, principal_type AS principalType,
       principal_id AS principalId, credential_id AS credentialId, rp_id AS rpId,
-      transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
+      transports_json AS transportsJson, label, created_at AS createdAt
       FROM classroom_passkeys
       WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL
       ORDER BY created_at DESC`).all(courseId, principalType, principalId).map((row) => ({
@@ -635,7 +638,6 @@ export class ClassroomStore {
       transports: row.transportsJson ? JSON.parse(row.transportsJson) : [],
       label: row.label,
       createdAt: row.createdAt,
-      lastUsedAt: row.lastUsedAt,
     }))
   }
 
@@ -677,7 +679,6 @@ export class ClassroomStore {
         transports: cleanTransports,
         label: cleanLabel,
         createdAt,
-        lastUsedAt: null,
       }
     })()
   }
@@ -686,7 +687,7 @@ export class ClassroomStore {
     const row = this.db.prepare(`SELECT id, course_id AS courseId, principal_type AS principalType,
       principal_id AS principalId, user_handle AS userHandle, credential_id AS credentialId,
       rp_id AS rpId, public_key_jwk AS publicKeyJwk, alg, sign_count AS signCount,
-      transports_json AS transportsJson, label, created_at AS createdAt, last_used_at AS lastUsedAt
+      transports_json AS transportsJson, label, created_at AS createdAt
       FROM classroom_passkeys
       WHERE course_id=? AND rp_id=? AND credential_id=? AND revoked_at IS NULL`)
       .get(courseId, rpId, credentialId)
@@ -698,9 +699,9 @@ export class ClassroomStore {
     }
   }
 
-  recordPasskeyUse({ id, signCount, usedAt = new Date().toISOString() }) {
-    this.db.prepare(`UPDATE classroom_passkeys SET sign_count=?, last_used_at=? WHERE id=? AND revoked_at IS NULL`)
-      .run(signCount, usedAt, id)
+  recordPasskeyUse({ id, signCount }) {
+    this.db.prepare(`UPDATE classroom_passkeys SET sign_count=? WHERE id=? AND revoked_at IS NULL`)
+      .run(signCount, id)
   }
 
   revokePasskey({ id, courseId, principalType, principalId, revokedAt = new Date().toISOString() }) {
