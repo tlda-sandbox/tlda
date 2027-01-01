@@ -58,6 +58,9 @@ import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecord
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
+  getRoomyFocus,
+  roomyConversation,
+  setRoomyFocus,
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
   isConversationalTrialEnabled,
@@ -1673,7 +1676,8 @@ function ContextBadge({ percent }: { percent?: number }) {
  * fought the virtualized chat layout — flashed on every message — and was
  * reverted; see scratch/status-line-spec.md.)
  */
-function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
+function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercent, hibernatingAgents, statusTargetIds, ctx, itemCount: _itemCount, escalationState, suggestions, voiceStatus, usage }: {
+  roomy: boolean
   usage: ReturnType<typeof useUsageLimitStatus>
   thinkingAgents: Map<string, number>
   compactingAgents: Map<string, number>
@@ -1700,12 +1704,14 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       if (!isRelevant(id)) continue
       if (!merged.has(id)) merged.set(id, { status: 'compacting', startTs: ts })
     }
-    for (const id of hibernatingAgents) {
-      if (!isRelevant(id)) continue
-      if (!merged.has(id)) merged.set(id, { status: 'hibernating', startTs: 0 })
+    if (!roomy) {
+      for (const id of hibernatingAgents) {
+        if (!isRelevant(id)) continue
+        if (!merged.has(id)) merged.set(id, { status: 'hibernating', startTs: 0 })
+      }
     }
     return merged
-  }, [thinkingAgents, compactingAgents, hibernatingAgents, statusTargetIds])
+  }, [thinkingAgents, compactingAgents, hibernatingAgents, statusTargetIds, roomy])
 
   // Suggestions live in the per-agent status row, keyed by the agent that
   // posted them. An agent with no thinking/compacting status (e.g. a bot like
@@ -1774,8 +1780,8 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   ) : null
 
   return (
-    <div style={{
-      padding: '0 8px',
+    <div className={roomy ? 'conv-status' : undefined} style={{
+      padding: roomy ? 0 : '0 8px',
       fontSize: 'var(--fleet-font-body, var(--fleet-base-font, 11px))',
       flexShrink: 0,
       // One row of reserved height, always — the anti-bounce floor. One
@@ -1795,7 +1801,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
         const status = statusEntry?.status
         const startTs = statusEntry?.startTs ?? 0
         const chips = suggestionsByAgent.get(agentId) || []
-        const esc = escalationState?.[agentId]
+        const esc = roomy && !status ? undefined : escalationState?.[agentId]
         const escLevel = esc?.level || 0
         const escConfirmed = esc?.confirmed || 0
         function tierOpacity(tier: number) {
@@ -1803,7 +1809,8 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
           if (escConfirmed >= tier) return 1
           return 0.55
         }
-        const statusText = status === 'hibernating' ? (ctx.agentNotStarted(agentId) ? 'has not started yet' : 'is hibernating')
+        const statusText = roomy && status ? 'is working'
+          : status === 'hibernating' ? (ctx.agentNotStarted(agentId) ? 'has not started yet' : 'is hibernating')
           : status === 'waking' ? 'waking up…'
           : status === 'compacting' ? 'compacting…'
           : status === 'thinking' ? 'thinking…'
@@ -1813,11 +1820,13 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
           <div key={agentId} className="chat-line chat-thinking" style={{ padding: '2px 0', lineHeight: 1.5, display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', alignItems: 'baseline', gap: 6 }}>
             {/* left: agent + status */}
             {usage?.id === agentId ? usage.notice : <span style={{ justifySelf: 'start', minWidth: 0 }}>
-              <span className="thinking-text">
-                <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
-              </span>
+              {(!roomy || statusText) && (
+                <span className="thinking-text">
+                  <PrettyName prettyName={ctx.agentPrettyName(agentId) ?? ctx.agentFullName(agentId)} />
+                </span>
+              )}
               {statusText && <>{' '}<span className="thinking-text">{statusText}</span></>}
-              {status && status !== 'hibernating' && status !== 'waking' && <>{' '}<ElapsedTime startMs={startTs} /></>}
+              {!roomy && status && status !== 'hibernating' && status !== 'waking' && <>{' '}<ElapsedTime startMs={startTs} /></>}
               {escLevel > 0 && (
                 <span className="escalation-meter" style={{ marginLeft: 6, letterSpacing: 2, fontSize: '0.9em' }}>
                   <span style={{ opacity: tierOpacity(1), transition: 'opacity 0.15s' }}>↑</span>
@@ -1829,7 +1838,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
             {/* right: voice status (composer mode) + context info */}
             <span style={{ justifySelf: 'end', display: 'inline-flex', alignItems: 'baseline', gap: 8, minWidth: 0 }}>
               {showVoiceOnRow && voiceStatusEl}
-              <ContextBadge percent={contextPercent.get(agentId)} />
+              {!roomy && <ContextBadge percent={contextPercent.get(agentId)} />}
             </span>
           </div>,
           // suggestion groups: own line(s) below the status line, one line per group
@@ -2760,7 +2769,8 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
     if (kind === 'activity-prose') {
       control = fold.querySelector(':scope > .activity-header')
       const liveAt = Number(fold.dataset.liveActivityAt)
-      if (activityAutoFoldSeconds > 0 && liveAt > 0 && !expandedRows.has(key) && !expandedRows.has(closedKey)) {
+      const work = fold.classList.contains('roomy-work')
+      if (!work && activityAutoFoldSeconds > 0 && liveAt > 0 && !expandedRows.has(key) && !expandedRows.has(closedKey)) {
         const proposed = liveAt + activityAutoFoldSeconds * 1000
         // The row is drawn again on every arrival in its group. A card still
         // open for its countdown stays open while the reader is scrolled up,
@@ -2780,6 +2790,12 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       if (expandedRows.has(key) || deadline) setActivityProseExpanded(fold, true)
       clicked = event => {
         event.stopPropagation()
+        if (work) {
+          const open = fold.classList.contains('collapsed')
+          setActivityProseExpanded(fold, open)
+          remember(open)
+          return
+        }
         setActivityProseExpanded(fold, true)
         expandedRows.delete(closedKey)
         remember(true)
@@ -2858,9 +2874,11 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       closeFold(fold, kind)
     }
     let unmountNative: (() => void) | undefined
-    if (resultPortals) {
+    // The Roomy heading remains the toggle when open.
+    const usesFloatingControl = !fold.classList.contains('roomy-work')
+    if (usesFloatingControl && resultPortals) {
       resultPortals.push(createPortal(<LcCollapseButton host={fold} onCollapse={onCollapse} />, shell, key))
-    } else {
+    } else if (usesFloatingControl) {
       // Plain DOM button avoids spawning a React root + microtask layout flush
       // for every collapsed fold in every chat row.
       const nativeBtn = shell.ownerDocument.createElement('button')
@@ -3556,7 +3574,6 @@ function FleetChatInner({
     const unsubPres = subscribeChatPresentation(bump)
     return () => { unsubTrial(); unsubPres() }
   }, [])
-  void convStoreTick
   const trialEnabled = isConversationalTrialEnabled({ prefEnabled: prefTrialEnabled })
   const primaryTargetRaw = sendTargets[0] || null
   const primaryAgent = useMemo(() => {
@@ -3588,10 +3605,10 @@ function FleetChatInner({
     agentId: primaryAgentId,
     panelKey: String(shape.id),
   })
-  // What the front page's Conversational setting still decides: hiding the
-  // agents' work. How a chat is drawn is this device's look, everywhere.
-  const isConversational = surface === 'index' && trialEnabled && presentation === 'conversational'
   const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
+  const focusKey = JSON.stringify([surface, sendTargets.length === 1 ? primaryAgentId : filterKey])
+  const roomyFocus = useMemo(() => roomy ? getRoomyFocus(focusKey) : null, [roomy, focusKey, convStoreTick])
+  const isConversational = !roomy && surface === 'index' && trialEnabled && presentation === 'conversational'
   useEffect(() => {
     if (!roomy) return
     activeConversationalChatCount += 1
@@ -3978,8 +3995,8 @@ function FleetChatInner({
     const visible = visibleChatEvents(events, viewerIsHuman)
       .filter((m: any) => {
         const t = m.type
-        if (!isConversational && quietDmTraffic && quietTrafficHidesEvent(m)) return false
-        if (!isConversational && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
+        if (!roomyFocus && !isConversational && quietDmTraffic && quietTrafficHidesEvent(m)) return false
+        if (!roomyFocus && !isConversational && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
         return t === 'chat' || t === 'delegate' || t === 'task_done' || t === 'report' || t === 'activity' || t === 'kill-session' || t === 'interrupt' || t === 'terminal_attention' || t === 'terminal_card' || t === 'plan_approval' || t === 'timer'
       })
       .filter((m: any) => !m._timer) // skip legacy timer-expired messages (fired→_timerFired and cancelled→_timerCancelled still render)
@@ -4004,7 +4021,7 @@ function FleetChatInner({
       agents: ctxAgents,
     })
     if (!isConversational) {
-      return { chatMessages: reconciled, conversationalDetails: [] as ConversationalDetailItem[], convHasRunningTool: false }
+      return { chatMessages: roomyFocus ? roomyConversation(reconciled, roomyFocus) : reconciled, conversationalDetails: [] as ConversationalDetailItem[], convHasRunningTool: false }
     }
     const humanId = getHumanId()
     const { primary, details } = partitionConversationalEvents(
@@ -4037,7 +4054,7 @@ function FleetChatInner({
       }
     })
     return { chatMessages: primary, conversationalDetails: mappedDetails, convHasRunningTool: hasRunningTool }
-  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds])
+  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
   const chatMessagesRef = useRef(chatMessages)
   chatMessagesRef.current = chatMessages
 
@@ -4167,7 +4184,7 @@ function FleetChatInner({
   // render between the indicator and the queue (they "jump the line"). The
   // status row is a real measured item so the anchored list remains the scroll
   // authority when status/suggestions change height.
-  type RawItem = { key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean }
+  type RawItem = { key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean; turn?: boolean; afterGap?: boolean }
   const msgLineCacheLimit = useMemo(
     () => Math.min(20_000, Math.max(1_000, chatMessages.length + 500)),
     [chatMessages.length],
@@ -4229,7 +4246,8 @@ function FleetChatInner({
       const aid = a0._dbId != null ? `db${a0._dbId}` : a0._tempId ? `tmp${a0._tempId}` : `${a0.from}:${a0.timestamp}`
       const key = `activity:${aid}`
       const groupSize = activityGroup.length
-      const cacheKey = activityGroupCacheKey(contentRenderKey, activityPreamble, activityMacros, activityGroup)
+      const roomyWork = roomy ? a0._roomyWork || '' : null
+      const cacheKey = activityGroupCacheKey(roomy ? 'roomy:' + roomyWork + ':' + contentRenderKey : contentRenderKey, activityPreamble, activityMacros, activityGroup)
       let html = activityGroupCache.current.get(cacheKey)
       const cached = html !== undefined
       if (html === undefined) {
@@ -4245,6 +4263,7 @@ function FleetChatInner({
         const card = renderActivityGroup(activityGroup, activityCtx, {
           proseFoldId: aid,
           foldReasoningOnly: activityAutoFoldSeconds > 0,
+          roomyWork,
         })
         html = card ? `<div class="chat-activity-inline-wrap">${card}</div>` : ''
         activityGroupCache.current.set(cacheKey, html)
@@ -4284,11 +4303,13 @@ function FleetChatInner({
     }
 
     let previousChatLineTimestamp: string | null = null
+    let previousSpeaker: string | null = null
     for (let i = 0; i < chatMessages.length; i++) {
       const m = chatMessages[i]
       if (m._activity) {
         if (activityGroup.length > 0 && (
           activityGroup[0].from !== m.from ||
+          activityGroup[0]._roomyWork !== m._roomyWork ||
           activityPreambleDoc(activityGroup[0]) !== activityPreambleDoc(m)
         )) flushActivity()
         activityGroup.push(m)
@@ -4521,7 +4542,6 @@ function FleetChatInner({
             textLength: String(renderM.text || '').length,
           })
         }
-        if (html && renderM.timestamp) previousChatLineTimestamp = renderM.timestamp
         chatLineCount++
         if (probe.isEnabled('chat')) {
           const dt = performance.now() - t0
@@ -4537,6 +4557,13 @@ function FleetChatInner({
         }
         if (html) {
           const item: RawItem = { key: itemKey, html }
+          if (roomy) {
+            const followsWork = !!chatMessages[i - 1]?._roomyWork
+            item.turn = !followsWork && !!previousSpeaker && previousSpeaker !== m.from
+            item.afterGap = !followsWork && !!previousChatLineTimestamp && Date.parse(renderM.timestamp) - Date.parse(previousChatLineTimestamp) >= 5 * 60_000
+            previousSpeaker = m.from
+          }
+          if (renderM.timestamp) previousChatLineTimestamp = renderM.timestamp
           // Tag interrupt system_notices so they jump ahead of queued messages
           if (m._evType === 'system_notice' && m._isInterrupt) {
             item._interrupt = true
@@ -4575,7 +4602,7 @@ function FleetChatInner({
     }
     return items
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary])
+  }, [chatMessages, ctx, thinkingAgents, sendTargetsKey, unqueuedAt, viewingVersion, doc, amendsByOrig, amendView, macrosByDoc, preambleMacros, msgLineCacheLimit, activityGroupCacheLimit, contentRenderKey, ctxAgentById, lineTasks, activityAutoFoldSeconds, editsSummary, roomy])
 
   // Per-item post-processing: applies chip replacement, URL linkification, and
   // doc-link resolution to a single item's HTML. Called by ChatMessageRow only
@@ -4694,6 +4721,11 @@ function FleetChatInner({
     items.push({ key: ANCHORED_STATUS_ITEM_KEY, html: '', _status: true })
     return items
   }, [rawItems])
+  // The measured status row follows the last message. Keep a question's
+  // choices there only while it is still that message. Standalone actions
+  // have no parent message and stay available until resolved.
+  const statusSuggestions = roomy ? suggestionsPending.filter(s =>
+    s.messageId == null || String(s.messageId) === String(rawItems.at(-1)?.key)) : suggestionsPending
   const rawActivityItemKeys = useMemo(
     () => rawItems
       .filter(item => String(item.key).startsWith('activity:'))
@@ -7183,8 +7215,8 @@ function FleetChatInner({
   }
 
   // --- Conversational dictation: the words stay hidden until you stop ---
-  // Only the microphone changes meanwhile. The row, and what is written in it,
-  // stay as they are, so nothing jumps when it starts, hears you, or stops.
+  // The waveform shares the space of the field, so the draft and its controls
+  // keep their places while listening.
   const [convDictating, setConvDictating] = useState(false)
   const [convDictFailure, setConvDictFailure] = useState<string | null>(null)
   const [convDictRetry, setConvDictRetry] = useState(false)
@@ -7194,14 +7226,14 @@ function FleetChatInner({
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
     : convMicListening ? 'Stop recording'
     : convDictating || convLiveVoice ? 'Stop dictation' : 'Record'
-  const convMicRef = useRef<HTMLButtonElement | null>(null)
+  const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
   const convDictStoppingRef = useRef(false)
   const convDictBufferRef = useRef('')
   const convDictHeardAtRef = useRef(0)
   const convDictApplyRef = useRef<((from: number, to: number, insert: string) => void) | null>(null)
 
-  const finishConversationalDictation = useCallback((then?: () => void) => {
+  const finishConversationalDictation = useCallback((then?: () => void, discard = false) => {
     if (!convDictatingRef.current) return
     convDictatingRef.current = false
     convDictStoppingRef.current = true
@@ -7221,11 +7253,12 @@ function FleetChatInner({
       const words = convDictBufferRef.current
       convDictBufferRef.current = ''
       if (ta) {
-        insertDictation(ta, words)
+        if (!discard) insertDictation(ta, words)
         setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
       }
       then?.()
     }
+    if (discard) return putIn()
     // The last words may still be on their way back from the recognizer. It is
     // waited for by itself once it has answered at all; a first word only just
     // said has no answer yet, so give the last sound half a second.
@@ -7237,6 +7270,7 @@ function FleetChatInner({
 
   const startConversationalDictation = useCallback(() => {
     if (convDictStoppingRef.current) return
+    convDictHeardAtRef.current = 0
     convDictBufferRef.current = ''
     setConvDictFailure(null)
     const applyEdit = (from: number, to: number, insert: string) => {
@@ -7269,17 +7303,23 @@ function FleetChatInner({
 
   useEffect(() => {
     if (!convDictating) return
-    const mic = convMicRef.current
-    let level = 0
+    const bars = Array.from(convWaveRef.current?.children ?? []) as HTMLElement[]
+    const levels = bars.map(() => 0)
+    let sum = 0, samples = 0
     const unsubLevel = onMicLevelChange((heard: number) => {
-      level = Math.max(level, heard)
+      sum += heard
+      samples++
       if (heard >= 0.035) convDictHeardAtRef.current = Date.now()
     })
-    // Four times a second, and eased in between by the stylesheet: a hint that
-    // it hears you, not a picture of the sound.
+    // Average the real input in quarter-second windows. Only the bars paint,
+    // never the transcript or the text field. Silence leaves a dotted baseline.
     const paint = window.setInterval(() => {
-      mic?.style.setProperty('--mic-level', String(Math.min(1, level).toFixed(2)))
-      level = 0
+      levels.shift()
+      levels.push(samples ? sum / samples : 0)
+      samples = sum = 0
+      bars.forEach((bar, i) => {
+        bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(levels[i])).toFixed(2)})`
+      })
     }, 250)
     let failingSince = 0
     const checkFailure = () => {
@@ -7308,7 +7348,6 @@ function FleetChatInner({
       unsubInput()
       window.clearInterval(paint)
       window.clearInterval(watch)
-      mic?.style.removeProperty('--mic-level')
     }
   }, [convDictating, finishConversationalDictation])
 
@@ -7663,7 +7702,7 @@ function FleetChatInner({
     knownAgents: agents,
   })
   const isImpossibleFilter = filter.length > 0 && !filterHasMatchingAgent && !suppressTransientMintWarning
-  const emptyChatOnly = chatOnlyDmTraffic && !rawItems.length && !isImpossibleFilter
+  const emptyChatOnly = (roomy ? roomyFocus !== 'everything' : chatOnlyDmTraffic) && !rawItems.length && !isImpossibleFilter
   const emptyState = emptyChatOnly && chatEventBufferKey ? emptyChatOnlyState(chatEventBufferKey, historyBoundary) : null
   const emptyAfterFailedRead = !rawItems.length && !!chatEventBufferKey && filter.length > 0
     && chatHistoryStatus(chatEventBufferKey, historyBoundary) === 'error'
@@ -8717,6 +8756,7 @@ function FleetChatInner({
         onContextMenu={allowNativeLinkContextMenu}
         className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
         data-chat-presentation={presentation}
+        data-focus={roomyFocus ?? undefined}
         style={{
           ...fleetStyleVars,
           ...(roomy ? readabilityStyleVars(undefined, ROOMY_TEXT_STEP) : {}),
@@ -8766,10 +8806,12 @@ function FleetChatInner({
           </button>}
         </FleetPanelButtonGroup>
 
-        {roomy && (
+        {roomyFocus && (
           <ConversationalHeader
             agentId={primaryAgentId}
             agentOptions={conversationalAgentOptions}
+            focus={roomyFocus}
+            onFocusChange={value => setRoomyFocus(focusKey, value)}
             hasOtherUnread={otherUnreadSenderIds.size > 0}
             isCreatingChat={convCreatingChat}
             newChatError={convNewChatError}
@@ -8812,8 +8854,8 @@ function FleetChatInner({
                 ref={anchoredListRef}
                 items={allItems}
                 maximized={maximize?.maximized}
-                itemClassName={item => item._divider ? 'queue-divider' : ''}
-                isRowAction={isChatRowAction}
+                itemClassName={item => [item._divider && 'queue-divider', item.turn && 'conv-turn', item.afterGap && 'conv-gap'].filter(Boolean).join(' ')}
+                isRowAction={roomy ? (el, tail) => !!el.closest('.roomy-work > .activity-header') || isChatRowAction(el, tail) : isChatRowAction}
                 prepareRow={fitKatexDisplayEquations}
                 onLayoutChange={scheduleFloatingCollapseForScroller}
                 onPaint={reportPaint}
@@ -8861,6 +8903,7 @@ function FleetChatInner({
                 ) : item?._status ? (
                   isConversational ? null : (
                   <ThinkingStatus
+                    roomy={roomy}
                     usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
                     compactingAgents={compactingAgents}
@@ -8870,7 +8913,7 @@ function FleetChatInner({
                     ctx={ctx}
                     itemCount={rawItems.length}
                     escalationState={escalationState}
-                    suggestions={suggestionsPending}
+                    suggestions={statusSuggestions}
                     voiceStatus={voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
                       text: voiceIndicator.stripText,
                       title: voiceIndicator.stripTitle,
@@ -8894,6 +8937,20 @@ function FleetChatInner({
                 )}
               />
             </>
+          {roomy && !atBottom && !filterOpen && (
+            <button
+              type="button"
+              className="fleet-go-bottom conv-to-bottom"
+              title="Go to bottom"
+              aria-label="Go to bottom"
+              onPointerDown={stopEventPropagation}
+              onClick={scrollToBottom}
+            >
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" />
+              </svg>
+            </button>
+          )}
         </div>
 
         {isConversational && (
@@ -9012,19 +9069,6 @@ function FleetChatInner({
           />
           {roomy ? (
             <div className="conv-composer-capsule">
-              {!atBottom && (
-                <button
-                  type="button"
-                  className="fleet-go-bottom conv-to-bottom"
-                  title="Go to bottom"
-                  aria-label="Go to bottom"
-                  onClick={() => activateComposerRailAction('bottom', null)}
-                >
-                  <svg width="14" height="14" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M6 1 L6 10 M2.5 6.5 L6 10 L9.5 6.5" />
-                  </svg>
-                </button>
-              )}
               {(convDictFailure || (convMicNeedsTap && voiceIndicator.stripText)) && (
                 <span className="conv-mic-failure" role="status">{convDictFailure || voiceIndicator.stripText}</span>
               )}
@@ -9033,13 +9077,16 @@ function FleetChatInner({
                   <button
                     type="button"
                     className={`conv-slot-btn conv-add-btn${convAddMenuOpen ? ' is-open' : ''}`}
-                    aria-label="Add"
-                    aria-expanded={convAddMenuOpen}
-                    title="Add"
-                    onClick={() => setConvAddMenuOpen(v => !v)}
+                    aria-label={convDictating ? 'Cancel dictation' : 'Add'}
+                    aria-expanded={convDictating ? undefined : convAddMenuOpen}
+                    title={convDictating ? 'Cancel dictation' : 'Add'}
+                    onClick={() => {
+                      if (convDictating) finishConversationalDictation(undefined, true)
+                      else setConvAddMenuOpen(v => !v)
+                    }}
                   >
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
-                      <path d="M8 3v10M3 8h10" />
+                      <path d={convDictating ? 'M4 4l8 8M12 4l-8 8' : 'M8 3v10M3 8h10'} />
                     </svg>
                   </button>
                   {convAddMenuOpen && (
@@ -9076,13 +9123,13 @@ function FleetChatInner({
                         </button>
                       )}
                       {composerAgentLabel && (
-                        <div className="conv-segmented conv-traffic" role="group" aria-label="Traffic">
-                          {([['dm-chat', 'Chat only'], ['dm-quiet', 'DM'], ['dm', 'DM tools'], ['agent', 'All']] as const).map(([mode, label]) => (
+                        <div className="conv-segmented" role="group" aria-label="Traffic">
+                          {([['dm', 'Direct messages'], ['agent', 'All']] as const).map(([mode, label]) => (
                             <button
                               key={mode}
                               type="button"
-                              className={composerTrafficMode === mode ? 'is-active' : ''}
-                              aria-pressed={composerTrafficMode === mode}
+                              className={composerTrafficMode.startsWith(mode) ? 'is-active' : ''}
+                              aria-pressed={composerTrafficMode.startsWith(mode)}
                               onClick={() => composerMenuAction('traffic', mode)}
                             >{label}</button>
                           ))}
@@ -9094,6 +9141,11 @@ function FleetChatInner({
 
                 <div className="conv-composer-field-slot">
                   {dropGhost}
+                  {convDictating && (
+                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true">
+                      {Array.from({ length: 32 }, (_, i) => <span key={i} />)}
+                    </span>
+                  )}
                   <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
                     sendTargets={sendTargets}
@@ -9131,7 +9183,6 @@ function FleetChatInner({
                 <div className="conv-composer-right-slot">
                   <button
                     type="button"
-                    ref={convMicRef}
                     className={`conv-slot-btn conv-mic-btn${convMicListening ? ' is-listening' : ''}`}
                     onClick={() => {
                       setConvAddMenuOpen(false)
@@ -9147,7 +9198,11 @@ function FleetChatInner({
                     aria-label={convMicLabel}
                     title={convMicLabel}
                   >
-                    <VoiceMicGlyph glyph={null} slashed={false} size={17} />
+                    {convDictating && !convMicNeedsTap ? (
+                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="m3 8 3.5 3.5L13 5" />
+                      </svg>
+                    ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
                   </button>
                   <button
                     type="button"

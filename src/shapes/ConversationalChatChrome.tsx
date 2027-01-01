@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { FocusSalience } from '../readabilityDefaults'
 
 export interface ConversationalAgentChoice {
   id: string
@@ -23,6 +24,8 @@ export interface ConversationalDetailItem {
 export function ConversationalHeader({
   agentId,
   agentOptions,
+  focus,
+  onFocusChange,
   hasOtherUnread = false,
   isCreatingChat,
   newChatError,
@@ -31,6 +34,8 @@ export function ConversationalHeader({
 }: {
   agentId: string | null
   agentOptions: readonly ConversationalAgentChoice[]
+  focus: FocusSalience
+  onFocusChange: (value: FocusSalience) => void
   hasOtherUnread?: boolean
   isCreatingChat: boolean
   newChatError: string | null
@@ -133,6 +138,15 @@ export function ConversationalHeader({
                   {opt.hasUnread && opt.id !== agentId && (
                     <span className="conv-popover-unread-dot" aria-hidden="true" />
                   )}
+                </button>
+              ))}
+            </div>
+            <div className="conv-popover-divider" />
+            <div role="group" aria-label="Show in this chat">
+              {([['discussion', 'Just talk'], ['discussion-thinking', 'With work folded'], ['everything', 'Everything']] as const).map(([value, label]) => (
+                <button key={value} type="button" role="menuitemradio" className="conv-popover-item"
+                  aria-checked={focus === value} onClick={() => { onFocusChange(value); setPickerOpen(false) }}>
+                  {label}{focus === value && <span aria-hidden="true">✓</span>}
                 </button>
               ))}
             </div>

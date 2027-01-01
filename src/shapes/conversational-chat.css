@@ -1,41 +1,31 @@
-/* Conversational TLDA v2 — opt-in, reversible phone-first presentation.
-   `.PickerScreen--conversational` is the front page's layout;
-   `.fleet-chat-shape--roomy` is the Roomy look, in every chat on a device.
-   Sparse floating corner controls, generous breathing room, soft rounded
-   controls, and content-first message typography inheriting TLDA's theme accent. */
-
+/* Roomy is a look on the current canvas. Only an open menu needs a surface. */
 .PickerScreen.PickerScreen--conversational,
 .fleet-chat-shape--roomy {
-  /* The theme's own colors (themes.css). */
   --conv-bg: var(--surface);
   --conv-surface: var(--surface);
   --conv-surface-2: var(--surface-raised);
   --conv-border: color-mix(in srgb, var(--text-bright) 10%, transparent);
-  --conv-pill-bg: color-mix(in srgb, var(--surface) 92%, transparent);
-  --conv-pill-border: color-mix(in srgb, var(--text-bright) 8%, transparent);
-  --conv-pill-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
-  --conv-composer-shadow: 0 2px 14px rgba(15, 23, 42, 0.08);
   --conv-text: var(--text-bright);
   --conv-text-muted: var(--text-muted);
-  --conv-text-faint: color-mix(in srgb, var(--text-muted) 72%, var(--surface));
+  --conv-text-faint: color-mix(in srgb, var(--text-muted) 72%, var(--tlda-canvas-background));
   --conv-accent: var(--accent);
   --conv-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   --conv-danger: var(--red);
-  --conv-danger-soft: color-mix(in srgb, var(--red) 12%, transparent);
-  --conv-user-bubble: color-mix(in srgb, var(--accent) 10%, var(--conv-bg));
-  --conv-user-text: var(--text-bright);
-  --conv-send-bg: var(--text-bright);
-  --conv-send-fg: var(--surface);
 }
 
 .PickerScreen--conversational.tl-theme__dark,
 .tl-theme__dark .fleet-chat-shape--roomy {
   --conv-surface: var(--surface-raised);
   --conv-surface-2: color-mix(in srgb, var(--surface) 87%, var(--text));
-  --conv-pill-bg: color-mix(in srgb, var(--surface-raised) 88%, transparent);
-  --conv-pill-shadow: 0 2px 12px rgba(0, 0, 0, 0.34);
-  --conv-composer-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
-  --conv-user-bubble: var(--conv-surface-2);
+}
+
+/* The older index layout can also be used with Compact. */
+.PickerScreen.PickerScreen--conversational:has(.fleet-chat-shape--roomy) {
+  --conv-bg: var(--tlda-canvas-background);
+}
+
+.PickerScreen--conversational > .index-top-chat:has(.fleet-chat-shape--roomy) {
+  background: transparent;
 }
 
 .PickerScreen.PickerScreen--conversational {
@@ -46,7 +36,9 @@
 }
 
 .fleet-chat-shape--roomy {
-  background: var(--conv-bg) !important;
+  --conv-gutter: 32px;
+  --conv-column: min(700px, 100% - 2 * var(--conv-gutter));
+  background: transparent;
   color: var(--conv-text) !important;
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif !important;
   font-size: var(--fleet-font-body) !important;
@@ -95,7 +87,6 @@
   align-items: center;
   justify-content: space-between;
   pointer-events: none;
-  background: linear-gradient(to bottom, var(--conv-bg) 0%, var(--conv-bg) 62%, transparent 100%);
   z-index: 30;
 }
 
@@ -113,27 +104,14 @@
   width: 38px;
   height: 38px;
   padding: 0;
-  border-radius: 999px;
-  border: 1px solid var(--conv-pill-border);
-  background: var(--conv-pill-bg);
-  color: var(--conv-text);
-  box-shadow: var(--conv-pill-shadow);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  border: 0;
+  background: transparent;
+  color: var(--conv-text-muted);
   cursor: pointer;
 }
 
 .conv-circle-btn.is-open {
-  background: var(--conv-surface);
-  border-color: var(--conv-border);
-}
-
-/* Hover is a mouse's: a phone leaves the last thing tapped hovered. */
-@media (hover: hover) {
-  .conv-circle-btn:hover {
-    background: var(--conv-surface);
-    border-color: var(--conv-border);
-  }
+  color: var(--conv-accent);
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -146,7 +124,6 @@
   height: 8px;
   border-radius: 999px;
   background: var(--conv-accent);
-  box-shadow: 0 0 0 2px var(--conv-bg);
 }
 
 .conv-menu-wrap {
@@ -159,19 +136,23 @@
   background: var(--conv-surface);
   border: 1px solid var(--conv-border);
   border-radius: 16px;
-  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.16);
+  box-shadow: var(--shadow-lg);
   padding: 6px;
   min-width: 220px;
   max-width: min(280px, calc(100vw - 32px));
   z-index: 60;
 }
 
-.tl-theme__dark .conv-popover {
-  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
-}
-
 .conv-agent-popover {
   left: 0;
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 78px);
+  overflow-y: auto;
+}
+
+.conv-agent-popover > :not(.conv-agent-list) {
+  flex: none;
 }
 
 .conv-options-popover {
@@ -265,7 +246,7 @@
   display: grid;
   grid-template-columns: auto auto;
   gap: 2px;
-  background: var(--conv-surface-2, var(--bg, #eef0f6));
+  background: var(--conv-surface-2);
   border-radius: 999px;
   padding: 2px;
 }
@@ -273,7 +254,7 @@
 .conv-segmented button {
   border: 0;
   background: transparent;
-  color: var(--conv-text-muted, var(--text-muted, #5c6078));
+  color: var(--conv-text-muted);
   font-size: 12px;
   font-weight: 500;
   padding: 5px 10px;
@@ -283,83 +264,59 @@
 }
 
 .conv-segmented button.is-active {
-  background: var(--conv-surface, var(--surface, #ffffff));
-  color: var(--conv-text, var(--text-bright, #1c1d2e));
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
-}
-
-/* --- 3. READING SURFACE (content primary, generous whitespace) ---
-   Only a chat's own rows: the ones inside a card are drawn as the card draws them. */
-
-.fleet-chat-shape--roomy .fleet-chat-body {
-  background: var(--conv-bg);
-}
-
-.fleet-chat-shape--roomy .fleet-chat-log,
-.fleet-chat-shape--roomy .fleet-chat-log-anchored {
-  overscroll-behavior-y: contain;
-  padding: 72px 0 0 !important;
-}
-
-.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) {
-  width: min(700px, calc(100% - 40px));
-  margin: 0 auto 20px !important;
-  padding: 0 !important;
-  border-radius: 0;
-  background: transparent;
-  font-size: var(--fleet-font-body) !important;
-  line-height: 1.62 !important;
-  box-sizing: border-box;
+  background: var(--conv-surface);
   color: var(--conv-text);
 }
 
-/* An agent's work stands in the same column as what it says. */
-.fleet-chat-shape--roomy .chat-activity-inline-wrap:not(.semantic-operation-body *) {
-  width: min(700px, calc(100% - 40px));
-  margin: 0 auto 20px;
+/* Leave the first row clear of the picker even when reading older messages.
+   The log keeps its native scroll padding. The right margin is always there,
+   so the arrow never covers a word or changes the line breaks. */
+.fleet-chat-shape--roomy .fleet-chat-body {
+  margin-top: 54px;
 }
 
-/* Its row is padded 8px a side already. */
-.fleet-chat-shape--roomy .chat-line.chat-thinking:not(.semantic-operation-body *) {
-  width: min(700px, calc(100% - 24px));
+.fleet-chat-shape--roomy :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
+  width: var(--conv-column);
+  margin: 0 auto 12px !important;
+  box-sizing: border-box;
 }
 
-/* Power Company paints a slab and a bar behind these; they reach past the
-   column, so the bar clears the first letters and the words stay in line. */
-body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *):not(.from-user):not(.from-human):not([data-sender-human="true"]):not(.chat-thinking) {
-  width: calc(min(700px, 100% - 40px) + 20px);
-  padding: 2px 10px !important;
+.fleet-chat-shape--roomy .conv-turn { padding-top: 12px; }
+.fleet-chat-shape--roomy .conv-gap { padding-top: 24px; }
+
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) {
+  padding: 0 !important;
+  font-size: var(--fleet-font-body);
+  line-height: 1.62;
+  color: var(--conv-text);
 }
 
-/* User message: soft, rounded, right-aligned bubble */
-.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user,
-.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-human,
-.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *)[data-sender-human="true"] {
-  width: fit-content;
-  max-width: min(82%, 520px);
-  margin: 0 20px 20px auto !important; /* none above: it moved the text when older rows loaded over it */
-  padding: 11px 16px !important;
-  border-radius: 20px;
-  background: var(--conv-user-bubble) !important;
-  color: var(--conv-user-text) !important;
+/* The shared chat stylesheet paints boxes in several themes, including
+   inset bars on Power Company and Warm. Keep the ink and the edit marks. */
+.fleet-chat-shape--roomy .fleet-chat-log :is(
+  .chat-line, .chat-activity-card, .lifecycle-card, .tool-run-card, .tool-ref,
+  .build-result-card, .kill-session-card, .bullet-card, .plan-mode-badge,
+  .code-block-wrap, .code-block-header, pre, code, .pretty-row-odd,
+  .compare-card, .compare-card__badge, .compare-card__header,
+  .compare-card__body blockquote, a.compare-card__open
+) {
+  background: transparent !important;
+  box-shadow: none !important;
+  border: 0 !important;
+  border-radius: 0;
 }
 
-@media (min-width: 760px) {
-  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user,
-  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-human,
-  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *)[data-sender-human="true"] {
-    margin-right: max(20px, calc((100% - 700px) / 2)) !important;
-  }
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *):is(.from-user, .from-human, [data-sender-human="true"]) {
+  width: calc(var(--conv-column) * 5 / 6);
+  margin-right: max(var(--conv-gutter), (100% - 700px) / 2) !important;
 }
 
-/* Between two people it is clear who is speaking, so no names. The time is
-   also the handle a message is dragged by, so it stands over the message, in
-   the space between it and the last: always for a finger, and for a mouse when
-   it points at the message. With more people, both stay in the line.
-   Over and not under: it comes first in the message, and MessageList holds your
-   place by reading a message's text from the top down. */
+/* Preserve the drag handle, the text's stable order for anchoring, and
+   names in group chats. A timestamp occupies the gap above its message. */
 .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *) .chat-nick,
-.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user .chat-nick {
+.fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *).from-user .chat-nick,
+.fleet-chat-shape--roomy .chat-receipt,
+.fleet-chat-shape--two-people .activity-badge > .activity-agent {
   display: none !important;
 }
 
@@ -376,23 +333,152 @@ body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operatio
   color: var(--conv-text-faint);
 }
 
-.fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *).from-user > .chat-ts {
+.fleet-chat-shape--two-people .chat-row-wrap:not(.conv-gap) .chat-line:not(:active, .semantic-operation-body *) > .chat-ts {
+  opacity: 0;
+}
+
+/* The reply's timestamp is a drag handle even while invisible. Keep it in
+   the space to the right of Worked so it cannot intercept the tap. */
+.fleet-chat-shape--two-people .chat-row-wrap:has(.roomy-work) + .chat-row-wrap .chat-line > .chat-ts {
   left: auto;
-  right: 16px;
+  right: 0;
 }
 
-@media (hover: hover) and (pointer: fine) {
-  .fleet-chat-shape--two-people .chat-line:not(.semantic-operation-body *):not(:hover) > .chat-ts {
-    opacity: 0;
-  }
+.fleet-chat-shape--two-people .fleet-chat-log .roomy-work > .activity-header {
+  width: calc(100% - 64px);
 }
 
-/* Where the time always shows, it belongs to the message under it: the usual
-   gap stands above the time. */
-@media not all and (hover: hover) and (pointer: fine) {
-  .fleet-chat-shape--roomy.fleet-chat-shape--two-people :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
-    margin-bottom: 34px !important;
-  }
+.fleet-chat-shape--roomy .compare-card :is(.compare-card__header, .compare-card__badge,
+  .compare-card__body, .compare-card__why, blockquote, a.compare-card__open) {
+  padding-inline: 0;
+}
+
+.fleet-chat-shape--roomy .compare-card .compare-card__badge {
+  font-size: inherit;
+  font-weight: 400;
+  letter-spacing: normal;
+  color: var(--text-muted);
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log :is(a:any-link, .ref-chip):not(.ref-chip-broken, [data-link-state="unavailable"]) {
+  color: var(--accent) !important;
+  text-decoration: underline currentColor;
+}
+
+.fleet-chat-shape--roomy .chat-activity-card.collapsed > .activity-detail {
+  display: none;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work > .activity-header {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) 18px;
+  min-height: 32px;
+  padding: 0;
+  opacity: var(--fleet-tool-alpha, 1);
+}
+
+.fleet-chat-shape--roomy .roomy-work:not(.collapsed) .activity-expand {
+  transform: rotate(135deg);
+}
+
+.fleet-chat-shape--roomy .roomy-work > .fold-collapse-shell,
+.fleet-chat-shape--roomy .roomy-work > .drag-handle,
+.fleet-chat-shape--roomy .roomy-work > .activity-detail > .activity-badge {
+  display: none;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .roomy-work:not(.collapsed) > .activity-detail > .activity-detail-inner > :is(.activity-text-block, .activity-reasoning-block) {
+  margin-left: 0;
+}
+
+.fleet-chat-shape--roomy .activity-expand {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.fleet-chat-shape--roomy .activity-header .activity-latest-prose,
+.fleet-chat-shape--roomy .activity-header .agent-nick {
+  color: inherit;
+  font: inherit;
+}
+
+.fleet-chat-shape--roomy .chat-activity-inline-wrap:has(.roomy-work.collapsed) {
+  margin-bottom: 4px !important;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card > .activity-detail {
+  padding-inline: 0;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card :is(.activity-header, .activity-text-block,
+  .activity-reasoning-block, .activity-badge, .tool-line, .tool-name, .code-block-header) {
+  color: var(--conv-text-muted);
+  font-size: calc(var(--fleet-font-activity) * 0.9);
+}
+
+.fleet-chat-shape--roomy :is(.activity-count, .activity-ctx, .tool-linenum, .tool-duration, .waiting-elapsed) {
+  display: none;
+}
+
+/* The command and its output already follow the tool heading. Keep any
+   disclosure on a long command, and leave copy controls on chat messages. */
+.fleet-chat-shape--roomy .chat-activity-card :is(.tool-line-bash, .tool-copy, .code-block-copy, .reasoning-header) {
+  display: none;
+}
+
+.fleet-chat-shape--roomy .chat-activity-card .code-card-bash pre {
+  padding-inline: 0;
+}
+
+.fleet-chat-shape--roomy .chat-activity-card .code-card-bash :is(code, code *) {
+  color: var(--conv-text-muted) !important;
+}
+
+/* Status and choices share the existing reserved row, outside message spacing. */
+.fleet-chat-shape--roomy .conv-status {
+  display: flex;
+  flex-direction: column;
+  width: var(--conv-column);
+  margin-inline: auto;
+}
+
+.fleet-chat-shape--roomy .conv-status .chat-line.chat-thinking {
+  margin: 0 !important;
+  width: 100%;
+  line-height: 1.5;
+  font-style: normal;
+  font-size: var(--fleet-font-secondary);
+  min-height: calc(var(--fleet-base-font) * 1.5 + 4px);
+}
+
+.fleet-chat-shape--roomy .conv-status .chat-thinking:has(.suggestion-group) {
+  order: -1;
+  opacity: var(--fleet-content-alpha, 1);
+}
+
+.fleet-chat-shape--roomy .conv-status .thinking-text {
+  color: var(--conv-text-muted);
+  font-size: var(--fleet-font-micro);
+}
+
+.fleet-chat-shape--roomy .conv-status .suggestion-group {
+  position: relative;
+  white-space: normal;
+}
+
+.fleet-chat-shape--roomy .conv-status .suggestion-chip-label {
+  color: var(--accent);
+  opacity: 1;
+  max-width: 100%;
+}
+
+.fleet-chat-shape--roomy .conv-status .suggestion-chip-x {
+  position: absolute;
+  right: 100%;
+  padding-inline: 5px;
+  margin-right: 0;
+  color: var(--text-muted);
+  opacity: var(--ui-tone-rest);
 }
 
 /* Its hidden source comes before a longer message's first block. A gap left
@@ -421,10 +507,13 @@ body.power-light-mode .fleet-chat-shape--roomy .chat-line:not(.semantic-operatio
 }
 
 .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) pre {
-  border-radius: 12px;
-  padding: 12px 14px;
-  font-size: var(--fleet-font-secondary);
+  padding: 6px 0;
+  font-size: var(--fleet-font-body);
   overflow-x: auto;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log pre code {
+  font-size: inherit;
 }
 
 /* A chat that fills the screen has nothing to maximize, and its filter is in
@@ -581,34 +670,51 @@ body.conv-chat-active #voice-hud {
 .conv-composer-capsule {
   width: min(700px, 100%);
   margin: 0 auto;
-  background: var(--conv-surface);
-  border: 1px solid var(--conv-border);
+  border: 1px solid color-mix(in srgb, var(--text-muted) 30%, transparent);
   border-radius: 26px;
-  padding: 6px 7px 6px 7px;
-  box-shadow: var(--conv-composer-shadow);
+  padding: 6px 7px;
   box-sizing: border-box;
   position: relative;
 }
 
-/* Over the last lines, so its coming and going moves nothing. */
-.fleet-chat-shape--roomy .conv-composer-capsule .conv-to-bottom {
+.fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
   position: absolute;
-  bottom: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 20;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
+  right: max(0px, (100% - 700px) / 2 - var(--conv-gutter));
+  bottom: 0;
+  width: var(--conv-gutter);
+  height: 44px;
   padding: 0;
-  border: 1px solid var(--conv-pill-border);
-  border-radius: 999px;
-  background: var(--conv-pill-bg);
-  color: var(--conv-text);
-  box-shadow: var(--conv-pill-shadow);
-  cursor: pointer;
+  color: var(--text-muted);
+  opacity: 1;
+  touch-action: manipulation;
+}
+
+@media (pointer: coarse), (max-width: 520px) {
+  /* Use the space around the line for the tap without moving its text. */
+  .fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work > .activity-header {
+    min-height: 44px;
+    margin-block: -6px;
+    position: relative;
+    touch-action: manipulation;
+  }
+}
+
+@media (max-width: 520px) {
+  .fleet-chat-shape--roomy {
+    --conv-gutter: 20px;
+  }
+
+  .fleet-chat-shape--roomy .fleet-chat-body {
+    margin-bottom: 32px;
+  }
+
+  .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
+    width: 44px;
+    padding-top: 8px;
+    bottom: -36px;
+    right: calc(50% - 22px);
+    z-index: 1;
+  }
 }
 
 .conv-composer-row {
@@ -655,11 +761,6 @@ body.conv-chat-active #voice-hud {
   border: 0;
   font-weight: inherit;
   background: transparent;
-}
-
-.conv-traffic {
-  grid-template-columns: repeat(4, auto);
-  margin: 6px;
 }
 
 .conv-composer-field-slot {
@@ -711,67 +812,51 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-text-muted);
   cursor: pointer;
   flex-shrink: 0;
-  transition: background 120ms ease, color 120ms ease, opacity 120ms ease;
 }
 
-@media (hover: hover) {
-  .conv-slot-btn:hover:not(:disabled) {
-    background: var(--conv-surface-2);
-    color: var(--conv-text);
-  }
-}
-
-.conv-send-btn {
-  background: var(--conv-send-bg);
-  color: var(--conv-send-fg);
-}
-
-@media (hover: hover) {
-  .conv-send-btn:hover:not(.is-empty, :disabled) {
-    background: var(--conv-send-bg);
-    color: var(--conv-send-fg);
-    opacity: 0.88;
-  }
-}
-
-.conv-send-btn.is-empty,
-.conv-send-btn:disabled {
-  background: var(--conv-surface-2);
-  color: var(--conv-text-faint);
-  opacity: 0.85;
-  cursor: default;
-}
-
-/* Listening shows in the microphone and nowhere else: the theme's accent, and
-   inside its own circle a faint, slow measure of what it hears. */
-.conv-mic-btn {
-  position: relative;
-}
-
-.conv-mic-btn::before {
-  content: '';
-  position: absolute;
-  inset: 3px;
-  border-radius: 999px;
-  background: var(--conv-accent);
-  opacity: 0;
-  transform: scale(calc(0.55 + 0.45 * var(--mic-level, 0)));
-  transition: transform 500ms ease-out, opacity 300ms ease;
-  pointer-events: none;
-}
-
-.conv-mic-btn.is-listening {
+.conv-send-btn, .conv-mic-btn.is-listening {
   color: var(--conv-accent);
 }
 
-@media (hover: hover) {
-  .conv-mic-btn.is-listening:hover:not(:disabled) {
-    color: var(--conv-accent);
-  }
+.conv-send-btn.is-empty {
+  color: var(--conv-text-faint);
 }
 
-.conv-mic-btn.is-listening::before {
-  opacity: 0.14;
+.conv-send-btn:disabled {
+  cursor: default;
+}
+
+/* Keep the field mounted and sized by its draft. The trace replaces only
+   the placeholder, or sits below the text when there is already a draft. */
+.conv-composer-field-slot:has(.conv-wave) textarea::placeholder {
+  opacity: 0;
+}
+
+.conv-wave {
+  position: absolute;
+  display: flex;
+  justify-content: space-between;
+  width: min(100%, 180px);
+  height: 16px;
+  pointer-events: none;
+  color: var(--conv-text-muted);
+}
+
+.conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-wave {
+  height: 8px;
+  bottom: -4px;
+}
+
+.conv-wave > span {
+  flex: 0 1 2px;
+  background: currentColor;
+  border-radius: 1px;
+  transform: scaleY(0.12);
+  transition: transform 250ms linear;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .conv-wave > span { transition: none; }
 }
 
 /* In the space under the row, so it moves nothing. */
@@ -796,10 +881,6 @@ body.conv-chat-active #voice-hud {
 
   .fleet-chat-shape--roomy .fleet-chat-input-area {
     padding: 4px 18px 14px !important;
-  }
-
-  .fleet-chat-shape--roomy .chat-line:not(.semantic-operation-body *) {
-    width: calc(100% - 40px);
   }
 
   .conv-activity-wrap {

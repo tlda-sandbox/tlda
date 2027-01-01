@@ -1,4 +1,4 @@
-// Turning the microphone on changes the microphone, and nothing else.
+// Turning on the microphone leaves the message, controls and transcript in place.
 //
 // The row used to give way to a bar of moving waves, and the button beside it
 // jumped (Dec 31). So every frame is read, from before the press until after
@@ -17,7 +17,7 @@ const until = async (check, ms = 10_000) => {
 }
 
 export const id = 'microphone'
-export const title = 'Turning the microphone on changes nothing but the microphone'
+export const title = 'Dictation leaves the message, controls and transcript in place'
 export const screens = ['laptop', 'ipad', 'iphone']
 export const SETTINGS = { standard: { label: 'standard settings' } }
 
@@ -33,7 +33,7 @@ export async function prepare({ copy, appDir, dir }) {
 const MIC = '.fleet-composer-mic-toggle, .conv-mic-btn'
 
 // Runs in the page: what changed, frame by frame, outside the microphone.
-function watchChat({ panel, mic, paint }) {
+export function watchChat({ panel, mic, paint }) {
   const root = document.querySelector(panel)
   const name = item => `${item.tagName.toLowerCase()}${typeof item.className === 'string' && item.className ? '.' + item.className.trim().split(/\s+/).slice(0, 2).join('.') : ''}`
   const read = () => {
@@ -41,6 +41,8 @@ function watchChat({ panel, mic, paint }) {
     for (const item of [root, ...root.querySelectorAll('*'), ...document.querySelectorAll('#voice-hud')]) {
       // A finger on a chat brings up its panel buttons, whatever it presses.
       if (item.closest(mic) || item.closest('.fleet-btn-group')) continue
+      // The trace and cancel glyph change. Their field and button still count.
+      if (item.closest('.conv-wave, .conv-add-btn svg')) continue
       const box = item.getBoundingClientRect()
       const style = getComputedStyle(item)
       if (!box.width || !box.height || style.visibility === 'hidden' || style.opacity === '0') continue
