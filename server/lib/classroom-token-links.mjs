@@ -6,6 +6,9 @@
 // styling and no figures. The page's relative links carry the same token the
 // page itself was opened with, which reveals nothing the address did not.
 
+import { snapshotResources } from '../../shared/html-snapshot-resources.mjs'
+
+const { cssUrlTokens } = snapshotResources(null, null)
 const ABSOLUTE = /^(?:[a-z][a-z0-9+.-]*:|\/\/|\/|#|\?)/i
 
 function withToken(link, token) {
@@ -42,7 +45,14 @@ export function carryClassroomTokenOnRelativeImports(js, token) {
  */
 export function carryClassroomTokenInStylesheet(css, token) {
   if (!token) return css
-  return String(css)
-    .replace(/url\(\s*(["']?)([^"')]+)\1\s*\)/g, (whole, quote, link) => `url(${quote}${withToken(link.trim(), token)}${quote})`)
+  // Read as CSS reads it: a picture written into the stylesheet is one url(),
+  // whatever it has inside it.
+  const text = String(css)
+  let out = '', end = 0
+  for (const url of cssUrlTokens(text)) {
+    out += text.slice(end, url.start) + `url(${url.quote}${withToken(url.ref.trim(), token)}${url.quote})`
+    end = url.end
+  }
+  return (out + text.slice(end))
     .replace(/(@import\s+)(["'])([^"']+)\2/g, (whole, keyword, quote, link) => `${keyword}${quote}${withToken(link, token)}${quote}`)
 }

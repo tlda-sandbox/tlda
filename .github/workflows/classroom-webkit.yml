@@ -1,4 +1,4 @@
-name: Classroom in Safari's engine
+name: A whole class, with the real homework and in Safari's engine
 
 # A made-up class, from joining to getting homework back, at the sizes students hold.
 on:
@@ -45,6 +45,18 @@ jobs:
       - name: On iPhones
         if: ${{ !cancelled() }}
         run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPhone 13' node --import tsx tests/classroom-whole-term.browser.mjs --shots "$(mkdir -p shots/iphone && echo shots/iphone)"
+      # Made-up pages are simpler than the real ones: one fault that kept graders
+      # from marking anything showed only on a real homework.
+      - name: The real first homework
+        if: ${{ !cancelled() }}
+        run: |
+          node tests/helpers/copy-homework-page.mjs https://qtm285.github.io/test-site homework-conditioning "$RUNNER_TEMP/site"
+          npx playwright install chromium
+          for browser in chromium webkit; do
+            mkdir -p shots/real-$browser
+            TLDA_TEST_BROWSER=$browser TLDA_TEST_DEVICE='iPad (gen 7)' node --import tsx tests/classroom-whole-term.browser.mjs --publication "$RUNNER_TEMP/site" \
+              --page homework/homework-conditioning.html --answer ans-exr-five-people --shots shots/real-$browser
+          done
       - name: Two devices at once, on iPads
         if: ${{ !cancelled() }}
         run: TLDA_TEST_BROWSER=webkit TLDA_TEST_DEVICE='iPad (gen 7)' node --import tsx --test tests/homework-in-two-places.browser.mjs

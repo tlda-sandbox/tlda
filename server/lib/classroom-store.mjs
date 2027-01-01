@@ -244,10 +244,11 @@ export class ClassroomStore {
         pressed_at TEXT
       );
       -- Which press of the button made each one, or found it here already: a
-      -- press sent again after a lost answer gets the same answer.
+      -- press sent again after a lost answer gets the same answer. 'began_at' is
+      -- when it first began to arrive, which decides which work is the newest.
       CREATE TABLE IF NOT EXISTS hand_in_presses (
         press TEXT NOT NULL, student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
-        archive_file TEXT NOT NULL, PRIMARY KEY (student_id, press)
+        archive_file TEXT NOT NULL, began_at TEXT NOT NULL, PRIMARY KEY (student_id, press)
       );
       CREATE INDEX IF NOT EXISTS idx_hand_ins_student ON hand_ins(assignment_id, student_id, submitted_at);
       INSERT OR IGNORE INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title)
@@ -1065,14 +1066,17 @@ export class ClassroomStore {
       if (archiveFile) {
         // The same press again is the same hand-in, sent by somebody whose first
         // answer was lost: its receipt stands and nothing is reset, even when
-        // another has come in since. So are the same bytes as the newest.
-        const handIns = this.handIns(assignmentId, studentId), [latest] = handIns
-        const again = handIns.find(handIn => handIn.sha256 === sha256 && handIn.presses.includes(press)) || (sha256 && latest?.sha256 === sha256 && latest)
-        this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile)
+        // another has come in since. So are the same bytes as the current one.
+        const handIns = this.handIns(assignmentId, studentId)
+        const inPlace = this.db.prepare('SELECT archive_file AS archiveFile FROM submissions WHERE assignment_id=? AND student_id=?').get(assignmentId, studentId)?.archiveFile
+        const current = handIns.find(handIn => handIn.archiveFile === inPlace)
+        const again = handIns.find(handIn => handIn.sha256 === sha256 && handIn.presses.includes(press)) || (sha256 && current?.sha256 === sha256 && current)
+        this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile, submittedAt)
         if (again) return { ...this.getSubmission(assignmentId, studentId), submittedAt: again.submittedAt, archiveFile: again.archiveFile, pagePath: again.pagePath, title: again.title }
         this.#recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt })
-        // One that began to arrive earlier but took longer is kept, and is not the newest.
-        if (latest?.submittedAt > submittedAt) return { ...this.getSubmission(assignmentId, studentId), submittedAt, archiveFile, pagePath, title }
+        // One that began to arrive before the current one was last handed in, but
+        // took longer, is kept and does not take its place.
+        if (current && this.#lastHandedIn(current) > submittedAt) return { ...this.getSubmission(assignmentId, studentId), submittedAt, archiveFile, pagePath, title }
       }
       this.db.prepare(`INSERT INTO submissions(assignment_id,student_id,content_ref,submitted_at,grading_status,answer_ids,page_path,title,archive_file)
         VALUES (?,?,?,?, 'ungraded', ?, ?, ?, ?) ON CONFLICT(assignment_id,student_id) DO UPDATE SET
@@ -1194,7 +1198,7 @@ export class ClassroomStore {
   keepOddHandIn({ archiveFile, assignmentId, studentId, contentRef, pagePath = null, title = null, sha256, problem, pressedAt = null, press = null, submittedAt = new Date().toISOString() }) {
     return this.db.transaction(() => {
       const again = this.db.prepare('SELECT archive_file AS archiveFile,submitted_at AS submittedAt FROM hand_ins WHERE student_id=? AND assignment_id=? AND sha256=? AND problem IS NOT NULL').get(studentId, assignmentId, sha256)
-      this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile)
+      this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile, submittedAt)
       if (again) return again
       this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,problem,pressed_at)
         VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, problem, pressedAt)
@@ -1235,8 +1239,14 @@ export class ClassroomStore {
       VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0, pressedAt)
   }
 
-  #rememberPress(press, studentId, archiveFile) {
-    if (press) this.db.prepare('INSERT OR IGNORE INTO hand_in_presses(press,student_id,archive_file) VALUES (?,?,?)').run(press, studentId, archiveFile)
+  #rememberPress(press, studentId, archiveFile, beganAt) {
+    if (press) this.db.prepare('INSERT OR IGNORE INTO hand_in_presses(press,student_id,archive_file,began_at) VALUES (?,?,?,?)').run(press, studentId, archiveFile, beganAt)
+  }
+
+  /** When a hand-in was last handed in on purpose: its own time, or that of a later press of the same work. */
+  #lastHandedIn({ archiveFile, submittedAt }) {
+    const { last } = this.db.prepare('SELECT MAX(began_at) AS last FROM hand_in_presses WHERE archive_file=?').get(archiveFile)
+    return last > submittedAt ? last : submittedAt
   }
 
   #pressesOf(archiveFile) {
