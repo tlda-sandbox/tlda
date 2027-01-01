@@ -168,7 +168,7 @@ import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposal
 import { admitDaemonHeartbeat } from './lib/daemon-heartbeat-admission.mjs'
 import { annotateIdleFreshness } from './lib/trusted-idle-freshness.mjs'
 import { trustedIdleEntry } from './lib/trusted-idle.mjs'
-import projectRoutes from './routes/projects.mjs'
+import projectRoutes, { projectReadFilter } from './routes/projects.mjs'
 import { createInFlightRequestTracker } from './lib/in-flight-request-tracker.mjs'
 import { attachProjectInfoObservation } from './lib/http-project-info-observation.mjs'
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
@@ -8038,11 +8038,14 @@ async function proposalReached(name, revision) {
   const git = await lifecycle.gitRepository()
   return git.isAncestor(revision, await git.head(name))
 }
-app.locals.projectSyncHealth = name => computeProjectSyncHealth(name, {
-  bindings: sourceBindingsForProject(name),
+const syncCheck = name => ({
   connected: daemonKey => daemonConnections.has(daemonKey),
   askDaemon: (daemonKey, project) => sendDaemonEphemeral(daemonKey, 'project-git-remote', { project, operation: 'sync-state' }, { timeoutMs: 10000 }),
   reached: revision => proposalReached(name, revision),
+})
+app.locals.projectSyncHealth = name => computeProjectSyncHealth(name, {
+  ...syncCheck(name),
+  bindings: sourceBindingsForProject(name),
   keptPublications: () => keptPublicationTransactions(name),
 })
 app.locals.projectsSyncHealth = names => computeProjectsSyncHealth(names, {
@@ -8061,6 +8064,51 @@ app.locals.mintableProjectNames = async (userId, machine = null) => {
   const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
+}
+async function mintCheckout(caller, { machine = null, project, revision: selected, apply, model, claudeCenter, operationId }) {
+  const metadata = await readProject(project)
+  if (!metadata || metadata.name !== project || metadata.archived || metadata.sourceOwner) {
+    throw new Error(`${project} needs an active project with its own source checkout.`)
+  }
+  assertProjectRestored(metadata)
+  if (apply) await requireTeachingOperation('relink', { target: project })
+  const documentRoots = (metadata.documentRoots || []).map(root => typeof root === 'string' ? root : root.path)
+  if (!documentRoots.length) throw new Error(`${project} has no declared document roots to link.`)
+  const git = await (await sourceLifecycleStore(project, { existingProject: metadata })).gitRepository()
+  const revision = await git.head(project)
+  if (!revision) throw new Error(`${project} has no hosted source revision.`)
+  if (apply && selected !== revision) throw new Error(`${project} now has revision ${revision}. Select the new revision before cloning.`)
+  const route = machine === 'cloud' ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
+  if (!route) throw new Error('Cloud agents have no checkout.')
+  const key = `${route.machine_id}:${route.env_name}`
+  if (apply) {
+    if (machine !== key || !operationId) throw new Error('Select a machine and revision before cloning.')
+    const requester = { id: caller.id, human: !!caller.human, name: caller.friendly_name }
+    const reply = await sendDaemonEphemeral(key, 'mint-checkout', {
+      project, documentRoots, revision, model, claudeCenter, requester, operationId,
+    }, { timeoutMs: 120000 })
+    if (!reply?.ok || reply.project !== project || reply.revision !== revision || !reply.bindingId ||
+      !sourceBindingsForProject(project).some(b => b.daemonKey === key && b.bindingId === reply.bindingId)) {
+      throw new Error(reply?.error || `${key} did not confirm a linked checkout for ${project} at ${revision}.`)
+    }
+    return { machine: key, revision, linked: true }
+  }
+  const { date } = await git.readCommitMeta(revision)
+  if (!date) throw new Error(`Could not read the commit time for ${revision}.`)
+  const preview = await sendDaemonEphemeral(key, 'mint-checkout-preview', { project, documentRoots }, { timeoutMs: 10000 })
+  if (!preview?.ok) throw new Error(preview?.error || `${key} did not confirm a clone folder.`)
+  const check = syncCheck(project)
+  const others = await Promise.all(sourceBindingsForProject(project).filter(b => b.daemonKey !== key).map(async binding => {
+    const health = await computeProjectSyncHealth(project, {
+      ...check, bindings: [binding],
+      askDaemon: async (...args) => {
+        const state = await check.askDaemon(...args)
+        return state?.state === 'saving' ? { state: 'unknown' } : state
+      },
+    })
+    return { machine: binding.daemonKey, sync: health.sync }
+  }))
+  return { machine: key, revision, date, existing: preview.existing, others }
 }
 app.locals.projectPickerParents = () => {
   const parents = {}
@@ -9546,6 +9594,28 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  // A checkout and its subsequent durable spawn must belong to the same
+  // signed-in person, including on replay. Check before storing a guest or
+  // returning a result recorded on another connection.
+  if (type === 'mint-checkout' || (type === 'spawn' && msg.checkoutUser)) {
+    const request = access?.request
+    const humanId = ws._tldaHumanId
+    if (!humanId || ws._tldaAgentId || ws._tldaGuest || msg.checkoutUser !== humanId ||
+        !request || resolveIdentity(extractToken(request))?.kind !== 'operator' ||
+        typeof msg.project !== 'string' || !projectReadFilter(request, app.locals)(msg.project)) {
+      if (id) sendFleetResponseFrame(ws, { id, error: 'Cloning requires the signed-in person who selected this project and access to its source.' })
+      return
+    }
+    const caller = await fleetStore.getAgent(humanId)
+    if (!caller?.human || caller.dead) {
+      if (id) sendFleetResponseFrame(ws, { id, error: 'Cloning requires a registered person.' })
+      return
+    }
+    if (type === 'mint-checkout') {
+      try { reply(await mintCheckout(caller, msg)) } catch (e) { error(e) }
+      return
+    }
+  }
   try { await guestPeople.beforeMessage(ws, type) } catch (e) { error(e); return }
   if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
     if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })

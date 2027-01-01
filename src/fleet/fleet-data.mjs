@@ -884,10 +884,20 @@ export function respawnAgent(id) {
   return browserFleetTransport.durable('spawn', { agent: id, respawn: true })
 }
 
+export async function requestMintCheckout(checkoutUser, payload) {
+  if (!checkoutUser || checkoutUser !== _humanId || checkoutUser !== _socketHumanId || _ws?.readyState !== 1) {
+    throw new Error('Select the project again when signed in and connected to Fleet.')
+  }
+  return browserFleetTransport.ephemeral('mint-checkout', { ...payload, checkoutUser }, { idleTimeoutMs: 130000, deadlineMs: 130000 })
+}
+
 // `machine`: a connected daemon key the person chose; omitted, the usual route.
-export function spawnAgent(model, project, name, options = {}, { force = false, machine = /** @type {string | null} */ (null), claudeCenter = /** @type {string | null} */ (null) } = {}) {
+export function spawnAgent(model, project, name, options = {}, { force = false, machine = /** @type {string | null} */ (null), claudeCenter = /** @type {string | null} */ (null), operationId = /** @type {string | undefined} */ (undefined), checkoutUser = /** @type {string | undefined} */ (undefined) } = {}) {
+  if (checkoutUser && (checkoutUser !== _humanId || checkoutUser !== _socketHumanId)) {
+    return Promise.reject(new Error('The person logged in changed during the checkout. No agent was started.'))
+  }
   const modelOptions = options && typeof options === 'object' && !Array.isArray(options) ? options : {}
-  return browserFleetTransport.durable('spawn', { fresh: true, model, ...(project ? { project } : {}), ...(name ? { name } : {}), ...modelOptions, ...(force ? { force: true } : {}), ...(machine ? { machine } : {}), ...(claudeCenter ? { claudeCenter } : {}) })
+  return browserFleetTransport.durable('spawn', { fresh: true, model, ...(project ? { project } : {}), ...(name ? { name } : {}), ...modelOptions, ...(force ? { force: true } : {}), ...(machine ? { machine } : {}), ...(claudeCenter ? { claudeCenter } : {}), ...(checkoutUser ? { checkoutUser } : {}) }, operationId ? { operationId } : {})
 }
 
 // A cloud launch spends a provider session. Never queue it, wait for a
@@ -1296,6 +1306,7 @@ function writeBrowserDurableOutbox(rows) {
 }
 
 function requiredSocketHuman(operation, payload) {
+  if (operation === 'spawn' && payload.checkoutUser) return payload.checkoutUser
   if (operation === 'prefs-set' && (payload.key === DECK_DEPTH_PREF || isReview(payload.key))) return payload.user
   if (operation === 'report-close' && payload.choiceAnswer) return payload.agent
   return null

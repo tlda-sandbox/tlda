@@ -2366,6 +2366,16 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     // contract has to look at.
     projectRemoteUrl,
     assertCanBindSource,
+    // A checkout materialized at the accepted head already holds the
+    // proposal. Open its ordinary watcher without a seed push or a settle.
+    async watchAcceptedCheckout(project, sourceDir) {
+      const item = record(project)
+      if (!item || item.sourceDir !== sourceDir || (ownsSourceDir && !ownsSourceDir(sourceDir))) {
+        throw new Error(`${project}: this daemon does not own the binding at ${sourceDir}`)
+      }
+      const runtime = await start(item, { prepareOnly: true })
+      if (!runtimeIsActive(runtime)) throw cancelledStart(project)
+    },
     bindSource,
     unbindSource,
     renameDirectory,

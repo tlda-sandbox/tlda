@@ -33,7 +33,7 @@ export function normalizeSpawnRelayInput(msg = {}) {
     'for',
     // Transport/composition metadata belongs to the server operation, never to
     // the model option namespace validated by the daemon.
-    'delegate', 'operation_id', 'fleet_operation', 'id',
+    'delegate', 'operation_id', 'fleet_operation', 'id', 'checkoutUser',
     // Ignored, not accepted: prevent a stale mint caller from forwarding labels
     // to the daemon as model options.
     'labels',

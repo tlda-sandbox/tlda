@@ -1200,7 +1200,15 @@ export async function fetchSharedDocs(): Promise<Array<{ doc: string; title: str
  * changes; this re-fetches `/api/projects` on that event so the spawn form's
  * project list updates without a manual reload.
  */
-export interface FleetProjectChoice { name: string; title?: string; pickerParent?: string | null; archived?: boolean }
+export interface FleetMachineProject {
+  name: string
+  title?: string
+  local: boolean
+  here: boolean
+  canStart: boolean
+  reason?: string
+}
+export interface FleetProjectChoice extends Partial<FleetMachineProject> { name: string; pickerParent?: string | null; archived?: boolean }
 
 function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
   const [projects, setProjects] = useState<FleetProjectChoice[]>([])
@@ -1219,7 +1227,7 @@ function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string
     if (mintUserId !== undefined && !mintUserId) { setProjects([]); setLoading(false); setError(''); return }
     setLoading(true)
     setError('')
-    const query = mintUserId ? `?purpose=mint&user=${encodeURIComponent(mintUserId)}${mintMachine ? `&machine=${encodeURIComponent(mintMachine)}` : ''}` : ''
+    const query = mintUserId ? `?purpose=mint&include=checkout&user=${encodeURIComponent(mintUserId)}${mintMachine ? `&machine=${encodeURIComponent(mintMachine)}` : ''}` : ''
     return fetch(`/api/projects${query}`)
       .then(async r => {
         const data = await r.json()
@@ -1229,7 +1237,8 @@ function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string
       .then((data: any) => {
         if (request !== requestId.current) return
         const list = Array.isArray(data) ? data : (data.projects || [])
-        setProjects(list.map((p: any) => ({ name: p.name, title: p.title, pickerParent: p.pickerParent, archived: p.archived }))
+        setProjects(list.map(({ name, title, pickerParent, archived, local, here, canStart, reason }: FleetProjectChoice) =>
+          ({ name, title, pickerParent, archived, local, here, canStart, reason }))
           .sort((a: FleetProjectChoice, b: FleetProjectChoice) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       })
       .catch(e => { if (request === requestId.current) { setError(e.message); console.warn('[fleet] projects fetch failed:', e.message) } })

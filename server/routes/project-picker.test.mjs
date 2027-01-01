@@ -52,6 +52,12 @@ test('pickers derive grouping from bindings, filter mint targets, and preserve r
     assert.equal(restricted.some(row => row.name === 'course'), false)
     assert.equal(restricted.find(row => row.name === 'chapter').pickerParent, null)
     assert.deepEqual((await read('?purpose=mint&user=reader')).map(row => row.name), ['chapter'])
+    const choices = await read('?purpose=mint&include=checkout&user=reader&machine=air%3Atesting')
+    assert.deepEqual(choices.map(row => [row.name, row.local, row.canStart]).sort(), [
+      ['chapter', false, false], ['outside', true, true],
+    ])
+    assert.equal(choices.find(row => row.name === 'chapter').pickerParent, null)
+    assert.deepEqual((await read('?purpose=mint&include=checkout&user=reader&machine=cloud')).map(row => row.name), ['chapter'])
     app.locals.mintableProjectNames = async () => { throw new Error('No connected mint machine') }
     const failed = await fetch(base + '?purpose=mint&user=reader')
     assert.equal(failed.status, 409)
