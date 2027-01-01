@@ -87,7 +87,7 @@ export function NewVersionNotice() {
   // Keep the composer's focus without cancelling the tap that triggers click on iOS.
   return <button
     type="button"
-    className="new-version-notice"
+    className={`new-version-notice${projectName ? ' new-version-notice--document' : ''}`}
     title="Reload to get it"
     aria-busy={checking || undefined}
     disabled={checking}

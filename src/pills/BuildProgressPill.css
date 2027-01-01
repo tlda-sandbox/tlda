@@ -1,7 +1,17 @@
+:root {
+  --build-stamp-font-size: 10px;
+  --build-stamp-font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+  --build-stamp-color: rgba(0, 0, 0, 0.2);
+}
+
+html[data-theme="dark"] {
+  --build-stamp-color: rgba(255, 255, 255, 0.15);
+}
+
 .build-progress-text {
-  font-size: 10px;
-  font-family: -apple-system, BlinkMacSystemFont, sans-serif;
-  color: rgba(0, 0, 0, 0.2);
+  font-size: var(--build-stamp-font-size);
+  font-family: var(--build-stamp-font-family);
+  color: var(--build-stamp-color);
   pointer-events: none;
   white-space: nowrap;
 }
@@ -9,10 +19,6 @@
 .build-progress-text.clickable {
   pointer-events: all;
   cursor: pointer;
-}
-
-html[data-theme="dark"] .build-progress-text {
-  color: rgba(255, 255, 255, 0.15);
 }
 
 /* Structured queue panel: same placement and weight as the warning list. */
