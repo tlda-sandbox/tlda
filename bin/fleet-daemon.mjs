@@ -1985,6 +1985,7 @@ async function examineOneNeverJoinedRow(facts, source, liveSessionSet = null) {
         tmuxArgs: TMUX_ARGS,
         tmuxSocket: TMUX_SOCKET,
         projectsBase: claudeProjectsBaseForConfig(full.launchRecipe?.config || {}),
+        accounts: full.launchRecipe?.config?.accounts,
         processOwnedOnly: true,
       })
     } : null,
@@ -2310,6 +2311,7 @@ daemonMintCore = createDaemonMintCore({
       // Read only by the claude adapter's exact session-file lookup; every other
       // resolver ignores the extra argument, like processOwnedOnly below.
       projectsBase: claudeProjectsBaseForConfig(params.config || {}),
+      accounts: params.config?.accounts,
       processOwnedOnly: true,
       deadlineMs: getMintRegistrationDeadlineMs(),
       isProcessAlive: () => mintProcessAlive({ processState: processFact }),
@@ -2892,6 +2894,7 @@ async function rpcWake(params = {}, { cause = 'unstated', local = false, notice 
       tmuxArgs: TMUX_ARGS,
       tmuxSocket: TMUX_SOCKET,
       projectsBase: claudeProjectsBaseForConfig(facts.launchRecipe?.config || {}),
+      accounts: facts.launchRecipe?.config?.accounts,
       processOwnedOnly: true,
       deadlineMs: getMintRegistrationDeadlineMs(),
       isProcessAlive: () => mintProcessAlive(facts),
