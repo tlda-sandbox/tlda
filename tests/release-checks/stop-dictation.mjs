@@ -69,7 +69,7 @@ export async function checkFailedMicStop({ page, field, mic, press, speech, hold
     await page.waitForFunction(() => window.__checksStopDictation.read().failures === 1)
     await page.getByText('mic unavailable — tap to retry', { exact: true }).first().waitFor()
     await press(mic)
-    const stop = page.locator('.fleet-voice-strip[data-voice-strip="stop"]:visible').filter({ hasText: 'mic unavailable — tap again to stop' }).first()
+    const stop = page.getByRole('button', { name: 'mic unavailable — tap again to stop', exact: true }).first()
     await stop.waitFor()
     await page.waitForFunction(hold => {
       const state = window.__checksStopDictation.read()

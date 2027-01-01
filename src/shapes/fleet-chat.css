@@ -537,6 +537,14 @@ body.phone-mode .fleet-composer-line .fleet-composer-scale-inner {
   user-select: none;
   -webkit-user-select: none;
 }
+button.fleet-voice-strip {
+  appearance: none;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  font-family: inherit;
+  touch-action: manipulation;
+}
 .fleet-voice-strip[data-voice-strip='resume'],
 .fleet-voice-strip[data-voice-strip='stop'],
 .fleet-voice-strip[data-voice-strip='details'] {

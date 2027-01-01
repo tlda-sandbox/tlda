@@ -1750,15 +1750,17 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
     })
   }, [statusKeysStr])
 
+  const VoiceStatusElement = voiceStatus?.action ? 'button' : 'span'
   const voiceStatusEl = voiceStatus ? (
-    <span
+    <VoiceStatusElement
       className="fleet-voice-strip"
       data-voice-strip={voiceStatus.action ?? 'info'}
       title={voiceStatus.title ?? undefined}
-      onPointerDown={voiceStatus.action ? (e) => {
+      type={voiceStatus.action ? 'button' : undefined}
+      onPointerDown={voiceStatus.action ? (e) => e.stopPropagation() : undefined}
+      onMouseDown={voiceStatus.action ? (e) => {
         // Keep focus off the textarea so tapping resume/details never opens a
-        // mobile keyboard or steals focus from reading.
-        e.stopPropagation()
+        // mobile keyboard. Cancelling touch pointerdown also loses the tap in WebKit.
         e.preventDefault()
       } : undefined}
       onClick={voiceStatus.action ? (e) => {
@@ -1769,7 +1771,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
       style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
     >
       {voiceStatus.text}
-    </span>
+    </VoiceStatusElement>
   ) : null
 
   return (
