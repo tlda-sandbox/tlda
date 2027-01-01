@@ -85,6 +85,13 @@ test('the waiting line gives the current reason while the same Cancel button sta
     assert.equal(visible[0].textContent, 'gardener moves to Notes ' + line)
     assert.equal(picker.querySelector('.fleet-move-wait ~ button'), cancel)
     assert.equal([...picker.querySelectorAll('button')].some(b => b.textContent === 'Move now'), !waitFor)
+    if (waitFor === 'terminal') {
+      offline = true
+      await act(async () => t.mock.timers.tick(2500))
+      assert.match(picker.querySelector('.fleet-move-wait > [aria-hidden="false"]')!.textContent!, /once it’s been idle a while/)
+      assert.equal(picker.querySelector('.fleet-move-wait ~ button'), cancel)
+      offline = false
+    }
   }
 })
 

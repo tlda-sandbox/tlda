@@ -89,7 +89,7 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
         if (closed) return
         showStatus(answer.move ?? null)
       } catch {
-        if (!closed) setMove(previous => previous && { ...previous, canMoveNow: false })
+        if (!closed) setMove(previous => previous && { ...previous, canMoveNow: false, waitFor: undefined })
       }
       if (!closed) timer = setTimeout(check, 2000)
     }
