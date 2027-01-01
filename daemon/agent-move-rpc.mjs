@@ -57,7 +57,14 @@ export async function validateMove({ project, to }, projectsHere) {
   if (!projectsHere().some(row => row.project === project && realpathSync(row.sourceDir) === to)) throw new Error(`${project} is no longer linked to ${to}.`)
 }
 
-export function createAgentMoveRpc({ store, ledger, projectsHere, planFor, move, cancel, canHibernate, moves = ['claude'] }) {
+function waitingFor(check) {
+  if (check?.reason === 'terminal-attached') return 'terminal'
+  if (check?.reason === 'background-task-open' || check?.reason === 'background-process-open') return 'job'
+  if (check?.reason === 'harness-turn-open' ||
+      (check?.reason === 'local-idle-unconfirmed' && ['thinking', 'compacting'].includes(check.activity))) return 'turn'
+}
+
+export function createAgentMoveRpc({ store, ledger, projectsHere, planFor, move, cancel, checkIdle, moves = ['claude'] }) {
   const movable = fleetId => {
     const facts = store.resolve(fleetId)
     return facts?.launchRecipe?.cwd && !facts.processState?.retired && moves.includes(facts.launchRecipe.kind) ? facts : null
@@ -87,15 +94,16 @@ export function createAgentMoveRpc({ store, ledger, projectsHere, planFor, move,
     'agent-move-status': async ({ fleet_id }) => {
       const before = movable(fleet_id)
       const pending = before?.launchRecipe.move
-      const idle = pending?.state === 'waiting' && await canHibernate(before).catch(() => false)
+      const check = pending?.state === 'waiting' ? await checkIdle(before).catch(() => null) : null
       const facts = movable(fleet_id)
       if (!facts) return {}
       const { move, cwd } = facts.launchRecipe
       if (move?.state === 'moving') return { move: { state: 'moving', project: move.project } }
       const { state, project, error, id } = move || {}
+      const current = state === 'waiting' && id === pending?.id ? check : null
       return {
         saved: state === 'moved' ? project : undefined, cwd, permissionGrant: ledger.get(fleet_id)?.permissionGrant,
-        move: move && { state, project, error, id, canMoveNow: !!idle && id === pending.id },
+        move: move && { state, project, error, id, canMoveNow: current?.held === false && !!current.runtimePid, waitFor: waitingFor(current) },
       }
     },
     'clear-agent-project-move': ({ fleet_id, move_id }) => {

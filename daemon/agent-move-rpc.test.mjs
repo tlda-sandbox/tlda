@@ -16,7 +16,7 @@ function setup(t, facts = {}, refuse = {}) {
   const rpc = createAgentMoveRpc({
     store: { resolve: id => (id === 'fleet:one' ? row : null) },
     ledger: { get: () => ({ permissionGrant: 'reader' }) },
-    canHibernate: async () => false,
+    checkIdle: async () => ({ held: true }),
     projectsHere: () => ['upstairs', 'paper', 'attic', 'gone'].map(project => ({ project, sourceDir: path.join(root, project) })),
     planFor: async ({ to, requester }) => { if (refuse[path.basename(to)]) throw new Error(refuse[path.basename(to)]); calls.push(['plan', path.basename(to), requester.id]); return { permissionGrant: 'writer' } },
     move: async params => { calls.push(['move', params]) },
@@ -93,12 +93,51 @@ test('a stale confirmation and a free status read give the actual grant', async 
   assert.deepEqual(calls, [])
 })
 
+test('only the idle check for this move can offer Move now or explain the wait', async t => {
+  const { row } = setup(t)
+  row.launchRecipe.move = { state: 'waiting', id: 'first', project: 'notes' }
+  let check
+  const rpc = createAgentMoveRpc({
+    store: { resolve: () => row }, ledger: { get: () => null },
+    checkIdle: async () => check(),
+  })
+  const status = async () => (await rpc['agent-move-status']({ fleet_id: 'fleet:one' })).move
+  for (const [decision, waitFor] of [
+    [{ reason: 'harness-turn-open' }, 'turn'],
+    [{ reason: 'local-idle-unconfirmed', activity: 'thinking' }, 'turn'],
+    [{ reason: 'local-idle-unconfirmed', activity: 'compacting' }, 'turn'],
+    [{ reason: 'background-task-open' }, 'job'],
+    [{ reason: 'background-process-open' }, 'job'],
+    [{ reason: 'terminal-attached' }, 'terminal'],
+    [{ reason: 'local-idle-threshold' }],
+    [{ reason: 'local-idle-unconfirmed', activity: 'unknown' }],
+    [{ reason: 'transcript-not-caught-up', activity: 'thinking' }],
+    [{ reason: 'wakeup-scheduled' }],
+  ]) {
+    check = () => ({ held: true, ...decision })
+    const answer = await status()
+    assert.equal(answer.waitFor, waitFor, decision.reason)
+    assert.equal(answer.canMoveNow, false)
+  }
+  check = () => { throw new Error('probe unavailable') }
+  assert.equal((await status()).canMoveNow, false)
+  check = () => ({ held: false })
+  assert.equal((await status()).canMoveNow, false)
+  check = () => ({ held: false, runtimePid: 123 })
+  assert.equal((await status()).canMoveNow, true)
+  check = () => {
+    row.launchRecipe.move = { ...row.launchRecipe.move, id: 'next' }
+    return { held: true, reason: 'terminal-attached' }
+  }
+  assert.equal((await status()).waitFor, undefined)
+})
+
 test('two projects in one checkout do not identify a saved move', async t => {
   const { row } = setup(t)
   const rpc = createAgentMoveRpc({
     store: { resolve: () => row },
     ledger: { get: () => ({ permissionGrant: 'reader' }) },
-    canHibernate: async () => false,
+    checkIdle: async () => ({ held: true }),
     projectsHere: () => ['paper', 'appendix'].map(project => ({ project, sourceDir: row.launchRecipe.cwd })),
   })
   for (const state of ['waiting', null, 'failed']) {

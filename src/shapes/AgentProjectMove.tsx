@@ -8,7 +8,13 @@ import type { FleetMachineProject } from '../fleet-data-adapter'
 
 type MoveProject = FleetMachineProject & { title: string }
 type MoveOptions = { projects: FleetMachineProject[]; uncommitted: string[]; pending?: boolean; move?: ProjectMove }
-type ProjectMove = { state: 'waiting' | 'moving' | 'failed' | 'moved'; project: string; title: string; id?: string; canMoveNow?: boolean; error?: string }
+const waitingLines = {
+  turn: 'when it finishes what it’s doing',
+  job: 'when its background job finishes',
+  terminal: 'once its terminal is closed',
+  idle: 'once it’s been idle a while',
+}
+type ProjectMove = { state: 'waiting' | 'moving' | 'failed' | 'moved'; project: string; title: string; id?: string; canMoveNow?: boolean; waitFor?: keyof typeof waitingLines; error?: string }
 const NOWHERE: MoveOptions = { projects: [], uncommitted: [] }
 
 async function loadMoveOptions(agentId: string): Promise<MoveOptions> {
@@ -200,7 +206,13 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
   const line = () => {
     if (going?.state === 'moving') return <span>{name} is moving to <em>{going.title}</em>…</span>
     if (going?.state === 'waiting') return <>
-      <span>{name} moves to <em>{going.title}</em> once it’s been idle a while</span>
+      <span className="fleet-move-wait">
+        {Object.entries(waitingLines).map(([reason, line]) => (
+          <span key={reason} aria-hidden={reason !== (going.waitFor ?? 'idle')}>
+            {name} moves to <em>{going.title}</em> {line}
+          </span>
+        ))}
+      </span>
       <span>{!move.busy && going.canMoveNow ? act('Move now', move.now) : <span aria-hidden="true" style={{ visibility: 'hidden' }}>Move now</span>}</span>
       <button type="button" className="fleet-unread-rail-act" disabled={move.busy} onClick={(e) => { stopEventPropagation(e); move.cancel() }}>Cancel</button>
       {problem && <span role="alert">{problem}</span>}

@@ -3136,10 +3136,7 @@ const agentMoveRpc = createAgentMoveRpc({
   projectsHere,
   ledger: permissionLedger,
   cancel: agentMoves.cancel,
-  canHibernate: async facts => {
-    const check = await guardAutomaticHibernation({ agentId: facts.fleetId, tmuxSession: facts.processState.tmux_session, thresholdSeconds: 5 })
-    return check.held === false && !!check.runtimePid
-  },
+  checkIdle: facts => guardAutomaticHibernation({ agentId: facts.fleetId, tmuxSession: facts.processState.tmux_session, thresholdSeconds: 5 }),
   planFor: ({ facts, to, requester }) => {
     const config = readDaemonConfigForCwd(to)
     claudeSessionHome(facts, to, config)

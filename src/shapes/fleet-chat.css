@@ -382,6 +382,11 @@
   text-wrap: balance;
 }
 
+/* Reserve the tallest explanation so Cancel stays under the pointer. */
+.fleet-chat-shape .fleet-move-wait { display: grid; min-width: 0; }
+.fleet-chat-shape .fleet-move-wait > span { grid-area: 1 / 1; }
+.fleet-chat-shape .fleet-move-wait > [aria-hidden="true"] { visibility: hidden; }
+
 .fleet-chat-shape .fleet-move-heading {
   display: flex;
   align-items: baseline;

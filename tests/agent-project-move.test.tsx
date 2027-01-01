@@ -18,7 +18,7 @@ const hooks = registerHooks({
     return nextResolve(specifier, context)
   },
 })
-const waiting = { state: 'waiting', id: 'one', project: 'notes', title: 'Notes', canMoveNow: true }
+const waiting = { state: 'waiting', id: 'one', project: 'notes', title: 'Notes', canMoveNow: true, waitFor: undefined as string | undefined }
 const calls: string[] = []
 let saved = false
 let offline = false
@@ -31,7 +31,7 @@ Object.assign(globalThis, {
       uncommitted: [], move: saved ? waiting : null,
     }
     if (offline) throw new Error('daemon disconnected')
-    return { move: saved ? waiting : null }
+    return { move: saved ? { ...waiting } : null }
   },
   sendMove: async (type: string, body: { move_id?: string }) => {
     calls.push(type)
@@ -63,6 +63,30 @@ async function press(label: string) {
   assert.ok(button, picker.textContent || label)
   await act(async () => button.click())
 }
+
+test('the waiting line gives the current reason while the same Cancel button stays in place', async t => {
+  saved = true
+  offline = false
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  await mount(t)
+  const cancel = picker.querySelector('.fleet-move-wait ~ button')
+  assert.equal(cancel?.textContent, 'Cancel')
+  for (const [waitFor, line] of [
+    ['turn', 'when it finishes what it’s doing'],
+    ['job', 'when its background job finishes'],
+    ['terminal', 'once its terminal is closed'],
+    [undefined, 'once it’s been idle a while'],
+  ]) {
+    waiting.waitFor = waitFor
+    waiting.canMoveNow = !waitFor
+    await act(async () => t.mock.timers.tick(2500))
+    const visible = picker.querySelectorAll('.fleet-move-wait > [aria-hidden="false"]')
+    assert.equal(visible.length, 1)
+    assert.equal(visible[0].textContent, 'gardener moves to Notes ' + line)
+    assert.equal(picker.querySelector('.fleet-move-wait ~ button'), cancel)
+    assert.equal([...picker.querySelectorAll('button')].some(b => b.textContent === 'Move now'), !waitFor)
+  }
+})
 
 test('Move now has its own operation so an old server cannot mistake it for Hibernate', async t => {
   saved = true
