@@ -6,7 +6,7 @@ import { TARGET_WIDTH } from './layoutConstants'
 import { beginJump } from './canvasJump'
 import { setCameraForApp } from './appCameraMoves'
 import { recordPlaceDeparture } from './placeStack'
-import { cameraShowing, CARD_WIDTH, fitted, viewSettled } from './columns/fitBeside'
+import { cameraShowing, CARD_WIDTH, fitted, rememberEditMove, viewSettled } from './columns/fitBeside'
 
 type AppWindow = Window & {
   __tldaCameraRestoredAt?: number
@@ -74,7 +74,8 @@ async function bringHandleIntoView(handleId: TLShapeId, slotId?: string | null, 
   if (card && card.z < editor.getCamera().z) { beginJump(editor).setCamera(card); return }
   // Both of them where there is room, and otherwise the one asked for.
   const to = w > TARGET_WIDTH * 1.5 ? beside.x : left + TARGET_WIDTH / 2
-  if (comeBack) across = { editor, from: editor.getCamera().x, to: w / 2 - to, z: editor.getCamera().z }
+  if (slotId !== undefined) rememberEditMove(editor, { x: w / 2 - to, z: editor.getCamera().z })
+  else if (comeBack) across = { editor, from: editor.getCamera().x, to: w / 2 - to, z: editor.getCamera().z }
   beginJump(editor).centerOnPoint({ x: to, y: targetY ?? (y + h / 2) })
 }
 
