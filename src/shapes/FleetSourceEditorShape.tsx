@@ -1497,21 +1497,24 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
       const detail = (event as CustomEvent<{
         project?: string
         assetPath?: string
+        latex?: string
         title?: string
         inserted?: boolean
         markdown?: string
       }>).detail
-      if (!detail || detail.inserted || !detail.assetPath) return
+      if (!detail || detail.inserted || (!detail.assetPath && !detail.latex)) return
       if (detail.project && doc?.projectName && detail.project !== doc.projectName) return
       const view = cmViewRef.current
       if (!view || view.state.readOnly) return
       const currentFile = fileRef.current || ''
-      const relPath = computeRelativeAssetPath(currentFile, detail.assetPath)
+      const relPath = detail.assetPath ? computeRelativeAssetPath(currentFile, detail.assetPath) : ''
       const alt = String(detail.title || 'Capture').replace(/[\r\n\[\]]+/g, ' ').trim() || 'Capture'
       const isTex = /\.tex$/i.test(currentFile)
-      const snippet = isTex
-        ? `\\includegraphics[width=0.8\\linewidth]{${relPath.replace(/\.svg$/i, '')}}`
-        : `![${alt}](${relPath})`
+      const snippet = detail.latex
+        ? `$${detail.latex}$`
+        : isTex
+          ? `\\includegraphics[width=0.8\\linewidth]{${relPath.replace(/\.svg$/i, '')}}`
+          : `![${alt}](${relPath})`
       const sel = view.state.selection.main
       const before = sel.from > 0 ? view.state.sliceDoc(sel.from - 1, sel.from) : ''
       const after = sel.to < view.state.doc.length ? view.state.sliceDoc(sel.to, sel.to + 1) : ''

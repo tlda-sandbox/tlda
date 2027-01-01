@@ -556,3 +556,36 @@ export async function insertLibraryReferenceIntoDocument(
   }
   return { inserted: detail.inserted, markdown: detail.markdown }
 }
+
+/** Keep a background handwriting reading with its saved item, marked not checked. */
+export async function attachLibraryTranscription(
+  project: string,
+  itemId: string,
+  latex: string,
+): Promise<void> {
+  const res = await fetch(`/api/projects/${encodeURIComponent(project)}/library/captures/${encodeURIComponent(itemId)}/transcription`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ latex }),
+  })
+  const data = await res.json().catch(() => null) as Record<string, unknown> | null
+  if (!res.ok || !data?.ok) {
+    throw new Error(String(data?.error || `Library transcription failed (HTTP ${res.status})`))
+  }
+}
+
+/**
+ * Insert a saved item's reading into an open document as an equation;
+ * falls back to copying `$latex$` when no editor for the project is open.
+ */
+export async function insertLibraryEquationIntoDocument(
+  project: string,
+  latex: string,
+): Promise<{ inserted: boolean; markdown: string }> {
+  const detail = { project, latex, inserted: false, markdown: `$${latex}$` }
+  window.dispatchEvent(new CustomEvent('tlda-source-editor-insert', { detail }))
+  if (!detail.inserted) {
+    await copyLibraryReference(detail.markdown)
+  }
+  return { inserted: detail.inserted, markdown: detail.markdown }
+}

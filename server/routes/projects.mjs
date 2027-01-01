@@ -95,7 +95,7 @@ import { materializeRecordingAudioClip } from '../lib/recording-audio-clip.mjs'
 import { isManagedSourcePath, normalizeSourceManifest, referencedRootsFromPaths, sourceManifestContext } from '../../shared/source-manifest.mjs'
 import historyRoutes, { proseOriginReader } from './history.mjs'
 import { verifyRestoredProse } from '../lib/prose-review.mjs'
-import { listProjectLibraryCaptures, readProjectLibraryCapture, saveProjectLibraryCapture } from '../lib/project-library-capture.mjs'
+import { attachProjectLibraryTranscription, listProjectLibraryCaptures, readProjectLibraryCapture, saveProjectLibraryCapture } from '../lib/project-library-capture.mjs'
 import { getRoomRecords, getRecord, putShape, updateShape, deleteShape, onShapeChange, getOrCreateRoom, broadcastSignal, getLastSignal, onSignal, replaceRoomSnapshot, getShapesAt, emitGlobalEvent, onGlobalEvent, UntypedRoomRecordError, LockedSourceCardError } from '../lib/sync-rooms.mjs'
 import { getActiveEnvName, getFleetServerUrl, getServerUrl } from '../../shared/config.mjs'
 import { FORMATS_WITH_OWN_PAGE_INFO, owningFormat } from '../../shared/document-formats.mjs'
@@ -1620,6 +1620,20 @@ router.get('/:name/library/captures', requireRead, async (req, res) => {
     res.set('Cache-Control', 'no-store').json(result)
   } catch (error) {
     res.status(error.status || 500).json({ ok: false, error: error?.message || String(error) })
+  }
+})
+
+router.post('/:name/library/captures/:itemId/transcription', requireOperatorWrite, async (req, res) => {
+  try {
+    const result = await attachProjectLibraryTranscription({
+      project: req.params.name,
+      itemId: req.params.itemId,
+      latex: req.body?.latex,
+      ...projectLibraryCaptureDeps(req),
+    })
+    res.set('Cache-Control', 'no-store').json(result)
+  } catch (error) {
+    res.status(error.status || 500).json({ ok: false, error: publicRouteError(error) })
   }
 })
 

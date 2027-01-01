@@ -1,5 +1,6 @@
 import { ReaderLoadingScreen } from './ReaderLoadingScreen'
 import { ReaderPills, readerComponents } from './document-pages/ReaderControls'
+import { LibrarySaveQuickAction } from './overlays/LibraryCaptureAction'
 import { pageTextColumn } from './pageSvg'
 import { useMemo, useEffect, useRef, useState, useCallback, useContext, createContext, useSyncExternalStore, Component } from 'react'
 import type { ReactNode, ErrorInfo } from 'react'
@@ -16,6 +17,8 @@ import {
   defaultShapeUtils,
   defaultBindingUtils,
   defaultTldrawOptions,
+  DefaultQuickActions,
+  DefaultQuickActionsContent,
   DrawShapeUtil,
   HighlightShapeUtil,
   createTLStore,
@@ -964,6 +967,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
       return {
         LoadingScreen: DocumentLoadingScreen,
         ...readerComponents({ format: document.format, ToolbarAccessory }),
+        QuickActions: () => (
+          <DefaultQuickActions>
+            <DefaultQuickActionsContent />
+            <LibrarySaveQuickAction />
+          </DefaultQuickActions>
+        ),
         InFrontOfTheCanvas: () => chrome,
       }
     },

@@ -5,7 +5,7 @@ import { RibbonLane } from './shapes/RibbonLane'
 import { ProvenancePanel } from './shapes/ProvenancePanel'
 import { ProvenanceInline } from './shapes/ProvenanceInline'
 import { PhoneOverlay, HighlighterButton, SemanticHighlightPill, VoiceNoteButton, MicToggleButton, VoiceTargetFollower } from './DocumentPanel'
-import { RecognizeButton } from './overlays/RecognizeButton'
+import { PhoneSelectionRow } from './overlays/LibraryCaptureAction'
 import { ToolNameHud } from './overlays/ToolNameHud'
 import { PenToolWheel } from './overlays/PenToolWheel'
 import { ChromeConditions } from './chrome/ChromeConditions'
@@ -35,7 +35,7 @@ export function DocumentCanvasControls({ document, panel, attention, version, fl
     <HighlighterButton /><VoiceNoteButton /><MicToggleButton /><VoiceTargetFollower />
     <SemanticHighlightPill />
     {attention}
-    <RecognizeButton />
+    <PhoneSelectionRow />
     {panels}{agentPill}<ToolNameHud /><PenToolWheel />
     {version}
     {fleetGuides}
