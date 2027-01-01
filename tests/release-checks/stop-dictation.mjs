@@ -69,7 +69,11 @@ export async function checkFailedMicStop({ page, field, mic, press, speech, hold
     await page.waitForFunction(() => window.__checksStopDictation.read().failures === 1)
     await page.getByText('mic unavailable — tap to retry', { exact: true }).first().waitFor()
     await press(mic)
-    const stop = page.getByRole('button', { name: 'mic unavailable — tap again to stop', exact: true }).first()
+    const stopHint = 'mic unavailable — tap again to stop'
+    const stop = stopByStatus
+      ? page.getByRole('button', { name: stopHint, exact: true }).first()
+      : mic.and(page.getByRole('button', { name: 'Stop dictation', exact: true }))
+    if (!stopByStatus) await page.getByText(stopHint, { exact: true }).first().waitFor()
     await stop.waitFor()
     await page.waitForFunction(hold => {
       const state = window.__checksStopDictation.read()
@@ -77,7 +81,7 @@ export async function checkFailedMicStop({ page, field, mic, press, speech, hold
     }, hold)
     // A device prompt can stay open longer than the previous two-second window.
     if (hold) await page.waitForTimeout(2200)
-    await press(stopByStatus ? stop : mic)
+    await press(stop)
     await mic.and(page.getByRole('button', { name: /^(Start dictation|Record)$/ })).waitFor({ timeout: 1500 })
     if (hold) await page.evaluate(() => window.__checksStopDictation.release())
     await page.waitForFunction(() => {
