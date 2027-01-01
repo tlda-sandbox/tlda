@@ -119,15 +119,16 @@ export function resolveMintMachineKey(typed: string | null | undefined, daemonKe
 }
 
 /** Every option a mint offers, in row order: machine, the model's options, seat. */
-export function mintOptionSpecs({ modelOptions = {}, machines = [], defaultMachine = '', accounts = [], defaultAccount = '' }: {
+export function mintOptionSpecs({ modelOptions = {}, machines = [], machineTyped = false, defaultMachine = '', accounts = [], defaultAccount = '' }: {
   modelOptions?: MintOptionSpecs
   machines?: string[]
+  machineTyped?: boolean
   defaultMachine?: string | null
   accounts?: string[]
   defaultAccount?: string | null
 }): MintOptionSpecs {
   const out: MintOptionSpecs = {}
-  if (machines.length > 1 || machines.includes(CLOUD_MACHINE)) {
+  if (machineTyped || machines.length > 1 || machines.includes(CLOUD_MACHINE)) {
     const displayByKey = mintMachineDisplayNames(machines)
     const displayMachines = machines.map(m => displayByKey.get(m) || m)
     const resolvedDefault = defaultMachine ? (displayByKey.get(defaultMachine) || defaultMachine) : ''
