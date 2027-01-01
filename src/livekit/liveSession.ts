@@ -20,8 +20,9 @@ import { setVideoPlace } from './callVideoPlace.ts'
 export type LiveStatus = 'idle' | 'connecting' | 'connected' | 'error'
 
 export interface LiveSessionState {
-  /** null = not yet probed; false = server has no LiveKit creds (503). */
+  /** null while unprobed, false when Voice is unavailable. */
   configured: boolean | null
+  configProbeFailed: boolean
   /** User wants to be in the call: Voice or Video is on. */
   intent: boolean
   /** Voice is on in the contents. Muted on the Video panel, it still is. */
@@ -33,6 +34,7 @@ export interface LiveSessionState {
   status: LiveStatus
   /** Mic actually live in the room (controller-reported). */
   micOn: boolean
+  micBlocked: boolean
   /** Camera actually live in the room (controller-reported). */
   cameraOn: boolean
   error: string | null
@@ -81,12 +83,14 @@ if (!rejoining) setVideoPlace({ closed: false })
 
 let state: LiveSessionState = {
   configured: null,
+  configProbeFailed: false,
   intent: !!rejoining,
   voiceIntent: !!rejoining?.voice,
   muteIntent: !!rejoining?.muted,
   cameraIntent: !!rejoining?.camera,
   status: rejoining ? 'connecting' : 'idle',
   micOn: false,
+  micBlocked: false,
   cameraOn: false,
   error: null,
 }
@@ -127,7 +131,9 @@ export function leaveLiveSession() {
 
 /** Voice in the contents. With Voice and Video both off, you have left. */
 export function toggleVoice() {
-  if (!state.intent) joinLiveSession()
+  if (state.configProbeFailed) {
+    void probeLiveSessionConfig().then(configured => { if (configured) joinLiveSession() })
+  } else if (!state.intent) joinLiveSession()
   else if (!state.voiceIntent) set({ voiceIntent: true, muteIntent: false })
   else if (state.cameraIntent) set({ voiceIntent: false, muteIntent: true })
   else leaveLiveSession()
@@ -154,30 +160,32 @@ export function toggleCamera() {
 // --- Runtime (controller → store) ---
 
 export function setLiveRuntime(
-  patch: Partial<Pick<LiveSessionState, 'status' | 'micOn' | 'cameraOn' | 'error'>>,
+  patch: Partial<Pick<LiveSessionState, 'status' | 'micOn' | 'micBlocked' | 'cameraOn' | 'error'>>,
 ) {
   set(patch)
 }
 
 export function setLiveConfigured(configured: boolean) {
-  set({ configured })
+  set({ configured, configProbeFailed: false })
 }
 
 // --- Config probe: does the server actually have LiveKit creds? ---
 
-let probed = false
+let configProbe: Promise<boolean> | null = null
 
-export async function probeLiveSessionConfig(): Promise<void> {
-  if (probed) return
-  probed = true
-  try {
-    const resp = await fetch(`${DATABASE_HTTP}/api/livekit/config`)
-    if (!resp.ok) { setLiveConfigured(false); return }
-    const body = await resp.json().catch(() => ({}))
-    setLiveConfigured(!!body.configured)
-  } catch {
-    setLiveConfigured(false)
-  }
+export function probeLiveSessionConfig(): Promise<boolean> {
+  if (state.configured !== null && !state.configProbeFailed) return Promise.resolve(state.configured)
+  configProbe ??= fetch(`${DATABASE_HTTP}/api/livekit/config`).then(async resp => {
+    if (!resp.ok) throw new Error('Voice configuration request failed')
+    const body = await resp.json()
+    if (typeof body.configured !== 'boolean') throw new Error('Voice configuration response was incomplete')
+    setLiveConfigured(body.configured)
+    return body.configured
+  }).catch(() => {
+    set({ configured: false, configProbeFailed: true })
+    return false
+  }).finally(() => { configProbe = null })
+  return configProbe
 }
 
 /**

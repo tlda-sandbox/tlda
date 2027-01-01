@@ -20,12 +20,16 @@ export interface VoiceControlStrings {
 }
 
 export function voiceControlStrings(
-  s: Pick<LiveSessionState, 'intent' | 'voiceIntent' | 'cameraIntent' | 'status' | 'error'>,
+  s: Pick<LiveSessionState, 'intent' | 'voiceIntent' | 'cameraIntent' | 'status' | 'error' | 'micBlocked' | 'configProbeFailed'>,
+  alone = false,
 ): VoiceControlStrings {
+  if (s.configProbeFailed) {
+    return { label: 'Voice unavailable', title: 'Voice unavailable. Tap to check again', active: false, failed: true }
+  }
   if (s.status === 'error') {
     return {
-      label: 'Voice off',
-      title: s.error ? `Voice join failed — ${s.error}; tap to retry` : 'Voice join failed; tap to retry',
+      label: "Couldn't join",
+      title: s.error ? `Couldn't join. ${s.error}. Tap to retry` : "Couldn't join. Tap to retry",
       active: false,
       failed: true,
     }
@@ -36,9 +40,13 @@ export function voiceControlStrings(
     return { label: 'Connecting…', title: 'Joining the live voice room', active: false, failed: false }
   }
   const on = s.intent && s.voiceIntent
+  const turnOff = s.cameraIntent ? 'Turn your voice off' : 'Leave the live voice room'
+  if (on && s.status === 'connected' && s.micBlocked) {
+    return { label: 'Mic blocked', title: `Mic blocked. ${s.error ? `${s.error}. ` : ''}${turnOff}`, active: false, failed: true }
+  }
   return {
-    label: on ? 'Voice on' : 'Voice off',
-    title: !s.intent ? 'Join the live voice room' : !on ? 'Turn your voice on' : s.cameraIntent ? 'Turn your voice off' : 'Leave the live voice room',
+    label: on ? (alone ? 'Voice on · just you' : 'Voice on') : 'Voice off',
+    title: !s.intent ? 'Join the live voice room' : !on ? 'Turn your voice on' : turnOff,
     active: on,
     failed: false,
   }
