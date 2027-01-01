@@ -579,7 +579,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         } catch (error) {
           // The executor closes before the manager during daemon shutdown.
           // Its rejected read says nothing about the checkout's health.
-          if (closed || (runtime && !runtimeIsActive(runtime)) || error?.code === 'ERR_SOURCE_START_CANCELLED'
+          if (closed || (runtime && !runtimeIsActive(runtime)) || error?.code === 'ERR_SOURCE_START_CANCELLED' || error?.code === 'ERR_SOURCE_DIR_INSIDE_REPO'
             || (error?.code === 'ERR_DAEMON_GIT_EXECUTOR_UNAVAILABLE' && error.reason === 'closed')) continue
           const report = runtime?.reportSyncRefusal
             || (result => onSyncRefused({ project, sourceDir: item.sourceDir, ...result }))
@@ -727,20 +727,48 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return { common, refuse }
   }
 
+  function enclosingRepositoryError(project, sourceDir, root) {
+    return Object.assign(new Error(`${project}: sync is stopped because ${sourceDir} is inside the Git checkout ${root}. The project needs its own checkout root.`), {
+      code: 'ERR_SOURCE_DIR_INSIDE_REPO',
+    })
+  }
+
+  function enclosingRepository(item) {
+    if (preserveAcceptedBuildTree) return null
+    const root = checkoutIdentity(item.sourceDir)
+    const { dotGit } = parseGitPointerFile(root)
+    if (!dotGit || path.dirname(dotGit) === root) return null
+    return enclosingRepositoryError(item.project, root, path.dirname(dotGit))
+  }
+
   async function ensureRepo(item) {
     const repository = itemRepository(item.project, item.sourceDir)
     if (preserveAcceptedBuildTree) fs.mkdirSync(item.sourceDir, { recursive: true })
+    const root = checkoutIdentity(item.sourceDir)
+    const nested = enclosingRepository(item)
+    if (nested) throw nested
     let initialized = false
+    // A browser source room owns this exact directory. Git discovery from a
+    // fresh room inside another repository would find the enclosing checkout.
+    const roomNeedsRepo = preserveAcceptedBuildTree && !fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })
+    async function initHere() {
+      await execFile('git', ['init', '-b', 'main'], { cwd: root })
+      initialized = true
+    }
+    if (roomNeedsRepo) await initHere()
     try {
       if (repository) {
         const { stdout } = await execFile('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: item.sourceDir, encoding: 'utf8' })
         if (stdout.trim() !== repository.common) throw new Error(`Git reported ${stdout.trim()} instead of ${repository.common}.`)
-      } else await execFile('git', ['rev-parse', '--git-dir'], { cwd: item.sourceDir })
+      } else await execFile('git', ['rev-parse', '--git-dir'], { cwd: root })
     } catch (error) {
       if (repository) throw repository.refuse(error.message)
-      await execFile('git', ['init', '-b', 'main'], { cwd: item.sourceDir })
-      initialized = true
+      if (initialized || fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) throw error
+      await initHere()
     }
+    const { stdout } = await execFile('git', ['rev-parse', '--show-toplevel'], { cwd: root, encoding: 'utf8' })
+    const top = checkoutIdentity(stdout.trim())
+    if (top !== root) throw enclosingRepositoryError(item.project, root, top)
     try {
       if (initialized) {
         await writeGitConfiguration(item.sourceDir, ['config', 'user.name', 'tlda source daemon'])
@@ -1271,6 +1299,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     const missing = missingCheckout(item)
     if (missing) return Promise.reject(missing)
     if (runtimes.has(item.project)) {
+      const nested = enclosingRepository(item)
+      if (nested) return Promise.reject(nested)
       const runtime = runtimes.get(item.project)
       return Promise.resolve(runtime)
     }
@@ -1322,6 +1352,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   function assertCanBindSource(project, sourceDir, metadata = {}) {
     const absolute = path.resolve(sourceDir)
     itemRepository(project, absolute)
+    const nested = enclosingRepository({ project, sourceDir: absolute })
+    if (nested) throw nested
     const identity = checkoutIdentity(absolute)
     const all = load()
     const existing = all[project]
@@ -1751,6 +1783,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           if (error.code === 'ERR_SOURCE_START_CANCELLED') continue
           // Nobody is losing a save, so it is the log's to say.
           if (error.code === 'ERR_SOURCE_DIR_MISSING') { log.warn(error.message); continue }
+          if (error.code === 'ERR_SOURCE_DIR_INSIDE_REPO') {
+            log.warn(error.message)
+            await onSyncChanged({ project: item.project })
+            continue
+          }
           await reportSourceStartupWarning(item, `watcher initialization failed: ${error.message}`)
           failures.push(new Error(`${item.project}: ${error.message}`, { cause: error }))
         } finally { progress.opened++ }
@@ -1795,6 +1832,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       try { runtime = await start(item, { prepareOnly: preserveAcceptedBuildTree, interactive: false }) } catch (error) {
         // The server announces heads to every binding in turn; one whose folder
         // is missing has nothing to bring up to date.
+        if (error.code === 'ERR_SOURCE_DIR_INSIDE_REPO') return { skipped: true, reason: 'source-dir-inside-repo', sourceDir: item.sourceDir }
         if (error.code !== 'ERR_SOURCE_DIR_MISSING') throw error
         log.warn(error.message)
         return { skipped: true, reason: 'source-dir-missing', sourceDir: item.sourceDir }
@@ -2041,6 +2079,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
 
   async function syncStateOf(project) {
     const runtime = runtimes.get(project)
+    const item = runtime?.item || record(project)
+    const nested = item && enclosingRepository(item)
+    if (nested) return { state: 'source-dir-inside-repo', reason: nested.message }
     if (!runtime) return { state: 'unknown', reason: `${project} has no running sync on this daemon` }
     if (runtime.settleInFlight) return { state: 'saving' }
     return { state: 'read', ...(await runtime.sync.syncState()) }
@@ -2058,7 +2099,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
   async function readSyncStatesUntimed() {
-    const projects = [...runtimes.keys()]
+    const refused = records().filter(item => !item.sourceOwner && enclosingRepository(item)).map(item => item.project)
+    const projects = [...new Set([...runtimes.keys(), ...refused])]
     const states = {}
     let next = 0
     await Promise.all(Array.from({ length: Math.min(4, projects.length) }, async () => {
