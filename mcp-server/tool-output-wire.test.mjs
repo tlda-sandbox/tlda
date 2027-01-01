@@ -50,6 +50,9 @@ registerHooks({ resolve(name, context, next) {
   try { await client.connect(transport) } catch (error) { throw new Error(`${error.message}\n${stderr}`) }
   const catalog = await client.listTools()
   assert.equal(await imports(), '', 'listing tools should not load renderers')
+  const ribbon = catalog.tools.find(tool => tool.name === 'get_understanding')
+  assert.equal(ribbon?.inputSchema.properties.against.items.type, 'string')
+  assert.equal(catalog.tools.some(tool => tool.name === 'set_understanding'), false)
   for (const tool of catalog.tools) assert.equal(tool.inputSchema.properties.output.type, 'string', tool.name)
   t.diagnostic(`Shared output catalog: ${catalog.tools.map(tool => tool.name).join(', ')}`)
   const call = output => client.callTool({ name: 'ref', arguments: { project: 'output-wire', ...(output ? { output } : {}) } })
