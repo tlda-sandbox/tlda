@@ -5,6 +5,7 @@ import test from 'node:test'
 import {
   activeMintToken,
   applyMintCandidate,
+  completeMintToken,
   focusMintOption,
   mintActiveOptionKey,
   mintCandidateDisplayLabel,
@@ -110,9 +111,14 @@ test('machine and seat route the mint and never reach the daemon as model option
   assert.equal(normalizeSpawnRelayInput({ claudeCenter: '../team' }).claudeCenter, undefined, 'only a plain account name passes')
 })
 
-test('clicking an option puts its token last and empty, so its values are offered', () => {
-  assert.equal(focusMintOption('tlda kitty opus effort:high seat:max', 'seat', ['doc', 'cat', 'opus']), 'tlda kitty opus effort:high seat:')
-  assert.equal(focusMintOption('', 'effort', ['doc', 'cat', 'opus']), 'doc cat opus effort:')
+test('clicking an option selects its current value and keeps later fields', () => {
+  const defaults = ['doc', 'cat', 'opus']
+  const typed = 'tlda kitty opus machine:mini:testing effort:high seat:max'
+  const { text, start, end } = focusMintOption(typed, 'machine', defaults)
+  assert.equal(text, typed)
+  assert.equal(text.slice(start, end), 'mini:testing')
+  assert.equal(completeMintToken(text, start, 'air:testing').text, typed.replace('mini:', 'air:'))
+  assert.equal(focusMintOption('', 'effort', defaults).text, 'doc cat opus effort:')
 })
 
 test('availability carries the lane\'s Claude accounts and the default one to the panel', () => {
@@ -134,24 +140,28 @@ test('a bare word after the model is an option name; accepting its completion re
 
 test('choosing a machine with no project yet leaves the project empty, not the suggested name', () => {
   const defaults = ['', 'rumble', '']
-  const picked = applyMintCandidate(focusMintOption('', 'machine', defaults), 'mini')
+  const picked = applyMintCandidate(focusMintOption('', 'machine', defaults).text, 'mini')
   assert.equal(picked, 'machine:mini')
   assert.equal(parseMintInput(picked).project, '')
-  assert.equal(moveToMintField(picked, 2, defaults), 'machine:mini ', 'a name cannot come before a project, so this asks for the project')
+  assert.equal(moveToMintField(picked, 2, defaults).text, 'machine:mini ', 'a name cannot come before a project, so this asks for the project')
   // With a project to suggest, the same choice still fills all three.
-  assert.equal(applyMintCandidate(focusMintOption('', 'machine', ['deck', 'rumble', 'opus']), 'mini'), 'deck rumble opus machine:mini')
+  assert.equal(applyMintCandidate(focusMintOption('', 'machine', ['deck', 'rumble', 'opus']).text, 'mini'), 'deck rumble opus machine:mini')
 })
 
-test('going back to a field keeps the machine and the other options', () => {
+test('returning to a Mint field selects it without changing what will launch', () => {
   const defaults = ['deck', 'rumble', 'opus']
-  const typed = 'paper kitty sonnet machine:mini effort:low'
-  for (const [pos, active, field] of [[1, 'paper', 'project'], [2, 'kitty', 'name'], [3, 'sonnet', 'model']]) {
-    const text = moveToMintField(typed, pos, defaults)
-    assert.deepEqual(parseMintInput(text).options, { machine: 'mini', effort: 'low' }, field)
-    assert.deepEqual(activeMintToken(text), { pos, prefix: active }, `${field} is what the next key edits`)
+  const typed = 'garden gardener opus machine:checks'
+  for (const [pos, active] of [[1, 'garden'], [2, 'gardener'], [3, 'opus'], [4, 'checks']]) {
+    const { text, start, end } = moveToMintField(typed, pos, defaults)
+    assert.equal(text, typed)
+    assert.equal(text.slice(start, end), active)
+    assert.equal(activeMintToken(text.slice(0, start)).pos, pos)
+    const next = completeMintToken(text, start, 'replacement')
+    assert.equal(next.text, typed.slice(0, start) + 'replacement' + typed.slice(end))
+    assert.equal(next.start, start + 'replacement'.length)
   }
-  assert.equal(applyMintCandidate(moveToMintField('machine:mini', 1, defaults), 'deck'), 'machine:mini deck')
-  assert.deepEqual(activeMintToken(moveToMintField('machine:mini', 1, defaults)), { pos: 1, prefix: '' }, 'every project is offered')
-  assert.deepEqual(parseMintInput(moveToMintField(typed, 4, defaults)).options, { machine: 'mini', effort: 'low' })
-  assert.equal(moveToMintField('', 4, defaults), 'deck rumble opus effort:')
+  const empty = moveToMintField('machine:mini', 1, defaults)
+  assert.equal(completeMintToken(empty.text, empty.start, 'deck').text, 'machine:mini deck')
+  assert.deepEqual(activeMintToken(empty.text), { pos: 1, prefix: '' }, 'every project is offered')
+  assert.equal(moveToMintField('', 4, defaults).text, 'deck rumble opus effort:')
 })
