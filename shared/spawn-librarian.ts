@@ -130,6 +130,8 @@ interface PendingWaiter {
   resolve: (result: SpawnResult) => void
   timer: ReturnType<typeof setTimeout>
   pastDeadline: boolean
+  held: boolean
+  giveUp: () => void
 }
 
 interface DeliveryWait {
@@ -205,11 +207,22 @@ export class SpawnLibrarian {
         if (!waiter) return
         this.pendingSpawns.remove(input.id)
         waiter.pastDeadline = true
-        waiter.timer = this.setTimer(giveUp, LATE_LOGIN_TTL_MS)
+        if (!waiter.held) waiter.timer = this.setTimer(giveUp, LATE_LOGIN_TTL_MS)
         input.onDeadline?.()
       }, deadlineMs)
-      this.waiters.set(input.id, { resolve, timer, pastDeadline: false })
+      this.waiters.set(input.id, { resolve, timer, pastDeadline: false, held: false, giveUp })
     })
+  }
+
+  // The mailbox can expire while the daemon queues the launch. Count the
+  // final login window only when the process has a chance to start.
+  setLaunchHeld(id: string, held: boolean): void {
+    const waiter = this.waiters.get(id)
+    if (!waiter || waiter.held === held) return
+    waiter.held = held
+    if (!waiter.pastDeadline) return
+    if (held) this.clearTimer(waiter.timer)
+    else waiter.timer = this.setTimer(waiter.giveUp, LATE_LOGIN_TTL_MS)
   }
 
   observeLogin(agent: AgentRecord): void {

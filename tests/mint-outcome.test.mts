@@ -4,6 +4,21 @@ import { confirmedMintAgent, mintOutcome } from '../src/fleet/mint-outcome.ts'
 
 const agent = { id: 'fleet:reserved', friendly_name: 'reserved-name', metadata: { model: 'model' } }
 
+test('a held local mint shows the reason and keeps the same wait handle after expiry', () => {
+  const held = { agent_id: agent.id, mailbox_id: 'mailbox:1', launch_hold: 'High memory pressure on laptop.' }
+  for (const status of ['pending', 'expired']) {
+    const outcome = mintOutcome({ ...held, status })
+    assert.equal(outcome.status, 'spawning')
+    assert.equal(outcome.mailboxId, held.mailbox_id)
+    assert.match(outcome.progressMessage!, /memory pressure/)
+    if (status === 'expired') assert.match(outcome.progressMessage!, /did not cancel/)
+    assert.equal(confirmedMintAgent(outcome, [agent]), undefined)
+  }
+  const resumed = mintOutcome({ ...held, status: 'pending', launch_hold: null })
+  assert.equal(resumed.progressMessage, undefined)
+  assert.equal(resumed.status, 'spawning')
+})
+
 test('a reserved shell, same-name row, or new human cannot complete a pending mint', () => {
   const pending = mintOutcome({ ok: true, async: true, status: 'pending', mailbox_id: 'mailbox', agent_id: agent.id })
   for (const row of [agent, { ...agent, metadata: { shell: true } }, { ...agent, human: true }, { ...agent, id: 'other' }]) {

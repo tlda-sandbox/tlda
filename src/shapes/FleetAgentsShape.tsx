@@ -859,7 +859,15 @@ function FleetAgentsInner({ shape }: { shape: any }) {
       await Promise.all(pending.map(async ([optimisticId, mailboxId]) => {
         try {
           const result = mintOutcome(await getSpawnMailbox(mailboxId))
-          if (cancelled || result.status === 'spawning') return
+          if (cancelled) return
+          if (result.status === 'spawning') {
+            setOptimisticAgents(rows => {
+              const row = rows.find(r => r.optimisticId === optimisticId)
+              if (!row || (row.progressMessage === result.progressMessage && !row.errorMessage)) return rows
+              return rows.map(r => r === row ? { ...r, progressMessage: result.progressMessage, errorMessage: undefined } : r)
+            })
+            return
+          }
           if (result.status === 'error') setSpawnError(result.errorMessage || 'Mint failed before the agent joined.')
           setOptimisticAgents(rows => rows.map(row => row.optimisticId === optimisticId ? { ...row, ...result } : row))
         } catch (error: any) {
@@ -1408,7 +1416,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
         <div ref={footerRef} className="fleet-agents-footer" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
           {optimisticAgents.map(opt => {
-            const receipt = cloudReceipt(opt, childFolding.visibleAgents)
+            // A filtered directory omits the local mint card.
+            const receipt = filteredRoster.active && opt.status === 'spawning' && opt.progressMessage
+              ? `${opt.name || opt.agentId} · ${opt.progressMessage}`
+              : cloudReceipt(opt, childFolding.visibleAgents)
             if (!receipt) return null
             return (
               <div key={opt.optimisticId} className="fleet-agents-applied-filter" role={opt.status === 'error' ? 'alert' : 'status'}>
@@ -1721,7 +1732,7 @@ function OptimisticAgentRow({
         <span className="fleet-agents-col-model">{modelStr}</span>
         <span className="fleet-directory-scroll-cell fleet-directory-scroll-blank" aria-hidden="true" />
         <span className="fleet-agents-col-seen">now</span>
-        <span className="fleet-agents-col-task" style={{ opacity: isError || unconfirmed ? 1 : 0.6 }} title={opt.errorMessage} role={isError ? 'alert' : undefined}>
+        <span className="fleet-agents-col-task" style={{ opacity: isError || unconfirmed ? 1 : 0.6 }} title={opt.errorMessage || (opt.status === 'spawning' ? opt.progressMessage : undefined)} role={isError ? 'alert' : undefined}>
           {(isError || unconfirmed) && (opt.errorMessage || 'Launch not confirmed')}
           {showActions && isError && opt.machine !== CLOUD_MACHINE && (
             <button
@@ -1730,7 +1741,7 @@ function OptimisticAgentRow({
               onClick={(e) => { e.stopPropagation(); onRetry() }}
             >Retry</button>
           )}
-          {opt.status === 'spawning' && (opt.errorMessage || `minting ${modelStr}`)}
+          {opt.status === 'spawning' && (opt.errorMessage || opt.progressMessage || `minting ${modelStr}`)}
           {opt.status === 'completed' && 'Launched; waiting for roster'}
         </span>
         <span className="fleet-agents-col-labels" />

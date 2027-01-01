@@ -196,7 +196,7 @@ import {
   readProjectWorlds as readProjectSourceEnvironmentOwners,
 } from '../shared/project-worlds.mjs'
 import { agentCapFromConfig, createAgentCapGate } from '../daemon/agent-cap.mjs'
-import { createLaunchPressureThrottle } from '../daemon/launch-pressure-throttle.mjs'
+import { createLaunchPressureThrottle, mintPressureReporter } from '../daemon/launch-pressure-throttle.mjs'
 import { loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
 import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
@@ -2660,7 +2660,7 @@ async function rpcMint(params = {}) {
       metadata: mintMetadata,
       request_seat: !(params.fleet_id || params.agent_id),
       fail_if_not_fresh: failIfNotFresh,
-      onLifecycleEvent: params.onLifecycleEvent,
+      onLifecycleEvent: params.onLifecycleEvent ?? mintPressureReporter(params, sendMsg),
       launch: {
         name: params.friendly_name || params.name || null,
         model: params.model,
