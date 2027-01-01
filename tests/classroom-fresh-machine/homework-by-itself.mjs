@@ -3,6 +3,10 @@
 // with their own shortcut while R is working in another folder. Then an answer
 // is written and "Zip for submission" makes the file a student would hand in.
 //
+// The first chunk installs the packages R doesn't have, and says so; how long
+// that takes is reported. With NO_INTERNET=1, R cannot reach anything, and what
+// counts is that the student is told so plainly.
+//
 //   node homework-by-itself.mjs <Positron executable or .app> <homework ZIP> <evidence folder> [folder of another homework to have open]
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
@@ -30,6 +34,9 @@ const settings = process.env.EDITOR_PROFILE ? path.join(process.env.EDITOR_PROFI
   : path.join({ darwin: path.join(os.homedir(), 'Library', 'Application Support'), win32: process.env.APPDATA }[process.platform] || path.join(os.homedir(), '.config'), 'Positron', 'User')
 fs.mkdirSync(settings, { recursive: true })
 fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({ 'security.workspace.trust.enabled': false, 'workbench.startupEditor': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none', 'window.dialogStyle': 'custom', 'extensions.autoUpdate': false }))
+// R reads this whichever way the editor was started.
+const renviron = path.join(execFileSync('Rscript', ['-e', 'cat(path.expand("~"))'], { encoding: 'utf8' }).trim(), '.Renviron')
+if (process.env.NO_INTERNET) fs.writeFileSync(renviron, 'http_proxy=http://127.0.0.1:9\nhttps_proxy=http://127.0.0.1:9\nno_proxy=\n')
 const port = 9300 + Math.floor(Math.random() * 500)
 const args = ['--password-store=basic', `--remote-debugging-port=${port}`, ...(process.env.EDITOR_ARGS || '').split(' ').filter(Boolean), ...(other ? [path.resolve(other)] : []), qmd]
 const child = app.endsWith('.app') ? spawn('open', ['-na', app, '--args', ...args], { stdio: 'inherit' }) : spawn(app, args, { stdio: 'ignore', detached: process.platform !== 'win32' })
@@ -86,16 +93,26 @@ for (const [i, chunk] of wanted.entries()) {
   if (!i) { await until(async () => !/no session running/.test(await page.locator('.part.panel').innerText().catch(() => '')), 60_000); await sleep(10_000) }
   await sleep(3000)
   const marker = path.join(done, String(i)).replaceAll('\\', '/')
+  const pressed = Date.now()
   await ask(`writeLines(getwd(), "${marker}")`)
-  const answered = await until(() => fs.existsSync(marker), 60_000)
+  // A question here would mean that R stopped to ask something.
+  const answered = await until(() => fs.existsSync(marker), i ? 60_000 : 20 * 60_000)
+  const took = Math.round((Date.now() - pressed) / 1000)
   await sleep(300)
   // What the Console shows is what the student sees.
   const shown = await page.locator('.part.panel').innerText().catch(() => '')
   const errors = shown.split('\n').filter(line => /^\s*(Error\b|! )|can't find|could not find|cannot open/i.test(line)).filter(line => !seen.has(line))
   errors.forEach(line => seen.add(line))
+  if (!i) console.log(`  The first chunk took ${took} s. The Console shows:\n${shown.split('\n').filter(line => line.trim()).slice(-14).map(line => `    | ${line}`).join('\n')}`)
+  if (process.env.NO_INTERNET) {
+    report(/can.t reach the internet/i.test(shown), 'With no internet, the student is told so')
+    await shot('2-no-internet')
+    break
+  }
   report(answered && !errors.length, `The chunk “${label(chunk)}” ran; R is in ${answered ? fs.readFileSync(marker, 'utf8').trim() : 'nowhere: it never answered'}`, errors.join(' '))
   await shot(`2-chunk-${i + 1}`)
 }
+if (process.env.NO_INTERNET) { fs.rmSync(renviron, { force: true }); await browser.close().catch(() => {}); if (app.endsWith('.app')) spawnSync('pkill', ['-f', app]); else if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else try { process.kill(-child.pid) } catch { child.kill() }; await sleep(4000); process.exit(wrong ? 1 : 0) }
 const installed = path.join(done, 'packages').replaceAll('\\', '/')
 await ask(`writeLines(as.character(c(requireNamespace("rstudioapi", quietly = TRUE), "rstudioapi" %in% rownames(installed.packages()), getwd())), "${installed}")`)
 await until(() => fs.existsSync(installed), 20_000); await sleep(300)
