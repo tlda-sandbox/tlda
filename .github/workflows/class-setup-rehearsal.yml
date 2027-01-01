@@ -1,0 +1,32 @@
+# Test only: the class server's setup script on a disposable Mac. Made-up names, no real address or key.
+name: Class server setup on a Mac
+on:
+  push:
+    branches: ['claude/class-setup-rehearsal']
+    paths: ['class-setup-rehearsal/**', '.github/workflows/class-setup-rehearsal.yml']
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-15-intel
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with: { persist-credentials: false }
+      - name: Build a release from public main
+        run: |
+          set -e
+          brew install node@24 tailscale >/dev/null
+          export NODE_BIN=$(brew --prefix node@24)/bin
+          git clone -q --depth 1 https://github.com/tlda-app/tlda.git /tmp/src
+          sh class-setup-rehearsal/make-release.sh /tmp/src /tmp/out
+      - name: Put the setup files in place
+        run: |
+          set -e
+          mkdir -p /tmp/ts && cp "$(brew --prefix tailscale)/bin/tailscale" "$(brew --prefix tailscale)/bin/tailscaled" /tmp/ts/
+          sh class-setup-rehearsal/stage.sh /tmp/ts
+          mkdir -p /Users/Shared/class-drop
+          cp /tmp/out/release.tar.gz /tmp/out/release.commit /Users/Shared/class-drop/
+          cp /tmp/out/release.sha256 /Users/Shared/class-drop/
+      - name: Rehearse
+        run: sh class-setup-rehearsal/rehearse.sh
