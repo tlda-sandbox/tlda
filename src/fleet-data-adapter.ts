@@ -1200,7 +1200,15 @@ export async function fetchSharedDocs(): Promise<Array<{ doc: string; title: str
  * changes; this re-fetches `/api/projects` on that event so the spawn form's
  * project list updates without a manual reload.
  */
-export interface FleetProjectChoice { name: string; title?: string; pickerParent?: string | null; archived?: boolean }
+export interface FleetMachineProject {
+  name: string
+  title?: string
+  local: boolean
+  here: boolean
+  canStart: boolean
+  reason?: string
+}
+export interface FleetProjectChoice extends Partial<FleetMachineProject> { name: string; pickerParent?: string | null; archived?: boolean }
 
 function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
   const [projects, setProjects] = useState<FleetProjectChoice[]>([])

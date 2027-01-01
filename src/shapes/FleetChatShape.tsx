@@ -229,6 +229,7 @@ import {
   toFleetAgentDirectoryRow,
   fleetAgentLabelColor,
 } from './FleetAgentDirectoryRow'
+import { AgentMoveLine, AgentMoveProjects, AgentMoveReview, moveProjectRows, useAgentProjectMove } from './AgentProjectMove'
 import {
   clearChatDisplayedUnreadSenders,
   finishUnreadRailDrag,
@@ -2030,6 +2031,7 @@ function makeCtx(agents: any[], tasks: any[], preambleMacros: Record<string, str
   }
   return {
     viewerIsHuman,
+    viewerId: getHumanId(),
     agentLabel,
     agentFullName,
     agentPrettyName,
@@ -3586,6 +3588,9 @@ function FleetChatInner({
       ?? null
   }, [agentById, agents, primaryTargetRaw])
   const primaryAgentId = primaryAgent?.id ? String(primaryAgent.id) : primaryTargetRaw
+  const moveTarget = sendTargets.length === 1 && !primaryAgent?.human ? primaryAgent : null
+  const [moveReview, setMoveReview] = useState<{ id: string; project: string } | null>(null)
+  useEffect(() => setMoveReview(null), [filterKey, sendTargetsKey])
   const activeConversationalParticipantIds = useMemo(() => {
     const ids = new Set<string>()
     for (const target of sendTargets) {
@@ -6195,6 +6200,13 @@ function FleetChatInner({
         e.stopPropagation()
         const tempId = dismissFailedBtn.dataset.dismissTempid
         if (tempId) removeOptimisticEvent(tempId)
+        return
+      }
+      const review = (e.target as HTMLElement).closest<HTMLElement>('button[data-review-move]')
+      if (review) {
+        e.stopPropagation()
+        const id = review.closest<HTMLElement>('[data-msg-from]')?.dataset.msgFrom
+        if (id && review.dataset.reviewMove) setMoveReview({ id, project: review.dataset.reviewMove })
         return
       }
       // Plan approval buttons
@@ -8854,6 +8866,7 @@ function FleetChatInner({
           {roomyFocus && (
             <ConversationalHeader
               agentId={primaryAgentId}
+              chatAgent={moveTarget}
               agentOptions={conversationalAgentOptions}
               focus={roomyFocus}
               onFocusChange={value => setRoomyFocus(focusKey, value)}
@@ -8881,12 +8894,17 @@ function FleetChatInner({
           )}
 
           <>
+              {moveReview && (
+                <AgentMoveReview key={moveReview.id} agent={agentById.get(moveReview.id)}
+                  project={moveReview.project} close={() => setMoveReview(null)} />
+              )}
               {showUnreadRail && !roomy && (
                 <FleetUnreadAgentRail
                   unreadCounts={unreadRailCounts}
                   displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
                   startDrag={startUnreadRailDrag}
                   onSelectAgent={moveChatToAgent}
+                  chatAgent={moveTarget}
                   grabbing={unreadRailGrabbing}
                 />
               )}
@@ -10128,6 +10146,7 @@ export function FleetUnreadAgentRailView({
   onSelectAgent,
   loadPeople,
   findPeople,
+  chatAgent = null,
   grabbing = false,
 }: {
   rows: UnreadRailRow[]
@@ -10137,6 +10156,8 @@ export function FleetUnreadAgentRailView({
   loadPeople: () => Promise<any[]>
   /** Anybody whose name contains this text. */
   findPeople: (text: string) => Promise<any[]>
+  /** The agent this chat is with, when it's with just one. */
+  chatAgent?: any
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
@@ -10148,7 +10169,29 @@ export function FleetUnreadAgentRailView({
   const findRef = useRef<HTMLInputElement>(null)
   const { mode } = railState
   const enlarged = mode === 'enlarged'
-  const finding = enlarged ? findText.trim().toLowerCase() : ''
+  const move = useAgentProjectMove(chatAgent, mode !== 'folded')
+  const choosing = enlarged && move.choosing
+  const typed = enlarged ? findText.trim().toLowerCase() : ''
+  const finding = choosing ? '' : typed
+
+  // The projects take the names' place, in the full list. Afterwards the list is
+  // the size it was.
+  const compactBefore = useRef(false)
+  const chooseProject = () => {
+    compactBefore.current = mode === 'compact'
+    setRailState((prev) => sizeUnreadRail(prev, 'enlarged'))
+    move.setChoosing(true)
+  }
+  const wasChoosing = useRef(false)
+  useEffect(() => {
+    const over = wasChoosing.current && !choosing
+    wasChoosing.current = choosing
+    setFindText('')
+    if (choosing && !_isTouchDevice) findRef.current?.focus()
+    if (!over) return
+    move.setChoosing(false)
+    if (compactBefore.current) setRailState(finishUnreadRailDrag)
+  }, [choosing])
 
   // Who was here last time shows at once, and the answer updates it.
   useEffect(() => {
@@ -10183,11 +10226,12 @@ export function FleetUnreadAgentRailView({
       if (focus && focus !== document.body && !railRef.current?.closest('.fleet-chat-shape')?.contains(focus)) return
       e.preventDefault()
       e.stopImmediatePropagation()
-      setRailState(finishUnreadRailDrag)
+      if (choosing) move.setChoosing(false)
+      else setRailState(finishUnreadRailDrag)
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [enlarged])
+  }, [enlarged, choosing, move.setChoosing])
 
   // Unread first, then everybody else. While a pointer is on the list, or it's
   // enlarged, names keep their places: one that's read stays, and new ones go
@@ -10281,14 +10325,17 @@ export function FleetUnreadAgentRailView({
             value={findText}
             onChange={(e) => setFindText(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter' && finding && shownRows[0]) pick(shownRows[0])
+              if (e.key !== 'Enter' || !typed) return
+              const project = choosing && moveProjectRows(move.options, typed).find(p => p.canStart)
+              if (project) void move.pick(project)
+              else if (!choosing && shownRows[0]) pick(shownRows[0])
             }}
           />
         )}
       </div>
       {mode !== 'folded' && (
         <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
-          {shownRows.map((row) => (
+          {choosing ? <AgentMoveProjects move={move} finding={typed} /> : shownRows.map((row) => (
             <div key={unreadRailRowId(row)} className="fleet-unread-rail-row">
               {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
               <FleetAgentDirectoryNameColumn
@@ -10308,6 +10355,7 @@ export function FleetUnreadAgentRailView({
           {failed && <div className="fleet-unread-rail-failed" role="alert">Couldn’t load</div>}
         </div>
       )}
+      {mode !== 'folded' && <AgentMoveLine move={move} onChoose={chooseProject} onStopChoosing={() => move.setChoosing(false)} />}
     </div>
   )
 }
@@ -10317,12 +10365,14 @@ function FleetUnreadAgentRail({
   displayedUnreadSenderIds,
   startDrag,
   onSelectAgent,
+  chatAgent,
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
   onSelectAgent: (name: string) => void
+  chatAgent: any
   grabbing?: boolean
 }) {
   // Only agents with unread messages become rows, so only they are watched.
@@ -10342,6 +10392,7 @@ function FleetUnreadAgentRail({
       onSelectAgent={onSelectAgent}
       loadPeople={fetchRecentCorrespondents}
       findPeople={findAgentsByName}
+      chatAgent={chatAgent}
       grabbing={grabbing}
     />
   )
