@@ -22,8 +22,7 @@ export function rpcRequestFingerprint(msg) {
 }
 
 export function canReplayIndeterminateRpc(msg) {
-  return msg?.op === 'move-agent-project'
-    || (msg?.op === 'materialize-attachment' && !!msg?.event_timestamp)
+  return (msg?.op === 'materialize-attachment' && !!msg?.event_timestamp)
     || (msg?.op === 'send-key' && msg?.key === 'C-End')
 }
 
@@ -137,32 +136,24 @@ export function createMachineRpc({
     // holds the id: a re-send arriving while the first is still running is
     // the same execution, and was answered as a restart that never happened.
     const existing = executions.get(id)
-    // A move's answer names a running process. On a repeated request, inspect
-    // it again without admitting a second move, even if only the server restarted.
-    const recheck = reply => op === 'move-agent-project' && (reply?.result?.started || reply?.result?.back || (reply?.result?.ok && !reply.result.held))
     if (existing) {
       if (existing.op !== op || existing.fingerprint !== identity.fingerprint) {
         sendReply(identity, replyFor(identity, { error: 'rpc request id reused with different operation or payload' }))
         return
       }
-      if (!recheck(existing.reply)) {
-        sendReply(identity, existing.reply || await existing.promise)
-        return
-      }
+      sendReply(identity, existing.reply || await existing.promise)
+      return
     }
     const persisted = readPersistedExecution?.get(id)
-    let recoveringPersisted = !!existing
+    let recoveringPersisted = false
     if (persisted) {
       if (persisted.operation !== op || persisted.fingerprint !== identity.fingerprint) {
         sendReply(identity, replyFor(identity, { error: 'rpc request id reused with different operation or payload' }))
         return
       }
       if (persisted.status === 'terminal' && persisted.reply) {
-        const reply = JSON.parse(persisted.reply)
-        if (!recheck(reply)) {
-          sendReply(identity, reply)
-          return
-        }
+        sendReply(identity, JSON.parse(persisted.reply))
+        return
       }
       if (!canReplayIndeterminateRpc(msg)) {
         sendReply(identity, replyFor(identity, {
@@ -200,7 +191,7 @@ export function createMachineRpc({
     if (recoveringPersisted) restartPersistedExecution?.run(now(), id)
     else beginPersistedExecution?.run(id, op, identity.fingerprint, now())
     entry.promise = Promise.resolve()
-      .then(() => op === 'move-agent-project' ? handler(msg, { reconcile: recoveringPersisted }) : handler(msg))
+      .then(() => handler(msg))
       .then(
         result => replyFor(identity, { result }),
         e => replyFor(identity, { error: e.message || String(e) }),

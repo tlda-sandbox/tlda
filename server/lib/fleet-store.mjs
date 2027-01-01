@@ -953,16 +953,6 @@ export class FleetStore {
       );
     `);
 
-    // Login metadata from before moves were server-owned is not an approval.
-    this.db.transaction(() => {
-      const first = this.db.prepare('INSERT OR IGNORE INTO store_migrations (name, ran_at) VALUES (?, ?)')
-        .run('server-owned-project-moves', new Date().toISOString());
-      if (first.changes) this.db.exec(`
-        UPDATE agents SET metadata = json_remove(metadata, '$.project_move')
-        WHERE json_valid(metadata) AND json_type(metadata, '$.project_move') IS NOT NULL
-      `);
-    })();
-
     // ---- Session JSONL text entries (for unified search) ----
     // Populated by the fleet-daemon as it watches active session JSONLs.
     this.db.exec(`
@@ -3921,9 +3911,8 @@ export class FleetStore {
       if (agent.metadata && (typeof agent.metadata !== 'object' || Array.isArray(agent.metadata))) {
         // An RFC 7396 non-object patch would replace even protected keys.
         if (before?.metadata && JSON.parse(before.metadata)?.agy_launch) throw new Error('AGY workspace metadata must be an object');
-        if (before?.metadata && JSON.parse(before.metadata)?.project_move) throw new Error('Agent metadata must be an object during a move');
-      } else if (agent.metadata && (Object.hasOwn(agent.metadata, 'agy_launch') || Object.hasOwn(agent.metadata, 'project_move'))) {
-        const { agy_launch: _ignored, project_move: _move, ...metadata } = agent.metadata;
+      } else if (agent.metadata && Object.hasOwn(agent.metadata, 'agy_launch')) {
+        const { agy_launch: _ignored, ...metadata } = agent.metadata;
         agent = { ...agent, metadata };
       }
       if (agyLaunch) {

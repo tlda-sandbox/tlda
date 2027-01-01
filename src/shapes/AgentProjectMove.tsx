@@ -1,18 +1,14 @@
 // "gardener · Move to project…", the last line of the picker's lists: moving the
-// agent a chat is with to another project. How it's going is on the agent's own
-// record (server/lib/agent-project-moves.mjs), so the line here only shows it.
+// agent a chat is with to another project. The machine owns the move.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { stopEventPropagation } from 'tldraw'
-import { fleetDurable, fleetEphemeral, getHumanId } from '../fleet/fleet-data.mjs'
+import { fleetDurable, fleetEphemeral } from '../fleet/fleet-data.mjs'
 import { agentDisplayLabel } from './agent-display-label.ts'
 import type { FleetMachineProject } from '../fleet-data-adapter'
 
 type MoveProject = FleetMachineProject & { title: string }
-type MoveOptions = { projects: FleetMachineProject[]; uncommitted: string[]; pending?: boolean }
-type ProjectMove =
-  | { state: 'waiting'; project: string; title: string; by: string; reason: string | null; envelope?: object }
-  | { state: 'failed'; project: string; title: string; by: string; back: string | null; error: string }
-
+type MoveOptions = { projects: FleetMachineProject[]; uncommitted: string[]; pending?: boolean; move?: ProjectMove }
+type ProjectMove = { state: 'waiting' | 'moving' | 'failed' | 'moved'; project: string; title: string; id?: string; canMoveNow?: boolean; error?: string }
 const NOWHERE: MoveOptions = { projects: [], uncommitted: [] }
 
 async function loadMoveOptions(agentId: string): Promise<MoveOptions> {
@@ -22,17 +18,16 @@ async function loadMoveOptions(agentId: string): Promise<MoveOptions> {
 /** `open` while the picker shows more than its count. `agent` is who the chat is with, when that's one agent. */
 export function useAgentProjectMove(agent: any | null, open: boolean, request?: string) {
   const id: string | null = agent?.id ?? null
-  const move: ProjectMove | null = agent?.metadata?.project_move ?? null
+  const [move, setMove] = useState<ProjectMove | null>(null)
   const [options, setOptions] = useState(NOWHERE)
   const [choosing, setChoosing] = useState(false)
   const [unsaved, setUnsaved] = useState<{ project: MoveProject; files: string[] } | null>(null)
   const [problem, setProblem] = useState('')
-  const [now, setNow] = useState('')
   const [busy, setBusy] = useState(false)
   const current = useRef(0)
 
   useEffect(() => {
-    setOptions(NOWHERE); setChoosing(false); setUnsaved(null); setProblem(''); setNow(''); setBusy(false)
+    setOptions(NOWHERE); setChoosing(false); setUnsaved(null); setProblem(''); setMove(null); setBusy(false)
     if (!id || !open) return
     const turn = ++current.current
     if (request) setBusy(true)
@@ -47,8 +42,9 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
           return
         }
         setOptions(loaded)
-        if (!request) return
+        setMove(loaded.move ?? null)
         setBusy(false)
+        if (!request || loaded.move?.state === 'waiting' || (loaded.move?.project === request && loaded.move.state === 'moved')) return
         const row = loaded.projects.find(p => p.name === request)
         if (!row?.canStart) setProblem(row?.reason || 'This project is unavailable on the agent’s machine.')
         else setUnsaved({ project: { ...row, title: row.title || row.name }, files: loaded.uncommitted })
@@ -63,31 +59,51 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
     return () => { ++current.current; clearTimeout(retry) }
   }, [id, open, request])
 
-  // One that was waiting while somebody watched, and is over because the agent's there.
-  const before = useRef<{ id: string | null; open: boolean; move: ProjectMove | null }>({ id, open, move })
+  const waiting = move?.state === 'waiting' || move?.state === 'moving'
   useEffect(() => {
-    const last = before.current
-    before.current = { id, open, move }
-    if (last.id !== id) return
-    if (open && last.move?.state === 'waiting' && !move && agent?.labels?.includes(`project:${last.move.project}`)) {
-      setProblem('')
-      setNow(last.move.title)
+    if (!open || !id || !waiting || busy) return
+    let closed = false
+    let timer: ReturnType<typeof setTimeout>
+    async function check() {
+      try {
+        const answer = await fleetEphemeral('agent-move-status', { agent: id })
+        if (closed) return
+        if (answer.move?.state === 'moved') {
+          const loaded = await loadMoveOptions(id!)
+          if (closed) return
+          setOptions(loaded)
+        }
+        setMove(answer.move)
+        setProblem('')
+      } catch {
+        if (!closed) setMove(previous => previous && { ...previous, canMoveNow: false })
+      }
+      if (!closed) timer = setTimeout(check, 2000)
     }
-    // Whoever asked has seen that it failed once they close the list it's in.
-    if (last.open && !open && last.move?.state === 'failed' && move === last.move && move.by === getHumanId()) void clear(id).catch(console.warn)
-  }, [agent, id, move, open])
+    timer = setTimeout(check, 1500)
+    return () => { closed = true; clearTimeout(timer) }
+  }, [id, open, waiting, busy])
 
-  const ask = useCallback(async (project: MoveProject) => {
+  const send = useCallback(async (type: string, payload: object) => {
     const turn = current.current
     setBusy(true)
-    setUnsaved(null); setNow(''); setProblem('')
+    setUnsaved(null); setProblem('')
     try {
-      const answer = await fleetDurable('move-agent-project', { agent: id, project: project.name })
-      // It was idle, and is there already.
-      if (turn === current.current && !answer.move) setNow(project.title)
+      const answer = await fleetDurable(type, { agent: id, ...payload })
+      if (turn !== current.current) return
+      if (type === 'hibernate-session') {
+        setMove(previous => previous && { ...previous, canMoveNow: false })
+      } else {
+        setMove(answer.move)
+        if (answer.move?.state === 'moved') {
+          const loaded = await loadMoveOptions(id!)
+          if (turn === current.current) setOptions(loaded)
+        }
+      }
     } catch (error) { if (turn === current.current) setProblem((error as Error).message) }
     finally { if (turn === current.current) setBusy(false) }
   }, [id])
+  const ask = useCallback((project: MoveProject) => send('move-agent-project', { project: project.name }), [send])
   const pick = useCallback(async (project: MoveProject) => {
     const turn = current.current
     setChoosing(false); setProblem(''); setBusy(true)
@@ -106,21 +122,17 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
 
   return {
     name: agent ? agentDisplayLabel(agent) : '',
-    checking: !!id && open && options === NOWHERE,
-    offered: options.projects.length > 0,
+    checking: !!id && open && options === NOWHERE && !problem,
+    offered: !request && options.projects.length > 0,
+    status: agent?.runtime_status?.status,
     here: options === NOWHERE ? agent?.metadata?.project : options.projects.filter(p => p.here).map(p => p.title || p.name).join(', '),
     busy,
-    options, choosing, setChoosing, unsaved, problem, now, move, pick, ask,
+    options, choosing, setChoosing, unsaved, problem, move, pick, ask,
     keep: useCallback(() => setUnsaved(null), []),
-    cancel: useCallback(() => {
-      clear(id).then((answer: { cleared: boolean }) => {
-        if (!answer.cleared) setProblem('The move has already started.')
-      }).catch((error: Error) => setProblem(error.message))
-    }, [id]),
+    cancel: () => void send('clear-agent-project-move', { move_id: move?.id }),
+    now: () => void send('hibernate-session', { move_id: move?.id }),
   }
 }
-
-const clear = (id: string | null) => fleetDurable('clear-agent-project-move', { agent: id })
 
 export type AgentProjectMoveState = ReturnType<typeof useAgentProjectMove>
 
@@ -171,18 +183,17 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
   const act = (name: string, does: () => void) => (
     <button type="button" className="fleet-unread-rail-act" onClick={(e) => { stopEventPropagation(e); does() }}>{name}</button>
   )
-  const { unsaved, problem, now, name, here } = move
+  const { unsaved, problem, name, here } = move
   const going = move.move
   const who = here ? `${name} in ${here}` : name
   const line = () => {
-    if (going?.state === 'waiting') {
-      if (problem) return <span role="alert">{problem}</span>
-      if (!going.reason || going.envelope) return <span>Moving to <em>{going.title}</em>…</span>
-      return <><span>Moving to <em>{going.title}</em> when {going.reason === 'machine-away' ? 'its machine is back' : 'it’s done'}</span>{act('Cancel', move.cancel)}</>
-    }
-    if (going?.state === 'failed') {
-      return <span role="alert">Couldn’t start in <em>{going.title}</em>.{going.back && <> Back in <em>{going.back}</em>.</>} {going.error}</span>
-    }
+    if (going?.state === 'moving') return <span>Moving to <em>{going.title}</em>…</span>
+    if (going?.state === 'waiting') return <>
+      <span>Moves to <em>{going.title}</em> once it’s been idle a while</span>
+      <span>{!move.busy && going.canMoveNow ? act('Move now', move.now) : <span aria-hidden="true" style={{ visibility: 'hidden' }}>Move now</span>}</span>
+      <button type="button" className="fleet-unread-rail-act" disabled={move.busy} onClick={(e) => { stopEventPropagation(e); move.cancel() }}>Cancel</button>
+      {problem && <span role="alert">{problem}</span>}
+    </>
     if (move.choosing) return <><span>{who} · Move to…</span>{act('Cancel', onStopChoosing)}</>
     if (unsaved) {
       const more = unsaved.files.length - LAST_FILES
@@ -192,12 +203,16 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
         {act(unsaved.files.length ? 'Move anyway' : 'Move', () => { void move.ask(unsaved.project) })}{act('Cancel', move.keep)}
       </>
     }
-    if (problem) return <span role="alert">Couldn’t move {name}. {problem}</span>
-    if (now) return <span>Now in <em>{now}</em></span>
     if (move.busy) return <span>Checking {name}…</span>
     if (move.checking) return <span aria-hidden="true" style={{ visibility: 'hidden' }}>{who} · Move to project…</span>
-    if (!move.offered) return null
-    return <button type="button" className="fleet-unread-rail-act" data-rail-action="move" onClick={(e) => { stopEventPropagation(e); onChoose() }}>{who} · Move to project…</button>
+    if (!going && !move.offered && !problem) return null
+    const moved = going?.state === 'moved'
+    return <>
+      {problem && <span role="alert">Couldn’t move {name}. {problem}</span>}
+      {going?.state === 'failed' && <span role="alert">Couldn’t move to <em>{going.title}</em>. {going.error}</span>}
+      {moved && <span>Now in <em>{going.title}</em>{move.status && ` · ${move.status}`}</span>}
+      {move.offered && <button type="button" className="fleet-unread-rail-act" data-rail-action="move" onClick={(e) => { stopEventPropagation(e); onChoose() }}>{!moved && `${who} · `}Move to project…</button>}
+    </>
   }
   const shown = line()
   return shown && (
