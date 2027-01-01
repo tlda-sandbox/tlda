@@ -83,6 +83,12 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     ['the inbox in a paper', paper, roomy],
     ...(touch ? [['a paper', paper, roomy, true]] : []),
   ])
+  const slowStart = 'the front page while the microphone opens slowly'
+  const startup = 'the front page during a silent start'
+  const twoParts = 'the front page over two recordings'
+  if (touch) for (const place of [startup, slowStart, twoParts]) places.push([place, '/?name=reader', true])
+  const reconnect = 'the front page after Fleet reconnects'
+  if (touch) for (const roomy of [false, true]) places.push([reconnect, '/?name=reader', roomy])
   const switchChat = 'the front page while switching chats'
   if (touch) for (const roomy of [false, true]) places.push([switchChat, '/?name=reader', roomy])
   for (const [place, address, roomy, checkMute] of places) {
@@ -99,6 +105,18 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     const speech = await addSpeechService(page)
     const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
     try {
+      if (place === reconnect) {
+        await people.otherWorks({ said: 'Checking the south hives', wrote: 'Taking notes', ran: 'ls hives' })
+        await people.helperSays('Ready to plant')
+        await page.addInitScript(() => {
+          window.WebSocket = class extends WebSocket {
+            constructor(...args) {
+              super(...args)
+              if (new URL(this.url).pathname === '/ws/fleet') window.__checksFleet = this
+            }
+          }
+        })
+      }
       if (place === switchChat) {
         // Give even a busy WebKit time to switch before the send backstop.
         await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
@@ -129,7 +147,185 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       }, { inbox: place.includes('inbox'), front: place.includes('front') })
       if (!panel) throw new Error('no chat was there to speak into')
       const field = page.locator(`${panel} textarea`).last(), mic = page.locator(`${panel} :is(${MIC})`).first()
-      if (place === switchChat) {
+      const holdMicOpen = () => page.evaluate(() => {
+        const devices = navigator.mediaDevices
+        const open = devices.getUserMedia
+        window.__micStarts = 0
+        devices.getUserMedia = async options => {
+          if (options.audio?.sampleRate === 16000 && ++window.__micStarts === 1) {
+            await new Promise(resolve => { window.__allowMic = resolve })
+          }
+          return open.call(devices, options)
+        }
+      })
+      if (place === reconnect) {
+        const errors = []
+        const chat = page.locator(panel)
+        const phrase = VOCABULARY.slice(0, 16)
+        const wanted = phrase.join(' ')
+        const key = await field.getAttribute('data-composer-draft-key')
+        const start = await people.helperSays('First round of planting')
+        await press(mic)
+        await sleep(800)
+        await speech.say(phrase.slice(0, 8))
+        await page.waitForFunction(({ key, word }) =>
+          JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.toLowerCase().includes(word), { key, word: phrase[7] })
+        await page.evaluate(() => {
+          window.__dropped = window.__checksFleet
+          if (window.__dropped?.readyState !== WebSocket.OPEN) throw new Error('no open Fleet connection')
+          window.__dropped.close()
+        })
+        await speech.say(phrase.slice(8))
+        await page.waitForFunction(() => window.__dropped.readyState === WebSocket.CLOSED &&
+          window.__checksFleet !== window.__dropped && window.__checksFleet.readyState === WebSocket.OPEN)
+        await page.waitForFunction(({ key, wanted }) =>
+          JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.trim().toLowerCase() === wanted, { key, wanted })
+        if (!roomy) await press(mic)
+        const openChat = async (box, who) => {
+          if (roomy) {
+            await press(box.getByRole('button', { name: 'Conversations' }))
+            await press(box.locator('.conv-agent-list').getByText(who.name, { exact: true }))
+          } else {
+            await page.locator('.fleet-filter-btn:visible').first().dispatchEvent('pointerup')
+            const row = page.locator('.fleet-filter-choices .fleet-agents-row:visible', { hasText: who.name })
+            await press(row.locator('.fleet-agents-row-main').getByText(who.name).first())
+          }
+        }
+        await openChat(chat, OTHER_HELPER)
+        await chat.getByText('Checking the south hives', { exact: false }).first().waitFor()
+        if (await field.inputValue()) errors.push('the second chat inherited the first draft')
+        await field.fill('Count the bees')
+        const secondKey = await field.getAttribute('data-composer-draft-key')
+        if (key === secondKey) throw new Error('the two recipients share one draft')
+        await sleep(700)
+        await page.reload()
+        const second = page.locator('.fleet-chat-shape:visible').filter({ has: page.locator('textarea:visible') }).first()
+        const box = second.locator('textarea:visible').last()
+        await box.waitFor()
+        if (await box.getAttribute('data-composer-draft-key') !== secondKey) await openChat(second, OTHER_HELPER)
+        if (!await until(async () => (await box.inputValue()) === 'Count the bees')) errors.push('B did not keep its own text')
+        await openChat(second, HELPER)
+        if (!await until(async () => (await box.getAttribute('data-composer-draft-key')) === key &&
+            (await box.inputValue()).trim().toLowerCase() === wanted)) errors.push('A did not get its exact text back once')
+        const end = await people.helperSays('Second round of planting')
+        const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
+        if (!events.some(e => e.id === end) || events.some(e => e.id > start && e.from === READER.id)) errors.push('missing marker or unexpected automatic Send')
+        outcome.places.push({ where: 'a Fleet drop during speech, another draft and reload', problems: errors, ok: !errors.length })
+      } else if (place === slowStart) {
+        const chat = page.locator(panel)
+        const errors = []
+        await field.fill('')
+        await holdMicOpen()
+        await press(mic)
+        await chat.getByText('Can’t hear you yet', { exact: true }).waitFor()
+        await press(mic)
+        await page.evaluate(() => {
+          // Deliver the first timer late, before WebKit can post any audio.
+          const source = MediaStreamAudioSourceNode.prototype
+          const connect = source.connect
+          source.connect = function (...args) {
+            source.connect = connect
+            const result = connect.apply(this, args)
+            queueMicrotask(() => {
+              const start = performance.now()
+              while (performance.now() - start < 2100) { /* busy page */ }
+              window.__openingDelayed = true
+            })
+            return result
+          }
+          window.__allowMic()
+        })
+        await page.waitForFunction(() => window.__openingDelayed)
+        await sleep(500)
+        await speech.say(['daisies', 'hedges'])
+        await chat.getByRole('button', { name: 'Stop recording' }).waitFor()
+        if (await page.evaluate(() => window.__micStarts) !== 1) errors.push('a slow opening was interrupted by a retry')
+        await press(mic)
+        if (!await until(async () => (await field.inputValue()).trim().toLowerCase() === 'daisies hedges')) errors.push('missing words after a slow opening')
+        outcome.places.push({ where: 'slow microphone', problems: errors, ok: !errors.length })
+      } else if (place === startup) {
+        const chat = page.locator(panel)
+        const errors = []
+        const warning = chat.locator('.conv-mic-failure')
+        await field.fill('')
+        await holdMicOpen()
+        await press(mic)
+        await page.waitForFunction(() => window.__micStarts === 1)
+        await press(mic)
+        await sleep(350)
+        if (await mic.getAttribute('aria-label') !== 'Listening' || await mic.getAttribute('aria-pressed') !== 'true'
+            || await warning.isVisible() || !await chat.locator('.conv-wave').isVisible()) {
+          errors.push('a second tap while the microphone opened did not leave it lit, quiet and listening')
+        }
+        await page.evaluate(() => window.__allowMic())
+        await press(chat.locator('.conv-send-btn'))
+        if (!await until(async () => (await warning.allTextContents()).includes('Nothing heard yet'), 900)) errors.push('empty Send was silent')
+        if (!await until(async () => (await warning.allTextContents()).includes('Can’t hear you yet'), 3000)) errors.push('no warning at two seconds')
+        if (!await until(() => page.evaluate(() => window.__micStarts === 2), 2000)) errors.push('no automatic retry after two seconds of silence')
+        const still = await chat.locator('.conv-wave span').evaluateAll(bars => bars.length && bars.every(b => new DOMMatrix(getComputedStyle(b).transform).d < 0.13))
+        if (!still) errors.push('no still dots during silence')
+        if (!await until(async () => (await warning.allTextContents()).includes('The microphone isn’t working. Tap to try again.'), 4500)) {
+          errors.push('no way to try again')
+        } else {
+          if (await warning.evaluate(node => node.scrollWidth > node.clientWidth)) errors.push('clipped retry message')
+          await press(mic)
+          await page.waitForFunction(() => window.__micStarts === 3)
+          await sleep(700)
+          await speech.say(['apples', 'baskets'])
+          await chat.getByRole('button', { name: 'Stop recording' }).waitFor()
+          if (await warning.isVisible()) errors.push('warning persisted after words came back')
+          const key = await field.getAttribute('data-composer-draft-key')
+          await page.waitForFunction(key => JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.trim().toLowerCase() === 'apples baskets', key)
+          await page.reload()
+          await page.waitForFunction(key => [...document.querySelectorAll('textarea')].some(box =>
+            box.dataset.composerDraftKey === key && box.getBoundingClientRect().width && box.value.trim().toLowerCase() === 'apples baskets'), key)
+        }
+        outcome.places.push({ where: 'double tap, silence, retry, words and reload', problems: errors, ok: !errors.length })
+      } else if (place === twoParts) {
+        const chat = page.locator(panel)
+        const check = chat.getByRole('button', { name: 'Stop recording' })
+        for (const interrupted of [false, true]) {
+          const errors = []
+          const words = interrupted ? ['carrots', 'ferns'] : ['daisies', 'grapes']
+          const start = await people.helperSays('Checking both parts')
+          await field.fill('')
+          await press(mic)
+          await sleep(800)
+          await speech.say([words[0]])
+          await check.waitFor()
+          if (interrupted) {
+            // Another tab turns on its mic, taking this recording away.
+            await page.evaluate(() => {
+              const peer = new BroadcastChannel('fleet-voice-mic')
+              peer.postMessage('mic-start')
+              peer.close()
+            })
+            await chat.getByText('Stopped listening', { exact: true }).waitFor()
+          } else await press(check)
+          if (!await until(async () => (await field.inputValue()).trim().toLowerCase() === words[0], 5000)) errors.push('missing first part')
+          await press(mic)
+          await sleep(800)
+          await speech.say([words[1]])
+          await check.waitFor()
+          await press(chat.locator('.conv-send-btn'))
+          await until(async () => (await people.storedFromReader(words[1])).length > 0)
+          const end = await people.helperSays('Both parts checked')
+          const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
+          const sent = events.filter(e => e.id > start && e.id < end)
+          if (!events.some(e => e.id === end) || sent.length !== 1 || sent[0].from !== READER.id ||
+              sent[0].text.toLowerCase() !== words.join(' ')) errors.push('both parts did not arrive together in order')
+          outcome.places.push({ where: interrupted ? 'after another tab took the mic' : 'after the check', problems: errors, ok: !errors.length })
+        }
+        await press(mic)
+        await sleep(800)
+        await speech.say(['radishes'])
+        await check.waitFor()
+        speech.cut()
+        await chat.locator('.conv-mic-failure').filter({ hasText: 'connection lost' }).waitFor()
+        await page.waitForFunction(key => JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.trim().toLowerCase() === 'radishes',
+          await field.getAttribute('data-composer-draft-key'))
+        outcome.places.push({ where: 'warning while the mic works but the recognizer is down', problems: [], ok: true })
+      } else if (place === switchChat) {
         // Until the second send, hold the first word at the speech service.
         // A repeated tap belongs to the first draft, a tap in another chat doesn't.
         const errors = []
@@ -142,6 +338,13 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         const release = speech.holdReplies()
         await speech.say(['tulips'], { wordMs: 225 })
         const chat = page.locator(panel)
+        const checkRecipient = async who => {
+          if (!roomy) return
+          const label = chat.locator('.conv-picker-trigger .conv-recipient-name')
+          const shown = await label.isVisible() ? (await label.innerText()).trim() : ''
+          if (shown !== who.name) errors.push(`Send to ${who.name} showed “${shown}”`)
+        }
+        await checkRecipient(HELPER)
         const send = chat.locator('.conv-send-btn, .fleet-chat-send-hint').first()
         const tapped = Date.now()
         await press(send)
@@ -157,6 +360,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           await press(row.locator('.fleet-agents-row-main').getByText(OTHER_HELPER.name).first())
         }
         await chat.getByText('How are the bees?', { exact: false }).first().waitFor()
+        await checkRecipient(OTHER_HELPER)
         const reply = roomy ? 'Check the south hives' : 'Check the north hives'
         await field.fill(reply)
         await press(send)
@@ -179,7 +383,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         }
         outcome.places.push({ where: 'sending a second chat before the first word comes back', problems: errors, ok: !errors.length })
       } else if (checkMute) {
-        await checkMutedMicRecovery({ page, field, mic, press, speech, roomy })
+        await checkMutedMicRecovery({ page, field, mic, press, speech, roomy, people, server })
         outcome.places.push({ where: 'recovering from an iOS mute', problems: [], ok: true })
       } else {
         const problems = []
@@ -208,7 +412,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         if (roomy) {
           const lost = [], word = i => VOCABULARY[i]
           await field.fill('North  south'); await field.evaluate(box => { box.focus(); box.setSelectionRange(6, 6) })
-          await press(mic); await sleep(700); await speech.say([word(1), word(2)]); await press(mic)
+          await press(mic); await sleep(700); await speech.say([word(1), word(2)])
+          await page.locator(panel).getByRole('button', { name: 'Stop recording' }).waitFor()
+          await press(mic)
           const wanted = `North ${word(1)} ${word(2)} south`
           if (!await until(async () => await field.inputValue() === wanted, 5000)) lost.push(`stopping left “${await field.inputValue()}”, not “${wanted}”`)
           await page.keyboard.press(engine === 'webkit' ? 'Meta+z' : 'Control+z')

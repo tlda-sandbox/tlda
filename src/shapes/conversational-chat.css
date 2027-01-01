@@ -1092,6 +1092,12 @@ body.conv-chat-active #voice-hud {
   pointer-events: none;
 }
 
+.conv-mic-failure {
+  left: 4px;
+  right: 4px;
+  text-align: center;
+}
+
 .conv-composer-capsule > button.fleet-voice-strip {
   pointer-events: auto;
 }

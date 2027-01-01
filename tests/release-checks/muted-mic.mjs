@@ -8,7 +8,7 @@ export const IOS_USER_AGENT = {
 
 // The app still acquires streams, builds its worklet and sends real PCM.
 // Only the states that WebKit gets from the OS are controlled here.
-export async function checkMutedMicRecovery({ page, field, mic, press, speech, roomy }) {
+export async function checkMutedMicRecovery({ page, field, mic, press, speech, roomy, people, server }) {
   const draft = 'Keep this draft.'
   const words = VOCABULARY.slice(0, 2)
   const muteEnds = []
@@ -69,7 +69,7 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
     }
   })
   const showingMute = page.getByText('mic muted — tap to reopen', { exact: true }).first()
-  const withInput = page.getByRole('button', { name: /^(Stop dictation|Stop recording)$/ })
+  const withInput = page.getByRole('button', { name: /^(Listening|Stop dictation|Stop recording)$/ })
   const stopped = page.getByRole('button', { name: /^(Start dictation|Record)$/ })
   const act = name => page.evaluate(name => window.__mutedMicCheck[name](), name)
   const waitForRequests = count => page.waitForFunction(count => window.__mutedMicCheck.requests() === count, count, { timeout: 6500 })
@@ -93,6 +93,10 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
     await mic.and(withInput).waitFor()
     await waitForMuteEnd(1)
     await expectUnchanged(2)
+    if (roomy) {
+      await speech.say(['willows'])
+      await mic.and(page.getByRole('button', { name: 'Stop recording' })).waitFor()
+    }
 
     await act('mute')
     await showingMute.waitFor()
@@ -128,9 +132,12 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
     await waitForMuteEnd(4)
     await expectUnchanged(4)
     await speech.say(words)
-    if (roomy) await press(mic)
+    if (roomy) {
+      await mic.and(page.getByRole('button', { name: 'Stop recording' })).waitFor()
+      await press(mic)
+    }
     await page.waitForFunction(({ box, words }) => box.value.toLowerCase().includes(words.join(' ')), {
-      box: await field.elementHandle(), words,
+      box: await field.elementHandle(), words: roomy ? ['willows', ...words] : words,
     })
     assert.ok((await field.inputValue()).startsWith(draft), 'recovery preserves the original text in the chosen composer')
     if (!roomy) await press(mic)
@@ -153,6 +160,31 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
     assert.equal(await act('requests'), 6)
     assert.deepEqual(muteEnds.map(event => event.reason), ['reopened', 'unmuted', 'reopened', 'tap', 'stopped'])
     assert.ok(muteEnds.every(event => event.durationMs >= 0))
+
+    if (roomy) {
+      // Nothing typed and no second utterance to turn the sound meter back on.
+      const start = await people.helperSays('Checking the mic before another mute')
+      await field.fill('')
+      await press(mic)
+      await waitForRequests(7)
+      await mic.and(withInput).waitFor()
+      await page.waitForTimeout(700)
+      await speech.say(['quinces'])
+      await mic.and(page.getByRole('button', { name: 'Stop recording' })).waitFor()
+      await act('mute')
+      await showingMute.waitFor()
+      await press(page.locator('[data-checks-mic] .conv-send-btn'))
+      await mic.and(stopped).waitFor({ timeout: 6500 })
+      const deadline = Date.now() + 5000
+      while (Date.now() < deadline && !(await people.storedFromReader('quinces')).some(row => row.id > start)) {
+        await page.waitForTimeout(100)
+      }
+      const end = await people.helperSays('Finished checking Send during mute')
+      const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
+      assert.ok(events.some(event => event.id === end))
+      assert.deepEqual(events.filter(event => event.id > start && event.id < end).map(event => event.text.toLowerCase()), ['quinces'])
+      assert.equal(await field.inputValue(), '')
+    }
   } finally {
     page.off('console', watch)
     await act('restore')
