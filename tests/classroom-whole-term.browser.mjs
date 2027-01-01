@@ -142,23 +142,22 @@ try {
     await shot(page, `${name}-2-down`)
     console.log(`   ${name} sees:`, (await homework(page).locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260))
     await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
-    await sleep(4000)
+    await until(async () => /^Not handed in\. The class server isn’t answering\. Your work is saved/.test(await homework(page).locator('.nb-receipt').first().innerText()), 'it says that it is not handed in, and that nothing is lost', 40_000)
     await shot(page, `${name}-3-hand-in-down`)
-    console.log(`   ${name} sees:`, (await homework(page).locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260))
-    assert.ok(!/Handed in/.test(await homework(page).locator('body').innerText()), 'nothing says it was handed in')
     assert.match(await answer(page).innerText(), new RegExp(`${name} typed this while it was down\\.`))
   }))
   await start()
   await Promise.all(students.map(({ name, second }) => shows(second.page, `${name} typed this while it was down.`)))
   console.log('ok: the class server went down in the middle of an answer, and nothing typed was lost')
 
-  // Hand in was pressed while it was down: that press counts, once, without another.
+  // Pressed again now that it is back, as the page says to.
   await Promise.all(students.map(async ({ name, first: { page } }) => {
+    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
     await until(async () => {
       // A homework with other questions in it says first that they have no answers yet.
       const anyway = page.getByRole('button', { name: 'Hand in anyway' })
       if (await anyway.isVisible()) { await shot(page, `${name}-4-asked`); await anyway.click() }
-      return /Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText())
+      return /^Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText())
     }, `there is a receipt for ${name}`, 60_000)
     await shot(page, `${name}-4-handed-in`)
   }))

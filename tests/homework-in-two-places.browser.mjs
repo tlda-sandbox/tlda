@@ -350,6 +350,7 @@ test('handing in says first what is missing, and a lost answer is not a second h
   const end = on(page).locator('.nb-end-bar')
   assert.match(await end.innerText(), /Saved[^]*Hand in[^]*Handed in/)
   assert.ok(await end.evaluate(node => Boolean(document.querySelector('#ans-exr-three').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
+  await write(page, 'Changed since.')
   await press(end.getByRole('button', { name: 'Hand in' }))
   await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => await one.handIns() === 2), 'the button at the end did nothing')

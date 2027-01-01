@@ -82,7 +82,7 @@
       "properties": {
         "tldaClassroom.server": {
           "type": "string",
-          "default": "https://class.skipstats.now",
+          "default": "https://class.cormorant-matrix.ts.net",
           "description": "The class server for a homework that doesn't name one."
         }
       }

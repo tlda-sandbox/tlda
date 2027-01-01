@@ -11,6 +11,11 @@ on:
 permissions:
   contents: read
 
+# Macs are scarce: a newer push takes the place of one still waiting.
+concurrency:
+  group: classroom-fresh-machine-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   hand-in:
     strategy:
@@ -209,8 +214,8 @@ jobs:
           path: ${{ runner.temp }}/evidence
 
   # The real first homeworks, as the class site posts them, with no class server
-  # to reach. First with R and nothing else, as a student who was told only to
-  # install R would have it, and then with the packages the homework loads.
+  # to reach, in a fresh R with no packages: once with no internet, and then
+  # letting the homework install what it needs by itself.
   by-itself:
     strategy:
       fail-fast: false
@@ -257,12 +262,10 @@ jobs:
           for homework in conditioning covariate-shift; do curl -fsSLo "$homework.zip" "$SITE/homework-$homework-handout.zip"; done
           mkdir previous && (cd previous && if [ "$RUNNER_OS" = macOS ]; then ditto -xk ../covariate-shift.zip .; else powershell -NoProfile -Command "Expand-Archive ../covariate-shift.zip ."; fi)
           Rscript -e 'for (p in c("rstudioapi", "tidyverse")) cat(p, requireNamespace(p, quietly = TRUE), "\n")'
-      - name: Homework 1 with R and no packages (what a student sees, not a pass or a fail)
-        run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence/no-packages" || true
-      - name: The packages it loads
-        run: |
-          Rscript -e 'install.packages(c("tidyverse", "knitr", "kableExtra", "scales", "htmltools", "rmarkdown"), repos = "https://cloud.r-project.org")'
-          Rscript -e 'cat("rstudioapi came with them:", requireNamespace("rstudioapi", quietly = TRUE), "\n")'
+      - name: Homework 1 with no internet
+        if: ${{ !cancelled() }}
+        env: { NO_INTERNET: 1 }
+        run: node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence/no-internet"
       - name: Homework 1, with only its file open
         if: ${{ !cancelled() }}
         env: { EVERY_CHUNK: 1 }
