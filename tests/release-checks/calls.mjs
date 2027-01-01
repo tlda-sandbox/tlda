@@ -168,8 +168,9 @@ export async function run({ browser, browserOrigin: origin, services: { soundFro
     if (await blocked.listening()) throw new Error('A blocked microphone still had a live track')
     if (await robin.page.getByText('Voice on · just you', { exact: true }).isVisible()) throw new Error('The first caller still saw just you after someone joined')
     await capture('the second caller sees Mic blocked', blocked, { otherPeople: 1, mic: 'blocked' })
-    await blocked.context.close()
+    await blocked.press(voice(blocked, /^Mic blocked/))
     await until(async () => await peers(robin) === 0, 'the blocked microphone caller did not leave')
+    await blocked.context.close()
 
     let probes = 0
     const recovered = await arrives('wren', page => page.route('**/api/livekit/config', route => ++probes === 1 ? route.fulfill({ status: 503 }) : route.continue()))
