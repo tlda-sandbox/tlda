@@ -168,6 +168,9 @@ export async function openPeople({ origin, appDir, dir }) {
     helperWrites: text => activity({ tool: '_text', arg: text }),
     /** What the agent thinks before it acts, where its harness shows that. */
     helperThinks: text => activity({ tool: '_reasoning', arg: text, status: 'completed' }),
+    terminalAttention: (reason, snippet) => daemon.socket.send({
+      type: 'terminal_attention', agent_id: HELPER.id, reason, snippet,
+    }),
     startTool: (command, input = { command }, tool = 'Bash') => {
       const correlationId = `call-${++calls}`
       activity({ tool, arg: command, input, status: 'started', correlationId })

@@ -2,10 +2,11 @@
 //
 // Each kind of folding card has its own press handler in the app, so each gets
 // its own step: open it, see the last words it was hiding, fold it, open it again.
-import { createDocument, saveSettings } from './app-copy.mjs'
+import { createProject, saveSettings } from './app-copy.mjs'
 import { SETTINGS as CHAT_SETTINGS, writeHistory } from './chat-holds-still.mjs'
 import { openPeople, READER } from './people.mjs'
 import { judge, Reader } from './reader.mjs'
+import { compareForScroll, createScrollProject, measureChatRowScroll, measureCompareRow } from './chat-row-scroll.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 4000) => {
@@ -17,6 +18,7 @@ const until = async (check, ms = 4000) => {
 export const id = 'cards'
 export const title = 'Cards in a chat fold and unfold when you press them, and stay as you left them'
 export const screens = ['laptop', 'ipad', 'iphone']
+export const services = () => ({ env: { TLDA_USER: 'reader' } })
 // Tool calls have to show, and thinking has to fold, for there to be cards to press.
 export const SETTINGS = {
   changed: { ...CHAT_SETTINGS.changed, mode: 'normal', prefs: { ...CHAT_SETTINGS.changed.prefs, 'fold-reasoning-lines': 3 } },
@@ -24,7 +26,7 @@ export const SETTINGS = {
 }
 
 export async function prepare({ copy, appDir, dir, settings }) {
-  const project = await createDocument(copy.origin)
+  const project = await createScrollProject(copy.origin, createProject)
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   await saveSettings(copy.origin, READER.id, SETTINGS[settings].prefs)
   await writeHistory(people)
@@ -103,6 +105,9 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     const outcome = { name, places: [] }
     try {
       const problems = await body()
+      const scroll = await page.evaluate(measureChatRowScroll)
+      if (!scroll.rows) problems.push('No rows mounted in the chat list')
+      for (const item of scroll.problems) problems.push(`${item.row} has ${item.element} scrolling at ${item.height} px for ${item.content} px of content`)
       outcome.places.push({ where: 'in the chat', problems, ok: !problems.length })
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 400) }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
@@ -130,6 +135,44 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     await reader.read(before.marks[2], 0.15)
     return { ...card, above: before.marks[2] }
   }
+
+  await step('compare and permission cards have no vertical scroll box', async () => {
+    const compare = people.passage(1).mark
+    await people.helperSays(compareForScroll(project, compare))
+    await reader.waitToArrive(compare)
+    await reader.read(compare, 0.4)
+    const measured = await measureCompareRow(page)
+    const problems = measured.problems.map(item => `${item.element} scrolls in row ${item.row} (${item.height} of ${item.content} px)`)
+
+    const prompt = people.passagesOf(20)
+    people.terminalAttention('permission requested', prompt.text)
+    await reader.waitToArrive(prompt.marks[0])
+    await reader.read(prompt.marks[0], 0.4)
+    const permission = page.locator('.fleet-chat-log .lc-permission-card').filter({ hasText: prompt.marks[0] }).first()
+    await permission.locator('.lc-approve-btn').waitFor()
+    if (!(await permission.innerText()).includes(prompt.marks.at(-1))) problems.push('The end of the permission text was missing')
+    return problems
+  })
+
+  await step('message rows with text, an image, and an edit scroll with the list', async () => {
+    const text = people.passagesOf(19)
+    await people.helperSays(text.text)
+    await reader.waitToArrive(text.marks[0])
+    await reader.read(text.marks[0], 0.4)
+    const textRows = await page.evaluate(measureChatRowScroll)
+    const image = people.passage(1).mark
+    const id = await people.sendImage(image)
+    await reader.waitToArrive(image)
+    await reader.read(image, 0.4)
+    const row = page.locator(`.fleet-chat-log [data-msg-id="${id}"]`)
+    await row.locator('img').first().waitFor()
+    const edited = people.passage(1).mark
+    await people.amend(id, edited)
+    await reader.waitToArrive(edited)
+    await reader.read(edited, 0.4)
+    await row.locator('.amend-versions').waitFor()
+    return textRows.problems.map(item => `${item.element} scrolls in row ${item.row} (${item.height} of ${item.content} px)`)
+  })
 
   /** Presses to open or fold, and says what was wrong with what happened. */
   const pressAndWatch = async (kind, part, card, when) => {
