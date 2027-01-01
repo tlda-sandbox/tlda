@@ -27,6 +27,7 @@ import {
   listClassroomDraftFiles,
   readClassroomDraftFile,
   readClassroomDraftSource,
+  readHandedOutSource,
   saveClassroomDraftSource,
   zipClassroomDraft,
 } from './classroom-draft-source.mjs'
@@ -558,6 +559,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         title: assignment.title,
         revision,
         document: source,
+        handedOut: await readHandedOutSource(repoPath, qmdFile),
         qmdFile,
         defaultFence: defaultClassroomChunkInfo(source),
         questions: readClassroomQmdAnswerIds(source),

@@ -448,13 +448,20 @@ test('handing in says what is missing and asks nothing, and a lost answer is not
   // It asks nothing: it hands in, and says what it noticed.
   const notes = page.locator('.nb-review-notes')
   assert.ok(await until(async () => await one.handIns() === 1), 'it was not handed in')
-  assert.ok(await until(async () => /1 question has no answer: question 1\s+Code that hasn’t been run, so its result is missing: 1\.2/.test(await notes.innerText())), await notes.innerText())
+  // What came with the homework is no answer, and is nothing the student should have run.
+  const all = '3 without an answer: question 1, 1.2, 1.3'
+  const said = async () => { if (width <= 600) { assert.equal((await notes.innerText()).trim(), '3 without an answer'); await notes.locator('summary').click() } return (await notes.locator('p').allInnerTexts()).join('\n') }
+  assert.ok(await until(() => notes.isVisible()))
+  assert.equal(await said(), all)
   assert.match(await page.locator('.nb-review-bar').innerText(), /Handed in \d+:\d\d [AP]M\s+Hand in again/)
   assert.equal(await on(page).locator('#ans-exr-one .callout-body').innerText(), 'No answer')
   await backToWork(page)
   // Review says the same before, and its links go there.
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-review'))
+  await notes.waitFor()
+  assert.equal(await said(), all)
   await notes.getByRole('link', { name: '1.2' }).click()
+  if (width <= 600) assert.equal(await notes.getByRole('link').first().isVisible(), false)
   const below = async () => (await on(page).locator('#exr-two').boundingBox()).y - (await page.locator('.nb-review-bar').boundingBox()).height
   if (!plain) assert.ok(await until(async () => Math.abs(await below() - 12) < 6), `question 2 is at ${await below()}`)
   await backToWork(page)
@@ -474,8 +481,15 @@ test('handing in says what is missing and asks nothing, and a lost answer is not
   assert.match(await end.innerText(), /Saved[^]*Review[^]*Hand in[^]*Handed in/)
   assert.ok(await end.evaluate(node => Boolean(document.querySelector('#ans-exr-three').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
   await write(page, 'Changed since.')
+  await page.keyboard.press('Escape')
+  assert.ok(await until(async () => /Changed since/.test(await one.saved())))
+  await one.editor(source => source.replace('double(mean(beds$size))', 'double(max(beds$size))'))
+  assert.ok(await until(async () => /max/.test(await on(page).locator('#ans-exr-two .nb-code').first().innerText())))
   await press(end.getByRole('button', { name: 'Hand in' }))
   assert.ok(await until(async () => await one.handIns() === 3), 'the button at the end did nothing')
+  await notes.waitFor()
+  if (width <= 600) { assert.equal((await notes.innerText()).trim(), '1 without an answer · 1 not run'); await notes.locator('summary').click() }
+  assert.deepEqual(await notes.locator('p').allInnerTexts(), ['1 without an answer: 1.3', '1 not run: 1.2'])
 })
 
 test('a hand-in repeated after its answer was lost does not take the place of a later one, or of its mark', { timeout: 60_000 }, async () => {

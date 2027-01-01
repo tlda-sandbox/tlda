@@ -100,7 +100,7 @@ export async function mountNotebook({
     status.value = endStatus.textContent = message
     retry.hidden = !failed
     for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
-  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive && review && !review.sent) void openReview() } })
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive && review && !review.sent) void openReview(true) } })
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
@@ -872,9 +872,20 @@ export async function mountNotebook({
     }
   }
 
+  /** Each answer as the homework came, and the code in all of it, without what the website adds or blank lines. */
+  const bare = text => text.split('\n').filter(line => line.trim() && !/^\s*#\|\s*(?:label:\s*cell-|autorun:)/.test(line)).map(line => line.trim()).join('\n')
+  let came = null
+  function asItCame() {
+    if (came) return came
+    const source = draft.metadata?.handedOut, blocks = source ? [...walkBlocks(parseBlocks((lockedByDefault ? stripClassroomAnswerPlaceholders(source) : source).replaceAll('\r\n', '\n')).children)] : []
+    return came = { answers: new Map(blocks.filter(({ kind, id }) => kind === 'div' && id).map(box => [box.id, bare(box.children.map(({ raw }) => raw).join('\n'))])),
+      code: new Set(blocks.filter(({ kind }) => kind === 'cell').map(({ code }) => bare(code))) }
+  }
+
   /** Each answer as it reads, with the results of the code as it is now. */
   async function readAnswers(source) {
     const found = new Map()
+    const given = asItCame(), ran = new Set()
     const unrun = new Set(), empty = new Set(), twice = new Set()
     const footnotes = []
     async function draw(children, scope) {
@@ -883,9 +894,10 @@ export async function mountNotebook({
         if (block.kind === 'cell') {
           nodes.push(renderer.draw(block))
           const saved = await lastRun(scope, block.label || runKeyOf(block.code), block.code)
-          if (saved?.source === block.code) nodes.push(...drawResults(scope, saved.results, { buttons: false }))
+          if (saved?.source === block.code) { ran.add(scope); nodes.push(...drawResults(scope, saved.results, { buttons: false })) }
           else if (block.code.trim()) {
-            unrun.add(scope)
+            // What came with the homework is not the student's to have run.
+            if (!given.code.has(bare(block.code))) unrun.add(scope)
             nodes.push(element('p', { className: 'tlda-hand-in-note' }, 'This code was not run on the website before it was handed in.'))
           }
         } else if (block.kind === 'footnote') {
@@ -902,14 +914,15 @@ export async function mountNotebook({
       if (!box) throw new Error(`The homework has no answer box for ${id}. Reload the page and try again.`)
       const answer = element('div', {}, ...await draw(box.children, id))
       for (const { number, text } of footnotes.splice(0)) answer.append(element('p', { innerHTML: `<sup>${number}</sup> ${renderer.inline(text.replace(/\s*\n\s*/g, ' '))}` }))
-      if (!box.children.length) empty.add(id)
+      const written = bare(box.children.map(({ raw }) => raw).join('\n'))
+      if (!written || (written === given.answers.get(box.id) && !ran.has(id))) empty.add(id)
       if (box.raw.includes('**This answer was changed in two places.')) twice.add(id)
       found.set(id, answer)
     }
     const look = [
-      [empty, empty.size === 1 ? '1 question has no answer' : `${empty.size} questions have no answer`],
-      [unrun, 'Code that hasn’t been run, so its result is missing'],
-      [twice, 'Two versions of an answer, and only one should stay'],
+      [empty, 'without an answer'],
+      [unrun, 'not run'],
+      [twice, 'with two versions'],
     ].filter(([ids]) => ids.size).map(([ids, words]) => ({ words, ids: [...ids] }))
     return { answers: found, look }
   }
@@ -954,7 +967,7 @@ export async function mountNotebook({
       const title = element('span', { ...own, className: 'nb-status nb-receipt', role: 'status' }, 'What you’ll hand in')
       const press = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
       const back = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button', onclick: closeReview }, 'Back')
-      const notes = element('div', { ...own, className: 'nb-review-notes' })
+      const notes = element('details', { ...own, className: 'nb-review-notes' })
       review = { here, top, title, press, notes, bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press, notes) }
       const link = body.querySelector('.callout-exercise a[href], p a[href]')
       if (link) review.bar.style.setProperty('--nb-link', getComputedStyle(link).color)
@@ -974,10 +987,16 @@ export async function mountNotebook({
       entry.body.append(answer)
     }
     const own = { doc: host.ownerDocument }
-    review.notes.replaceChildren(...look.map(({ words, ids }) => element('p', own, `${words}: `, ...ids.flatMap((id, at) => [
-      ...(at ? [', '] : []),
-      element('a', { ...own, href: `#${id}`, onclick(event) { event.preventDefault(); scrollPage(topOf(id) - (review.bar.offsetHeight + 12) / drawnAt()) } }, numberOf(id)),
-    ]))))
+    // A phone has room for the counts, and has the numbers at a tap.
+    const small = screenWindow.innerWidth <= 600, go = id => event => {
+      event.preventDefault()
+      if (small) review.notes.open = false
+      scrollPage(topOf(id) - (review.bar.offsetHeight + 12) / drawnAt())
+    }
+    review.notes.hidden = !look.length
+    review.notes.open = !small
+    review.notes.replaceChildren(element('summary', own, look.map(({ words, ids }) => `${ids.length} ${words}`).join(' · ')),
+      ...look.map(({ words, ids }) => element('p', own, `${ids.length} ${words}: `, ...ids.flatMap((id, at) => [...(at ? [', '] : []), element('a', { ...own, href: `#${id}`, onclick: go(id) }, numberOf(id))]))))
     review.urls = view.urls
     old?.urls?.forEach(url => view.urls.includes(url) || URL.revokeObjectURL(url))
     scrollPage(topOf(here) - top)
@@ -1004,7 +1023,7 @@ export async function mountNotebook({
     }, true)
   }
 
-  async function openReview() {
+  async function openReview(again = false) {
     for (const button of reviewButtons) button.disabled = true
     try {
       close()
@@ -1026,6 +1045,8 @@ export async function mountNotebook({
         view = answersHere(read.answers, new Map(strokes.map(({ path, svg }) => [path, svg])))
         words = `What you’ll hand in. Saved on this ${onPhone() ? 'phone' : 'device'}.`
       }
+      // Somebody went back to work, or handed in, while this was read.
+      if (again && (!review || review.sent)) { view.urls.forEach(url => URL.revokeObjectURL(url)); return }
       showReview(view, look)
       review.title.textContent = words
       review.press.textContent = 'Hand in'

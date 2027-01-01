@@ -116,6 +116,13 @@ export async function readClassroomDraftSource(repository, file) {
   return { revision, source }
 }
 
+/** The homework as it was given to the student, before anything was done on it. */
+export async function readHandedOutSource(repository, file) {
+  checkQmd(file)
+  const handedOut = (await git(repository, ['rev-list', '--max-parents=0', branch])).trim().split('\n').at(-1)
+  return (await readClassroomDraftFile(repository, file, handedOut))?.toString('utf8') ?? null
+}
+
 /** One of the draft's own files, as it was saved, or null. */
 export async function readClassroomDraftFile(repository, path, revision = branch) {
   checkRepoFile(path)

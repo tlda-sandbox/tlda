@@ -83,7 +83,8 @@ export const NOTEBOOK_STYLES = `
 .nb-review-bar > .nb-receipt { flex: 1; text-align: center; font-size: 14px; }
 .nb-review-bar a { color: var(--nb-link, var(--nb-accent)); }
 .nb-review-notes { flex-basis: 100%; font-size: 13px; line-height: 1.5; text-align: center; color: var(--nb-muted); }
-.nb-review-notes:empty { display: none; }
+.nb-review-notes > summary { padding: 2px 0 4px; cursor: pointer; }
+@media (min-width: 601px) { .nb-review-notes > summary { display: none; } }
 .nb-review-notes p { margin: 0; }
 .nb-no-answer { margin: 0; color: var(--nb-muted); }
 
