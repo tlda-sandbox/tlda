@@ -25,6 +25,7 @@ type NotebookDrawing = {
   answerAt(x: number, y: number): string | null
   over(answer?: string | null): void
   place(answer: string, make?: boolean): Point | null
+  review: ((on: boolean) => void) | null
   room(heights: Record<string, number>): void
   words(answer: string, box: Point & { w: number; h: number }, start: Point, scale: number): OnWords | null
   follow(answer: string, on: OnWords, scale: number): (Point & { nodes: unknown[]; on?: OnWords; wide?: undefined }) | { wide: true } | null | undefined
@@ -41,6 +42,9 @@ type InAnswer = { id: string; dx?: number; dy?: number; on?: OnWords }
 const PEN = 0.5
 const INK = new Set(['draw', 'line', 'arrow', 'geo', 'text'])
 const inAnswer = (shape: TLShape) => (shape.meta as { answer?: InAnswer }).answer
+
+/** Whether the page shows what goes in, without the ink and with nothing to draw with. */
+export const reviewing = atom('homework being reviewed', false)
 
 /** Strokes this screen has no room for, which the page shows in their answer's picture instead. */
 export const shownInPictures = atom<ReadonlySet<string>>('ink shown in pictures', new Set())
@@ -116,7 +120,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
     let held: { touch: boolean; selected: TLShapeId[]; places: TLShape[] } = { touch: false, selected: [], places: [] }
     /** Strokes that are being drawn: what they are on is known once they are whole. */
     const fresh = new Set<TLShapeId>()
-    let soon = 0
+    let soon = 0, tool = 'select'
     const ink = () => layer.getCurrentPageShapes().filter(shape => INK.has(shape.type as string))
     const put = (shape: TLShape, answer: InAnswer | null) => {
       const { answer: _, ...meta } = shape.meta as Record<string, unknown>
@@ -141,6 +145,11 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       if (!notebook) return
       notebook.drawing.strokes = () => layer.store.allRecords() as unknown[]
       notebook.drawing.onLayout = later
+      notebook.drawing.review = on => {
+        if (on) { tool = book.getCurrentToolId(); book.setCurrentTool('select') }
+        else book.setCurrentTool(tool)
+        reviewing.set(on)
+      }
       for (const shape of ink()) {
         const at = inAnswer(shape)
         if (at && (at.dx === undefined || fresh.has(shape.id))) putIn(shape, at.id, true)
@@ -249,6 +258,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       window.clearInterval(look)
       window.clearTimeout(soon)
       shownInPictures.set(new Set())
+      reviewing.set(false)
       stopSize(); stopPen(); stopCreated(); stopChanged(); stopListening()
       window.removeEventListener('pointermove', follow, true)
       window.removeEventListener('pointerdown', hold, true)

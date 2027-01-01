@@ -112,6 +112,8 @@ async function write(page, text, delay = 0) {
   await page.keyboard.press('Control+End')
   await page.keyboard.type(text, { delay })
 }
+/** After handing in, the page shows what went in until somebody goes back to work. */
+const backToWork = page => page.locator('.nb-review-bar').getByRole('button', { name: 'Back' }).click()
 // A chunk's controls are there once it is pointed at, or tapped.
 async function runCode(page) {
   const cell = on(page).locator('#ans-exr-two .nb-cell')
@@ -366,6 +368,7 @@ test('handing in from the website sends the answers as they read, and what was h
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
+  await backToWork(page)
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
 
@@ -447,7 +450,8 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.deepEqual([uploads, await one.handIns()], [2, 1])
   // The bar after the last answer says the same, and its button hands in as well.
   const end = on(page).locator('.nb-end-bar')
-  assert.match(await end.innerText(), /Saved[^]*Hand in[^]*Handed in/)
+  await backToWork(page)
+  assert.match(await end.innerText(), /Saved[^]*Review[^]*Hand in[^]*Handed in/)
   assert.ok(await end.evaluate(node => Boolean(document.querySelector('#ans-exr-three').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
   await write(page, 'Changed since.')
   await press(end.getByRole('button', { name: 'Hand in' }))
@@ -485,6 +489,7 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
   assert.ok(asked, 'the page never asked for the last hand-in')
   assert.doesNotMatch(await receipt.innerText(), /2020/)
   // Pressing it again is a new hand-in.
+  await backToWork(page)
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
   await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => await one.handIns() === 3), 'handing in again on purpose did nothing')
@@ -982,6 +987,65 @@ test('ink on typed words is handed in with the words, follows them, and fits a p
   await stroke(page, [[left.x + left.width / 2, left.y + left.height / 2]])
   await page.keyboard.press('Delete')
   assert.ok(await until(async () => await inkOn(page).count() === 0 && (await kept()).length === 0), 'it is still in the Library')
+})
+
+test('Review shows what goes in and nothing else, in the same place, and Back brings everything back', { timeout: 90_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await runCode(page)
+  assert.ok(await until(async () => /10/.test(await on(page).locator('#ans-exr-two .nb-output').innerText()), 45_000))
+  await write(page, 'What I think.')
+  await page.keyboard.press('Escape')
+  assert.ok(await until(async () => /What I think/.test(await one.saved())))
+  if (!plain) {
+    await bring(on(page).locator('#exr-one'))
+    const { x, y, width, height } = await on(page).locator('#exr-one').boundingBox()
+    await pickPen(page)
+    await stroke(page, [[x + width * 0.5, y + height / 2], [x + width * 0.7, y + height / 2 + 4]])
+    await putPenAway(page)
+    assert.ok(await until(async () => await inkOn(page).count() === 1))
+  }
+  await bring(on(page).locator('#ans-exr-one'))
+  if (plain) await on(page).locator('#exr-one').evaluate(node => node.scrollIntoView({ block: 'start' }))
+  const place = () => on(page).locator('#exr-one').boundingBox()
+  const was = await place(), bar = page.locator('.nb-review-bar'), shownIn = id => on(page).locator(`#ans-exr-${id} .callout-body`).innerText()
+  const look = async () => { await on(page).locator('.nb-review').first().evaluate(button => button.click()); await bar.waitFor() }
+  const near = async () => Math.abs((await place()).y - was.y) < 2
+  await look()
+  assert.match(await bar.innerText(), /Back\s+What you’ll hand in\s+Hand in/)
+  assert.equal((await shownIn('one')).trim(), 'What I think.')
+  assert.match(await shownIn('two'), /10/)
+  assert.ok(await until(near), 'the exercise moved')
+  assert.equal(await inkOn(page).isVisible().catch(() => false), false, 'scratch work is shown')
+  assert.equal(await page.locator('[data-testid="tools.draw"]:visible, .classroom-draw-tools:visible, .nb-plus:visible').count(), 0, 'there is something to draw or write with')
+  await on(page).locator('#ans-exr-one .callout-body').click({ position: { x: 20, y: 8 } })
+  await page.keyboard.type('d not this')
+  assert.equal(await on(page).locator('.cm-content').count(), 0, 'it can be typed in')
+  // Changed elsewhere, it shows that.
+  await one.editor(source => source.replace('What I think.', 'What I think now.'))
+  assert.ok(await until(async () => (await shownIn('one')).trim() === 'What I think now.'), await shownIn('one'))
+
+  await bar.getByRole('button', { name: 'Back' }).click()
+  assert.ok(await until(near), 'Back went somewhere else')
+  assert.equal(await on(page).locator('.nb-reviewed').count(), 0)
+  if (!plain) assert.ok(await until(async () => await inkOn(page).isVisible()), 'the scratch work is gone')
+  assert.ok((await on(page).locator('#ans-exr-two .nb-cell').count()) > 0)
+  assert.doesNotMatch(await one.saved(), /not this/)
+
+  // Out of reach of the class server it is what this device has.
+  await page.context().setOffline(true)
+  await look()
+  assert.match(await bar.innerText(), /Saved on this (?:phone|device)\./)
+  assert.equal((await shownIn('one')).trim(), 'What I think now.')
+  assert.match(await shownIn('two'), /10/)
+  await page.context().setOffline(false)
+  await bar.getByRole('button', { name: 'Hand in' }).click()
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000), await bar.innerText())
+  assert.equal((await shownIn('one')).trim(), 'What I think now.')
+  assert.equal(await one.handIns(), 1)
+  await bar.getByRole('button', { name: 'Back' }).click()
+  await write(page, ' And more.')
+  assert.ok(await until(async () => /And more/.test(await one.saved())))
 })
 
 test('a finger or a Pencil writes in an answer, a resting hand adds nothing, and a finger brushing over ink leaves it where it is',

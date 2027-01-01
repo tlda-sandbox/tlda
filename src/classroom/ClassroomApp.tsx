@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect -- These effects reconcile the external Classroom session, requested document and media loader. Their state resets are bounded by those inputs, rather than derived from a render. Keep them with the corresponding subscriptions until those external loaders expose a subscribable state. */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Tldraw, AssetRecordType, createShapeId, type Editor, type TLShape, type TLShapePartial } from 'tldraw'
+import { useValue, Tldraw, AssetRecordType, createShapeId, type Editor, type TLShape, type TLShapePartial } from 'tldraw'
 import { useSync } from '@tldraw/sync'
 import { unzipSync, strFromU8 } from 'fflate'
 import { STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
@@ -20,7 +20,7 @@ import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { canvasIsLicensed } from './homeworkNotebook'
-import { HomeworkDrawing, HomeworkQuickActions, PhoneQuickActions, PhoneToolbar, useAnswerInk, shownInPictures } from './homeworkDrawing'
+import { HomeworkDrawing, HomeworkQuickActions, PhoneQuickActions, PhoneToolbar, useAnswerInk, reviewing, shownInPictures } from './homeworkDrawing'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -556,7 +556,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // A student's own homework on a phone, being written or come back with marks.
   const phoneHomework = window.innerWidth <= 600 && (!!page.notebook || (identity?.role === 'student' && page.file.startsWith('received/')))
   const [toolsOut, setToolsOut] = useState(false)
-  const toolsAway = phoneHomework && !toolsOut
+  const inReview = useValue(reviewing) && !!page.notebook
+  const toolsAway = inReview || (phoneHomework && !toolsOut)
   const restingHand = useMemo(() => page.notebook && editor ? createRestingHand() : null, [page.notebook, editor])
   useEffect(() => {
     // A page that had already loaded.
@@ -701,9 +702,9 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         return () => setEditor(null)
       }}>
       <DarkModeSync />
-      {!phoneHomework && <HighlighterButton />}
-      {phoneHomework && <DrawToolsButton out={toolsOut} onChange={setToolsOut} />}
-      <PenToolWheel />
+      {!phoneHomework && !inReview && <HighlighterButton />}
+      {phoneHomework && !inReview && <DrawToolsButton out={toolsOut} onChange={setToolsOut} />}
+      {!inReview && <PenToolWheel />}
       <ToolNameHud />
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         assignments={status?.assignments} signedIn={!!identity}
@@ -712,7 +713,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}
-    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} alone={!!page.notebook} documentEditor={editor} target={writeTarget === 'mine'} visible={mineVisible || writeTarget === 'mine'} onEditor={setMine} />}
+    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} alone={!!page.notebook} documentEditor={editor} target={writeTarget === 'mine' && !inReview} visible={!inReview && (mineVisible || writeTarget === 'mine')} onEditor={setMine} />}
     {commonActive && <SyncedLayer roomId={layerRoomId} documentEditor={editor} target={writeTarget === 'common'} onEditor={setCommon} />}
     {identity && classAccess && <div className="classroom-layer-controls"><BookLayersControl
       state={{ target: writeTarget, layers: [

@@ -78,6 +78,13 @@ export const NOTEBOOK_STYLES = `
 .nb-copied-from { margin: .4rem 0 0; color: var(--nb-muted); }
 .nb-end-bar { margin: 1.2rem 0 2rem; }
 @media (max-width: 600px) { .nb-hand-in-corner { display: none; } }
+/* What goes in, in the place of what it is written with. */
+.nb-reviewing .nb-answer .callout-body > :not(.nb-reviewed) { display: none !important; }
+.nb-reviewing :is(.nb-bar-tools, .nb-transfer) { visibility: hidden; }
+.nb-reviewing :is(.nb-cell-bar, .nb-over, .nb-insert, .nb-hand-in-corner) { display: none !important; }
+.nb-review-bar { position: fixed; z-index: 11002; inset: 0 0 auto; display: flex; align-items: center; gap: .6rem; padding: calc(6px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left)); background: var(--nb-canvas); border-bottom: 1px solid var(--nb-line); pointer-events: auto; }
+.nb-review-bar > .nb-button { flex: none; min-height: 36px; padding: 0 14px; font-size: 15px; }
+.nb-review-bar > .nb-receipt { flex: 1; text-align: center; font-size: 14px; }
 
 /* Text */
 .nb-piece { position: relative; cursor: text; }

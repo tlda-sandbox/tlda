@@ -11,7 +11,8 @@ import { texRanges } from '../core/tex.mjs'
 import { classroomImageAttributes } from '../core/image-width.mjs'
 import { createCell, engineName, scrollWindow } from './cell.mjs'
 import { element, icon, iconButton } from './icons.mjs'
-import { buildHandIn } from './hand-in.mjs'
+import { buildHandIn, HAND_IN_STYLE } from './hand-in.mjs'
+import { answersHere, answersIn } from './review.mjs'
 import { createLibrary } from './library.mjs'
 import { createRenderer, loadKatex, readInlineValues } from './render.mjs'
 import { attachPage, findPageBody, markWide } from './page.mjs'
@@ -99,7 +100,7 @@ export async function mountNotebook({
     status.value = endStatus.textContent = message
     retry.hidden = !failed
     for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
-  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text) })
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive && review && !review.sent) void openReview() } })
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
@@ -121,7 +122,8 @@ export async function mountNotebook({
   let active = null
   let last = null
   let handInPressed = false
-  const handInButtons = [], handInReceipts = []
+  const handInButtons = [], handInReceipts = [], reviewButtons = []
+  let review = null
   let library = null
   let vimOn = readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
@@ -494,7 +496,7 @@ export async function mountNotebook({
   if (typeof adapter.handIn === 'function') {
     const receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
     const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
-    tools.append(button)
+    tools.append(reviewButton(), button)
     bar.append(receipt)
     handInButtons.push(button)
     handInReceipts.push(receipt)
@@ -839,7 +841,7 @@ export async function mountNotebook({
     const seen = new Map([[handInButtons[0], false]])
     if (lastAnswer) {
       const button = element('button', press, 'Hand in'), receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
-      lastAnswer.after(element('div', { className: 'nb-bar nb-ui nb-end-bar' }, endStatus, element('div', { className: 'nb-bar-tools' }, button), receipt))
+      lastAnswer.after(element('div', { className: 'nb-bar nb-ui nb-end-bar' }, endStatus, element('div', { className: 'nb-bar-tools' }, reviewButton(), button), receipt))
       handInButtons.push(button)
       handInReceipts.push(receipt)
       seen.set(button, false)
@@ -927,13 +929,110 @@ export async function mountNotebook({
     })
   }
 
+  // ---- Review: the page with what goes in where the answers are written.
+  function reviewButton() {
+    const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-review', onclick: () => void openReview() }, 'Review')
+    reviewButtons.push(button)
+    return button
+  }
+  /** How far down the screen a question begins. */
+  const topOf = id => {
+    const { question, entry } = questions.find(other => other.id === id)
+    return (question || entry.element).getBoundingClientRect().top - visiblePart().top
+  }
+
+  /** The exercise the reader is at. */
+  const reading = () => { const { top } = visiblePart(); return (questions.find(({ entry }) => entry.element.getBoundingClientRect().bottom > top + 60) || questions.at(-1)).id }
+  /** Change something above what is being looked at, and leave that where it is. */
+  function still(change) {
+    if (!review) return change()
+    const here = reading(), top = topOf(here)
+    change()
+    scrollPage(topOf(here) - top)
+  }
+
+  /** Show `view` in place of the answers as they are written, with the reader at the same exercise. */
+  function showReview(view) {
+    const here = reading(), top = topOf(here)
+    const old = review
+    if (!review) {
+      close()
+      library.close()
+      const own = { doc: host.ownerDocument }
+      const title = element('span', { ...own, className: 'nb-status nb-receipt', role: 'status' }, 'What you’ll hand in')
+      const press = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
+      const back = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button', onclick: closeReview }, 'Back')
+      review = { here, top, title, press, bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press) }
+      host.append(review.bar)
+      handInButtons.push(press)
+      handInReceipts.push(title)
+      // A page that gets shorter would not stay where it is.
+      if (!onCanvas) document.body.style.minHeight = `${document.documentElement.scrollHeight}px`
+      for (const place of new Set([document.documentElement, host])) place.classList.add('nb-reviewing')
+      if (!document.getElementById('nb-hand-in-style')) document.head.append(element('style', { id: 'nb-hand-in-style' }, HAND_IN_STYLE))
+      drawing.review?.(true)
+    }
+    for (const { id, entry } of questions) {
+      entry.body.querySelectorAll(':scope > .nb-reviewed').forEach(node => node.remove())
+      entry.body.append(view.answers.get(id))
+    }
+    review.urls = view.urls
+    old?.urls?.forEach(url => view.urls.includes(url) || URL.revokeObjectURL(url))
+    scrollPage(topOf(here) - top)
+  }
+
+  function closeReview() {
+    if (!review) return
+    const { here, top, title, press, bar: reviewBar, urls } = review
+    review = null
+    handInButtons.splice(handInButtons.indexOf(press), 1)
+    handInReceipts.splice(handInReceipts.indexOf(title), 1)
+    reviewBar.remove()
+    for (const place of new Set([document.documentElement, host])) place.classList.remove('nb-reviewing')
+    body.querySelectorAll('.nb-reviewed').forEach(node => node.remove())
+    urls.forEach(url => URL.revokeObjectURL(url))
+    drawing.review?.(false)
+    scrollPage(topOf(here) - top)
+    document.body.style.minHeight = ''
+  }
+  // There is nothing to write on in what goes in.
+  for (const type of ['mousedown', 'click', 'dblclick', 'keydown', 'paste', 'drop']) {
+    window.addEventListener(type, event => {
+      if (review && event.target.closest?.('.nb-answer, .nb-cell') && !event.target.closest('a[href]')) event.stopImmediatePropagation()
+    }, true)
+  }
+
+  async function openReview() {
+    for (const button of reviewButtons) button.disabled = true
+    try {
+      close()
+      const ids = questions.map(({ id }) => id)
+      let view, words = 'What you’ll hand in'
+      try {
+        await draft.settle()
+        const late = await lateDrawings(), { revision } = draft
+        const { answers: found } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
+        view = answersIn(await buildHandIn({ answers: found, own: await adapter.ownFiles(revision), late, answersOnly: true }), ids)
+      } catch (error) {
+        // Out of reach of the class server it is what this device has, and says where that is.
+        console.warn(`The review is from this device: ${error.message}`)
+        const strokes = drawing.strokes ? [...answerDrawings(drawing.strokes()).values()].filter(({ path }) => path) : []
+        const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map(drawing.strokes ? [...answerDrawings(drawing.strokes())].filter(([, { path }]) => path).map(([id, { path }]) => [id, path]) : []))
+        view = answersHere((await readAnswers(source)).answers, new Map(strokes.map(({ path, svg }) => [path, svg])))
+        words = `What you’ll hand in. Saved on this ${onPhone() ? 'phone' : 'device'}.`
+      }
+      showReview(view)
+      review.title.textContent = words
+    } finally { for (const button of reviewButtons) button.disabled = false }
+  }
+
   async function handIn() {
     const buttons = handInButtons, receipts = handInReceipts
     handInPressed = true
     const busy = is => buttons.forEach(button => { button.disabled = is })
     busy(true)
     const before = receipts.map(receipt => [...receipt.childNodes])
-    const say = text => receipts.forEach(receipt => { receipt.textContent = text })
+    const say = text => still(() => receipts.forEach(receipt => { receipt.textContent = text }))
     let built = null, lost = false
     try {
       close()
@@ -955,7 +1054,10 @@ export async function mountNotebook({
         lost = true
         sent = await adapter.handIn(built)
       }
-      showReceipt(receipts, sent)
+      // What went in is there to see, in the same place.
+      showReview(answersIn(built, questions.map(({ id }) => id)))
+      review.sent = true
+      still(() => showReceipt(receipts, sent))
     } catch (error) {
       say(built && (lost || !error.refused)
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
@@ -1334,6 +1436,8 @@ export async function mountNotebook({
     /** Set by the canvas: the strokes as they are, and what to do when the page has moved about. */
     strokes: null,
     onLayout: null,
+    /** Set by the canvas too: take the ink and the pens away while what goes in is looked at, and bring them back. */
+    review: null,
     answerAt: (x, y) => answerAt(x, y)?.answer || null,
     /** Show which answer something held over the page would go into, if any. */
     over(id = null) { for (const { answer, element: box } of containers.values()) box.classList.toggle('nb-drop', Boolean(answer) && answer === id) },
