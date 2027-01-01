@@ -1688,7 +1688,7 @@ function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercen
   itemCount: number
   escalationState?: Record<string, { level: number; confirmed: number }>
   suggestions: Suggestion[]
-  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | null } | null
+  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null } | null
 }) {
   // Build status display from server-authoritative agent status field.
   // thinkingAgents/compactingAgents are pre-filtered to chat targets and provide elapsed timestamps.
@@ -1757,18 +1757,20 @@ function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercen
     })
   }, [statusKeysStr])
 
+  const VoiceStatusElement = voiceStatus?.action ? 'button' : 'span'
   const voiceStatusEl = voiceStatus ? (
-    <span
+    <VoiceStatusElement
       className="fleet-voice-strip"
       data-voice-strip={voiceStatus.action ?? 'info'}
       title={voiceStatus.title ?? undefined}
-      onPointerDown={voiceStatus.action ? (e) => {
+      type={voiceStatus.action ? 'button' : undefined}
+      onPointerDown={voiceStatus.action ? (e: React.PointerEvent<HTMLElement>) => e.stopPropagation() : undefined}
+      onMouseDown={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
         // Keep focus off the textarea so tapping resume/details never opens a
-        // mobile keyboard or steals focus from reading.
-        e.stopPropagation()
+        // mobile keyboard. Cancelling touch pointerdown also loses the tap in WebKit.
         e.preventDefault()
       } : undefined}
-      onClick={voiceStatus.action ? (e) => {
+      onClick={voiceStatus.action ? (e: React.MouseEvent<HTMLElement>) => {
         e.stopPropagation()
         e.preventDefault()
         activateVoiceIndicatorStatus()
@@ -1776,7 +1778,7 @@ function ThinkingStatus({ roomy, thinkingAgents, compactingAgents, contextPercen
       style={voiceStatus.action ? { cursor: 'pointer' } : undefined}
     >
       {voiceStatus.text}
-    </span>
+    </VoiceStatusElement>
   ) : null
 
   return (
@@ -7244,7 +7246,7 @@ function FleetChatInner({
       convDictStoppingRef.current = false
       // Always stop/flush so any buffered trickle words land in convDictBufferRef
       // before we release the accumulator.
-      stopRecording()
+      if (isRecording()) stopRecording()
       if (convDictApplyRef.current) {
         clearVoiceAccumulator(convDictApplyRef.current)
         convDictApplyRef.current = null
@@ -7325,9 +7327,9 @@ function FleetChatInner({
     const checkFailure = () => {
       const voice = getVoiceStatusSnapshot()
       setConvDictCapturing(voice.capturing)
-      if (voice.retryMic || voice.paused) {
+      if (voice.retryMic || voice.paused || voice.stopAfterRetry) {
         failingSince = 0
-        setConvDictRetry(true)
+        setConvDictRetry(!voice.stopAfterRetry)
         setConvDictFailure(voice.reason)
         return
       }
@@ -7341,11 +7343,15 @@ function FleetChatInner({
       finishConversationalDictation()
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
+    const unsubRecording = onRecordingChange((active: boolean) => {
+      if (!active) finishConversationalDictation()
+    })
     checkFailure()
     const watch = window.setInterval(checkFailure, 400)
     return () => {
       unsubLevel()
       unsubInput()
+      unsubRecording()
       window.clearInterval(paint)
       window.clearInterval(watch)
     }
@@ -9700,7 +9706,7 @@ type VoiceComposerIndicator = {
   glyphLabel: string | null
   stripText: string | null
   stripTitle: string | null
-  stripAction: 'resume' | 'details' | null
+  stripAction: 'resume' | 'details' | 'stop' | null
 }
 
 // This composer's slice of the voice indicator: only the voice target shows
@@ -9724,7 +9730,7 @@ function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement
       glyphLabel: isTarget ? snapshot.glyphLabel : null,
       stripText: statusText,
       stripTitle: statusText ? snapshot.statusTitle : null,
-      stripAction: statusText ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
+      stripAction: statusText ? (snapshot.statusAction as VoiceComposerIndicator['stripAction']) : null,
     }
   }, [inputRef])
   const [indicator, setIndicator] = useState(() => view(getVoiceIndicatorState()))

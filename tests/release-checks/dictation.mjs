@@ -7,6 +7,7 @@ import { createDocument, drawChats } from './app-copy.mjs'
 import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { VOCABULARY, addMicrophone, addSpeechService } from './speech.mjs'
+import { checkFailedMicStop } from './stop-dictation.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -95,6 +96,20 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
     outcome.ok = !outcome.error && outcome.places.every(place => place.ok)
     if (!outcome.ok) await report.evidence(name, { page }, await page.evaluate(() => window.__voiceLogs?.slice(-120) ?? null).catch(() => null))
+    report.step(outcome)
+  }
+
+  for (const [name, hold] of [['a second tap stops dictation after another microphone failure', false], ['stopping dictation releases a late microphone without touching the draft', true]]) {
+    if (!name.includes(only)) continue
+    const outcome = { name, places: [] }
+    try {
+      await checkFailedMicStop({ page, field: boxOf(0), mic: chat(0).locator('.fleet-composer-mic-toggle'), press, speech, hold, stopByStatus: hold })
+      outcome.places.push({ where: 'in the message box', ok: true, problems: [] })
+    } catch (error) {
+      outcome.error = error.message
+      await report.evidence(name, { page }, await page.evaluate(() => window.__voiceLogs?.slice(-120)))
+    }
+    outcome.ok = !outcome.error
     report.step(outcome)
   }
 
