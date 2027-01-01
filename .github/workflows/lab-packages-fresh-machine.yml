@@ -66,7 +66,7 @@ jobs:
       - name: The older CVXR
         if: ${{ matrix.cvxr == 'older' }}
         run: |
-          Rscript -e 'options(repos = "https://cloud.r-project.org"); install.packages("remotes"); remotes::install_version("CVXR", "1.0-15", upgrade = "never"); cat("CVXR", format(packageVersion("CVXR")), "\n")'
+          Rscript -e 'options(repos = "https://cloud.r-project.org"); install.packages("remotes"); install.packages(c("gmp", "Rmpfr", "R6", "Rcpp", "RcppEigen", "bit64", "ECOSolveR", "scs", "osqp"), type = .Platform$pkgType); remotes::install_version("CVXR", "1.0-15", upgrade = "never"); cat("CVXR", format(packageVersion("CVXR")), "\n")'
       - name: The lab's first two chunks
         run: |
           Rscript -e '.libPaths(); for (p in c("tidyverse", "CVXR", "knitr", "rmarkdown")) cat(p, if (nzchar(system.file(package = p))) format(packageVersion(p)) else "not installed", "\n")'
