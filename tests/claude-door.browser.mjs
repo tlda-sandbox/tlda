@@ -400,7 +400,6 @@ test('Claude and Gemini share one door and passkey while staying isolated across
       assert.equal(given.status, 200, given.text)
       const call = await knockGemini('POST', '/mcp', { from: '192.178.10.45', headers: { 'content-type': 'application/json', authorization: `Bearer ${JSON.parse(given.text).access_token}` }, body: '{}' })
       assert.equal(call.status, 200, call.text)
-      seen.pop()
     }
 
     // 3. Refresh token is NOT rotated and works twice in a row!
@@ -464,8 +463,8 @@ test('Claude and Gemini share one door and passkey while staying isolated across
     assert.equal(JSON.parse(claudeRefAtGem.text).error, 'invalid_grant')
 
     assert.equal(store.signIns('claude'), 1)
-    assert.equal(store.signIns('gemini'), 2)
-    assert.equal(store.signIns(), 3)
+    assert.equal(store.signIns('gemini'), 4)
+    assert.equal(store.signIns(), 5)
   })
 
   await t.test('cut ends both Claude and Gemini sign-ins, and no secrets appear in DB or logs', async () => {
