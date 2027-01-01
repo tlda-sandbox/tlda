@@ -110,7 +110,7 @@ async function oneRun({ check, screen, settings, run, part }) {
     prepared?.close()
     if (browser) { browsers.delete(browser); await browser.close().catch(() => {}) }
     if (copy) { await copy.stop(); copies.delete(copy) }
-    services?.stop()
+    services?.stop?.()
     rmSync(dir, { recursive: true, force: true })
   }
   result.durationMs = Date.now() - startedAt
