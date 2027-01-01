@@ -35,6 +35,11 @@ if [ -n "${1:-}" ]; then
   for file in door.env upstream_token; do (umask 077; sudo -n -u "#$owner" cat "$1/$file" > "$build/$file") || exit 1; done
   (settings "$build/door.env") || exit 1
   LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$build/upstream_token" && [ "$(wc -c < "$build/upstream_token")" -le 65 ] || { echo "install: $1/upstream_token is not the connector's token" >&2; exit 1; }
+  if sudo -n -u "#$owner" test -e "$1/upstream_token_gemini"; then
+    (umask 077; sudo -n -u "#$owner" cat "$1/upstream_token_gemini" > "$build/upstream_token_gemini") || exit 1
+    LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$build/upstream_token_gemini" && [ "$(wc -c < "$build/upstream_token_gemini")" -le 65 ] || { echo "install: $1/upstream_token_gemini is not a 64-hex connector token" >&2; exit 1; }
+    ! cmp -s "$build/upstream_token" "$build/upstream_token_gemini" || { echo "install: $1/upstream_token_gemini must differ from upstream_token" >&2; exit 1; }
+  fi
 fi
 # The programs come from their makers and are checked against the sums above.
 # Nothing is taken from Homebrew or the checkout's node_modules, which the
@@ -81,8 +86,10 @@ mkdir -p "$ROOT/etc" "$ROOT/data" "$ROOT/log"
 chown root:wheel "$ROOT" "$ROOT/etc" "$ROOT/log"; chmod 755 "$ROOT" "$ROOT/etc"; chmod 700 "$ROOT/log"
 chown _claudedoor:_claudedoor "$ROOT/data"; chmod 700 "$ROOT/data"
 [ -z "${1:-}" ] || cp "$build/door.env" "$build/upstream_token" "$ROOT/etc/"
+[ ! -f "$build/upstream_token_gemini" ] || cp "$build/upstream_token_gemini" "$ROOT/etc/"
 own() { [ ! -e "$ROOT/etc/$1" ] || { chown "$2" "$ROOT/etc/$1"; chmod "$3" "$ROOT/etc/$1"; }; }
 own door.env root:wheel 644; own upstream_token root:_claudedoor 640
+own upstream_token_gemini root:_claudedoor 640; own gemini_client_secret root:_claudedoor 640; own gemini_redirect root:_claudedoor 640
 
 for part in door tunnel; do
   plist=/Library/LaunchDaemons/com.tlda.claude-door.$part.plist
@@ -105,5 +112,6 @@ missing=; for file in door.env upstream_token; do [ -s "$ROOT/etc/$file" ] || mi
 settings "$ROOT/etc/door.env"
 echo "Installed, with these settings. Stop here if one of them is not yours:"
 echo "  web address:      $DOOR_NAME"
+[ -z "$GEMINI_NAME" ] || echo "  Gemini address:   $GEMINI_NAME"
 echo "  sign-in page:     $PRIVATE_URL, for $OWNER_LOGIN only"
 echo "  tlda's entrance:  $FRONT_DOOR_ADDRESS port $FRONT_DOOR_PORT"

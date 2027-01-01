@@ -14,50 +14,74 @@ export function openDoorStore(file, now = Date.now) {
     CREATE TABLE IF NOT EXISTS passkeys(credential_id TEXT PRIMARY KEY, record TEXT NOT NULL, created_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS codes(hash TEXT PRIMARY KEY, expires_at INTEGER NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS expected(one INTEGER PRIMARY KEY CHECK (one = 1), expires_at INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS expected_visitor(visitor TEXT PRIMARY KEY, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS challenges(challenge TEXT PRIMARY KEY, purpose TEXT NOT NULL, expires_at INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS oauth(model TEXT NOT NULL, id_hash TEXT NOT NULL, payload TEXT NOT NULL, grant_id TEXT, uid TEXT, expires_at INTEGER, PRIMARY KEY(model, id_hash));
     CREATE INDEX IF NOT EXISTS oauth_grant ON oauth(grant_id);
+    CREATE TABLE IF NOT EXISTS oauth_gemini(model TEXT NOT NULL, id_hash TEXT NOT NULL, payload TEXT NOT NULL, grant_id TEXT, uid TEXT, expires_at INTEGER, PRIMARY KEY(model, id_hash));
+    CREATE INDEX IF NOT EXISTS oauth_gemini_grant ON oauth_gemini(grant_id);
   `)
+  const OAUTH_TABLES = new Map([['claude', 'oauth'], ['gemini', 'oauth_gemini']])
+  const tableFor = visitor => {
+    const table = OAUTH_TABLES.get(visitor)
+    if (!table) throw new Error(`claude-door: unknown visitor "${visitor}"`)
+    return table
+  }
   const sweep = () => {
     const at = now()
-    db.prepare('DELETE FROM oauth WHERE expires_at <= ?').run(at)
+    for (const table of OAUTH_TABLES.values()) db.prepare(`DELETE FROM ${table} WHERE expires_at <= ?`).run(at)
     db.prepare('DELETE FROM challenges WHERE expires_at <= ?').run(at)
     db.prepare('DELETE FROM codes WHERE expires_at <= ?').run(at)
   }
 
   // Whatever was about to be allowed: a connection, or a passkey to be saved.
-  const forgetPending = () => { for (const table of ['expected', 'codes', 'challenges']) db.prepare(`DELETE FROM ${table}`).run() }
+  const forgetPending = () => { for (const table of ['expected', 'expected_visitor', 'codes', 'challenges']) db.prepare(`DELETE FROM ${table}`).run() }
 
   // The storage interface oidc-provider documents (example/my_adapter.js).
-  class Adapter {
-    constructor(model) { this.model = model }
-    async upsert(id, payload, expiresIn) {
-      sweep()
-      const { jti: _id, ...stored } = payload
-      db.prepare('INSERT OR REPLACE INTO oauth VALUES (?,?,?,?,?,?)').run(this.model, sha256(id), JSON.stringify(stored),
-        payload.grantId ?? null, payload.uid ?? null, expiresIn ? now() + expiresIn * 1000 : null)
+  // Each visitor keeps its OAuth records in its own table so a token, code,
+  // grant or interaction issued for one visitor can never be read by another,
+  // while Claude keeps the original `oauth` table untouched across updates.
+  const adapterFor = visitor => {
+    const table = tableFor(visitor)
+    return class Adapter {
+      constructor(model) { this.model = model }
+      async upsert(id, payload, expiresIn) {
+        sweep()
+        const { jti: _id, ...stored } = payload
+        db.prepare(`INSERT OR REPLACE INTO ${table} VALUES (?,?,?,?,?,?)`).run(this.model, sha256(id), JSON.stringify(stored),
+          payload.grantId ?? null, payload.uid ?? null, expiresIn ? now() + expiresIn * 1000 : null)
+      }
+      #read(row, id) {
+        if (!row || (row.expires_at !== null && row.expires_at <= now())) return undefined
+        return { ...JSON.parse(row.payload), ...(id === undefined ? {} : { jti: id }) }
+      }
+      async find(id) { return this.#read(db.prepare(`SELECT * FROM ${table} WHERE model=? AND id_hash=?`).get(this.model, sha256(id)), id) }
+      async findByUid(uid) { return this.#read(db.prepare(`SELECT * FROM ${table} WHERE model=? AND uid=?`).get(this.model, uid)) }
+      async findByUserCode() { return undefined }
+      async consume(id) {
+        const key = sha256(id), row = db.prepare(`SELECT payload FROM ${table} WHERE model=? AND id_hash=?`).get(this.model, key)
+        if (row) db.prepare(`UPDATE ${table} SET payload=? WHERE model=? AND id_hash=?`).run(JSON.stringify({ ...JSON.parse(row.payload), consumed: Math.floor(now() / 1000) }), this.model, key)
+      }
+      async destroy(id) { db.prepare(`DELETE FROM ${table} WHERE model=? AND id_hash=?`).run(this.model, sha256(id)) }
+      async revokeByGrantId(grantId) { db.prepare(`DELETE FROM ${table} WHERE grant_id=?`).run(grantId) }
     }
-    #read(row, id) {
-      if (!row || (row.expires_at !== null && row.expires_at <= now())) return undefined
-      return { ...JSON.parse(row.payload), ...(id === undefined ? {} : { jti: id }) }
-    }
-    async find(id) { return this.#read(db.prepare('SELECT * FROM oauth WHERE model=? AND id_hash=?').get(this.model, sha256(id)), id) }
-    async findByUid(uid) { return this.#read(db.prepare('SELECT * FROM oauth WHERE model=? AND uid=?').get(this.model, uid)) }
-    async findByUserCode() { return undefined }
-    async consume(id) {
-      const key = sha256(id), row = db.prepare('SELECT payload FROM oauth WHERE model=? AND id_hash=?').get(this.model, key)
-      if (row) db.prepare('UPDATE oauth SET payload=? WHERE model=? AND id_hash=?').run(JSON.stringify({ ...JSON.parse(row.payload), consumed: Math.floor(now() / 1000) }), this.model, key)
-    }
-    async destroy(id) { db.prepare('DELETE FROM oauth WHERE model=? AND id_hash=?').run(this.model, sha256(id)) }
-    async revokeByGrantId(grantId) { db.prepare('DELETE FROM oauth WHERE grant_id=?').run(grantId) }
   }
+  const Adapter = adapterFor('claude')
+  const countGrants = table => db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE model='Grant' AND (expires_at IS NULL OR expires_at > ?)`).get(now()).n
 
   return {
     Adapter,
+    adapterFor,
     close: () => db.close(),
-    /** Ends every sign-in: no token, code or session issued before now is known, and no code that saves a passkey. */
-    cancelSignIns() { forgetPending(); return db.prepare('DELETE FROM oauth').run().changes },
-    signIns: () => db.prepare("SELECT COUNT(*) AS n FROM oauth WHERE model='Grant' AND (expires_at IS NULL OR expires_at > ?)").get(now()).n,
+    /** Ends every sign-in for every visitor: no token, code or session issued before now is known, and no code that saves a passkey. */
+    cancelSignIns() {
+      forgetPending()
+      let changes = 0
+      for (const table of OAUTH_TABLES.values()) changes += db.prepare(`DELETE FROM ${table}`).run().changes
+      return changes
+    },
+    signIns: (visitor = null) => visitor ? countGrants(tableFor(visitor))
+      : [...OAUTH_TABLES.values()].reduce((sum, table) => sum + countGrants(table), 0),
 
     passkeys: () => db.prepare('SELECT record, created_at FROM passkeys ORDER BY created_at').all().map(row => ({ ...JSON.parse(row.record), createdAt: row.created_at })),
     passkey(credentialId) {
@@ -69,10 +93,17 @@ export function openDoorStore(file, now = Date.now) {
     forgetPasskeys() { forgetPending(); return db.prepare('DELETE FROM passkeys').run().changes },
 
     // A passkey shows the owner was there, not that they started this
-    // connection. So the office says when to expect one, and gets exactly one.
-    expectConnection: (ttlMs = 10 * 60_000) => db.prepare('INSERT OR REPLACE INTO expected VALUES (1,?)').run(now() + ttlMs),
-    connectionExpected: () => !!db.prepare('SELECT 1 FROM expected WHERE expires_at > ?').get(now()),
-    spendConnection: () => db.prepare('DELETE FROM expected WHERE expires_at > ?').run(now()).changes === 1,
+    // connection. So the office says when to expect one, per visitor, and gets
+    // exactly one. Claude keeps the original single-row `expected` table.
+    expectConnection: (ttlMs = 10 * 60_000, visitor = 'claude') => visitor === 'claude'
+      ? db.prepare('INSERT OR REPLACE INTO expected VALUES (1,?)').run(now() + ttlMs)
+      : db.prepare('INSERT OR REPLACE INTO expected_visitor VALUES (?,?)').run(String(visitor), now() + ttlMs),
+    connectionExpected: (visitor = 'claude') => visitor === 'claude'
+      ? !!db.prepare('SELECT 1 FROM expected WHERE expires_at > ?').get(now())
+      : !!db.prepare('SELECT 1 FROM expected_visitor WHERE visitor=? AND expires_at > ?').get(String(visitor), now()),
+    spendConnection: (visitor = 'claude') => visitor === 'claude'
+      ? db.prepare('DELETE FROM expected WHERE expires_at > ?').run(now()).changes === 1
+      : db.prepare('DELETE FROM expected_visitor WHERE visitor=? AND expires_at > ?').run(String(visitor), now()).changes === 1,
 
     /** A code that saves one passkey. Making one cancels any earlier code. */
     newCode(ttlMs = 10 * 60_000) {

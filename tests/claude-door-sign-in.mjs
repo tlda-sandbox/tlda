@@ -7,14 +7,14 @@ import { auth } from '@modelcontextprotocol/sdk/client/auth.js'
 import { CLAUDE_CLIENT, CLAUDE_REDIRECT } from '../claude-door/door.mjs'
 
 /** Asks the public side as Cloudflare would pass it on, from the address in `from`. */
-export const createKnock = port => (method, path, { headers = {}, body, from = '160.79.104.10' } = {}) => new Promise((resolve, reject) => {
-  const req = http.request({ host: '127.0.0.1', port, agent: false, method, path, headers: { host: 'x', ...headers, ...(from ? { 'cf-connecting-ip': from } : {}), ...(body ? { 'content-length': Buffer.byteLength(body) } : {}) } }, res => {
+export const createKnock = (port, defaultHost = 'door.example.org') => (method, path, { headers = {}, body, from = '160.79.104.10', host = defaultHost } = {}) => new Promise((resolve, reject) => {
+  const req = http.request({ host: '127.0.0.1', port, agent: false, method, path, headers: { ...(host === null ? {} : { host }), ...headers, ...(from ? { 'cf-connecting-ip': from } : {}), ...(body ? { 'content-length': Buffer.byteLength(body) } : {}) } }, res => {
     const chunks = []; res.on('data', c => chunks.push(c)).on('end', () => resolve({ status: res.statusCode, headers: res.headers, text: Buffer.concat(chunks).toString() }))
   })
   req.on('error', reject); req.end(body)
 })
 
-export async function createSignIn({ expect, browser, knock, publicOrigin, privateOrigin, privatePort, login }) {
+export async function createSignIn({ expect, browser, knock, publicOrigin, privateOrigin, privatePort, login, redirectUrls = [CLAUDE_REDIRECT] }) {
   const resource = `${publicOrigin}/mcp`
   const fetchFn = async (url, init = {}) => {
     const { origin, pathname, search } = new URL(url)
@@ -22,13 +22,13 @@ export async function createSignIn({ expect, browser, knock, publicOrigin, priva
     const reply = await knock(init.method || 'GET', pathname + search, { headers: Object.fromEntries(new Headers(init.headers)), body: init.body?.toString() })
     return new Response(reply.text, { status: reply.status, headers: reply.headers })
   }
-  // The owner's browser: only the private address and Claude's return address exist.
+  // The owner's browser: only the private address and configured return addresses exist.
   const context = await browser.newContext(), page = await context.newPage()
   page.setDefaultTimeout(5_000)
   const seen = { returned: null }
   await context.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url())
-    if (url.href.startsWith(CLAUDE_REDIRECT)) { seen.returned = url; return route.fulfill({ body: 'back in Claude' }) }
+    if (redirectUrls.some(prefix => url.href.startsWith(prefix))) { seen.returned = url; return route.fulfill({ body: 'back in app' }) }
     assert.equal(url.origin, privateOrigin)
     const headers = await request.allHeaders()
     for (const key of Object.keys(headers)) if (key.startsWith(':') || key === 'content-length') delete headers[key]

@@ -115,9 +115,10 @@ if [[ "$hidden" == *cfut_right* ]]; then no 'the token was shown'; else echo 'ok
 
 sudo pfctl -d 2>/dev/null
 check 'Open.*outside: *does not reach the door yet*' 'it opens, turning the firewall on itself, and says what it cannot confirm' sudo env OUTSIDE_TRIES=1 $R/door start
-ask() { curl -q -s --max-time 5 -H "cf-connecting-ip: $1" "http://127.0.0.1:8453$2"; }
+ask() { curl -q -s --max-time 5 -H "Host: ${3:-$NAME}" -H "cf-connecting-ip: $1" "http://127.0.0.1:8453$2"; }
 check '*"resource":"https://door.example.org/mcp"*' 'the door answers Claude' ask 160.79.104.10 /.well-known/oauth-protected-resource/mcp
 check "*Claude's servers only*" 'and nobody else' ask 203.0.113.9 /.well-known/oauth-protected-resource/mcp
+check '*"not found"*' 'and refuses an unknown Host' ask 160.79.104.10 /.well-known/oauth-protected-resource/mcp other.example.org
 
 if [ -e "$T/curlrc-was-read" ]; then no "a command of root read the everyday user's .curlrc"; else echo "ok - no command of root read the everyday user's .curlrc"; fi; rm -f ~/.curlrc
 
@@ -125,7 +126,7 @@ echo '# 1. what an agent running as the everyday user can do'
 for file in etc/upstream_token etc/tunnel.json data/door.db log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; check '??*' "control: $file is there, with the password" sudo head -c 16 $R/$file; done
 for file in app/claude-door/door.mjs app/claude-door/office/part.sh app/claude-door/office/door.sb app/bin/node app/bin/cloudflared etc/door.env etc/tunnel.yml door; do if [ -w $R/$file ] || [ -w "$(dirname $R/$file)" ]; then no "can change $file"; else echo "ok - cannot change $file"; fi; done
 if [ -w /Library/LaunchDaemons/com.tlda.claude-door.door.plist ] || [ -w /Library/LaunchDaemons ]; then no 'can change its service'; else echo 'ok - cannot change its service'; fi
-for command in add-passkey connect cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
+for command in add-passkey connect gemini cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
 launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
 if kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null; then no 'can kill the door'; else echo 'ok - cannot kill the door'; fi
 private() { curl -q -s --max-time 5 "$@" http://127.0.0.1:8452/save-passkey; }
@@ -232,4 +233,60 @@ gone() { ls -d $R /Library/LaunchDaemons/com.tlda.claude-door.*; dscl . -list /U
 gone 2>/dev/null > "$T/left"; check '' 'nothing of it is left' cat "$T/left"
 sudo $SRC/claude-door/office/install.sh >/dev/null 2>&1; check 'Removed from this computer.*' 'remove works on an install that was never finished' sudo $R/door remove
 gone 2>/dev/null > "$T/left"; check '' 'and leaves nothing' cat "$T/left"
+
+echo '# 9. updating from bec8e6434 keeps passkey and live Claude sign-in, then door gemini'
+OLD=$(sudo mktemp -d /private/var/root/source-old.XXXXXX)
+if [ -n "${GITHUB_SHA:-}" ]; then sudo sh -c "cd $OLD && curl -q -fsSL https://github.com/$GITHUB_REPOSITORY/archive/bec8e6434.tar.gz | tar xz --strip-components 1"; else git archive bec8e6434 | sudo tar x -C "$OLD"; fi
+[ "$(uname -m)" = arm64 ] || sudo sed -i '' -e 's/= arm64/= x86_64/' -e 's/darwin-arm64/darwin-x64/g' -e 's/cloudflared-darwin-x64/cloudflared-darwin-amd64/' \
+  -e 's/NODE_SHA=[a-f0-9]*/NODE_SHA=584e8ea7a28ae61bd74d550c23883026b6febf7c0def35588a0ff62128875272/' -e 's/CLOUDFLARED_SHA=[a-f0-9]*/CLOUDFLARED_SHA=f64432dc7b116f78f70853900cc2bb2fd8bc2d9b38acd704b23dcdce2cacfa97/' $OLD/claude-door/office/install.sh
+rm -rf "$T/prepared-old"; cp -R "$T/prepared" "$T/prepared-old"
+sed -i '' "s|^FRONT_DOOR_ADDRESS=.*|FRONT_DOOR_ADDRESS=127.0.0.1|" "$T/prepared-old/door.env"
+echo "SERVER_PORT=$TLDA" >> "$T/prepared-old/door.env"
+check 'Installed, with these settings*' 'install bec8e6434 with old door.env' sudo $OLD/claude-door/office/install.sh "$T/prepared-old"
+curl -q -s http://127.0.0.1:5198/clear
+check "*address: $NAME leads to this computer's tunnel" 'address on bec8e6434' address cfut_right-1
+check 'Open.*' 'start bec8e6434' sudo env OUTSIDE_TRIES=1 $R/door start
+LIVE_TOK="tok_live_claude_$(openssl rand -hex 16)"
+sudo -u _claudedoor $N --disable-warning=ExperimentalWarning --input-type=module -e "
+const { openDoorStore } = await import('$R/app/claude-door/store.mjs');
+const s = openDoorStore('$R/data/door.db');
+s.savePasskey({ credentialId: 'cred-upgrade-1', publicKey: 'pk', counter: 0, transports: [], label: 'Mac' });
+const nowSec = Math.floor(Date.now() / 1000);
+await new s.Adapter('Grant').upsert('grant-upgrade-1', { kind: 'Grant', accountId: 'owner', clientId: 'https://claude.ai/oauth/mcp-oauth-client-metadata', iat: nowSec, exp: nowSec + 86400, resources: { 'https://$NAME/mcp': 'tlda' } }, 86400);
+await new s.Adapter('AccessToken').upsert('$LIVE_TOK', { kind: 'AccessToken', accountId: 'owner', clientId: 'https://claude.ai/oauth/mcp-oauth-client-metadata', aud: 'https://$NAME/mcp', scope: 'tlda', grantId: 'grant-upgrade-1', iat: nowSec, exp: nowSec + 600 }, 600);
+s.close();
+"
+mcp_status() { curl -q -s --max-time 5 -o /dev/null -w '%{http_code}' -X POST -H "Host: $1" -H "cf-connecting-ip: $2" -H "Authorization: Bearer $3" -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8453/mcp; }
+check '200' 'bec8e6434 accepts live Claude sign-in' mcp_status "$NAME" 160.79.104.10 "$LIVE_TOK"
+# Update in place without touching door.env, tunnel.json, or door.db.
+check 'Installed, with these settings*' 'update from bec8e6434 without prepared folder' sudo $SRC/claude-door/office/install.sh
+check 'Open.*' 'start updated door with old door.env' sudo env OUTSIDE_TRIES=1 $R/door start
+check '200' 'live Claude sign-in survives update from bec8e6434' mcp_status "$NAME" 160.79.104.10 "$LIVE_TOK"
+check '*Sign-ins in force: 1*Mac, saved*' 'saved passkey and Claude sign-in survive update' sudo $R/door status
+# Add Gemini configuration and run `door gemini`.
+GNAME=gemini.example.org
+rm -rf "$T/prepared-gemini"; cp -R "$T/prepared-old" "$T/prepared-gemini"
+echo "GEMINI_NAME=$GNAME" >> "$T/prepared-gemini/door.env"
+openssl rand -hex 32 | tr -d '\n' > "$T/prepared-gemini/upstream_token_gemini"
+check '*Gemini address:*'"$GNAME"'*' 'install prepared folder with Gemini' sudo $SRC/claude-door/office/install.sh "$T/prepared-gemini"
+check '*not a valid Gemini return address*' 'door gemini refuses wildcard redirect' sh -c "printf '%s\n' 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-*' | sudo $R/door gemini"
+check '*Gemini entrance is open:*proxied CNAME '"$GNAME"' -> 11111111-2222-4333-8444-555555555555.cfargotunnel.com*Client ID:     tlda-gemini*Client Secret: *' 'door gemini saves redirect, prints credentials and DNS CNAME, restarts, and opens window' sh -c "printf '%s\n' 'https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-macTest1' | sudo $R/door gemini"
+check '*Gemini entrance is open:*Client ID:     tlda-gemini*' 'door gemini can be run again keeping saved redirect' sh -c "printf '\n' | sudo $R/door gemini"
+check '200' 'Claude live sign-in still works after door gemini restart' mcp_status "$NAME" 160.79.104.10 "$LIVE_TOK"
+check '401' 'Claude token is refused on Gemini host' mcp_status "$GNAME" 108.177.64.10 "$LIVE_TOK"
+check '*"resource":"https://'"$GNAME"'/mcp"*' 'Gemini answers Google IP range' ask 108.177.64.10 /.well-known/oauth-protected-resource/mcp "$GNAME"
+check "*Google's servers only*" 'Gemini refuses Anthropic IP range' ask 160.79.104.10 /.well-known/oauth-protected-resource/mcp "$GNAME"
+check '*"not found"*' 'unknown Host still gets 404' ask 108.177.64.10 /.well-known/oauth-protected-resource/mcp unknown.example.org
+check '*hostname: '"$NAME"'*hostname: '"$GNAME"'*' 'tunnel.yml lists both Claude and Gemini hostnames' cat $R/etc/tunnel.yml
+for file in etc/upstream_token_gemini etc/gemini_client_secret etc/gemini_redirect; do
+  check '*Permission denied*' "everyday user cannot read $file" cat $R/$file
+  check '*Permission denied*' "tunnel cannot read $file" sudo -u _claudetunnel cat $R/$file
+done
+check '*Sign-ins in force: 1 (Claude: 1, Gemini: 0)*Mac, saved*' 'status shows both Claude and Gemini counts' sudo $R/door status
+check '*Closed.*Ended 1 sign-in*' 'cut ends sign-ins after Gemini setup' sudo $R/door cut
+check '*tunnel: stopped*door: stopped*Sign-ins in force: 0 (Claude: 0, Gemini: 0)*' 'status after cut shows both stopped and zero sign-ins' sudo $R/door status
+check 'Removed from this computer.*' 'remove after Gemini setup' sudo $R/door remove
+gone 2>/dev/null > "$T/left"; check '' 'nothing of it is left after update test' cat "$T/left"
+sudo rm -rf "$OLD"
+if [ $fails -gt 0 ]; then echo "--- update test failed ($fails)"; fi
 kill $watchdog; echo "# failed: $fails"; exit $((fails > 0))

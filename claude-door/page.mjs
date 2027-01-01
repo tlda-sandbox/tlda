@@ -38,8 +38,13 @@ export const PAGE_HEADERS = {
 }
 const page = (title, body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${title}</title><style>${STYLE}</style><h1>${title}</h1>${body}<p id="said" role="status"></p><script>${SCRIPT}</script></html>`
 
-export const connectPage = () => page('Connect Claude to tlda',
-  `<p>Claude (<b>claude.ai</b>) is asking to use tlda as you. Its chats could read and search conversations and papers, and message anyone in tlda, including agents that run commands.</p>
+export const connectPage = (visitor = 'claude') => visitor === 'gemini'
+  ? page('Connect Gemini to tlda',
+    `<p>Gemini (<b>gemini.google.com</b>) is asking to use tlda as you. Its chats could read the projects on its list and message approved agents in tlda, including agents that run commands.</p>
+<p><b>Only continue if you just started connecting Gemini yourself.</b> If somebody sent you this link, close it.</p>
+<button id="go">Connect with your passkey</button>`)
+  : page('Connect Claude to tlda',
+    `<p>Claude (<b>claude.ai</b>) is asking to use tlda as you. Its chats could read and search conversations and papers, and message anyone in tlda, including agents that run commands.</p>
 <p><b>Only continue if you just pressed Connect in Claude.</b> If somebody sent you this link, close it.</p>
 <button id="go">Connect with your passkey</button>`)
 export const savePage = () => page('Save a passkey',
