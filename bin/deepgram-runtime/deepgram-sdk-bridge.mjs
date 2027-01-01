@@ -241,7 +241,7 @@ const BRIDGE_INSTANCE = randomUUID()
 
 wss.on('connection', (browserWs) => {
   console.log(`[deepgram-sdk-bridge] browser connected (${wss.clients.size} total)`)
-  sendToBrowser(browserWs, { type: 'hello', implementation: 'sdk', instance: BRIDGE_INSTANCE, participantTranscripts: 1 })
+  sendToBrowser(browserWs, { type: 'hello', implementation: 'sdk', instance: BRIDGE_INSTANCE, recordingTranscript: 1, participantTranscripts: 1 })
 
   const client = new DeepgramClient({ apiKey: API_KEY })
   let dg = null
@@ -267,7 +267,11 @@ wss.on('connection', (browserWs) => {
   let clientKeyterms = []       // agent names from the browser roster, boosted alongside KEYWORDS
   let activeEpoch = null
   let epochTransition = null
-  // Sound sent to Deepgram since it last answered (receiveAudio).
+  // Browser byte offsets survive preroll and recognizer reconnects. Each new
+  // Deepgram connection starts its own clock at zero, including replayed audio.
+  let receivedPcmBytes = 0
+  let answeredPcmBytes = 0
+  let transcriptOnly = false
   let unanswered = []
   // Epoch belongs to the SESSION, not the socket. It used to be a closure parameter on
   // the Deepgram connection, which meant the only way to advance it was to redial —
@@ -734,6 +738,7 @@ wss.on('connection', (browserWs) => {
   }
 
   function applyClientParams(msg) {
+    transcriptOnly = msg.transcriptOnly === true
     // Roster keyterms ride the same message. Only replace the set when the
     // client actually sent one, so a client that never sends them keeps the
     // math vocabulary alone rather than being downgraded to an empty roster.
@@ -798,9 +803,14 @@ wss.on('connection', (browserWs) => {
   function sendDeepgramAudio(connection, data) {
     if (!isDeepgramOpen(connection)) return false
     connection.socket.send(data)
-    audioClocks.get(connection)?.append(data.length, frameClocks.get(data))
+    const clock = audioClocks.get(connection)
+    const frame = frameClocks.get(data)
+    clock.append(data.length, frame)
     lastUpstreamAudioAt = Date.now()
-    if (connection === dg) keepUnanswered(data)
+    if (connection === dg) {
+      frame.upstreamEndMs = clock.durationMs
+      keepUnanswered(data)
+    }
     return true
   }
 
@@ -871,11 +881,23 @@ wss.on('connection', (browserWs) => {
     connection.on('message', (msg) => {
       if (!connectionIsCurrent(connection, attemptId)) return
       if (msg.type === 'Results') {
-        unanswered = []
         const alt = msg.channel?.alternatives?.[0]
         if (!alt || !alt.transcript) return
         const text = alt.transcript.trim()
         if (!text) return
+
+        // Chat keeps interim words on a drop. A sticky recording on its own
+        // can save only timed finals. Keep any frame crossing the last word.
+        const words = audioClock.words(alt.words)
+        if (!transcriptOnly || (msg.is_final && words.length)) {
+          const lastWord = alt.words?.at(-1)?.end
+          const endMs = Number.isFinite(lastWord) ? lastWord * 1000
+            : Number.isFinite(msg.start) && Number.isFinite(msg.duration) ? (msg.start + msg.duration) * 1000
+            : audioClock.durationMs
+          while (unanswered.length && frameClocks.get(unanswered[0]).upstreamEndMs <= endMs) {
+            answeredPcmBytes = frameClocks.get(unanswered.shift()).browserEnd
+          }
+        }
 
         lastSpeechAt = Date.now() // speech activity → keep the upstream session alive
         lastTranscriptAt = lastSpeechAt
@@ -908,7 +930,8 @@ wss.on('connection', (browserWs) => {
           duration: Number.isFinite(msg.duration) ? msg.duration : null,
           timestamp: Date.now(),
           epoch: stamped,
-          words: audioClock.words(alt.words),
+          answeredPcmBytes,
+          words,
         })
         if (msg.is_final && Number.isFinite(msg.start)) audioClock.prune(msg.start * 1000)
         emitBridgeTelemetry()
@@ -1136,7 +1159,8 @@ wss.on('connection', (browserWs) => {
 
   function receiveAudio(data, clock) {
       const frame = Buffer.from(data)
-      if (clock) frameClocks.set(frame, clock)
+      receivedPcmBytes += frame.length
+      frameClocks.set(frame, { ...clock, browserEnd: receivedPcmBytes })
       lastBrowserAudioAt = Date.now()
       if (epochTransition?.state === 'connecting') {
         enqueueFramesIntoTransition(epochTransition, [frame])
