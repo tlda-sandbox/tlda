@@ -8,7 +8,7 @@ import { agentDisplayLabel } from './agent-display-label.ts'
 import type { FleetMachineProject } from '../fleet-data-adapter'
 
 type MoveProject = FleetMachineProject & { title: string }
-type MoveOptions = { projects: FleetMachineProject[]; uncommitted: string[] }
+type MoveOptions = { projects: FleetMachineProject[]; uncommitted: string[]; pending?: boolean }
 type ProjectMove =
   | { state: 'waiting'; project: string; title: string; by: string; reason: string | null }
   | { state: 'failed'; project: string; title: string; by: string; back: string | null; error: string }
@@ -36,9 +36,16 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
     if (!id || !open) return
     const turn = ++current.current
     if (request) setBusy(true)
-    loadMoveOptions(id).then(
+    let retry: ReturnType<typeof setTimeout> | undefined
+    const check = () => loadMoveOptions(id).then(
       loaded => {
         if (turn !== current.current) return
+        // Only an explicit wait for the machine or its session merits another
+        // read. An unsupported agent or an old daemon answers once.
+        if (loaded.pending) {
+          retry = setTimeout(check, 2000)
+          return
+        }
         setOptions(loaded)
         if (!request) return
         setBusy(false)
@@ -52,7 +59,8 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
         setProblem(error.message)
       },
     )
-    return () => { ++current.current }
+    void check()
+    return () => { ++current.current; clearTimeout(retry) }
   }, [id, open, request])
 
   // One that was waiting while somebody watched, and is over because the agent's there.
@@ -84,6 +92,7 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
       // What isn't committed now, not when the picker was opened.
       const loaded = await loadMoveOptions(id!)
       if (turn !== current.current) return
+      if (loaded.pending) throw new Error('The agent’s machine is still getting ready.')
       const target = loaded.projects.find(p => p.name === project.name)
       if (!target?.canStart) throw new Error(target?.reason || 'The project is no longer available.')
       if (loaded.uncommitted.length) setUnsaved({ project, files: loaded.uncommitted })
@@ -94,8 +103,9 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
 
   return {
     name: agent ? agentDisplayLabel(agent) : '',
+    checking: !!id && open && options === NOWHERE,
     offered: options.projects.length > 0,
-    here: options.projects.filter(p => p.here).map(p => p.title || p.name).join(', '),
+    here: options === NOWHERE ? agent?.metadata?.project : options.projects.filter(p => p.here).map(p => p.title || p.name).join(', '),
     busy,
     options, choosing, setChoosing, unsaved, problem, now, move, pick, ask,
     keep: useCallback(() => setUnsaved(null), []),
@@ -179,6 +189,7 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
     if (problem) return <span role="alert">Couldn’t move {name}. {problem}</span>
     if (now) return <span>Now in <em>{now}</em></span>
     if (move.busy) return <span>Checking {name}…</span>
+    if (move.checking) return <span aria-hidden="true" style={{ visibility: 'hidden' }}>{who} · Move to project…</span>
     if (!move.offered) return null
     return <button type="button" className="fleet-unread-rail-act" data-rail-action="move" onClick={(e) => { stopEventPropagation(e); onChoose() }}>{who} · Move to project…</button>
   }

@@ -3428,14 +3428,18 @@ const agentProjectName = agent => (agent.labels || []).map(String).find(label =>
 // Where an agent can go, and the other projects with why not, for somebody who looks for one by name.
 async function agentMoveOptions(agent, caller, mayRead) {
   const { seat } = agent.human || agent.dead ? {} : await agentRouteOrError(agent)
-  if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return { projects: [] }
+  if (!seat) return { projects: [] }
+  const pending = { projects: [], pending: true }
+  if (daemonConnections.get(seat.daemon_key)?.readyState !== 1) return pending
   let options
   try {
     options = await sendDaemonDurable(seat.daemon_key, 'agent-move-options', { fleet_id: agent.id, requester: spawnRequester(caller) })
   } catch (rpcErr) {
+    if (isTransientRpcError(rpcErr)) return pending
     if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return { projects: [] }
     throw rpcErr
   }
+  if (options.pending) return pending
   if (!options.here) return { projects: [] }
   const visible = (await listProjects()).filter(p => mayRead(p.name))
   return { projects: machineProjectChoices(visible, options), uncommitted: options.uncommitted }

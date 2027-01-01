@@ -68,7 +68,9 @@ async function stopServer(child) {
 }
 
 async function openDaemon(broker, dir, { onRpc }) {
-  const ws = await openDaemonSocket({ brokerHttpUrl: broker.wsUrl, dir, machineId: 'mini', envName: 'testing' })
+  // The server only accepts a goodbye from the boot and install it welcomed.
+  const bootId = Date.now()
+  const ws = await openDaemonSocket({ brokerHttpUrl: broker.wsUrl, dir, machineId: 'mini', envName: 'testing', bootId, installPath: dir })
   const rpcs = []
   ws.on('message', raw => {
     const message = JSON.parse(String(raw))
@@ -84,7 +86,7 @@ async function openDaemon(broker, dir, { onRpc }) {
       error => ws.send(JSON.stringify({ type: 'rpc-reply', id: message.id, error: error?.message || String(error) })),
     )
   })
-  await helloAndWelcome(ws, { machineId: 'mini', envName: 'testing' })
+  await helloAndWelcome(ws, { machineId: 'mini', envName: 'testing', boot_id: bootId, install_path: dir })
   return { ws, rpcs }
 }
 
@@ -161,7 +163,12 @@ async function withRig(onRpc, run) {
       child = startServer({ dir, dbPath, port, broker })
       await waitForServer(child)
     }
-    await run({ rpcs: daemon.rpcs, agent, openClient, restart, broker })
+    const reconnect = async whileAway => {
+      await daemon.ws.close()
+      await whileAway()
+      daemon = await openDaemon(broker, dir, { onRpc })
+    }
+    await run({ rpcs: daemon.rpcs, agent, openClient, restart, broker, reconnect })
   } finally {
     await daemon?.ws?.close()
     await stopServer(child)
@@ -291,10 +298,32 @@ test('cancelling stops it, a failure stays until it is put away, and a stranger 
   })
 })
 
+test('one open connection can get move options after the machine reconnects and records its session', { timeout: 180_000, ...NEED_NATS }, async () => {
+  let answer = { ok: true, projects: ['paper'], here: ['upstairs'] }
+  await withRig(() => answer, async ({ openClient, reconnect }) => {
+    const client = await openClient('fleet:reader')
+    const options = async () => (await client.request({ type: 'agent-move-options', agent: AGENT_ID })).result
+    const available = await options()
+    assert.ok(available.projects.some(p => p.name === 'paper' && p.canStart))
+    await reconnect(async () => {
+      await settled('the machine to disconnect', () => client.frames.some(frame =>
+        frame.event === 'daemon-capabilities' && frame.data.entries[DAEMON_KEY]?.transport?.reason === 'daemon gone (daemon-bye)'))
+      assert.equal((await options()).pending, true)
+    })
+    answer = { ok: true, projects: [], pending: true }
+    assert.equal((await options()).pending, true)
+    answer = { ok: true, projects: ['paper'], here: ['upstairs'] }
+    assert.deepEqual(await options(), available)
+    client.ws.close()
+  })
+})
+
 test('an agent whose machine is too old to move it offers nothing', { timeout: 180_000, ...NEED_NATS }, async () => {
   await withRig(() => { throw new Error('unknown op: agent-move-options') }, async ({ openClient }) => {
     const client = await openClient('fleet:reader')
-    assert.deepEqual((await client.request({ type: 'agent-move-options', agent: AGENT_ID })).result.projects, [])
+    const options = (await client.request({ type: 'agent-move-options', agent: AGENT_ID })).result
+    assert.deepEqual(options.projects, [])
+    assert.equal(options.pending, undefined)
     client.ws.close()
   })
 })

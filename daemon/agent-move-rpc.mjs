@@ -26,7 +26,7 @@ async function uncommittedFiles(folder) {
 export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves = ['claude'] }) {
   const movable = fleetId => {
     const facts = store.resolve(fleetId)
-    return facts?.sessionId && facts.launchRecipe?.cwd && !facts.processState?.retired && moves.includes(facts.launchRecipe.kind) ? facts : null
+    return facts?.launchRecipe?.cwd && !facts.processState?.retired && moves.includes(facts.launchRecipe.kind) ? facts : null
   }
   const withFolder = () => projectsHere().filter(({ sourceDir }) => sourceDir && existsSync(sourceDir))
   const worksIn = facts => withFolder().filter(({ sourceDir }) => same(sourceDir, facts.launchRecipe.cwd)).map(({ project }) => project)
@@ -35,6 +35,7 @@ export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves =
     'agent-move-options': async ({ fleet_id, requester }) => {
       const facts = movable(fleet_id)
       if (!facts) return { ok: true, projects: [] }
+      if (!facts.sessionId) return { ok: true, projects: [], pending: true }
       const here = worksIn(facts)
       const projects = []
       const cannot = []
@@ -52,7 +53,7 @@ export function createAgentMoveRpc({ store, projectsHere, planFor, move, moves =
     // Answers `held` with the reason while the agent is busy, having changed nothing.
     'move-agent-project': async ({ fleet_id, project, requester }) => {
       const facts = movable(fleet_id)
-      if (!facts) throw new Error('this agent cannot be moved: this machine has no conversation of its own to move')
+      if (!facts?.sessionId) throw new Error('this agent cannot be moved: this machine has no conversation of its own to move')
       const target = withFolder().find(row => row.project === project)
       if (!target) throw new Error(`${project} has no folder on this machine to move ${facts.friendlyName} to`)
       const { permissionGrant } = await planFor({ facts, to: target.sourceDir, requester })

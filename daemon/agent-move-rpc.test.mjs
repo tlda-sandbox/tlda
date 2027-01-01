@@ -18,7 +18,7 @@ function setup(t, facts = {}, refuse = {}) {
     planFor: async ({ to, requester }) => { if (refuse[path.basename(to)]) throw new Error(refuse[path.basename(to)]); calls.push(['plan', path.basename(to), requester.id]); return { permissionGrant: 'writer' } },
     move: async params => { calls.push(['move', params]); return { ok: true } },
   })
-  return { root, rpc, calls }
+  return { root, rpc, calls, row }
 }
 
 test('it offers the other projects it could start in, says why not the rest, and names the uncommitted files', async t => {
@@ -43,8 +43,18 @@ test('a folder without git has nothing uncommitted to name', async t => {
   assert.deepEqual((await rpc['agent-move-options']({ fleet_id: 'fleet:one', requester: {} })).uncommitted, [])
 })
 
+test('a supported agent waits for its first session without authorizing a move', async t => {
+  const { rpc, calls, row } = setup(t, { sessionId: null })
+  const params = { fleet_id: 'fleet:one', requester: { id: 'fleet:reader' } }
+  assert.deepEqual(await rpc['agent-move-options'](params), { ok: true, projects: [], pending: true })
+  await assert.rejects(rpc['move-agent-project']({ ...params, project: 'paper' }), /cannot be moved/)
+  assert.deepEqual(calls, [])
+  row.sessionId = 's1'
+  assert.deepEqual((await rpc['agent-move-options'](params)).projects, ['paper', 'attic'])
+})
+
 test('an agent this machine can’t move is offered nothing, and a request for it is refused', async t => {
-  for (const facts of [{ sessionId: null }, { processState: { retired: true } }, { launchRecipe: { kind: 'bot', cwd: '/' } }]) {
+  for (const facts of [{ processState: { retired: true } }, { sessionId: null, launchRecipe: { kind: 'bot', cwd: '/' } }]) {
     const { rpc, calls } = setup(t, facts)
     assert.deepEqual(await rpc['agent-move-options']({ fleet_id: 'fleet:one' }), { ok: true, projects: [] })
     await assert.rejects(rpc['move-agent-project']({ fleet_id: 'fleet:one', project: 'paper', requester: { id: 'fleet:reader' } }), /cannot be moved/)
