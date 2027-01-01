@@ -8,12 +8,71 @@ import test from 'node:test'
 import express from 'express'
 import { readDaemonConfigForCwd } from '../agent-launch/permission-ledger.mjs'
 import { createGitHttpHandler } from '../server/lib/git-http.mjs'
+import { createAgentCapGate, NO_CAP } from './agent-cap.mjs'
 import { createGitSyncManager } from './git-sync-manager.mjs'
+import { createLaunchPressureThrottle, parseHostMemoryPressure } from './launch-pressure-throttle.mjs'
+import { createDaemonMintCore } from './mint-core.mjs'
 import { resolveMintCwd } from './mint-cwd.mjs'
+import { MintStore } from './mint-store.mjs'
 import { checkoutDestination, linkMintCheckout } from './mint-checkout.mjs'
 
 function git(cwd, ...args) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
+}
+
+for (const change of ['relinked', 'binding ID changed', 'folder changed', 'unchanged']) {
+  test(`Mint after a memory hold with the confirmed checkout ${change}`, async t => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'mint-held-')))
+    const sourceSync = createGitSyncManager({
+      bindingsFile: join(root, 'bindings.json'), daemonId: 'target', server: 'https://example.org', automaticEdits: false,
+    })
+    const store = new MintStore(join(root, 'mint.sqlite'), { defaultEnvName: 'testing' })
+    t.after(async () => {
+      store.close()
+      await sourceSync.closeAll()
+      await rm(root, { recursive: true, force: true })
+    })
+    const project = 'article'
+    const cwd = join(root, 'first')
+    const other = join(root, 'second')
+    await mkdir(cwd)
+    await mkdir(other)
+    const { bindingId } = sourceSync.bindSource(project, cwd)
+    let pressure = '4'
+    const throttle = createLaunchPressureThrottle({
+      probePressure: async () => parseHostMemoryPressure(pressure),
+      sleep: async () => {
+        if (change !== 'unchanged') {
+          sourceSync.unbindSource(project, cwd)
+          if (change === 'relinked') sourceSync.bindSource(project, other)
+          if (change === 'binding ID changed') sourceSync.bindSource(project, cwd, { bindingId: 'replacement' })
+          if (change === 'folder changed') sourceSync.bindSource(project, other, { bindingId })
+        }
+        pressure = '1'
+      },
+    })
+    const gate = createAgentCapGate({ readCap: () => NO_CAP, launchThrottle: throttle })
+    const launches = []
+    const core = createDaemonMintCore({
+      store,
+      getProjectSourceDir: sourceSync.getSourceDir,
+      onBeforeLaunch: launch => gate.reserve('mint', launch),
+      launchProcess: async launch => {
+        launches.push(launch.cwd)
+        return { tmux_session: 'fleet-article', session_id: 'observed' }
+      },
+      bindSeat: async () => {},
+    })
+    const mint = core.mint({ fleet_id: 'fleet:article', project, checkoutBindingId: bindingId, launch: { cwd } })
+    if (change === 'unchanged') {
+      assert.ok((await mint).joinedAt)
+      assert.deepEqual(launches, [cwd])
+    } else {
+      await assert.rejects(mint, /Choose the project again/)
+      assert.deepEqual(launches, [])
+    }
+    assert.equal(pressure, '1', 'the launch waited for admission')
+  })
 }
 
 test('Mint fetches the shown source over daemon Git and links one watched checkout', async t => {

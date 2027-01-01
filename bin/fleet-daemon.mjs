@@ -2242,6 +2242,7 @@ const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-
 
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
+  getProjectSourceDir: sourceSync.getSourceDir,
   onBeforeLaunch: launch => launchCap.reserve('mint', launch),
   onStartupProblem: sendStartupProblem,
   envName: ACTIVE_ENV,
@@ -2663,6 +2664,8 @@ async function rpcMint(params = {}) {
   let facts
   try {
     facts = await daemonMintCore.mint({
+      project: params.project,
+      checkoutBindingId: params.checkoutBindingId,
       mint_id: params.mint_id || null,
       fleet_id: params.fleet_id || params.agent_id || null,
       name: params.friendly_name || params.name || null,
