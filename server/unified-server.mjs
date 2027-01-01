@@ -3374,22 +3374,25 @@ const spawnRequester = caller => ({
 
 const projectTitle = async name => (name ? (await readProject(name))?.title || name : null)
 
-// The machine's saved location is independent of whether a process is up.
-// Read it again even after a durable command: its original reply can be old.
 async function agentMoveStatus(id, machine) {
-  const { saved, cwd, permissionGrant, move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
-  const agent = await fleetStore.getAgent(id)
-  if (!agent || agent.dead || agent.route_daemon_key !== machine) return {}
-  if (move && saved && cwd && permissionGrant) {
-    const labels = withProjectLabel(agent.labels, saved)
-    const changed = labels.length !== agent.labels.length || !agent.labels.includes(`project:${saved}`)
-    const meta = agent.metadata
-    const update = meta?.project !== saved || meta?.cwd !== cwd || JSON.stringify(meta?.permissionGrant) !== JSON.stringify(permissionGrant)
-    if (changed) await fleetStore.mutateAgentLabels(id, 'replace', labels, { actorId: SERVER_OWNER_ID })
-    if (update) await fleetStore.updateAgentMeta(id, { project: saved, cwd, permissionGrant })
-    if (changed || update) broadcastState(id)
-  }
+  const { move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
   return { move: move ? { ...move, title: await projectTitle(move.project) } : null }
+}
+
+// Only a commit notification (including one replayed on reconnect) can
+// change the saved project. Several projects can share the same folder.
+async function recordAgentMove(id, machine) {
+  const { saved, cwd, permissionGrant, move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
+  if (move?.state !== 'moved' || !saved || saved !== move.project || !cwd || !permissionGrant) return
+  const agent = await fleetStore.getAgent(id)
+  if (!agent || agent.dead || agent.route_daemon_key !== machine) return
+  const labels = withProjectLabel(agent.labels, saved)
+  const changed = labels.length !== agent.labels.length || !agent.labels.includes(`project:${saved}`)
+  const meta = agent.metadata
+  const update = meta?.project !== saved || meta?.cwd !== cwd || JSON.stringify(meta?.permissionGrant) !== JSON.stringify(permissionGrant)
+  if (changed) await fleetStore.mutateAgentLabels(id, 'replace', labels, { actorId: SERVER_OWNER_ID })
+  if (update) await fleetStore.updateAgentMeta(id, { project: saved, cwd, permissionGrant })
+  if (changed || update) broadcastState(id)
 }
 
 // Where an agent can go, and the other projects with why not, for somebody who looks for one by name.
@@ -9594,7 +9597,7 @@ async function dispatchFleetWsMessage(ws, msg) {
   if (!fleetStore) { error('fleet store unavailable'); return }
   // Refuse before a write can turn a guest into a registered person, and
   // before returning any cached durable reply from another connection.
-  if (((type === 'hibernate-session' && msg.move_id) || ['agent-move-status', 'agent-move-options', 'move-agent-project', 'clear-agent-project-move'].includes(type))
+  if (((type === 'hibernate-session' && msg.move_id) || ['move-agent-now', 'agent-move-status', 'agent-move-options', 'move-agent-project', 'clear-agent-project-move'].includes(type))
       && (!ws._tldaHumanId || ws._tldaAgentId || ws._tldaGuest)) {
     if (type === 'agent-move-options') reply({ ok: true, projects: [] })
     else error('only a person signed in to the app can move an agent')
@@ -12790,7 +12793,11 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   // ---- hibernate-session ----
-  if (type === 'hibernate-session') {
+  if (type === 'hibernate-session' || type === 'move-agent-now') {
+    if (type === 'move-agent-now' && (typeof msg.move_id !== 'string' || !msg.move_id.trim())) {
+      error('Move now requires the pending move ID')
+      return
+    }
     const { agent: agentQuery } = msg
     const agent = await fleetStore.findAgent(agentQuery)
     if (!agent) { error('agent not found'); return }
@@ -14398,7 +14405,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   // is; the server is told, and writes down what it is told.
   if (type === 'agent-move-changed') {
     const agent = await fleetStore.getAgent(msg.agent_id)
-    if (agent?.route_daemon_key === ws._daemonKey) await agentMoveStatus(msg.agent_id, ws._daemonKey)
+    if (agent?.route_daemon_key === ws._daemonKey) await recordAgentMove(msg.agent_id, ws._daemonKey)
     return
   }
 

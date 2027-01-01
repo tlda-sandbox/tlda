@@ -93,6 +93,21 @@ test('a stale confirmation and a free status read give the actual grant', async 
   assert.deepEqual(calls, [])
 })
 
+test('two projects in one checkout do not identify a saved move', async t => {
+  const { row } = setup(t)
+  const rpc = createAgentMoveRpc({
+    store: { resolve: () => row },
+    ledger: { get: () => ({ permissionGrant: 'reader' }) },
+    canHibernate: async () => false,
+    projectsHere: () => ['paper', 'appendix'].map(project => ({ project, sourceDir: row.launchRecipe.cwd })),
+  })
+  for (const state of ['waiting', null, 'failed']) {
+    row.launchRecipe.move = state && { state, project: 'notes' }
+    const answer = await rpc['agent-move-status']({ fleet_id: 'fleet:one' })
+    assert.ok(!answer.saved, state)
+  }
+})
+
 test('a slow first join cannot race a move after the transcript becomes visible', async t => {
   const { rpc, row, calls } = setup(t, { sessionId: null, joinedAt: null, fleetId: 'fleet:one' })
   const binding = Promise.withResolvers()
