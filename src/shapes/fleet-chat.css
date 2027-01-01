@@ -378,19 +378,25 @@
   font-size: var(--fleet-font-secondary);
 }
 
-.fleet-chat-shape .fleet-move-heading,
 .fleet-chat-shape .fleet-unread-rail-move > span {
   text-wrap: balance;
 }
 
 .fleet-chat-shape .fleet-move-heading {
-  display: block;
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
   flex: 1;
   min-width: 0;
   padding: 3px 5px 5px;
-  overflow-wrap: anywhere;
+  white-space: nowrap;
   font-size: var(--fleet-font-secondary);
   color: var(--text);
+}
+
+.fleet-chat-shape .fleet-move-heading > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .fleet-chat-shape .fleet-unread-rail-header:has(.fleet-move-heading) {

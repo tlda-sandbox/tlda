@@ -135,8 +135,8 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
 
 export type AgentProjectMoveState = ReturnType<typeof useAgentProjectMove>
 
-export function AgentMoveHeading({ move: { name, here } }: { move: AgentProjectMoveState }) {
-  return <span className="fleet-move-heading">{name}{here && ` in ${here}`} · Move to…</span>
+export function AgentMoveHeading({ move: { name } }: { move: AgentProjectMoveState }) {
+  return <span className="fleet-move-heading">Move <span title={name}>{name}</span> to…</span>
 }
 
 /** The projects to choose from. Typing also finds those it can't go to, which say why. */
