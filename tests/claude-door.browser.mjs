@@ -280,10 +280,10 @@ test('Claude and Gemini share one door and passkey while staying isolated across
     for (const [k, v] of Object.entries(params)) if (v !== null && v !== undefined) url.searchParams.set(k, v)
     return { url: url.href, verifier }
   }
-  const approveGemini = async () => {
+  const approveGemini = async overrides => {
     sight.returned = null
     store.expectConnection(10 * 60_000, 'gemini')
-    const { url, verifier } = geminiAuthUrl()
+    const { url, verifier } = geminiAuthUrl(overrides)
     await page.goto(url); await page.waitForSelector('#go')
     const heading = await page.textContent('h1')
     assert.equal(heading, 'Connect Gemini to tlda')
@@ -389,6 +389,19 @@ test('Claude and Gemini share one door and passkey while staying isolated across
     assert.equal(okBasic.status, 200, okBasic.text)
     geminiTokensBasic = JSON.parse(okBasic.text)
     assert.ok(geminiTokensBasic.access_token && geminiTokensBasic.refresh_token)
+
+    // A sign-in that names no scope, or not ours, and no resource, can still call tlda.
+    for (const scope of [null, 'openid']) {
+      const bare = await approveGemini({ scope, resource: null })
+      const given = await knockGemini('POST', '/token', {
+        headers: { 'content-type': 'application/x-www-form-urlencoded', authorization: basicHeader },
+        body: new URLSearchParams({ grant_type: 'authorization_code', code: bare.code, redirect_uri: GEMINI_REDIRECT, code_verifier: bare.verifier }).toString(),
+      })
+      assert.equal(given.status, 200, given.text)
+      const call = await knockGemini('POST', '/mcp', { from: '192.178.10.45', headers: { 'content-type': 'application/json', authorization: `Bearer ${JSON.parse(given.text).access_token}` }, body: '{}' })
+      assert.equal(call.status, 200, call.text)
+      seen.pop()
+    }
 
     // 3. Refresh token is NOT rotated and works twice in a row!
     const refreshOnce = await knockGemini('POST', '/token', {

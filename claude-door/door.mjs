@@ -108,6 +108,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       notAllowed: NOT_GEMINI,
       upstreamToken: gemini.upstreamToken,
       rotateRefreshToken: false,
+      fixedScope: true,
       clientMetadataDocumentSupported: false,
       authPath: '/gemini/auth',
       connectPrefix: '/gemini/connect',
@@ -346,6 +347,14 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     const path = req.url.split('?', 1)[0]
     for (const visitor of visitors) {
       if (path === visitor.authPath && new URL(req.url, priv).searchParams.getAll('response_mode').some(mode => mode !== 'query')) return json(res, 400, { error: 'unsupported response_mode' })
+      // There is one scope, and the page asks the owner for all of it. Asked for
+      // without it, every call after the sign-in would fail; with one we don't
+      // have, the page would only come back.
+      if (visitor.fixedScope && path === visitor.authPath) {
+        const asked = new URL(req.url, priv)
+        asked.searchParams.set('scope', `${SCOPE} offline_access`)
+        req.url = asked.pathname + asked.search
+      }
       if (req.method === 'GET' && (path === visitor.authPath || (path.startsWith(`${visitor.authPath}/`) && /^[\w-]+$/.test(path.slice(visitor.authPath.length + 1))))) return visitor.oauth(req, res)
       if (path.startsWith(`${visitor.connectPrefix}/`)) {
         const [, uid, step] = /^([\w-]+)(?:\/(options|verify))?$/.exec(path.slice(visitor.connectPrefix.length + 1)) || []
