@@ -191,6 +191,13 @@ export class MintStore {
     return mintRow(row)
   }
 
+  projectMoves() {
+    return this.db.prepare(`
+      SELECT fleet_id AS fleetId, json_extract(launch_recipe, '$.move.state') AS state
+      FROM daemon_mints WHERE env_name = ? AND launch_recipe LIKE '%"move":{%'
+    `).all(this.defaultEnvName)
+  }
+
   list() {
     return this.db.prepare('SELECT * FROM daemon_mints').all().map(mintRow)
   }

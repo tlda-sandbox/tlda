@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, useAgentProjectMove } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
 
 export interface ConversationalAgentChoice {
@@ -23,6 +24,7 @@ export interface ConversationalDetailItem {
  */
 export function ConversationalHeader({
   agentId,
+  chatAgent,
   agentOptions,
   focus,
   onFocusChange,
@@ -33,6 +35,7 @@ export function ConversationalHeader({
   onNewChat,
 }: {
   agentId: string | null
+  chatAgent?: any
   agentOptions: readonly ConversationalAgentChoice[]
   focus: FocusSalience
   onFocusChange: (value: FocusSalience) => void
@@ -43,6 +46,8 @@ export function ConversationalHeader({
   onNewChat: () => Promise<boolean> | void
 }) {
   const [pickerOpen, setPickerOpen] = useState(false)
+  const move = useAgentProjectMove(chatAgent, pickerOpen)
+  const [finding, setFinding] = useState('')
   const headerRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -96,6 +101,14 @@ export function ConversationalHeader({
         </button>
         {pickerOpen && (
           <div className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
+            {move.choosing ? <>
+              <AgentMoveHeading move={move} />
+              <input type="search" className="fleet-unread-rail-find" aria-label="Find a project" placeholder="Find"
+                value={finding} onChange={e => setFinding(e.target.value)} />
+              <div className="conv-agent-list">
+                <AgentMoveProjects move={move} finding={finding.trim().toLowerCase()} />
+              </div>
+            </> : <>
             <button
               type="button"
               role="menuitem"
@@ -150,6 +163,8 @@ export function ConversationalHeader({
                 </button>
               ))}
             </div>
+            </>}
+            <AgentMoveLine move={move} onChoose={() => { setFinding(''); move.setChoosing(true) }} onStopChoosing={() => move.setChoosing(false)} />
           </div>
         )}
       </div>

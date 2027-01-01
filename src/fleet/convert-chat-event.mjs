@@ -141,6 +141,9 @@ export function convertChatEvent(e) {
   if (e.metadata?.source) {
     msg.metadata = { ...(msg.metadata || {}), source: e.metadata.source }
   }
+  if (type === 'chat' && typeof e.metadata?.requested_project === 'string') {
+    msg.metadata = { ...(msg.metadata || {}), requested_project: e.metadata.requested_project }
+  }
   if (e.metadata?.via) {
     msg.metadata = { ...(msg.metadata || {}), via: e.metadata.via }
   }

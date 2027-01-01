@@ -117,6 +117,8 @@ import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
 import { requireServerQuietWindowClear } from '../shared/teaching-guard.mjs'
 import { resolveMintCwd } from '../daemon/mint-cwd.mjs'
 import { prepareProjectAgentDirectoryMove } from '../daemon/project-agent-directory-move.mjs'
+import { createAgentProjectMove } from '../daemon/agent-project-move.mjs'
+import { claudeSessionHome, createAgentMoveRpc, validateMove } from '../daemon/agent-move-rpc.mjs'
 import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
 import { actionForSymptom, notificationIsStale, performNotificationSymptomAction, suggestRestartDue } from '../daemon/notification-symptom-action.mjs'
 import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/deferred-notification-wakes.mjs'
@@ -160,7 +162,7 @@ import { ensureModesForLiveAgents, rebuildModeFiles, removeModeFiles, setModeFor
 import { createCourseLockMirror, removeCourseLockFiles } from '../agent-launch/course-lock-file.mjs'
 import { createLocalAgentLedger } from '../agent-launch/local-agent-ledger.mjs'
 import { isEnforcedHarness } from '../shared/agent-mode.mjs'
-import { exitedPaneOutput, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
+import { exitedPaneOutput, findLiveSessionProcess, listRuntimeSessionNames, listRunningSessionNames, listSessionNames, sessionConfirmedDead, sessionRuntimeState, terminateOwnedTmuxPane, terminateTmuxSession } from '../agent-launch/tmux.mjs'
 import { mintSessionName, repoRoot, sanitizeSessionName } from '../agent-launch/identity.mjs'
 import { resolvePartialMintRuntime } from '../daemon/partial-mint-runtime-recovery.mjs'
 import { resolvePartialMintPermissionAuthority } from '../daemon/partial-mint-permission-authority.mjs'
@@ -170,7 +172,7 @@ import { compilePermissionGrant, normalizePermissionGrant, permissionClampLine, 
 import { bindAgentRoute } from '../agent-launch/route-binding.mjs'
 import { liveIdentityResolverMap } from '../agent-launch/live-identity-resolvers.mjs'
 import { resolveIdentityUntil } from '../agent-launch/resolve-identity-until.mjs'
-import { claudeProjectsBaseForConfig } from '../agent-launch/resume.mjs'
+import { claudeProjectsBaseForConfig, relocateClaudeSession } from '../agent-launch/resume.mjs'
 import {
   applyDaemonGrants,
   createPermissionLedger,
@@ -1616,6 +1618,7 @@ const agentLiveness = createAgentLiveness({
         continue
       }
       observed.set(binding.id, running.has(binding.tmuxSession) ? LIVENESS_PROCESS.ALIVE : LIVENESS_PROCESS.DEAD)
+      if (!running.has(binding.tmuxSession)) void agentMoves.asleep(binding.id)
     }
     return observed
   },
@@ -1667,6 +1670,33 @@ const resolveMuseServeSend = createMuseServeSend({
   log,
 })
 
+async function guardAutomaticHibernation({ agentId, tmuxSession, thresholdSeconds }) {
+  const hold = (reason, detail = {}) => ({ held: true, reason, observedAtMs: Date.now(), ...detail })
+  if (!_serverReady) return hold('transport-reconciling')
+  const transport = transportProgress.inspect()
+  if (!transport.usable) return hold(transport.reason, { transport })
+  const process = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
+  // A harness that exited and left its pane at a bare shell is already down.
+  // Launches never replace a live pane, so without this the session sits
+  // forever: every wake fails on it and every hibernation holds
+  // (classroom-deputy-sol, 2026-12-05: 125 failed wakes in one night).
+  if (process.probed && !process.runtime && process.shellOnly) {
+    return { held: false, reason: 'shell-only-session', terminal: process.terminal, observedAtMs: Date.now() }
+  }
+  if (!process.probed || !process.runtime) return hold('working-process-unconfirmed')
+  if ((process.fleetId && process.fleetId !== agentId) ||
+      (process.daemonKey && process.daemonKey !== `${MACHINE_ID}:${ACTIVE_ENV}`)) {
+    return hold('working-process-owner-mismatch', { pid: process.runtimePid })
+  }
+  const activity = await agentStatus.inspectIdle(agentId, thresholdSeconds, tmuxSession)
+  if (activity.held) return activity
+  const inUse = seatInUse(process, activity.idleSeconds)
+  if (inUse) return hold(inUse, { pid: process.workPid ?? null, idleSeconds: activity.idleSeconds })
+  const latestTransport = transportProgress.inspect()
+  if (!_serverReady || !latestTransport.usable) return hold(latestTransport.reason, { transport: latestTransport })
+  return { ...activity, runtimePid: process.runtimePid, terminal: process.terminal }
+}
+
 terminalRpc = createTerminalRpc({
   tmuxArgs: TMUX_ARGS,
   log,
@@ -1678,32 +1708,8 @@ terminalRpc = createTerminalRpc({
     const state = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
     return state.probed && state.runtime ? { fleetId: state.fleetId || null, daemonKey: state.daemonKey || null } : null
   },
-  guardAutomaticHibernation: async ({ agentId, tmuxSession, thresholdSeconds }) => {
-    const hold = (reason, detail = {}) => ({ held: true, reason, observedAtMs: Date.now(), ...detail })
-    if (!_serverReady) return hold('transport-reconciling')
-    const transport = transportProgress.inspect()
-    if (!transport.usable) return hold(transport.reason, { transport })
-    const process = await sessionRuntimeState(tmuxSession, { tmuxSocket: TMUX_SOCKET })
-    // A harness that exited and left its pane at a bare shell is already down.
-    // Launches never replace a live pane, so without this the session sits
-    // forever: every wake fails on it and every hibernation holds
-    // (classroom-deputy-sol, 2026-12-05: 125 failed wakes in one night).
-    if (process.probed && !process.runtime && process.shellOnly) {
-      return { held: false, reason: 'shell-only-session', terminal: process.terminal, observedAtMs: Date.now() }
-    }
-    if (!process.probed || !process.runtime) return hold('working-process-unconfirmed')
-    if ((process.fleetId && process.fleetId !== agentId) ||
-        (process.daemonKey && process.daemonKey !== `${MACHINE_ID}:${ACTIVE_ENV}`)) {
-      return hold('working-process-owner-mismatch', { pid: process.runtimePid })
-    }
-    const activity = await agentStatus.inspectIdle(agentId, thresholdSeconds, tmuxSession)
-    if (activity.held) return activity
-    const inUse = seatInUse(process, activity.idleSeconds)
-    if (inUse) return hold(inUse, { pid: process.workPid ?? null, idleSeconds: activity.idleSeconds })
-    const latestTransport = transportProgress.inspect()
-    if (!_serverReady || !latestTransport.usable) return hold(latestTransport.reason, { transport: latestTransport })
-    return { ...activity, runtimePid: process.runtimePid, terminal: process.terminal }
-  },
+  guardAutomaticHibernation,
+  pendingMove: id => mintStore.getByFleetId(id)?.launchRecipe?.move?.id,
   detectPrompt: promptPlan.detectPrompt,
   stripAnsi: promptPlan.stripAnsi,
   promptCooldowns: promptPlan.promptCooldowns,
@@ -1719,7 +1725,10 @@ terminalRpc = createTerminalRpc({
   onArmAgent: agentStatus.armAgent,
   onArmBySession: agentStatus.armBySession,
   onSessionInventoryChanged: reason => agentStatus.scanStatus(reason),
-  onSessionKilled: agentId => agentLiveness.noteSessionKilled(agentId),
+  onSessionKilled: agentId => {
+    agentLiveness.noteSessionKilled(agentId)
+    void agentMoves.asleep(agentId)
+  },
   onPlanModeSeen: promptPlan.scheduleCheckForPlanModePrompt,
   onPlanModeGone: promptPlan.clearPlanMode,
   hasPlanMode: promptPlan.hasPlanMode,
@@ -2452,17 +2461,47 @@ const wakeMint = createDaemonWakeCore({
   }),
 })
 
+const projectsHere = () => sourceSync.bindingRecords().map(({ project, sourceDir }) => ({ project, sourceDir }))
+const agentMoves = createAgentProjectMove({
+  store: mintStore,
+  ledger: permissionLedger,
+  wake: wakeOnAccount,
+  changed: agent_id => sendMsg({ type: 'agent-move-changed', agent_id }),
+  validate: move => validateMove(move, projectsHere),
+  alive: async facts => {
+    const session = facts.processState?.tmux_session
+    if (!session || sessionBoundOnlyToOthers(session, facts.fleetId)) return null
+    const sessions = await listRuntimeSessionNames({ tmuxSocket: TMUX_SOCKET })
+    if (!sessions.probed) return null
+    if (sessions.names.includes(session)) return true
+    // tmux can be gone while the harness is still exiting. It has to be
+    // absent from the process table too, including after a daemon restart.
+    try {
+      const survivor = await findLiveSessionProcess({
+        harness: facts.launchRecipe.kind, sessionId: facts.sessionId, mintId: facts.mintId,
+        fleetId: facts.fleetId, daemonKey: `${MACHINE_ID}:${ACTIVE_ENV}`,
+      })
+      return survivor ? null : false
+    } catch { return null }
+  },
+  sessionHome: (facts, to) => claudeSessionHome(facts, to, readDaemonConfigForCwd(to)),
+  moveSession: relocateClaudeSession,
+  follow: facts => void jsonlIngestor.sync({ agentList: currentJsonlBindingAgents(), paths: [facts.sessionPath] })
+    .catch(error => log.error(`following ${facts.friendlyName} after a move failed: ${error.message}`)),
+  log,
+})
+
 // What a mint resolves before anything else: where it runs, which model, whose
 // agent it is, and so which seat it lands on. rpcMint takes its launch from this,
 // and the seat check before a mint (seat-usage with `mint`) reads the same, so
 // the two cannot disagree about which seat a mint uses.
-function resolveMintPlan(params = {}) {
+function resolveMintPlan(params = {}, projectConfig) {
   const cwd = resolveMintCwd({
     cwd: params.cwd,
     project: params.project,
     getProjectSourceDir: project => sourceSync.getSourceDir(project),
   })
-  const daemonConfig = readDaemonConfigForCwd(cwd)
+  const daemonConfig = projectConfig ?? readDaemonConfigForCwd(cwd)
   const spawnConfig = withDaemonModelAliases(loadDaemonLaunchConfig(), daemonConfig)
   const explicitKind = String(params.kind || '').trim().toLowerCase()
   const {
@@ -2538,14 +2577,7 @@ function mintLaneWarningFor(plan, params = {}) {
   })
 }
 
-async function rpcMint(params = {}) {
-  const plan = resolveMintPlan(params)
-  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
-  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
-  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
-  if (refusal) return refusal
-  const laneWarning = mintLaneWarningFor(plan, params)
-  if (laneWarning) log.warn(laneWarning)
+function resolveMintGrant({ cwd, daemonConfig, spawnConfig, requester, modelSpec }, permissionRequest) {
   const spawnerGrant = resolveSpawnerGrant({
     permissionLedger,
     requester,
@@ -2557,8 +2589,8 @@ async function rpcMint(params = {}) {
   const grantConfig = defaultProfile
     ? { ...spawnConfig, projectPermissionProfiles: { ...(spawnConfig.projectPermissionProfiles || {}), [cwd]: defaultProfile } }
     : spawnConfig
-  const grant = resolveSpawnGrant({
-    permissionRequest: params.permissionRequest,
+  return resolveSpawnGrant({
+    permissionRequest,
     requester,
     spawnerPermissionSet: compilePermissionGrant(grantConfig, spawnerGrant.permissionGrant, { cwd }),
     spawnerPermissionProfile: permissionGrantProfileName(spawnerGrant.permissionGrant),
@@ -2569,6 +2601,17 @@ async function rpcMint(params = {}) {
     config: grantConfig,
     cwd,
   })
+}
+
+async function rpcMint(params = {}) {
+  const plan = resolveMintPlan(params)
+  const { cwd, daemonConfig, spawnConfig, explicitKind, requestedModelOptions, modelSpec, requester, forPerson, mintCenter, mintClaudeCenter, automatic } = plan
+  if (automatic) log.info(`mint ${params.friendly_name || params.name || '(unnamed)'}: Claude account ${automatic.center}: ${automatic.reason}`)
+  const refusal = agentLauncher.mintGuidanceRefusal({ cwd, config: daemonConfig, kind: explicitKind || modelSpec.harness, claudeCenter: mintClaudeCenter })
+  if (refusal) return refusal
+  const laneWarning = mintLaneWarningFor(plan, params)
+  if (laneWarning) log.warn(laneWarning)
+  const grant = resolveMintGrant(plan, params.permissionRequest)
   const mintClampLine = permissionClampLine(grant.permissionClamp)
   if (mintClampLine) {
     log.warn(`mint ${params.friendly_name || params.name || '(unnamed)'}: ${mintClampLine}`)
@@ -2862,7 +2905,7 @@ async function rpcWake(params = {}, { cause = 'unstated', local = false, notice 
   }
   const previous = facts?.launchRecipe?.claudeCenter
   const started = new Date().toISOString()
-  const out = await wakeOnAccount({ ...params, notice })
+  const out = await agentMoves.wake({ ...params, notice })
   recordWakeClaudeCenter({ store: mintStore, mintId: facts?.mintId, center: claudeCenter, result: out })
   // Local wakes bypass the server move route. Only announce a confirmed
   // change, dated before the resume so a fresh refusal survives the reply.
@@ -3084,8 +3127,23 @@ const rpcRestart = createRestart({
   store: mintStore,
   killSession: args => terminalRpc.handlers['kill-session'](args),
   listSessions: () => terminalRpc.handlers['list-sessions'](),
-  wakeMint: params => wakeOnAccount(params),
+  wakeMint: agentMoves.wake,
   announceWake: woke => announceWakeBaseResolution(woke),
+})
+
+const agentMoveRpc = createAgentMoveRpc({
+  store: mintStore,
+  projectsHere,
+  ledger: permissionLedger,
+  cancel: agentMoves.cancel,
+  checkIdle: facts => guardAutomaticHibernation({ agentId: facts.fleetId, tmuxSession: facts.processState.tmux_session, thresholdSeconds: 5 }),
+  planFor: ({ facts, to, requester }) => {
+    const config = readDaemonConfigForCwd(to)
+    claudeSessionHome(facts, to, config)
+    const plan = resolveMintPlan({ cwd: to, model: facts.launchRecipe.model, kind: facts.launchRecipe.kind, claudeCenter: facts.launchRecipe.claudeCenter, requester }, config)
+    return resolveMintGrant(plan)
+  },
+  move: agentMoves.move,
 })
 
 const machineRpc = createMachineRpc({
@@ -3110,6 +3168,7 @@ machineRpc.register({
   'native-subagent-route-for-tool-use': ({ parent_agent_id, tool_use_id }) =>
     jsonlIngestor.nativeSubagentRouteForToolUse(parent_agent_id, tool_use_id),
   ...terminalRpc.handlers,
+  ...agentMoveRpc,
   'launch-failed-server-side': rpcLaunchFailedServerSide,
   'agent-retired': rpcAgentRetired,
   'set-agent-interaction-mode': rpcSetAgentInteractionMode,
@@ -3525,6 +3584,7 @@ async function handleServerMessage(msg) {
       .catch(error => log.error(`desired JSONL tail reconciliation failed: ${error?.stack || error?.message || error}`))
     if (shutdownStarted || !_serverReady || currentAttemptId !== `${BOOT_ID}:${brokerConnectionSeq}`) return
     void reconcileJsonlProcessBindings('daemon-welcome')
+    agentMoves.reconnect()
     agentLiveness.declareAll()
     agentStatus.declareActivity()
     await agentLiveness.checkAll()

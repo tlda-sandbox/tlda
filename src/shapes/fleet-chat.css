@@ -341,6 +341,130 @@
   .fleet-chat-shape .fleet-unread-agent-rail[data-rail-mode="enlarged"] .fleet-unread-rail-row { min-height: 44px; }
 }
 
+.fleet-chat-shape .fleet-unread-rail-project,
+.fleet-chat-shape .fleet-unread-rail-act {
+  pointer-events: all;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.fleet-chat-shape .fleet-unread-rail-project {
+  width: 100%;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+  min-height: 26px;
+  padding: 0 5px;
+  font-size: calc(var(--fleet-font-body, var(--fleet-base-font, 11px)) * 1.15);
+}
+
+.fleet-chat-shape .fleet-unread-rail-project:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.fleet-chat-shape .fleet-unread-rail-why {
+  flex-shrink: 0;
+  max-width: 60%;
+  font-size: var(--fleet-font-secondary);
+}
+
+.fleet-chat-shape .fleet-unread-rail-move > span {
+  text-wrap: balance;
+}
+
+/* Reserve the tallest explanation so Cancel stays under the pointer. */
+.fleet-chat-shape .fleet-move-wait { display: grid; min-width: 0; }
+.fleet-chat-shape .fleet-move-wait > span { grid-area: 1 / 1; }
+.fleet-chat-shape .fleet-move-wait > [aria-hidden="true"] { visibility: hidden; }
+
+.fleet-chat-shape .fleet-move-heading {
+  display: flex;
+  align-items: baseline;
+  column-gap: 0.25em;
+  flex: 1;
+  min-width: 0;
+  padding: 3px 5px 5px;
+  white-space: nowrap;
+  font-size: var(--fleet-font-secondary);
+  color: var(--text);
+}
+
+.fleet-chat-shape .fleet-move-heading > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fleet-chat-shape .fleet-unread-rail-header:has(.fleet-move-heading) {
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+.fleet-chat-shape .fleet-move-heading + .fleet-unread-rail-find {
+  flex-basis: 100%;
+  margin: 0 4px 4px;
+}
+
+.fleet-chat-shape [data-rail-mode="enlarged"] .fleet-unread-rail-rows + .fleet-unread-rail-move {
+  margin-top: 8px;
+}
+
+/* About the agent this chat is with: under the names, and there while they scroll. */
+.fleet-chat-shape .fleet-unread-rail-move {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 12px;
+  flex-shrink: 0;
+  max-width: 262px;
+  min-height: 26px;
+  padding: 0 5px 0 9px;
+  color: var(--text);
+  font-size: var(--fleet-font-secondary);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.fleet-chat-shape .fleet-unread-rail-act {
+  min-height: 26px;
+  opacity: var(--ui-tone-rest, 0.55);
+}
+
+.fleet-chat-shape .fleet-move-review { z-index: 13; }
+.fleet-chat-shape .fleet-unread-rail-move {
+  max-height: 50%;
+  overflow-y: auto;
+  pointer-events: auto;
+}
+.fleet-chat-shape .conv-agent-popover:has(.fleet-unread-rail-move) {
+  width: min(280px, calc(100vw - 32px));
+}
+.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-find { width: 100%; }
+
+.fleet-chat-shape .fleet-unread-rail-act:focus-visible { opacity: 1; }
+
+@media (hover: hover) {
+  .fleet-chat-shape .fleet-unread-rail-act:hover { opacity: 1; }
+  .fleet-chat-shape .fleet-unread-rail-project:enabled:hover {
+    background: color-mix(in srgb, var(--text) 6%, transparent);
+  }
+}
+
+@media (any-pointer: coarse) {
+  .fleet-chat-shape .fleet-unread-rail-project,
+  .fleet-chat-shape .fleet-unread-rail-move,
+  .fleet-chat-shape .fleet-unread-rail-act { min-height: 44px; }
+}
+
 /* Lift fleet shapes above doc/canvas content (notes, pages, drawings) — but
    ONLY in the main canvas. TLDraw writes an inline `z-index` on each shape's
    container from its sort order, so this needs `!important` to win there.

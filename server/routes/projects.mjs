@@ -85,7 +85,7 @@ import { clearCompilerCache } from '../lib/clear-compiler-cache.mjs'
 import { isCacheFailure } from '../../shared/cache-failure.mjs'
 import { measureProjectInfoSync, measureProjectInfoWait } from '../lib/http-project-info-observation.mjs'
 import { NO_SOURCE_LOOKUP_MESSAGE, projectHasSourceLookup } from '../../shared/source-lookup.mjs'
-import { resolveSpawnMachine } from '../lib/spawn-routing.mjs'
+import { machineProjectChoices, resolveSpawnMachine } from '../lib/spawn-routing.mjs'
 import { basenameOf, pageOffsetFor, projectTargets, resolveLineAcrossRoots } from '../../shared/root-lookup.mjs'
 import { unbuiltSourcePageFile, markdownColumnFileForSource, markdownProjectRootColumn, listProjectPartColumns, pageInfoFromDocumentColumns, listLazyMarkdownColumns, markdownDocumentColumnForOutputFile, declaredLeanColumns } from '../lib/document-columns.mjs'
 import { extractQuartoProjectMacros } from '../lib/quarto-macros.mjs'
@@ -300,10 +300,10 @@ function readableProjects(req, projects) {
  * take their names in the request BODY instead, so no path gate can see them,
  * and both return a project's history. This is the same decision for those.
  */
-function projectReadFilter(req) {
-  const store = req.app?.locals?.classroomStore
+export function projectReadFilter(req, locals = req.app?.locals) {
+  const store = locals?.classroomStore
   if (!store) return () => true
-  const resolvePrincipal = req.app?.locals?.resolveClassroomPrincipal || classroomPrincipal
+  const resolvePrincipal = locals?.resolveClassroomPrincipal || classroomPrincipal
   const principal = resolvePrincipal(req, store)
   return name => {
     const access = store.documentAccess(name, principal)
@@ -326,7 +326,11 @@ router.get('/', requireRead, async (req, res) => {
   if (req.query.purpose === 'mint') {
     try {
       const names = await req.app.locals.mintableProjectNames(req.query.user, req.query.machine ? String(req.query.machine) : null)
-      projects = projects.filter(project => names.has(project.name))
+      if (req.query.include === 'checkout' && req.query.machine !== 'cloud') {
+        projects = machineProjectChoices(projects, { projects: names })
+      } else {
+        projects = projects.filter(project => names.has(project.name))
+      }
     } catch (error) {
       return res.status(409).json({ error: error.message, projects: [] })
     }

@@ -168,7 +168,7 @@ import { createSourceProposalAdmissionConnectionDispatcher, createSourceProposal
 import { admitDaemonHeartbeat } from './lib/daemon-heartbeat-admission.mjs'
 import { annotateIdleFreshness } from './lib/trusted-idle-freshness.mjs'
 import { trustedIdleEntry } from './lib/trusted-idle.mjs'
-import projectRoutes from './routes/projects.mjs'
+import projectRoutes, { projectReadFilter } from './routes/projects.mjs'
 import { createInFlightRequestTracker } from './lib/in-flight-request-tracker.mjs'
 import { attachProjectInfoObservation } from './lib/http-project-info-observation.mjs'
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
@@ -248,7 +248,7 @@ import { createViewingPresence } from './lib/viewing-presence.mjs'
 import { createPresenceContext } from './lib/presence-context.mjs'
 import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
 import { pendingNativeSubagentNotifications, sanitizeNativeSubagentNamePart } from './lib/native-subagent-notifications.mjs'
-import { resolveSpawnMachine, mintableProjects, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
+import { resolveSpawnMachine, mintableProjects, machineProjectChoices, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
 import { admitNeverJoinedVerdict, notifyOwningDaemonOfFailure } from './lib/never-joined-admission.mjs'
 import { announceDeadIdentityLogin, deadIdentityRefusal } from './lib/dead-identity-login.mjs'
 import { cancelStartupWaiters, isRetiredDuringLaunch } from './lib/kill-during-startup.mjs'
@@ -3361,6 +3361,59 @@ async function wakeCloudMachineAgent(agent) {
   return { ok: true, agent: label, agent_id: agent.id, ...result }
 }
 
+// Who is asking a daemon to start or move an agent, for it to work out what they may grant.
+const spawnRequester = caller => ({
+  id: caller.id,
+  name: caller.friendly_name || caller.name || undefined,
+  human: !!caller.human,
+  permissionGrant: caller.metadata?.permissionGrant || undefined,
+  daemonId: caller.route_daemon_key || undefined,
+})
+
+const projectTitle = async name => (name ? (await readProject(name))?.title || name : null)
+
+async function agentMoveStatus(id, machine) {
+  const { move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
+  return { move: move ? { ...move, title: await projectTitle(move.project) } : null }
+}
+
+// Only a commit notification (including one replayed on reconnect) can
+// change the saved project. Several projects can share the same folder.
+async function recordAgentMove(id, machine) {
+  const { saved, cwd, permissionGrant, move } = await sendDaemonEphemeral(machine, 'agent-move-status', { fleet_id: id })
+  if (move?.state !== 'moved' || !saved || saved !== move.project || !cwd || !permissionGrant) return
+  const agent = await fleetStore.getAgent(id)
+  if (!agent || agent.dead || agent.route_daemon_key !== machine) return
+  const labels = withProjectLabel(agent.labels, saved)
+  const changed = labels.length !== agent.labels.length || !agent.labels.includes(`project:${saved}`)
+  const meta = agent.metadata
+  const update = meta?.project !== saved || meta?.cwd !== cwd || JSON.stringify(meta?.permissionGrant) !== JSON.stringify(permissionGrant)
+  if (changed) await fleetStore.mutateAgentLabels(id, 'replace', labels, { actorId: SERVER_OWNER_ID })
+  if (update) await fleetStore.updateAgentMeta(id, { project: saved, cwd, permissionGrant })
+  if (changed || update) broadcastState(id)
+}
+
+// Where an agent can go, and the other projects with why not, for somebody who looks for one by name.
+async function agentMoveOptions(agent, caller, mayRead) {
+  if (agent.human || agent.dead) return { projects: [] }
+  const { seat, daemonless } = await agentRouteOrError(agent)
+  if (daemonless) return { projects: [] }
+  const pending = { projects: [], pending: true }
+  if (!seat || daemonConnections.get(seat.daemon_key)?.readyState !== 1) return pending
+  let options
+  try {
+    options = await sendDaemonEphemeral(seat.daemon_key, 'agent-move-options', { fleet_id: agent.id, requester: spawnRequester(caller) })
+  } catch (rpcErr) {
+    if (isTransientRpcError(rpcErr)) return pending
+    if (/^unknown op:/i.test(String(rpcErr?.message || ''))) return { projects: [] }
+    throw rpcErr
+  }
+  if (options.pending) return pending
+  if (!options.here) return { projects: [] }
+  const visible = (await listProjects()).filter(p => mayRead(p.name))
+  return { projects: machineProjectChoices(visible, options), uncommitted: options.uncommitted, ...await agentMoveStatus(agent.id, seat.daemon_key) }
+}
+
 async function performSpawnRelay(caller, msg) {
   if (!caller?.id) throw new Error('mint caller identity is required')
   const {
@@ -3619,13 +3672,7 @@ async function performSpawnRelay(caller, msg) {
     ...(force ? { force: true } : {}),
     // The Claude account the person chose; the daemon refuses an undeclared one.
     ...(claudeCenter ? { claudeCenter } : {}),
-    requester: {
-      id: caller.id,
-      name: caller.friendly_name || caller.name || undefined,
-      human: !!caller.human,
-      permissionGrant: caller.metadata?.permissionGrant || undefined,
-      daemonId: caller.route_daemon_key || undefined,
-    },
+    requester: spawnRequester(caller),
     // Whose agent this is (server/lib/mint-person.mjs); the daemon bills a new
     // Claude agent to that person's account when one is configured.
     for: forPerson,
@@ -9546,6 +9593,14 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   if (!fleetStore) { error('fleet store unavailable'); return }
+  // Refuse before a write can turn a guest into a registered person, and
+  // before returning any cached durable reply from another connection.
+  if (((type === 'hibernate-session' && msg.move_id) || ['move-agent-now', 'agent-move-status', 'agent-move-options', 'move-agent-project', 'clear-agent-project-move'].includes(type))
+      && (!ws._tldaHumanId || ws._tldaAgentId || ws._tldaGuest)) {
+    if (type === 'agent-move-options') reply({ ok: true, projects: [] })
+    else error('only a person signed in to the app can move an agent')
+    return
+  }
   try { await guestPeople.beforeMessage(ws, type) } catch (e) { error(e); return }
   if (type === 'ribbon-section-lock' && (!ws._tldaHumanId || ws._tldaAgentId)) {
     if (id) sendFleetResponseFrame(ws, { id, error: 'Only a human browser session can change section locks' })
@@ -11625,6 +11680,18 @@ async function dispatchFleetWsMessage(ws, msg) {
     // connection, never in caller-controlled JSON. Check the actual resolved set
     // here, before heartbeat, insert or delivery; an earlier preview can change.
     if (ws._authorizeFleetRecipients) await ws._authorizeFleetRecipients(recipients)
+    if (metadata?.requested_project != null) {
+      const sender = from && await fleetStore.getAgent(from)
+      if (!sender || sender.human || sender.dead || from !== ws._tldaAgentId || from !== ws._tldaLaunchPrincipal) {
+        error('Only a logged-in agent can request its own move.'); return
+      }
+      if (recipients.length !== 1 || !(await fleetStore.getAgent(recipients[0]))?.human) {
+        error('Send a move request to one person.'); return
+      }
+      const project = metadata.requested_project
+      const record = typeof project === 'string' && await readProject(project)
+      if (!record || record.archived) { error('That project is unavailable.'); return }
+    }
     if (metadata?.reply_to !== undefined) {
       const reference = Number.isSafeInteger(metadata.reply_to) && metadata.reply_to > 0
         ? await fleetStore.getEventById(metadata.reply_to) : null
@@ -12725,20 +12792,25 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   // ---- hibernate-session ----
-  if (type === 'hibernate-session') {
+  if (type === 'hibernate-session' || type === 'move-agent-now') {
+    if (type === 'move-agent-now' && (typeof msg.move_id !== 'string' || !msg.move_id.trim())) {
+      error('Move now requires the pending move ID')
+      return
+    }
     const { agent: agentQuery } = msg
     const agent = await fleetStore.findAgent(agentQuery)
     if (!agent) { error('agent not found'); return }
     const { seat, error: seatError } = await agentRouteOrError(agent)
     if (!seat) { error(seatError); return }
     try {
-      const condition = msg.automatic_hibernation
+      const condition = msg.move_id ? { idle_seconds: 5 } : msg.automatic_hibernation
       if (condition !== undefined && (!Number.isSafeInteger(condition?.idle_seconds) || condition.idle_seconds <= 0)) {
         error('automatic hibernation requires a positive integer idle_seconds threshold')
         return
       }
       const result = await sendDaemonDurable(seat.daemon_key, 'kill-session', {
         ...terminalRpcPayload(agent, seat),
+        ...(msg.move_id ? { move_id: msg.move_id } : {}),
         ...(condition !== undefined ? { automatic_hibernation: { idle_seconds: condition.idle_seconds, requested_at_ms: Date.now() } } : {}),
       }, hibernateRpcOptions(condition !== undefined))
       if (result?.held || result?.unknown) {
@@ -12880,6 +12952,36 @@ async function dispatchFleetWsMessage(ws, msg) {
         broadcastState,
       })
       reply(moved)
+    } catch (e) { error(e.message) }
+    return
+  }
+
+  // The caller authorizes a new move once. Status and Cancel address the
+  // machine's existing record without reconstructing the original request.
+  if (['agent-move-options', 'agent-move-status', 'move-agent-project', 'clear-agent-project-move'].includes(type)) {
+    const agent = await fleetStore.findAgent(msg.agent)
+    if (!agent) { error('agent not found'); return }
+    try {
+      if (type === 'agent-move-options') {
+        const caller = await fleetStore.getAgent(ws._tldaHumanId)
+        if (!caller?.human || caller.dead) { reply({ ok: true, projects: [] }); return }
+        reply({ ok: true, ...await agentMoveOptions(agent, caller, projectReadFilter(ws._fleetAccess.request, app.locals)) })
+        return
+      }
+      if (agent.human || agent.dead) { error('only a living agent can be moved'); return }
+      const { seat, error: seatError } = await agentRouteOrError(agent)
+      if (!seat) { error(seatError); return }
+      if (type === 'move-agent-project') {
+        const caller = await fleetStore.getAgent(ws._tldaHumanId)
+        if (!caller?.human || caller.dead) { error('only a person signed in to the app can move an agent'); return }
+        const mayRead = projectReadFilter(ws._fleetAccess.request, app.locals)
+        const record = typeof msg.project === 'string' && mayRead(msg.project) ? await readProject(msg.project) : null
+        if (!record || record.archived) { error(`there is no active project ${msg.project}`); return }
+        await sendDaemonDurable(seat.daemon_key, type, { fleet_id: agent.id, project: record.name, requester: spawnRequester(caller) }, launchRpcOptions())
+      } else if (type === 'clear-agent-project-move') {
+        await sendDaemonDurable(seat.daemon_key, type, { fleet_id: agent.id, move_id: msg.move_id })
+      }
+      reply({ ok: true, ...await agentMoveStatus(agent.id, seat.daemon_key) })
     } catch (e) { error(e.message) }
     return
   }
@@ -14300,6 +14402,12 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   // Recording it here does not restore server-owned route authority, which is
   // what that commit set out to remove. The daemon still decides where the agent
   // is; the server is told, and writes down what it is told.
+  if (type === 'agent-move-changed') {
+    const agent = await fleetStore.getAgent(msg.agent_id)
+    if (agent?.route_daemon_key === ws._daemonKey) await recordAgentMove(msg.agent_id, ws._daemonKey)
+    return
+  }
+
   if (type === 'agent-route') {
     if (!fleetStore) return
     const routeAgentId = msg.agent_id

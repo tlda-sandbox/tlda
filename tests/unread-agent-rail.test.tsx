@@ -410,6 +410,17 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   assert.equal(railEl()!.dataset.railMode, 'folded', 'rail resets to folded after emptying')
   assert.ok(!('nobody' in chip().dataset))
 
+  const { moveProjectRows } = await import('../src/shapes/AgentProjectMove.tsx')
+  const options = { uncommitted: [], projects: [
+    { name: 'upstairs', local: true, here: true, canStart: false, reason: 'Already here' },
+    { name: 'notes', local: true, here: false, canStart: true, title: 'Research' },
+    { name: 'paper', local: false, here: false, canStart: false, title: 'Research', reason: 'Not on this machine' },
+  ] }
+  assert.deepEqual(moveProjectRows(options, '').map(p => p.title), ['Research (notes)'])
+  assert.deepEqual(moveProjectRows(options, 'research').map(p => p.canStart), [true, false])
+  assert.equal(moveProjectRows(options, 'paper')[0].reason, 'Not on this machine')
+  assert.equal(moveProjectRows(options, 'upstairs')[0].canStart, false)
+
   await act(async () => { root.unmount() })
   // The window stays open: the app's modules still have timers that read its address.
 })
