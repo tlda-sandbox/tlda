@@ -140,7 +140,7 @@ function unpack(zip, into) {
 
 const walk = folder => fs.readdirSync(folder, { withFileTypes: true }).flatMap(entry => entry.isDirectory() ? walk(path.join(folder, entry.name)) : [path.join(folder, entry.name)])
 
-export async function tryHomework({ zip: from, instructorToken, handInTo = null, page = null, log = console.log }) {
+export async function tryHomework({ zip: from, instructorToken, handInTo = null, page: itsPage = null, log = console.log }) {
   let failures = 0
   const pass = what => log(`  ok      ${what}`)
   const fail = (what, details = []) => { failures++; log(`  FAILED  ${what}`); for (const detail of details) log(`          ${String(detail).split('\n').join('\n          ')}`) }
@@ -163,9 +163,9 @@ export async function tryHomework({ zip: from, instructorToken, handInTo = null,
     let names
     try { names = Object.keys(unzipSync(bytes)) } catch (error) { fail('It is a ZIP that opens', [error.message]); return { failures } }
     report('Every file has a name a Mac and a Windows PC can unpack, in one folder', packagingProblems(names))
-    if (page) {
+    if (itsPage) {
       try {
-        const pressed = await pressDownloads(page)
+        const pressed = await pressDownloads(itsPage)
         report(`The page’s download buttons give the same homework (${pressed.map(one => one.button).join(', ')})`, differences(bytes, pressed))
       } catch (error) { fail('The page’s download buttons give the homework', [error.message]) }
     }
