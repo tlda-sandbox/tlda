@@ -54,7 +54,7 @@ import { agentDeltaRowsToHold } from './agent-delta-held.mjs'
 import { createHeldAgentLookup } from './held-agent-lookup.mjs'
 import { DATABASE_HTTP, DATABASE_WS } from '../activeConfig.ts'
 import { bootIdentity, completedLoginIdentity, completedRegistrationIdentity, isUsableIdentityName, sanitizeIdentityName, storedIdentityLoginFailureAction } from './identity-persistence.mjs'
-import { resetWsRequestIdleTimers, startWsRequest, WsReconnectBuffer } from '../../shared/fleet-browser-transport.mjs'
+import { rejectMatchingWsRequests, resetWsRequestIdleTimers, startWsRequest, WsReconnectBuffer } from '../../shared/fleet-browser-transport.mjs'
 import { createFleetOperationTransport } from '../../shared/fleet-operation-transport.mjs'
 import { DECK_DEPTH_PREF } from '../../shared/deck-workflow.mjs'
 import { isReview } from '../../shared/index-review.mjs'
@@ -1588,6 +1588,11 @@ export function connect() {
     _clearConnectTimeout()
     _socketHumanId = null
     _lastWsCloseAt = Date.now()
+    // The picker recovers a lost move reply by reading status. Traffic on
+    // the next socket would otherwise keep the old request alive indefinitely.
+    rejectMatchingWsRequests(_wsCallbacks,
+      ({ type }) => ['move-agent-project', 'clear-agent-project-move', 'move-agent-now', 'agent-move-status'].includes(type),
+      ({ type }) => new Error(`WS connection closed (type=${type})`))
     resetWsRequestIdleTimers(_wsCallbacks)
     _ws = null
     _connected = false

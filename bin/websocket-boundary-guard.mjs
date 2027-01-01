@@ -395,6 +395,11 @@ const ALLOWED = {
     category: 'tooling',
     reason: 'Wire test for conversation search over /ws/fleet. Endpoint: /ws/fleet.',
   },
+  'server/lib/agent-move-wire.test.mjs': {
+    count: 1,
+    category: 'tooling',
+    reason: 'The move wire test sends raw /ws/fleet frames as a guest, agent and person to verify server authorization and the exact guard forwarded to the daemon. Endpoint: /ws/fleet.',
+  },
   'server/lib/hibernate-session-authority-wire.test.mjs': {
     count: 1,
     category: 'tooling',
