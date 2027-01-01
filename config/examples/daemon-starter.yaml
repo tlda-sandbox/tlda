@@ -3,6 +3,13 @@
 # This connects Claude through tlda's development channel but leaves each
 # harness's own permissions and sandboxing enabled. It grants no filesystem
 # regions or permission profiles through tlda.
+#
+# To offer “Clone to this machine and start” in Mint, set an existing
+# directory for new checkouts on this machine. The folder needs a default
+# permission profile here or in an enclosing .tlda-daemon.yaml. Set
+# agentConfigDir in that override for non-TeX projects. Papers use the
+# machine's math lane.
+# projectCloneRoot: ~/projects
 models:
   default: sol
   values:

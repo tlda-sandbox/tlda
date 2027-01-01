@@ -114,6 +114,7 @@ import { createGitProjectSync, proposalNeedsRebase } from '../daemon/git-project
 import { createDaemonGitExecutor } from '../daemon/git-executor.mjs'
 import { rebuildLinkedProject } from '../daemon/project-rebuild.mjs'
 import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
+import { checkoutDestination, linkMintCheckout } from '../daemon/mint-checkout.mjs'
 import { requireServerQuietWindowClear } from '../shared/teaching-guard.mjs'
 import { resolveMintCwd } from '../daemon/mint-cwd.mjs'
 import { prepareProjectAgentDirectoryMove } from '../daemon/project-agent-directory-move.mjs'
@@ -972,7 +973,7 @@ function daemonQuietWindowPrecheck(operation, project, teaching = {}) {
   })
 }
 
-async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null, kind = null, remote = null, branch = null, mirrorMode = null, sourceOwner = null, seedBranch = null, seedRevision = 'HEAD', documentRoots = null, forceRebuild = false, acceptContainedServerHistory = false, continueServerSourceHead = false, preflightOnly = false, restore = false, server = null, token = null, teaching = {} }, { completedRevision = null } = {}) {
+async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null, kind = null, remote = null, branch = null, mirrorMode = null, sourceOwner = null, seedBranch = null, seedRevision = 'HEAD', documentRoots = null, forceRebuild = false, acceptContainedServerHistory = false, continueServerSourceHead = false, preflightOnly = false, restore = false, server = null, token = null, teaching = {} }, { completedRevision = null, fromAcceptedHead = false } = {}) {
   if (!preflightOnly && (restore || projectMetadata?.name === project)) await daemonQuietWindowPrecheck('relink', project, teaching)
   if (!project || !sourceDir) throw new Error('project and sourceDir are required')
   assertLinkNamesThisDaemonsServer(project, server)
@@ -1001,7 +1002,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
   }
 
   let auditedHeads = null
-  if (!status.alreadyLinked && !restore) {
+  if (!status.alreadyLinked && !restore && !fromAcceptedHead) {
     let serverHistoryContained = false
     if (continueServerSourceHead && acceptContainedServerHistory) {
       throw new Error(`${project} was not linked: continueServerSourceHead and acceptContainedServerHistory are different audits; name one`)
@@ -1137,7 +1138,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
       throw new Error(`${project} was not linked: ${linkHead !== auditedHeads.linkHead ? `the checkout's HEAD moved from ${auditedHeads.linkHead} to ${linkHead}` : `the server's accepted source head moved from ${auditedHeads.serverHead} to ${serverHead}`} after the audit; link again to audit the new state`)
     }
   }
-  const result = sourceSync.bindSource(project, sourceDir, {
+  const result = fromAcceptedHead && status.alreadyLinked ? { ...status.binding, linked: false } : sourceSync.bindSource(project, sourceDir, {
     // `branch` is the remote branch the poller follows; without it the
     // binding falls back to `main` whatever branch the link pushed.
     ...(!restore ? { kind, remote, branch: branch || undefined, mirrorMode, sourceOwner } : {}),
@@ -1147,6 +1148,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
     ...(effectiveRoots ? { documentRoots: effectiveRoots } : {}),
   })
   try {
+    if (fromAcceptedHead) await sourceSync.watchAcceptedCheckout(project, sourceDir)
     const registration = await sendMsgWithReply({
       type: 'source-bindings-set',
       source_bindings: sourceSync.bindingRecords(),
@@ -1158,6 +1160,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
     throw new Error(`${project} was not linked: its source binding could not be registered (${error.message})`)
   }
   serverProjects = [...serverProjects.filter(item => item.name !== project), projectMetadata]
+  if (fromAcceptedHead) return result
   // A restore registers the existing location only. Ordinary later sync and
   // branch refusals stay unchanged; this call must not start a recovery/settle.
   if (restore) return { ...result, restored: true, branch: restoredCheckout.branch, documentRoots: effectiveRoots }
@@ -2249,6 +2252,7 @@ const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-
 
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
+  getProjectSourceDir: sourceSync.getSourceDir,
   onBeforeLaunch: launch => launchCap.reserve('mint', launch),
   onStartupProblem: sendStartupProblem,
   envName: ACTIVE_ENV,
@@ -2501,7 +2505,8 @@ function resolveMintPlan(params = {}, projectConfig) {
   const cwd = resolveMintCwd({
     cwd: params.cwd,
     project: params.project,
-    getProjectSourceDir: project => sourceSync.getSourceDir(project),
+    checkoutBindingId: params.checkoutBindingId,
+    getProjectSourceDir: sourceSync.getSourceDir,
   })
   const daemonConfig = projectConfig ?? readDaemonConfigForCwd(cwd)
   const spawnConfig = withDaemonModelAliases(loadDaemonLaunchConfig(), daemonConfig)
@@ -2700,6 +2705,8 @@ async function rpcMint(params = {}) {
   let facts
   try {
     facts = await daemonMintCore.mint({
+      project: params.project,
+      checkoutBindingId: params.checkoutBindingId,
       mint_id: params.mint_id || null,
       fleet_id: params.fleet_id || params.agent_id || null,
       name: params.friendly_name || params.name || null,
@@ -3213,6 +3220,36 @@ machineRpc.register({
   'mirror-shadow-ref': shadowMirror.mirrorShadowRef,
   'project-git-remote': ({ project, operation, ...params }) => sourceSync.remoteOperation(project, operation, params),
   'source-sync-states': () => sourceSync.syncStates(),
+  'mint-checkout-preview': async params => {
+    const { existing } = await checkoutDestination(params, DAEMON_CONFIG_FILE)
+    return { ok: true, existing }
+  },
+  'mint-checkout': params => linkMintCheckout(params, {
+    sourceSync, daemonConfigFile: DAEMON_CONFIG_FILE,
+    checkPermission(cwd) {
+      // The target directory need not exist. The grant comes from this
+      // machine and its enclosing project configuration, before any fetch.
+      const plan = resolveMintPlan({ project: params.project, cwd, model: params.model, claudeCenter: params.claudeCenter, requester: params.requester })
+      resolveMintGrant(plan)
+    },
+    checkLaunch(cwd) {
+      const plan = resolveMintPlan({ project: params.project, cwd, model: params.model, claudeCenter: params.claudeCenter, requester: params.requester })
+      if (!plan.daemonConfig.default) throw new Error(`${params.project} has no default permission profile on this machine.`)
+      resolveMintGrant(plan)
+      const refusal = agentLauncher.mintGuidanceRefusal({
+        cwd, config: plan.daemonConfig, checkout: true,
+        kind: plan.modelSpec.harness, claudeCenter: plan.mintClaudeCenter,
+      })
+      if (refusal) throw new Error(refusal.error)
+    },
+    async linkSource({ project, sourceDir, documentRoots }) {
+      const projectMetadata = await daemonApi('GET', `/api/projects/${encodeURIComponent(project)}`)
+      if (projectMetadata?.name !== project || projectMetadata.archived || projectMetadata.sourceOwner) {
+        throw new Error(`${project} is no longer an active independent project.`)
+      }
+      return rpcLinkProjectSource({ project, sourceDir, documentRoots, projectMetadata }, { fromAcceptedHead: true })
+    },
+  }),
   'project-source-directory': ({ project }) => {
     const sourceDir = sourceSync.getSourceDir(project)
     if (!sourceDir) throw new Error(`${project}: no linked checkout on this machine`)

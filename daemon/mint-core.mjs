@@ -85,6 +85,7 @@ export function createDaemonMintCore({
   // to read it as the second, spawn a duplicate harness beside the live one,
   // and take a rotated session name for it. See partial-mint-runtime-recovery.
   recoverExistingRuntime = null,
+  getProjectSourceDir,
   onBeforeLaunch = null,
   onStartupProblem = null,
   // Stops a session a launch produced after its identity was retired. Without
@@ -270,6 +271,8 @@ export function createDaemonMintCore({
     name = null,
     metadata = null,
     launch = {},
+    project,
+    checkoutBindingId,
     request_seat = true,
     fail_if_not_fresh = false,
     onLifecycleEvent = null,
@@ -334,6 +337,11 @@ export function createDaemonMintCore({
         if (store.get(id)?.processState?.retired) throw new Error(`mint ${id} retired before spawn`)
       },
     })
+    // Admission can wait for memory while the project is linked elsewhere.
+    // Recheck both the confirmed binding and the folder used to plan this mint.
+    if (!reuseExistingProcess && checkoutBindingId && getProjectSourceDir(project, checkoutBindingId) !== launch.cwd) {
+      throw new Error(`The checkout for ${project} has changed. Choose the project again.`)
+    }
     const processPromise = reuseExistingProcess
       ? Promise.resolve(existing)
       : Promise.resolve().then(() => launchProcess({
