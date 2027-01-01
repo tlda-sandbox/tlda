@@ -13,6 +13,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with: { persist-credentials: false }
+      - uses: actions/setup-go@v5
+        with: { go-version: '1.26.3', cache: false }
       - name: Build a release from public main
         run: |
           set -e
