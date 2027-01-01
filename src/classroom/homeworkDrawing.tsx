@@ -77,6 +77,8 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
     if (!layer || !book) return
     let pointer: Point | null = null
     let carrying: TLShapeId[] | null = null
+    /** What was selected, and where the ink was, when the pointer went down. */
+    let held: { touch: boolean; selected: TLShapeId[]; places: TLShape[] } = { touch: false, selected: [], places: [] }
     let soon = 0
     const ink = () => layer.getCurrentPageShapes().filter(shape => INK.has(shape.type as string))
     const put = (shape: TLShape, answer: InAnswer | null) => {
@@ -152,14 +154,20 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       if (!carrying && layer.isIn('select.translating')) carrying = layer.getSelectedShapeIds()
       if (carrying) notebookIn(book, page)?.drawing.over(answerUnder(pointer))
     }
+    const hold = (event: PointerEvent) => {
+      if (event.isPrimary) held = { touch: event.pointerType === 'touch', selected: layer.getSelectedShapeIds(), places: ink() }
+    }
     const release = () => {
       later()
       if (!carrying) return
       const [carried, id] = [carrying, pointer && answerUnder(pointer)]
+      // A finger brushing over ink nobody had selected does not take it along.
+      const brushed = held.touch && carried.some(shape => !held.selected.includes(shape)) ? held.places.filter(({ id }) => carried.includes(id)) : null
       carrying = null
       notebookIn(book, page)?.drawing.over()
       // Once tldraw has put it down.
       requestAnimationFrame(() => {
+        if (brushed) { layer.store.put(brushed); return }
         for (const shape of carried.map(shape => layer.getShape(shape))) {
           if (!shape || !INK.has(shape.type as string) || (inAnswer(shape)?.id ?? null) === id) continue
           if (id) putIn(shape, id, true)
@@ -168,6 +176,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       })
     }
     window.addEventListener('pointermove', follow, true)
+    window.addEventListener('pointerdown', hold, true)
     window.addEventListener('pointerup', release, true)
     window.addEventListener('pointercancel', release, true)
     // The page opens after the canvas, and again when it is reloaded.
@@ -177,6 +186,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       window.clearTimeout(soon)
       stopCreated(); stopChanged(); stopListening()
       window.removeEventListener('pointermove', follow, true)
+      window.removeEventListener('pointerdown', hold, true)
       window.removeEventListener('pointerup', release, true)
       window.removeEventListener('pointercancel', release, true)
     }

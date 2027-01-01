@@ -860,7 +860,7 @@ test('handwriting in an answer with nothing else stays where it is put, through 
   await press(empty, { position: { x: 12, y: 10 } })
   await on(page).locator('#ans-exr-one .cm-content').waitFor()
   await page.keyboard.type('Words above.')
-  assert.ok(await until(async () => /Words above\.[^]*-drawing-[^]*:::\s+::: \{#exr-two/.test(await one.saved())), await one.saved())
+  assert.ok(await until(async () => /#ans-exr-one [^]*?Words above\.\n+!\[\]\(photos\/exr-one-drawing-/.test(await one.saved())), await one.saved())
 
   // Scratch work carried into an answer is in it, and carried out is not.
   await page.reload()
@@ -880,6 +880,7 @@ test('handwriting in an answer with nothing else stays where it is put, through 
   const carry = async to => {
     const at = await byId(page, second).boundingBox(), from = [at.x + at.width / 2, at.y + at.height / 2]
     await stroke(page, [from])
+    await sleep(700) // not a double click
     await stroke(page, [from, [from[0], from[1] + 8], to, [to[0] + 1, to[1]]])
   }
   await carry([box.x + box.width * 0.6, box.y + box.height / 2])
@@ -911,4 +912,48 @@ test('handwriting in an answer with nothing else stays where it is put, through 
   assert.ok(await until(async () => await inkOn(page).count() === 1), 'it was not rubbed out')
   assert.ok(await until(async () => !/drawing/.test(await one.saved())), await one.saved())
   assert.match(await one.saved(), /from the editor/)
+})
+
+test('a finger or a Pencil writes in an answer, a resting hand adds nothing, and a finger brushing over ink leaves it where it is',
+  { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  const input = await page.context().newCDPSession(page)
+  const finger = async (points, rest = null) => {
+    const at = ([x, y], id = 0) => ({ x, y, id })
+    await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(points[0])] })
+    for (const point of points.slice(1)) { await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(point)] }); await sleep(16) }
+    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await bring(on(page).locator('#ans-exr-one'))
+  const { x, y, width, height } = await on(page).locator('#ans-exr-one .nb-empty').boundingBox()
+  await pickPen(page)
+  const from = [x + width * 0.5, y + height * 0.4]
+  await finger([from, [from[0] + 20, from[1] + 4], [from[0] + 50, from[1] + 10]])
+  assert.ok(await until(async () => await inkOn(page).count() === 1), 'the finger drew nothing')
+  // The Pencil, with two points of a hand down beside it.
+  const pen = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+  const hand = (type, up) => input.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: from[0] + 90, y: from[1] + 90 - up, id: 0 }, { x: from[0] + 120, y: from[1] + 100 - up, id: 1 }] })
+  await pen('mousePressed', from[0], from[1] + 20)
+  await pen('mouseMoved', from[0] + 6, from[1] + 21)
+  await hand('touchStart', 0)
+  for (let i = 1; i <= 6; i++) { await pen('mouseMoved', from[0] + 6 + i * 8, from[1] + 21 + i); await hand('touchMove', i) }
+  await hand('touchEnd')
+  await pen('mouseReleased', from[0] + 54, from[1] + 27)
+  assert.ok(await until(async () => await inkOn(page).count() === 2), `there are ${await inkOn(page).count()} strokes`)
+  const drawn = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-one'), files = path && await one.files()
+    return files ? strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array()).match(/<path d="M[^"]* L/g)?.length : 0
+  }
+  assert.ok(await until(async () => await drawn() === 2), `${await drawn()} of 2 strokes are in the picture`)
+
+  await page.locator('[data-testid="tools.select"]').tap()
+  await sleep(600)
+  const ink = inkOn(page).first(), lies = await ink.boundingBox()
+  const middle = [lies.x + lies.width / 2, lies.y + lies.height / 2]
+  await finger([middle, [middle[0], middle[1] + 30], [middle[0], middle[1] + 200]])
+  await sleep(800)
+  const after = await ink.boundingBox()
+  assert.ok(Math.abs(after.x - lies.x) < 2 && Math.abs(after.y - lies.y) < 2, `a finger took the ink along by ${after.x - lies.x}, ${after.y - lies.y}`)
+  assert.equal(await drawn(), 2)
 })

@@ -683,7 +683,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // placeholder in for a page seen from far out, and a phone opens a page
   // further out than that: the page would never load, and the camera fit that
   // follows its load would never happen.
-  return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
+  return <ClassroomNavigation.Provider value={navigation}><section className={`classroom-reader${page.notebook && !toolsAway ? ' classroom-ink-in-hand' : ''}`} aria-label={page.title || 'Homework reader'}>
     <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><HomeworkDrawing.Provider value={homeworkDrawing}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : page.notebook ? homeworkComponents : readerComponents} forceMobile
       persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
