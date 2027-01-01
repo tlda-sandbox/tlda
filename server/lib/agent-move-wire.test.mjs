@@ -181,7 +181,7 @@ async function withRig(onRpc, run, { route = true, legacy = false } = {}) {
     await daemon?.ws?.close()
     await stopServer(child)
     broker.stop()
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 3 })
   }
 }
 
@@ -269,7 +269,7 @@ test('only a person can authorize, cancel or request guarded Hibernate', { timeo
     const stranger = await openClient()
     const ask = client => client.request({ type: 'move-agent-project', agent: AGENT_ID, project: 'paper' })
     const clear = client => client.request({ type: 'clear-agent-project-move', agent: AGENT_ID, move_id: 'one' })
-    const now = client => client.request({ type: 'hibernate-session', agent: AGENT_ID, move_id: 'one' })
+    const now = client => client.request({ type: 'move-agent-now', agent: AGENT_ID, move_id: 'one' })
     assert.match(JSON.stringify((await ask(stranger)).error), /only a person/)
     const self = await openClient()
     const login = await self.request({ type: 'login', agent_id: AGENT_ID, machine_id: 'mini', env_name: 'testing' })
@@ -292,6 +292,9 @@ test('only a person can authorize, cancel or request guarded Hibernate', { timeo
 
     await ask(reader)
     assert.match(JSON.stringify((await clear(stranger)).error), /only a person/)
+    const missing = await reader.request({ type: 'move-agent-now', agent: AGENT_ID })
+    assert.match(JSON.stringify(missing.error), /move ID/)
+    assert.ok(!rpcs.some(r => r.op === 'kill-session'))
     await now(reader)
     const stop = rpcs.find(r => r.op === 'kill-session')
     assert.equal(stop.automatic_hibernation.idle_seconds, 5)
@@ -305,6 +308,47 @@ test('only a person can authorize, cancel or request guarded Hibernate', { timeo
     assert.deepEqual((await agent()).labels.sort(), ['helper', 'project:upstairs'])
     reader.ws.close()
     stranger.ws.close()
+  })
+})
+
+test('shared checkout status never relabels a waiting, cancelled, failed or completed move', { timeout: 180_000, ...NEED_NATS }, async () => {
+  // Paper is the first binding for the same folder as Upstairs. A daemon
+  // from before the fix reports that first binding even while waiting.
+  let move = { state: 'waiting', project: 'far', id: 'one' }
+  await withRig(msg => {
+    if (msg.op === 'agent-move-options') return { projects: ['far'], here: ['paper', 'upstairs'] }
+    if (msg.op === 'clear-agent-project-move') move = null
+    return { saved: 'paper', cwd: '/work/shared', permissionGrant: 'writer', move }
+  }, async ({ agent, openClient, changed, rpcs }) => {
+    const reader = await openClient('fleet:reader')
+    try {
+      const before = await agent()
+      const sameProject = async () => {
+        const row = await agent()
+        assert.deepEqual(row.labels, before.labels)
+        for (const key of ['project', 'cwd', 'permissionGrant']) assert.deepEqual(row.metadata[key], before.metadata[key])
+      }
+      const ask = (type, extra = {}) => reader.request({ type, agent: AGENT_ID, ...extra })
+      await ask('move-agent-project', { project: 'far' })
+      await sameProject()
+      await ask('agent-move-options')
+      await sameProject()
+      await ask('clear-agent-project-move', { move_id: 'one' })
+      await sameProject()
+      move = { state: 'failed', project: 'far', error: 'no folder' }
+      await ask('agent-move-status')
+      await sameProject()
+      const count = () => rpcs.filter(r => r.op === 'agent-move-status').length
+      const prior = count()
+      changed()
+      await settled('the reconnect read', () => count() > prior)
+      await sameProject()
+      move = { state: 'moved', project: 'paper' }
+      assert.equal((await ask('agent-move-status')).result.move.state, 'moved')
+      await sameProject()
+      changed()
+      await settled('the commit event', async () => (await agent()).metadata.project === 'paper')
+    } finally { reader.ws.close() }
   })
 })
 

@@ -1,4 +1,5 @@
 export {
+  rejectMatchingWsRequests,
   resetWsRequestIdleTimers,
   startWsRequest,
 } from './ws-request-policy.mjs'

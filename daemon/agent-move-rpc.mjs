@@ -65,7 +65,7 @@ export function createAgentMoveRpc({ store, ledger, projectsHere, planFor, move,
       if (move?.state === 'moving') return { move: { state: 'moving', project: move.project } }
       const { state, project, error, id } = move || {}
       return {
-        saved: state === 'moved' ? project : worksIn(facts)[0], cwd, permissionGrant: ledger.get(fleet_id)?.permissionGrant,
+        saved: state === 'moved' ? project : undefined, cwd, permissionGrant: ledger.get(fleet_id)?.permissionGrant,
         move: move && { state, project, error, id, canMoveNow: !!idle && id === pending.id },
       }
     },
