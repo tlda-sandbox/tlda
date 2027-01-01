@@ -43,9 +43,14 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     await sleep(900)
     await expect('Settings, in Working', '.doc-panel-tab--gear')
     await page.locator('.doc-panel .prefs-segment', { hasText: 'Conversational' }).click()
+    // The index view and the chat look are separate. The picker and Add
+    // controls below belong to Roomy, even when the index is Conversational.
+    const roomy = page.locator('[aria-label="Chats"] button', { hasText: 'Roomy' })
+    if (!await roomy.isVisible()) await page.getByText('Appearance', { exact: true }).first().tap()
+    await roomy.tap()
     await page.waitForSelector('.conv-picker-trigger'); await page.touchscreen.tap(8, 300); await sleep(900)
-    await expect('the conversation list, in Conversational', '.conv-picker-trigger')
-    await expect('the add button beside the draft, in Conversational', '.conv-add-btn')
+    await expect('the conversation list, in Roomy', '.conv-picker-trigger')
+    await expect('the add button beside the draft, in Roomy', '.conv-add-btn')
   } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
   outcome.ok = !outcome.error && outcome.places.length === 3 && outcome.places.every(place => place.ok)
   if (!outcome.ok) await report.evidence(name, reader, null)
