@@ -1683,7 +1683,7 @@ function ThinkingStatus({ thinkingAgents, compactingAgents, contextPercent, hibe
   itemCount: number
   escalationState?: Record<string, { level: number; confirmed: number }>
   suggestions: Suggestion[]
-  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | null } | null
+  voiceStatus?: { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null } | null
 }) {
   // Build status display from server-authoritative agent status field.
   // thinkingAgents/compactingAgents are pre-filtered to chat targets and provide elapsed timestamps.
@@ -7278,9 +7278,9 @@ function FleetChatInner({
     const checkFailure = () => {
       const voice = getVoiceStatusSnapshot()
       setConvDictCapturing(voice.capturing)
-      if (voice.retryMic || voice.paused) {
+      if (voice.retryMic || voice.paused || voice.stopAfterRetry) {
         failingSince = 0
-        setConvDictRetry(true)
+        setConvDictRetry(!voice.stopAfterRetry)
         setConvDictFailure(voice.reason)
         return
       }
@@ -9642,7 +9642,7 @@ type VoiceComposerIndicator = {
   glyphLabel: string | null
   stripText: string | null
   stripTitle: string | null
-  stripAction: 'resume' | 'details' | null
+  stripAction: 'resume' | 'details' | 'stop' | null
 }
 
 // This composer's slice of the voice indicator: only the voice target shows
@@ -9666,7 +9666,7 @@ function useVoiceComposerIndicator(inputRef: React.RefObject<HTMLTextAreaElement
       glyphLabel: isTarget ? snapshot.glyphLabel : null,
       stripText: statusText,
       stripTitle: statusText ? snapshot.statusTitle : null,
-      stripAction: statusText ? (snapshot.statusAction as 'resume' | 'details' | null) : null,
+      stripAction: statusText ? (snapshot.statusAction as VoiceComposerIndicator['stripAction']) : null,
     }
   }, [inputRef])
   const [indicator, setIndicator] = useState(() => view(getVoiceIndicatorState()))

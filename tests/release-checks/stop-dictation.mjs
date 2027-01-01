@@ -69,12 +69,14 @@ export async function checkFailedMicStop({ page, field, mic, press, speech, hold
     await page.waitForFunction(() => window.__checksStopDictation.read().failures === 1)
     await page.getByText('mic unavailable — tap to retry', { exact: true }).first().waitFor()
     await press(mic)
-    const stop = page.getByText('mic unavailable — tap again to stop', { exact: true }).first()
+    const stop = page.locator('.fleet-voice-strip[data-voice-strip="stop"]:visible').filter({ hasText: 'mic unavailable — tap again to stop' }).first()
     await stop.waitFor()
     await page.waitForFunction(hold => {
       const state = window.__checksStopDictation.read()
       return hold ? state.pending : state.failures === 2
     }, hold)
+    // A device prompt can stay open longer than the previous two-second window.
+    if (hold) await page.waitForTimeout(2200)
     await press(stopByStatus ? stop : mic)
     await mic.and(page.getByRole('button', { name: /^(Start dictation|Record)$/ })).waitFor({ timeout: 1500 })
     if (hold) await page.evaluate(() => window.__checksStopDictation.release())
@@ -91,6 +93,10 @@ export async function checkFailedMicStop({ page, field, mic, press, speech, hold
     assert.equal(state.requests, 2, 'a stale unmute or foreground event must never open another input')
     assert.equal(state.contexts.length, hold ? 1 : 2, 'a late stream must be stopped before creating its context')
   } finally {
+    // A failed observation must not leave the synthetic pending device or its
+    // recorder in the next case on this same page.
+    if (await mic.getAttribute('aria-pressed') === 'true') await press(mic)
+    if (await page.evaluate(() => window.__checksStopDictation.read().pending)) await page.evaluate(() => window.__checksStopDictation.release())
     await page.evaluate(() => window.__checksStopDictation.restore())
   }
 }

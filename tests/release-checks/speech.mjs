@@ -116,6 +116,7 @@ export async function addSpeechService(page, { delayMs = 120 } = {}) {
   await page.routeWebSocket(/\/voice\/deepgram-sdk/, ws => {
     if (down) { ws.close({ code: 1011 }); return }
     socket = ws; liveEpoch = { value: 0 }; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []
+    ws.onClose(() => { if (socket === ws) socket = null })
     ws.send(JSON.stringify({ type: 'hello', implementation: 'sdk', instance: 'checks', participantTranscripts: 1 }))
     ws.onMessage(message => {
       if (typeof message !== 'string') { if (!asleep) hear(new Int16Array(new Uint8Array(message).buffer)); return }
