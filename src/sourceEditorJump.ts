@@ -32,6 +32,7 @@ type BrowserEditor = {
   onScreen: () => boolean
   jump: (target: SourceJump) => void
   draftState?: () => OpenEditorDraftGuard | null
+  hasPendingSplitWrite?: () => boolean
   /** Go to a file's outline. The canvas's Back returns to the file, place and view left behind. */
   outline?: (target: SourceJump) => void
   /** The file, line and view the reader is at. */
@@ -144,8 +145,9 @@ export function openEditorDraftForFile(projectName: string, file: string): OpenE
 /** A reload must never turn the source editor’s pagehide flush into an approval. */
 export function hasUnsettledSourceEditor() {
   return editors.get().some(editor => {
+    if (editor.hasPendingSplitWrite?.()) return true
     const draft = editor.draftState?.()
-    return !!draft && (draft.dirty || draft.conflicted)
+    return !!draft && (draft.dirty || draft.conflicted || draft.pendingBuild)
   })
 }
 

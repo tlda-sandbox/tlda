@@ -1007,10 +1007,12 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }), [projectName, presentationDocument, routedDeckFile, routedProjectPageNumber, layoutVersion])
 
   const lastCanvasEditAt = useRef(-Infinity)
+  const lastCanvasReconnectAt = useRef(-Infinity)
   const canvasReloadState = useCallback(() => {
     const sync = syncStatusRef.current
     return {
       connected: sync.status === 'synced-remote' && sync.connectionStatus === 'online',
+      settlingAfterReconnect: performance.now() - lastCanvasReconnectAt.current < 10_000,
       settleMs: Math.max(0, 2000 - (performance.now() - lastCanvasEditAt.current)),
       pointing: !!editorRef.current?.inputs.getIsPointing(),
     }
@@ -1084,7 +1086,10 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
   }, [])
   // `connect` builds exactly the adapter and URL useSync builds for `uri`
   // (see canvasSyncSocket.mjs), with socket open/close observation added.
-  const syncConnect = useMemo(() => observedSyncConnect(syncUri, { room: roomId }), [syncUri, roomId])
+  const syncConnect = useMemo(() => observedSyncConnect(syncUri, {
+    room: roomId,
+    onReconnect: () => { lastCanvasReconnectAt.current = performance.now() },
+  }), [syncUri, roomId])
   const storeWithStatus = useSync({
     connect: syncConnect,
     shapeUtils,

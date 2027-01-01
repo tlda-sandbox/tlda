@@ -1275,6 +1275,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
   const sourceLoadGenerationRef = useRef(0)
   const secondaryCmHostRef = useRef<HTMLDivElement>(null)
   const secondaryCmViewRef = useRef<EditorView | null>(null)
+  const hasPendingSplitWriteRef = useRef<(() => boolean) | null>(null)
   const cmKeydownCleanupRef = useRef<(() => void) | null>(null)
   const cmPanelCleanupRef = useRef<(() => void) | null>(null)
   const writeTimerRef = useRef<number | null>(null)
@@ -1852,6 +1853,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
         && getComputedStyle(el).visibility !== 'hidden'
     },
     jump: jumpToSource,
+    hasPendingSplitWrite: () => hasPendingSplitWriteRef.current?.() ?? false,
     draftState: () => {
       const curFile = normalizeFile(file)
       const curStatus = statusRef.current
@@ -3654,10 +3656,13 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     let remote = false
     let savedText = ''
     let writeTimer: number | null = null
+    let awaitingPublication = false
+    hasPendingSplitWriteRef.current = () => writeTimer !== null || awaitingPublication || Boolean(room?.undelivered())
     const send = () => {
       if (writeTimer === null) return
       window.clearTimeout(writeTimer)
       writeTimer = null
+      awaitingPublication = true
       room?.flush()
     }
     const leavePage = (event: Event) => {
@@ -3678,6 +3683,8 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
             try { apply() } finally { remote = false }
           },
           onStatus: message => {
+            if (message.status === 'synced') awaitingPublication = false
+            else if (['queued', 'waiting', 'error', 'conflict'].includes(message.status)) awaitingPublication = true
             if (message.status === 'synced' || message.status === 'queued') {
               savedText = live.ytext.toString()
               if (writeTimer === null) recoverySnapshotStore.clearSourceEditorDraft(projectName, sourcePath)
@@ -3798,6 +3805,7 @@ export function FleetSourceEditorComponent({ shape }: { shape: any }) {
     void loadSecondarySource()
     return () => {
       cancelled = true
+      hasPendingSplitWriteRef.current = null
       window.removeEventListener('pagehide', leavePage)
       document.removeEventListener('visibilitychange', leavePage)
       if (saveTriggerRef.current !== 'manual') send()

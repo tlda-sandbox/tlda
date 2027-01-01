@@ -49,12 +49,21 @@ export function NewVersionNotice() {
         return
       }
       if (!appShellIsStale()) return
-      const settleMs = canvasState?.().settleMs ?? 0
+      const initialCanvas = canvasState?.()
+      if (initialCanvas?.settlingAfterReconnect) {
+        setFailure("The canvas is still settling after reconnecting, so this hasn't reloaded")
+        return
+      }
+      const settleMs = initialCanvas?.settleMs ?? 0
       if (settleMs) await new Promise<void>(resolve => window.setTimeout(resolve, settleMs))
       if (window.location.href !== href || recordingOrCallActive()) return
       const canvas = canvasState?.()
       if (canvas && !canvas.connected) {
         setFailure("Not connected, so this hasn't reloaded")
+        return
+      }
+      if (canvas?.settlingAfterReconnect) {
+        setFailure("The canvas is still settling after reconnecting, so this hasn't reloaded")
         return
       }
       if (canvas && (canvas.pointing || canvas.settleMs > 0)) {
@@ -65,8 +74,12 @@ export function NewVersionNotice() {
       // normal write boundary alone if we cannot confirm the editor is settled.
       const hasSourceDraft = projectName && Object.values(recoverySnapshotStore.getSnapshot().sourceDrafts)
         .some(draft => draft.project === projectName)
-      if (hasSourceDraft || hasUnsettledSourceEditor() || hasWaitingFleetWrites()) {
-        setFailure("An edit or send is still pending, so this hasn't reloaded")
+      if (hasSourceDraft || hasUnsettledSourceEditor()) {
+        setFailure("You have an edit that isn't published, so this hasn't reloaded")
+        return
+      }
+      if (hasWaitingFleetWrites()) {
+        setFailure("A send is still pending, so this hasn't reloaded")
         return
       }
       const focused = document.activeElement
