@@ -4,13 +4,13 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import ts from 'typescript'
 
-// SendHint as it ships, compiled out of the chat panel's source. The chat panel
+// Both send buttons, compiled out of the chat panel's source. The chat panel
 // itself needs a tldraw editor and a server to mount.
 function sendHintSource() {
   const file = new URL('../src/shapes/FleetChatShape.tsx', import.meta.url)
   const text = readFileSync(file, 'utf8')
   const source = ts.createSourceFile('FleetChatShape.tsx', text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
-  const names = new Set(['SendHint', 'computeInterruptDragTier', 'INTERRUPT_TIER_LABEL', 'KILL_PULL_MIN', 'KILL_PAST_TOP_MIN'])
+  const names = new Set(['SendHint', 'RoomySendButton', 'useSendGesture', 'computeInterruptDragTier', 'INTERRUPT_TIER_LABEL', 'KILL_PULL_MIN', 'KILL_PAST_TOP_MIN'])
   const parts = source.statements.filter(s => names.has(s.name?.text)
     || (ts.isVariableStatement(s) && s.declarationList.declarations.some(d => names.has(d.name.text))))
   assert.equal(parts.length, names.size, 'every part of the send button was found')
@@ -19,7 +19,7 @@ function sendHintSource() {
   }).outputText
 }
 
-async function composer(t) {
+async function composer(t, { roomy = false, draft = 'hello', dictating = false } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { pretendToBeVisual: true })
   const { window } = dom
   Object.assign(globalThis, { window, document: window.document, IS_REACT_ACT_ENVIRONMENT: true })
@@ -33,34 +33,93 @@ async function composer(t) {
     composerMicAppearance: () => ({ label: 'Mic', ariaPressed: false, slashed: false }),
     VoiceMicGlyph: () => null, PrettyName: ({ prettyName }) => prettyName,
   }
-  const SendHint = new Function(...Object.keys(deps), `${sendHintSource()}\nreturn SendHint`)(...Object.values(deps))
+  const { SendHint, RoomySendButton } = new Function(...Object.keys(deps), `${sendHintSource()}\nreturn { SendHint, RoomySendButton }`)(...Object.values(deps))
   const sent = [], tiers = []
   let mic = 0
   function Harness() {
     const inputRef = React.useRef(null)
-    return React.createElement('div', null,
-      React.createElement('textarea', { ref: inputRef, defaultValue: 'hello' }),
-      React.createElement(SendHint, { sendTargets: ['someone'], inputRef, recording: false,
-        onToggleMic: () => { mic++ }, onSubmit: () => sent.push(inputRef.current.value), onInterruptTier: tier => tiers.push(tier) }))
+    const common = { inputRef, onSubmit: () => sent.push(inputRef.current.value), onInterruptTier: tier => tiers.push(tier) }
+    return React.createElement('div', { className: 'fleet-chat-shape' },
+      React.createElement('textarea', { ref: inputRef, defaultValue: draft, style: { lineHeight: '22px' } }),
+      roomy
+        ? React.createElement(RoomySendButton, { ...common, hasTargets: true, hasText: !!draft, dictating })
+        : React.createElement(SendHint, { ...common, sendTargets: ['someone'], recording: false, onToggleMic: () => { mic++ } }))
   }
   const root = createRoot(window.document.getElementById('root'))
   await React.act(async () => root.render(React.createElement(Harness)))
   t.after(async () => { await React.act(async () => root.unmount()); window.close() })
-  const button = { send: window.document.querySelector('.fleet-chat-send-hint'), mic: window.document.querySelector('.fleet-composer-mic-toggle') }
+  const button = { send: window.document.querySelector('.fleet-chat-send-hint, .conv-send-btn'), mic: window.document.querySelector('.fleet-composer-mic-toggle') }
+  window.document.querySelector('.fleet-chat-shape').getBoundingClientRect = () => ({ top: 300, height: 420 })
   // Pointers the browser still considers down on each button.
   const captured = { send: new Set(), mic: new Set() }
-  for (const name of ['send', 'mic']) Object.assign(button[name], {
+  for (const name of roomy ? ['send'] : ['send', 'mic']) Object.assign(button[name], {
     setPointerCapture: id => captured[name].add(id), hasPointerCapture: id => captured[name].has(id),
   })
   const fire = (name, type, pointerId, { pointerType = 'touch', isPrimary = true, y = 0 } = {}) => React.act(async () => {
-    if (type !== 'pointerdown') captured[name].delete(pointerId)
+    if (type !== 'pointerdown' && type !== 'pointermove') captured[name].delete(pointerId)
     button[name].dispatchEvent(Object.assign(new window.MouseEvent(type, { bubbles: true, clientX: 5, clientY: y, button: 0 }),
       { pointerId, pointerType, isPrimary }))
   })
   // The browser ended this touch without telling the button.
   const lose = (name, pointerId) => captured[name].delete(pointerId)
-  return { fire, lose, sent, tiers, log, mic: () => mic }
+  return { fire, lose, sent, tiers, log, mic: () => mic, button: button.send }
 }
+
+for (const pointerType of ['touch', 'pen']) {
+  test(`Roomy ${pointerType}: a pull never sends the draft, even after sliding back`, async t => {
+    const { fire, sent, tiers, button } = await composer(t, { roomy: true })
+    const at = (type, distance) => fire('send', type, 1, { pointerType, y: 699 - distance })
+    const pull = async (distance, label, end = 'pointerup') => {
+      await at('pointerdown', 0)
+      await at('pointermove', distance)
+      assert.equal(button.textContent, label)
+      await at(end, distance)
+      assert.equal(button.textContent, '')
+    }
+    await pull(22, '⏸ soft interrupt')
+    await pull(44, '⏹ interrupt')
+    await pull(479, '⏹ interrupt')
+    await pull(480, '💀 kill')
+    await pull(50, '⏹ interrupt', 'pointercancel')
+    await pull(50, '⏹ interrupt', 'lostpointercapture')
+    await at('pointerdown', 0)
+    await at('pointermove', 60)
+    await at('pointermove', 3)
+    await at('pointerup', 3)
+    assert.deepEqual(tiers, [1, 2, 2, 3])
+    assert.deepEqual(sent, [])
+    await pull(10, '')
+    await pull(16, '')
+    await pull(21, '')
+    assert.deepEqual(sent, ['hello', 'hello', 'hello'])
+  })
+}
+
+test('Compact keeps the 16px limit before the first line', async t => {
+  const { fire, sent, tiers } = await composer(t)
+  for (const distance of [16, 17, 22]) {
+    await fire('send', 'pointerdown', 1)
+    await fire('send', 'pointermove', 1, { y: -distance })
+    await fire('send', 'pointerup', 1, { y: -distance })
+  }
+  assert.deepEqual(sent, ['hello'])
+  assert.deepEqual(tiers, [1])
+})
+
+test('Roomy lets an empty draft interrupt, and a pull during dictation never finishes it', async t => {
+  for (const dictating of [false, true]) {
+    const { fire, sent, tiers, button } = await composer(t, { roomy: true, draft: '', dictating })
+    assert.equal(button.disabled, false)
+    await fire('send', 'pointerdown', 1)
+    await fire('send', 'pointermove', 1, { y: -50 })
+    await fire('send', 'pointerup', 1, { y: -50 })
+    assert.deepEqual(tiers, [2])
+    assert.deepEqual(sent, [])
+    await fire('send', 'pointerdown', 2)
+    await fire('send', 'pointerup', 2)
+    assert.deepEqual(sent, dictating ? [''] : [])
+  }
+})
 
 test('a tap sends once after an earlier touch ended without the button hearing', async t => {
   const { fire, lose, sent } = await composer(t)

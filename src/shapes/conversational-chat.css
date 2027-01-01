@@ -1004,6 +1004,29 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-accent);
 }
 
+.conv-send-btn {
+  position: relative;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+/* Borrow the two button slots during a pull, without covering the draft
+   or making the field narrower. */
+.conv-mic-btn:has(+ .send-hint-arming) {
+  visibility: hidden;
+}
+
+.conv-send-btn .send-hint-tier {
+  width: 76px;
+  font-size: var(--fleet-font-secondary);
+  line-height: 1.15;
+  white-space: normal;
+  text-align: center;
+  pointer-events: none;
+}
+
 .conv-send-btn.is-empty {
   color: var(--conv-text-faint);
 }

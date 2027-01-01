@@ -9368,21 +9368,17 @@ function FleetChatInner({
                       </svg>
                     ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
                   </button>
-                  <button
-                    type="button"
-                    className={`conv-slot-btn conv-send-btn${composerHasText && sendTargets.length ? '' : ' is-empty'}`}
-                    disabled={sendTargets.length === 0 || !(composerHasText || convDictating)}
-                    aria-label="Send"
-                    title="Send"
-                    onClick={() => {
+                  <RoomySendButton
+                    inputRef={inputRef}
+                    hasTargets={sendTargets.length > 0}
+                    hasText={composerHasText}
+                    dictating={convDictating}
+                    onInterruptTier={tier => runInterruptTierRef.current(tier, 'rail')}
+                    onSubmit={() => {
                       if (convDictating) finishConversationalDictation(submitComposer)
                       else submitComposer()
                     }}
-                  >
-                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
-                    </svg>
-                  </button>
+                  />
                 </div>
               </div>
             </div>
@@ -9944,30 +9940,13 @@ function sendTapLog(msg: string, data?: Record<string, unknown>) {
   log.metric('send-tap', msg, data)
 }
 
-function SendHint({
-  sendTargets,
-  inputRef,
-  recording,
-  onToggleMic,
-  onSubmit,
-  onInterruptTier,
-  onActivateVoice,
-  voiceGlyph,
-  retryMic,
-}: {
-  sendTargets: string[]
-  inputRef: React.RefObject<HTMLTextAreaElement | null>
-  recording: boolean
-  onToggleMic: () => void
-  onSubmit: () => void
-  onInterruptTier: (tier: number) => void
-  onActivateVoice?: () => void
-  voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
-  retryMic?: boolean
-}) {
-  // kind: '' (hidden) | 'empty' (no text, show target) | 'newline' | 'enter'
-  const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
-  const [hasText, setHasText] = useState(false)
+function useSendGesture(
+  inputRef: React.RefObject<HTMLTextAreaElement | null>,
+  hasTargets: boolean,
+  activate: () => void,
+  onInterruptTier: (tier: number) => void,
+  controls: { roomy: true } | { roomy: false; onToggleMic: () => void },
+) {
   // Tier under the finger while dragging up; 0 = not dragging or below the
   // first detent.
   const [dragTier, setDragTier] = useState(0)
@@ -9979,8 +9958,6 @@ function SendHint({
     tier: number; moved: boolean; chatTop: number | null; armedAt: number
     axis?: 'slide' | 'pull'
   } | null>(null)
-
-  const hasTargets = sendTargets.length > 0
 
   // Drag up on the hint to interrupt, one detent per line: soft, then hard.
   // That makes the interrupt controls available on touch devices without a
@@ -10039,6 +10016,14 @@ function SendHint({
     return hit === micRef.current ? 'mic' : hit === sendRef.current ? 'send' : null
   }, [])
 
+  // Roomy's first label can be more than 16px up. A thumb drifting up
+  // short of that line still counts as a press. Compact keeps its limit.
+  const pastTap = useCallback((d: NonNullable<typeof dragRef.current>, e: React.PointerEvent, distance: number) => {
+    const up = d.startY - e.clientY
+    if (controls.roomy && up > 0 && up < d.step && Math.abs(e.clientX - d.startX) <= 16) return false
+    return distance > 16
+  }, [controls.roomy])
+
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     const d = dragRef.current
     if (!d || d.pointerId !== e.pointerId) return
@@ -10057,18 +10042,9 @@ function SendHint({
       step: d.step,
       chatTop: d.chatTop,
     }) : 0
-    if (tier > 0 || Math.hypot(dx, dy) > 16) d.moved = true
+    if (tier > 0 || pastTap(d, e, Math.hypot(dx, dy))) d.moved = true
     if (tier !== d.tier) { d.tier = tier; setDragTier(tier) }
-  }, [buttonAt, hasTargets])
-
-  const activate = () => {
-    const ta = inputRef.current
-    onActivateVoice?.()
-    const hasDraft = Boolean(ta?.value.trim())
-    sendTapLog('activate', { hasTargets, hasDraft, hasField: Boolean(ta) })
-    if (hasTargets && hasDraft) onSubmit()
-    else ta?.focus()
-  }
+  }, [buttonAt, hasTargets, pastTap])
 
   const endDrag = (e: React.PointerEvent) => {
     const d = dragRef.current
@@ -10087,11 +10063,93 @@ function SendHint({
       onInterruptTier(d.tier)
       return
     }
-    if (d.axis !== 'slide' && (d.moved || distance > 16)) return
+    if (d.axis !== 'slide' && (d.moved || pastTap(d, e, distance))) return
     const action = d.axis === 'slide' ? buttonAt(e) : e.currentTarget === micRef.current ? 'mic' : 'send'
-    if (action === 'mic') onToggleMic()
+    if (action === 'mic' && !controls.roomy) controls.onToggleMic()
     if (action === 'send') activate()
   }
+
+  const gestures = {
+    onPointerDown,
+    onPointerMove,
+    onPointerUp: endDrag,
+    onPointerCancel: endDrag,
+    onLostPointerCapture: endDrag,
+  }
+  const onSendClick = (e: React.MouseEvent<HTMLButtonElement>) => {
+    stopEventPropagation(e)
+    sendTapLog('click', { detail: e.detail })
+    if (e.detail === 0) activate() // Pointers already acted on release.
+  }
+  return { micRef, sendRef, pointed, dragTier, gestures, onSendClick }
+}
+
+function RoomySendButton({ inputRef, hasTargets, hasText, dictating, onSubmit, onInterruptTier }: {
+  inputRef: React.RefObject<HTMLTextAreaElement | null>
+  hasTargets: boolean
+  hasText: boolean
+  dictating: boolean
+  onSubmit: () => void
+  onInterruptTier: (tier: number) => void
+}) {
+  // An empty field still lets the user pull to interrupt. Only a tap can
+  // finish dictation, and the microphone is a separate control in Roomy.
+  const activate = () => {
+    if (hasTargets && (hasText || dictating)) onSubmit()
+  }
+  const { sendRef, dragTier, gestures, onSendClick } = useSendGesture(inputRef, hasTargets, activate, onInterruptTier, { roomy: true })
+  return (
+    <button
+      type="button"
+      ref={sendRef}
+      className={`conv-slot-btn conv-send-btn${dragTier ? ` send-hint-arming send-hint-arming-${dragTier}` : hasText && hasTargets ? '' : ' is-empty'}`}
+      disabled={!hasTargets}
+      aria-label="Send"
+      title="Send"
+      {...gestures}
+      onClick={onSendClick}
+    >
+      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
+      </svg>
+      {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
+    </button>
+  )
+}
+
+function SendHint({
+  sendTargets,
+  inputRef,
+  recording,
+  onToggleMic,
+  onSubmit,
+  onInterruptTier,
+  onActivateVoice,
+  voiceGlyph,
+  retryMic,
+}: {
+  sendTargets: string[]
+  inputRef: React.RefObject<HTMLTextAreaElement | null>
+  recording: boolean
+  onToggleMic: () => void
+  onSubmit: () => void
+  onInterruptTier: (tier: number) => void
+  onActivateVoice?: () => void
+  voiceGlyph?: { glyph: VoiceComposerGlyph; label: string | null } | null
+  retryMic?: boolean
+}) {
+  const [kind, setKind] = useState<'' | 'empty' | 'newline' | 'enter'>('')
+  const [hasText, setHasText] = useState(false)
+  const hasTargets = sendTargets.length > 0
+  const activate = () => {
+    const ta = inputRef.current
+    onActivateVoice?.()
+    const hasDraft = Boolean(ta?.value.trim())
+    sendTapLog('activate', { hasTargets, hasDraft, hasField: Boolean(ta) })
+    if (hasTargets && hasDraft) onSubmit()
+    else ta?.focus()
+  }
+  const { micRef, sendRef, pointed, dragTier, gestures, onSendClick } = useSendGesture(inputRef, hasTargets, activate, onInterruptTier, { roomy: false, onToggleMic })
 
   const update = useCallback(() => {
     const el = inputRef.current as HTMLTextAreaElement | null
@@ -10129,13 +10187,6 @@ function SendHint({
 
   const mic = composerMicAppearance(recording)
   const paused = voiceGlyph?.glyph === 'paused'
-  const gestures = {
-    onPointerDown,
-    onPointerMove,
-    onPointerUp: endDrag,
-    onPointerCancel: endDrag,
-    onLostPointerCapture: endDrag,
-  }
 
   return (
     <div className="fleet-composer-actions">
@@ -10163,11 +10214,7 @@ function SendHint({
         aria-hidden={kind === ''}
         data-pointed={pointed === 'send'}
         {...gestures}
-        onClick={e => {
-          stopEventPropagation(e)
-          sendTapLog('click', { detail: e.detail })
-          if (e.detail === 0) activate() // Pointers already acted on release.
-        }}
+        onClick={onSendClick}
       >
         {/* Both choices size the same grid cell, even while hidden. */}
         <span>↵</span>
