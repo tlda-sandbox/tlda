@@ -56,6 +56,15 @@ export const NOTEBOOK_STYLES = `
 .nb-vim-mark { width: 16px; height: 16px; background: url("${vimLogo}") center / contain no-repeat; filter: grayscale(1); }
 .nb-vim-state { min-width: 1.6em; text-align: left; }
 
+/* Hand in, away from the bar: beside the account button in the app, in the corner elsewhere. */
+.nb-hand-in-corner { position: fixed; z-index: 1005; top: calc(8px + env(safe-area-inset-top)); right: calc(8px + env(safe-area-inset-right)); display: flex; align-items: center; gap: .5rem; max-width: calc(100vw - 16px); }
+.classroom-notebook-overlay-host .nb-hand-in-corner { top: calc(40px + env(safe-area-inset-top)); }
+.nb-hand-in-corner .nb-hand-in { flex: none; margin: 0; min-height: 30px; background: var(--nb-canvas); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); opacity: 1; }
+.nb-hand-in-corner .nb-receipt { flex-basis: auto; padding: 5px 10px; border-radius: 6px; background: var(--nb-canvas); box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
+/* On a phone the corner is over the text, so the title starts below it. */
+@media (max-width: 600px) { .nb-corner-room { padding-top: 3.2rem !important; } }
+@media (max-width: 600px) { .classroom-notebook-overlay-host .nb-hand-in-corner { top: calc(10px + env(safe-area-inset-top)); right: 52px; max-width: calc(100vw - 60px); } }
+
 /* Text */
 .nb-piece { position: relative; cursor: text; }
 .nb-piece::before, .nb-editing::before { content: ''; position: absolute; left: -.85rem; top: .1em; bottom: .1em; width: 2px; border-radius: 1px; background: currentColor; opacity: 0; pointer-events: none; }
@@ -165,6 +174,11 @@ table.nb-piece, .nb-piece .nb-table, .nb-table.nb-piece { margin-bottom: 1rem; }
 .nb-over { position: absolute; z-index: 2; top: .3rem; right: .3rem; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 2px; opacity: 0; }
 .nb-over .nb-button { opacity: 1; background: color-mix(in srgb, var(--nb-canvas) 88%, transparent); }
 .nb-result:hover > .nb-over, .nb-result:focus-within > .nb-over, .nb-tile:hover > .nb-over, .nb-tile:focus-within > .nb-over, .nb-over:has(.nb-copied) { opacity: 1; }
+.nb-words { display: none; }
+@media (hover: none) { .nb-result > .nb-over { display: none; }
+  :is(.nb-open, .nb-current) .nb-result > .nb-over { position: static; display: flex; justify-content: flex-start; gap: .6rem; padding-top: .3rem; }
+  .nb-result > .nb-over .nb-button { padding: 0 8px; background: transparent; opacity: .75; }
+  .nb-words { display: inline; } .nb-result-table { max-width: 100%; } }
 @media (hover: none) { .nb-tile > .nb-over, .nb-open .nb-over, .nb-current .nb-over { opacity: 1; } .nb-cell:not(.nb-open, .nb-current) .nb-over { pointer-events: none; } .nb-over .nb-button { min-width: 30px; height: 30px; } }
 .nb-image { position: relative; display: inline-block; max-width: 100%; }
 .nb-image > img { display: block; width: 100%; }

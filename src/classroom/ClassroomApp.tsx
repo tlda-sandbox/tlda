@@ -696,7 +696,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         return () => setEditor(null)
       }}>
       <DarkModeSync />
-      {!toolsAway && <HighlighterButton />}
+      {!phoneHomework && <HighlighterButton />}
       {phoneHomework && <DrawToolsButton out={toolsOut} onChange={setToolsOut} />}
       <PenToolWheel />
       <ToolNameHud />
