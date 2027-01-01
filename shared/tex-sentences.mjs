@@ -32,7 +32,11 @@ const DEFINERS = new Set(['newcommand', 'renewcommand', 'providecommand', 'Decla
 /** Conditionals of TeX itself and its packages that take no \fi of their own in the source. */
 const NOT_CONDITIONAL = new Set(['\\ifthenelse', '\\iff', '\\ifx@'])
 
-const DISPLAYS = new Set([...MATH].filter(name => name !== 'math'))
+/** Whether a token starts a displayed equation, or ends one. */
+const [opensDisplay, closesDisplay] = [['begin', '\\['], ['end', '\\]']].map(([edge, bracket]) => {
+  const edges = new Set([bracket, ...[...MATH].filter(name => name !== 'math').flatMap(name => [`\\${edge}{${name}}`, `\\${edge}{${name}*}`])])
+  return t => t === '$$' || (t[0] === '\\' && edges.has(t))
+})
 
 const isWord = token => /^[\p{L}\p{N}]/u.test(token)
 const isCommand = token => token.length > 1 && token[0] === '\\' && /[A-Za-z@]/.test(token[1])
@@ -67,6 +71,8 @@ export function texTokens(text) {
       if (text[i] === '\n' || (text[i] === '\r' && text[i + 1] === '\n')) { par = space = true; glued = false }
       continue
     }
+    // One space between two words, which is most of them.
+    if (c === ' ' && text[i + 1] > ' ' && text[i + 1] !== '~') { space = true; glued = false; i++; continue }
     if (/\s/.test(c) || c === '~') {
       const run = /^[\s~]+/.exec(text.slice(i, i + 4096))[0]
       if ((run.match(/\n/g) ?? []).length > 1) par = true
@@ -166,9 +172,6 @@ function definition(tokens, at) {
   return { name: environment ? `{${name}}` : name, to: j }
 }
 
-const displayEdge = (t, edge) => { const found = /^\\(begin|end)\{(.*)\}$/.exec(t); return found?.[1] === edge && DISPLAYS.has(plain(found[2])) }
-const opensDisplay = t => t === '\\[' || t === '$$' || displayEdge(t, 'begin')
-const closesDisplay = t => t === '\\]' || t === '$$' || displayEdge(t, 'end')
 const isConditional = t => /^\\(?:if|(?:else|fi)$)/.test(t) && !NOT_CONDITIONAL.has(t)
 
 /**
@@ -178,7 +181,7 @@ const isConditional = t => /^\\(?:if|(?:else|fi)$)/.test(t) && !NOT_CONDITIONAL.
  * definition, which are the sentence's and not the display's.
  */
 function displaysApart(own) {
-  if (!own.some(({ t, raw }) => !raw && opensDisplay(t)) || own.some(({ t, raw }) => !raw && isCommand(t) && (isConditional(t) || DEFINERS.has(plain(t.slice(1)))))) return [{ own }]
+  if (own.some(({ t, raw }) => !raw && isCommand(t) && (isConditional(t) || DEFINERS.has(plain(t.slice(1)))))) return [{ own }]
   const pieces = [], groups = []
   let from = 0, inside = false
   own.forEach(({ t, raw }, n) => {
@@ -200,11 +203,11 @@ function displaysApart(own) {
 function usedBy(own, text) {
   const uses = new Set(), files = []
   own.forEach(({ t, raw }, n) => {
-    if (raw) return
-    if (isCommand(t)) uses.add(t)
+    if (raw || !isCommand(t)) return
+    uses.add(t)
     const environment = /^\\(?:begin|end)\{(.*)\}$/.exec(t)?.[1]
     if (environment) uses.add(`{${environment}}`)
-    if (isCommand(t) && FILE_COMMANDS.has(plain(t.slice(1)))) {
+    if (FILE_COMMANDS.has(plain(t.slice(1)))) {
       let j = n + 1
       while (own[j]?.t === '[') j = pastGroup(own, j)
       const to = own[j]?.t === '{' ? pastGroup(own, j) : j
@@ -230,9 +233,12 @@ export function texSentences(text) {
   let lists = 0, floats = 0, heading = null, afterCommand = null, definedTo = 0
   let n = 0
   const defining = () => n < definedTo
+  // Whether the sentence so far has a display in it, and the token that ended the last one.
+  let displays = false, displayed = -1
   const cut = end => {
     if (end <= start) return
-    const whole = tokens.slice(start, end), pieces = displaysApart(whole)
+    const whole = tokens.slice(start, end), pieces = displays ? displaysApart(whole) : [{ own: whole }]
+    displays = false
     const says = own => own.map(({ t }) => t).join('\u001f')
     const all = usedBy(whole, text), key = says(whole)
     pieces.forEach(({ own, display }, piece) => {
@@ -259,7 +265,7 @@ export function texSentences(text) {
     return true
   }
   /**
-   * Whether a new sentence starts at `n`, right after a display that has no
+   * Whether a new sentence starts at `at`, right after a display that has no
    * full stop. After a blank line it does. Without one it does at a capital, if
    * the display ends in no punctuation at all: "for all $n$ with \[…,\] Theorem
    * 2 holds" goes on. A name can still be taken for a beginning. That makes two
@@ -268,7 +274,6 @@ export function texSentences(text) {
    * green beside the other, which isn't.
    */
   const startsAfterDisplay = (at, par) => {
-    if (at <= start || !closesDisplay(tokens[at - 1].t)) return false
     if (par) return !/^\\(?:label$|end\{)/.test(tokens[at].t)
     if (!/^\p{Lu}/u.test(tokens[at].t)) return false
     let j = at - 1
@@ -291,7 +296,7 @@ export function texSentences(text) {
     const { t, raw, space, par } = tokens[n]
     if (raw) { afterCommand = null; continue }
     if (n > start && splits()) {
-      if (heading === null && ((par && mustBreak(n)) || startsAfterDisplay(n, par))) cut(n)
+      if (heading === null && ((par && mustBreak(n)) || (displayed === n - 1 && startsAfterDisplay(n, par)))) cut(n)
       else if (space && ended(n) && (/^\p{Lu}/u.test(t) || /^[$`([\\]/.test(t)) && !REFERENCE.test(plain(t))) cut(n)
     }
     if (isCommand(t)) {
@@ -299,6 +304,8 @@ export function texSentences(text) {
       const environment = /^\\(begin|end)\{(.*)\}$/.exec(t)
       if (environment) {
         const base = plain(environment[2])
+        if (opensDisplay(t)) displays = true
+        if (closesDisplay(t)) displayed = n
         if (environment[1] === 'begin') {
           if (splits() && !WHOLE.has(base)) { if (LISTS.has(environment[2]) ? ended(n) : true) cut(n) }
           open.push({ environment: base, splits: splits() && !WHOLE.has(base) })
@@ -368,6 +375,8 @@ export function texSentences(text) {
       else if (closed?.caption && splits()) cut(n + 1)
       afterCommand = null
     } else {
+      if (opensDisplay(t)) displays = true
+      if (closesDisplay(t)) displayed = n
       if (t === '$' || t === '$$' || t === '\\[' || t === '\\]' || t === '\\(' || t === '\\)') {
         if (open.at(-1).formula) open.pop()
         else if (t !== '\\]' && t !== '\\)') open.push({ formula: true, splits: false })

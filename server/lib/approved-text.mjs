@@ -45,7 +45,11 @@ const digest = text => createHash('sha1').update(text).digest('base64')
 /** What is kept of a file once it is read: its words as places only, `[from, to, from, to, …]`. */
 function readFileOf(text) {
   const { sentences, definitions, reads } = texSentences(text)
-  return { definitions, reads, sentences: sentences.map(({ key, tokens, ...sentence }) => ({ ...sentence, key: digest(key), words: Uint32Array.from(tokens.flatMap(({ from, to }) => [from, to])) })) }
+  return { definitions, reads, sentences: sentences.map(({ key, tokens, ...sentence }) => {
+    const words = new Uint32Array(2 * tokens.length)
+    for (let i = 0; i < tokens.length; i++) { words[2 * i] = tokens[i].from; words[2 * i + 1] = tokens[i].to }
+    return { ...sentence, key: digest(key), words }
+  }) }
 }
 
 /** Whether any of a sentence's words passes. */
@@ -121,9 +125,9 @@ export function paperVersion({ commit, files, texts, roots, parsed = new Map() }
         reached.set(command, definitions.get(command).map(({ says }) => says).join('\u001e'))
         for (const { uses } of definitions.get(command)) next.push(...uses, ...uses.map(use => /^\\(begin|end)\{/.test(use) ? use.replace(/^\\(begin|end)/, '') : use))
       }
-      const text = [...reached].sort(([a], [b]) => a < b ? -1 : 1).map(pair => pair.join('=')).join('\u001d')
-      known.set(name, text)
-      return text
+      const means = reached.size ? digest([...reached].sort(([a], [b]) => a < b ? -1 : 1).map(pair => pair.join('=')).join('\u001d')) : ''
+      known.set(name, means)
+      return means
     }
     for (const [path, sentences] of printed) {
       if (!papers.has(path)) papers.set(path, [])
@@ -142,8 +146,8 @@ export function paperVersion({ commit, files, texts, roots, parsed = new Map() }
       const pictures = sentence.files.map(shown).join('\u001d')
       const prints = readers.filter(({ sentences }) => sentences.has(sentence)).map(({ sentences, meaning }) => {
         const around = sentences.get(sentence)
-        const commands = [...new Set([...sentence.uses, ...around.map(condition => condition.replace(/~else$/, ''))])].sort()
-        return digest([around.join(), commands.map(meaning).filter(Boolean).join('\u001d'), pictures].join('\u001c'))
+        const commands = [...new Set([...sentence.uses, ...around.map(condition => condition.replace(/~else$/, ''))])].map(meaning).filter(Boolean).sort()
+        return digest([around.join(), commands.join('\u001d'), pictures].join('\u001c'))
       })
       const { key, from, to, words } = sentence
       return { key, from, to, words, file: path, at, prints }
@@ -199,6 +203,10 @@ const group = sentences => {
   return groups
 }
 
+// Every mark is run forward to the same version, so the last one's groups are kept.
+let grouped = {}
+const groupsNow = version => (grouped.version === version ? grouped : grouped = { version, groups: group(version.sentences) }).groups
+
 /**
  * Which sentence of `old` each sentence of `current` is, by index, or null.
  *
@@ -216,7 +224,7 @@ export function sameSentences(old, current) {
 const same = new WeakMap()
 
 function findSame(old, current) {
-  const before = group(old.sentences), now = group(current.sentences)
+  const before = group(old.sentences), now = groupsNow(current)
   const origin = Array(current.sentences.length).fill(null)
   const taken = new Map()
   const pending = []
@@ -291,6 +299,7 @@ export function runForward(marks, versionOf, current) {
     if (!matches.has(version)) matches.set(version, version === current ? current.sentences.map(({ index }) => index) : sameSentences(version, current))
     return matches.get(version)
   }
+  const now = groupsNow(current)
   const documentsOf = mark => [versionOf(mark.approvedAtCommit) ?? []].flat()
   marks.forEach((mark, number) => documentsOf(mark).forEach(version => {
     const { whole, touched } = covered(mark, version)
@@ -298,14 +307,15 @@ export function runForward(marks, versionOf, current) {
     if (!CLEARS.has(mark.status)) {
       // With every old copy of a sentence covered, and no more copies now than
       // then, each of them is covered whichever it is.
-      const before = group(version.sentences), now = group(current.sentences)
+      const before = group(version.sentences)
       for (const sentence of current.sentences) {
         const there = origin[sentence.index] !== null ? [version.sentences[origin[sentence.index]]]
           : (before.get(sentence.key)?.length ?? 0) >= now.get(sentence.key).length ? before.get(sentence.key) : []
         if (!there.length || !there.every(({ index }) => whole.has(index))) continue
         if (!there.every(({ prints }) => sentence.prints.every(print => prints.includes(print)))) continue
         const was = state[sentence.index]
-        state[sentence.index] = { status: mark.status, marks: was?.status === mark.status ? [...new Set([...was.marks, number])] : [number] }
+        if (was?.status !== mark.status) state[sentence.index] = { status: mark.status, marks: [number] }
+        else if (was.marks.at(-1) !== number) was.marks.push(number)
       }
     }
     if (APPROVES.has(mark.status)) return
