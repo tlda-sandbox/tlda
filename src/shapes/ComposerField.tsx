@@ -21,7 +21,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 // @ts-ignore — vanilla JS module
 import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive, keepWordsLeftBehind } from '../voice.mjs'
 import { stripPendingSpeechMark } from '../voice-pending-mark.mjs'
-import { getComposerDraft, saveComposerDraft, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
+import { getComposerDraft, saveComposerDraft, flushComposerDraftIfUnchanged, flushAllComposerDrafts, clearComposerDraft } from '../stores/composerDraftStore'
 
 type DispatchedComposerSend = {
   accepted: true
@@ -34,6 +34,7 @@ export type ComposerFieldVoiceHandle = {
   getSendTargets: () => string[]
   getAgentNames: () => Record<string, string>
   getTargetKind?: () => string
+  savePendingDraft?: (before: string, text: string) => boolean
   submitCurrent: (submittedText?: string) => boolean
   submitAlternate?: (submittedText?: string) => boolean
 }
@@ -288,6 +289,10 @@ export function ComposerField({
   voiceTargetRef.current.submitAlternate = onAlternateSend
     ? (submittedText) => submitAlternateRef.current(submittedText)
     : undefined
+  voiceTargetRef.current.savePendingDraft = draftKey ? (before, text) => {
+    const key = shownDraftKey.current
+    return key ? flushComposerDraftIfUnchanged(key, before, text) : false
+  } : undefined
   if (voiceTargetSnapshotRef) {
     voiceTargetSnapshotRef.current = () => voiceTargetRef.current
   }

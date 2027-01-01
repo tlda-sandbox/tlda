@@ -238,6 +238,52 @@ test('inbox thread remount while recording retargets voice to the new agent with
   }
 })
 
+test('unmounting a voice composer leaves a newer draft from its other copy intact', async () => {
+  const handlesBefore = new Set(activeHandles())
+  const dom = installBrowserGlobals()
+  Object.assign(globalThis, { WebSocket: InertSocket })
+  const React = await import('react')
+  Object.assign(globalThis, { React })
+  const { act, createElement } = React
+  const { createRoot } = await import('react-dom/client')
+  const { ChatComposer } = await import('../src/shapes/ChatComposer')
+  const { getComposerDraft } = await import('../src/stores/composerDraftStore')
+  const { __test, getActiveVoiceTextarea } = await import('../src/voice.mjs')
+  const root = createRoot(document.getElementById('root')!)
+  const draftKey = 'chat:inbox:duplicate-draft'
+  const sendTargets = ['fleet:recipient']
+  const agentNames = { 'fleet:recipient': 'recipient' }
+  const composer = (key: string) => createElement(ChatComposer, {
+    key, draftKey, sendTargets, agentNames, isTouchDevice: true, onSend: () => true,
+  })
+  try {
+    __test.resetForVoiceTest()
+    __test.forceDeepgram()
+    __test.setRecording(true)
+    __test.setRelaySocket(new InertSocket())
+    await act(async () => root.render(createElement('div', null, composer('voice'), composer('other'))))
+    const [voiceField, other] = document.querySelectorAll('textarea')
+    assert.equal(getActiveVoiceTextarea(), voiceField)
+    __test.deepgramMessage({
+      type: 'transcript', epoch: __test.state().speechEpoch, text: 'hello unsaved trickle', is_final: false,
+    })
+    assert.equal(voiceField.value, 'hello')
+    assert.equal(getComposerDraft(draftKey), 'hello')
+    other.value = 'A newer draft from the other composer.'
+    await act(async () => other.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
+    assert.equal(getActiveVoiceTextarea(), voiceField)
+    assert.equal(voiceField.value, 'hello')
+    await act(async () => root.render(createElement('div', null, composer('other'))))
+    assert.equal(getComposerDraft(draftKey), 'A newer draft from the other composer.')
+    assert.equal(other.value, 'A newer draft from the other composer.')
+  } finally {
+    __test.resetForVoiceTest()
+    await act(async () => root.unmount())
+    dom.window.close()
+    closeNewMessagePorts(handlesBefore)
+  }
+})
+
 test('in-place sendTargets switch on an active composer updates live voiceTargetSnapshotRef, HUD target, and speech epoch without toggling mic', async () => {
   const handlesBefore = new Set(activeHandles())
   const dom = installBrowserGlobals()

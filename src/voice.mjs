@@ -2841,7 +2841,10 @@ export function clearVoiceTarget(textarea) {
   if (_activeTextarea === textarea) {
     if (!_documentRecording) {
       flushDeferredTyping()
-      showPendingTrickleWords({ allowDisconnectedTextarea: true })
+      showPendingTrickleWords({
+        allowDisconnectedTextarea: true,
+        saveDraft: _activeTargetHandle?.savePendingDraft,
+      })
     }
     _removeInputListeners?.()
     _voiceDumping = false
@@ -3282,17 +3285,21 @@ function maybeMarkFirstInterim(content) {
 // field's own sizing: in real browser profiles this function led 1,144 long
 // tasks in a day, and on a real chat composer 300 interims cost ~300 extra
 // layouts.
-function applyEditToTextarea(ta, { from, to, insert }) {
+function textareaValueWithVoiceEdit(value, { from, to, insert }) {
+  return value.slice(0, from) + insert + value.slice(to)
+}
+
+function applyEditToTextarea(ta, edit, notifyInput) {
   const before = ta.value ?? ''
-  const next = before.slice(0, from) + insert + before.slice(to)
+  const next = textareaValueWithVoiceEdit(before, edit)
   ta.value = next
-  const caret = from + insert.length
+  const caret = edit.from + edit.insert.length
   if (_state === 'speech' && caret <= next.length) ta.setSelectionRange(caret, caret)
-  ta.dispatchEvent(new Event('input', { bubbles: true }))
+  if (notifyInput) ta.dispatchEvent(new Event('input', { bubbles: true }))
   return { beforeLength: before.length, afterLength: next.length }
 }
 
-function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
+function fillTextarea(text, { allowDisconnectedTextarea = false, saveDraft = null } = {}) {
   maybeMarkFirstInterim(_left + _interim)
   const sinkIsAccumulator = !!_accumulator
   const ta = _activeTextarea
@@ -3310,7 +3317,15 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
   // speech entry is where the span is normally established. If we arrive without
   // one, start it here rather than writing blind.
   if (!_span) beginVoiceSpan()
-  const edit = voiceSpanEdit(_span, _left || '', deepgramInterimSeparator(_left, _interim) + (_interim || ''))
+  const span = saveDraft ? { ..._span } : _span
+  const edit = voiceSpanEdit(span, _left || '', deepgramInterimSeparator(_left, _interim) + (_interim || ''))
+  if (saveDraft) {
+    // A detached field cannot deliver its input event. Persist only this voice
+    // edit, and only while the stored draft still matches this field.
+    const before = ta?.value ?? ''
+    if (!ta || !saveDraft(before, textareaValueWithVoiceEdit(before, edit))) return false
+    _span = span
+  }
 
   // Until now the accumulator sinks — every voice note — delivered with no trace
   // at all: no record of what was handed over, and no COMMITTED TEXT LOST check,
@@ -3355,7 +3370,7 @@ function fillTextarea(text, { allowDisconnectedTextarea = false } = {}) {
     return
   }
   _filling = true
-  const receipt = applyEditToTextarea(ta, edit)
+  const receipt = applyEditToTextarea(ta, edit, !saveDraft)
   _filling = false
 
   // THE VANISHING. A shrinking DISPLAY is not automatically a fault — Deepgram revises
@@ -4184,10 +4199,15 @@ function _dgTrickleFlush() {
 function showPendingTrickleWords(options = undefined) {
   if (_backend !== 'deepgram' || _state !== 'speech') return
   if (_dgTrickleShown >= _dgTrickleWords.length) return
+  const shown = _dgTrickleShown
+  const interim = _interim
   _dgTrickleFlush()
   _dgTrickleShown = _dgTrickleWords.length
   _interim = postProcessTranscript(_dgTrickleWords.join(' '))
-  fillTextarea(_left + (_interim ? ' ' + _interim : '') + _right, options)
+  if (fillTextarea(_left + (_interim ? ' ' + _interim : '') + _right, options) === false) {
+    _dgTrickleShown = shown
+    _interim = interim
+  }
 }
 
 function voiceConnectionLost(reason) {
@@ -6711,6 +6731,12 @@ export async function initVoice() {
   // Also abort when tab goes hidden — Safari suspends recognition but
   // the callback can fire during the suspension transition.
   document.addEventListener('visibilitychange', onVoiceVisibilityChange)
+  window.addEventListener('pagehide', () => {
+    const saveDraft = _activeTargetHandle?.savePendingDraft
+    if (saveDraft && _activeTextarea && !_documentRecording) {
+      showPendingTrickleWords({ allowDisconnectedTextarea: true, saveDraft })
+    }
+  })
 
   // Composer indicator fallback: the owning composer scrolling or resizing
   // off screen hands the indicator back to the floating HUD (rAF-throttled;
