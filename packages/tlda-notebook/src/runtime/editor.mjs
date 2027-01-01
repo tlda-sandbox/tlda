@@ -128,6 +128,19 @@ const imagePreview = findImage => {
 
 const STREAMS = { r, webr: r, julia, python }
 
+// An animation, which is how the editor blinks by itself, has Safari draw the
+// page again sixty times a second for as long as an answer is open.
+const blink = ViewPlugin.fromClass(class {
+  constructor(view) { this.view = view; this.restart() }
+  restart() {
+    clearInterval(this.timer)
+    this.view.dom.classList.remove('nb-caret-off')
+    this.timer = setInterval(() => this.view.dom.classList.toggle('nb-caret-off', this.view.hasFocus && !this.view.dom.classList.contains('nb-caret-off')), 600)
+  }
+  update(update) { if (update.selectionSet || update.docChanged || update.focusChanged) queueMicrotask(() => this.timer && this.restart()) }
+  destroy() { clearInterval(this.timer); this.timer = null }
+})
+
 const codeColours = language => ViewPlugin.fromClass(class {
   constructor(view) { this.decorations = this.find(view.state) }
   update(update) { if (update.docChanged) this.decorations = this.find(update.state) }
@@ -160,7 +173,7 @@ function mount(parent, text, { caret, extensions, onChange, onCaret, onLeave, on
     selection: { anchor: Math.max(0, Math.min(caret ?? text.length, text.length)) },
     extensions: [
       slot.of(vimOn ? vim() : []),
-      drawSelection(),
+      drawSelection({ cursorBlinkRate: 0 }), blink,
       history(),
       keymap.of([
         ...keys,

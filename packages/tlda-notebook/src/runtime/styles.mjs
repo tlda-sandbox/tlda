@@ -94,6 +94,7 @@ table.nb-piece::before { content: none; }
 .nb-page .cm-line { padding: 0; }
 .nb-page .cm-cursor { border-left: 2px solid var(--nb-accent); margin-left: -1px; }
 .nb-page .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .nb-page .cm-selectionBackground { background: color-mix(in srgb, var(--nb-accent) 22%, transparent); }
+.nb-caret-off :is(.cm-cursorLayer, .cm-vimCursorLayer) { opacity: 0; }
 .nb-page .cm-fat-cursor { background: color-mix(in srgb, var(--nb-accent) 55%, transparent) !important; }
 .nb-page .cm-panels { background: transparent; color: var(--nb-muted); border: 0; font: 12px/1.35 ui-monospace, monospace; }
 .nb-page .cm-tooltip { border: 0; background: transparent; }

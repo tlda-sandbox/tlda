@@ -581,6 +581,8 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
     return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
   })
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
+  // An open answer that nobody is typing in has nothing that is drawn over and over.
+  assert.deepEqual(await on(other).locator('body').evaluate(() => document.getAnimations().filter(({ playState, effect }) => playState === 'running' && effect.getTiming().iterations === Infinity).map(({ animationName }) => animationName)), [])
   // Down here the bar is out of sight. Hand in has come along where there is room, and on a phone covers nothing.
   const corner = other.locator('.nb-hand-in-corner').getByRole('button', { name: 'Hand in' })
   if (width > 600) await corner.waitFor()
