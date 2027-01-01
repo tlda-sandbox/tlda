@@ -21,7 +21,8 @@ export async function classroomSite({ dist, port }) {
         : fs.readFileSync(file, 'utf8').replace(/window\.__TLDA_CONFIG__=.*?<\/script>/, `window.__TLDA_CONFIG__=${JSON.stringify({ name: 'made-up', database: at, store: at, licenseKey: '', pages: 'store', frontend: 'classroom', basePath: '/' })}</script>`))
     }
     request.pipe(http.request({ port: port(), path: request.url, method: request.method, headers: request.headers }, answer => { response.writeHead(answer.statusCode, answer.headers); answer.pipe(response) })
-      .on('error', () => response.destroy()))
+      // What stands in front of the real server says this while it is down.
+      .on('error', () => response.headersSent ? response.destroy() : response.writeHead(502, { 'content-type': 'text/html' }).end('<h1>Bad gateway</h1>')))
   })
   const slowly = () => new Transform({ transform(chunk, _encoding, done) { setTimeout(done, self.lag, null, chunk) } })
   site.on('upgrade', (request, socket, head) => {
