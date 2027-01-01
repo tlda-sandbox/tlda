@@ -80,35 +80,64 @@ async function oneRun({ check, screen, settings, run, part }) {
   const startedAt = Date.now()
   const result = { check: check.id, screen, settings, run, startedAt: new Date(startedAt).toISOString(), durationMs: 0, steps: [], pageErrors: [], notes: [] }
   let copy, prepared, browser, services
+  // History can take more than ten minutes. Time the gap between completed
+  // steps, separately for each screen, settings choice and document.
+  let timer, stalled
+  const deadline = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const last = result.steps.at(-1)?.name
+      stalled = `${name} at ${new Date().toISOString()}: ten minutes without a completed step${last ? ` since “${last}”` : ' since starting'}`
+      console.error(stalled)
+      reject(new Error(stalled))
+    }, 600_000)
+  })
+  const watch = (work, dispose) => Promise.race([deadline, Promise.resolve(work).then(value => {
+    // A setup operation can finish after its worker moved to the next part.
+    if (stalled) return dispose?.(value)
+    return value
+  })])
   try {
-    services = await check.services?.({ appDir, dir })
-    copy = await startCopy({ appDir, dir, services, withDaemon: ['writing', 'agents', 'documents', 'ribbon'].includes(check.id) })
+    services = await watch(check.services?.({ appDir, dir }), value => value?.stop())
+    copy = await watch(startCopy({ appDir, dir, services, withDaemon: ['writing', 'agents', 'documents', 'ribbon'].includes(check.id) }), value => value.stop())
     copies.add(copy)
-    prepared = await check.prepare({ copy, appDir, dir, settings, part })
+    prepared = await watch(check.prepare({ copy, appDir, dir, settings, part }), value => value?.close())
     const engine = check.engine || SCREENS[screen].engine
-    browser = await playwright[engine].launch(check.launch?.[engine])
+    browser = await watch(playwright[engine].launch(check.launch?.[engine]), value => value.close())
     browsers.add(browser)
-    await check.run({
+    await watch(check.run({
       ...prepared, services, browser, origin: copy.origin, browserOrigin: copy.browserOrigin, network: copy.network, screen, settings, only: options.only,
       report: {
-        step: outcome => result.steps.push(outcome),
-        note: text => result.notes.push(text),
+        step: outcome => {
+          if (stalled) return
+          result.steps.push(outcome)
+          timer.refresh()
+        },
+        note: text => { if (!stalled) result.notes.push(text) },
         evidence: async (what, reader, frames) => {
+          if (stalled) return
           const base = join(kept, slug(what))
           writeFileSync(`${base}.json`, JSON.stringify(frames))
           await reader.page.screenshot({ path: `${base}.png` }).catch(() => {})
         },
-        page: readers => { for (const reader of readers) { result.pageErrors.push(...reader.pageErrors); result.notes.push(...reader.notes) } },
+        page: readers => {
+          if (stalled) return
+          for (const reader of readers) { result.pageErrors.push(...reader.pageErrors); result.notes.push(...reader.notes) }
+        },
       },
-    })
+    }))
   } catch (error) {
     result.error = String(error?.stack || error).slice(0, 3000)
-    if (copy) for (const name of ['server', 'daemon']) writeFileSync(join(kept, `${name}.log`), copy.tail(name))
+    if (copy) for (const name of ['server', 'daemon', ...(services ? ['livekit'] : [])]) writeFileSync(join(kept, `${name}.log`), copy.tail(name))
     const pages = browser?.contexts().flatMap(context => context.pages()) || []
-    for (const [index, page] of pages.entries()) await page.screenshot({ path: join(kept, `page-${index + 1}.png`) }).catch(() => {})
+    for (const [index, page] of pages.entries()) {
+      if (stalled) break
+      await watch(page.screenshot({ path: join(kept, `page-${index + 1}.png`) })).catch(() => {})
+    }
   } finally {
     prepared?.close()
-    if (browser) { browsers.delete(browser); await browser.close().catch(() => {}) }
+    if (browser) { browsers.delete(browser); await watch(browser.close()).catch(() => {}) }
+    clearTimeout(timer)
+    if (stalled) result.error = stalled
     if (copy) { await copy.stop(); copies.delete(copy) }
     services?.stop()
     rmSync(dir, { recursive: true, force: true })
