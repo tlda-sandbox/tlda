@@ -2945,7 +2945,7 @@ body.touch-toc-mode .phone-toc-btn {
   border: none;
   border-radius: 8px;
   font-size: 18px;
-  color: rgba(0, 0, 0, 0.5);
+  color: var(--menu-button-color);
   cursor: pointer;
   pointer-events: all;
   padding: 0;
@@ -2989,10 +2989,6 @@ body.phone-mode .doc-panel.doc-panel-open .search-input {
 }
 
 /* Dark mode */
-html[data-theme="dark"] .phone-toc-btn {
-  color: rgba(255, 255, 255, 0.5);
-}
-
 html[data-theme="dark"] body.phone-mode .phone-toc-btn:hover,
 html[data-theme="dark"] body.phone-mode .phone-toc-btn:active,
 html[data-theme="dark"] body.touch-toc-mode .phone-toc-btn:hover,

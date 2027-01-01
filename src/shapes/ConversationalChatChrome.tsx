@@ -56,6 +56,16 @@ export function ConversationalHeader({
 }) {
   const headerRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
+  const namesRef = useRef<HTMLDivElement>(null)
+
+  // Fit the names as they arrive. Keep this space when Find narrows the
+  // list so the buttons underneath stay where the reader saw them.
+  useLayoutEffect(() => {
+    const names = namesRef.current
+    if (!names || projectQuery) return
+    names.style.height = 'auto'
+    names.style.height = names.scrollHeight + 'px'
+  }, [pickerOpen, move.choosing, projectQuery, rows.length])
 
   // The keyboard can resize and pan the visual viewport without resizing
   // the page. Limit the menu to the visible part of this particular panel.
@@ -123,6 +133,8 @@ export function ConversationalHeader({
                 <AgentMoveProjects move={move} finding={projectQuery} />
               </div>
             </> : <>
+            {/* This corner covers the bubble. A second tap must never start a chat. */}
+            {find}
             <button
               type="button"
               role="menuitem"
@@ -145,8 +157,7 @@ export function ConversationalHeader({
               <div className="conv-popover-error" role="alert">{newChatError}</div>
             )}
             <div className="conv-popover-divider" />
-            {find}
-            <div className="conv-agent-list">
+            <div className="conv-agent-list" ref={namesRef}>
               {rows.length === 0 && emptyText && (
                 <div className="conv-popover-empty">{emptyText}</div>
               )}

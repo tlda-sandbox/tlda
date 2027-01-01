@@ -231,7 +231,8 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   const render = (nextRows = rows, grabbing = false, roomy = false) => root.render(
     createElement('div', { className: 'fleet-chat-shape' },
       createElement(Rail, { rows: nextRows, startDrag, grabbing, onSelectAgent: (name: string) => selected.push(name), loadPeople, findPeople,
-        roomy: roomy ? { agentId: 'fleet:elsewhere', hasOtherUnread: !!nextRows.length, focus: 'discussion' } : undefined }),
+        roomy: roomy ? { agentId: 'fleet:elsewhere', hasOtherUnread: !!nextRows.length, focus: 'discussion',
+          agents: [{ id: 'fleet:num2', friendly_name: 'name-2' }, { id: 'fleet:past', friendly_name: 'gone', dead: true }] } : undefined }),
     ),
   )
 
@@ -426,13 +427,20 @@ test('FleetUnreadAgentRailView starts folded, toggles 3 states, moves the chat o
   await act(async () => render(rows, false, true))
   assert.ok(document.querySelector('.conv-unread-dot'))
   await act(async () => { document.querySelector<HTMLButtonElement>('.conv-picker-trigger')!.click() })
-  await act(async () => answerPeople(Array.from({ length: 24 }, (_, i) => ({ id: 'fleet:num' + i, friendly_name: 'name-' + i }))))
   const choices = () => Array.from(document.querySelectorAll<HTMLButtonElement>('.conv-agent-list button'))
+  const opening = choices().map(row => row.textContent)
+  assert.ok(opening.includes('name-2') && !opening.includes('gone'))
+  await act(async () => answerPeople(Array.from({ length: 24 }, (_, i) => ({ id: 'fleet:num' + i, friendly_name: 'name-' + i }))))
+  assert.deepEqual(choices().slice(0, opening.length).map(row => row.textContent), opening)
+  assert.equal(choices().filter(row => row.textContent === 'name-2').length, 1)
   assert.ok(choices().length >= 26)
   assert.ok(choices()[0].querySelector('.conv-popover-unread-dot'))
   const last = choices().find(row => row.textContent === 'name-23')
   assert.ok(last)
   const field = document.querySelector<HTMLInputElement>('.conv-agent-popover input')!
+  assert.equal(field.parentElement!.firstElementChild, field)
+  assert.notEqual(document.activeElement, field)
+  assert.ok(field.nextElementSibling!.matches('.conv-popover-new-chat'))
   await act(async () => {
     Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value')!.set!.call(field, 'Name-23')
     field.dispatchEvent(new dom.window.Event('input', { bubbles: true }))

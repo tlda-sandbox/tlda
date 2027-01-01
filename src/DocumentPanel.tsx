@@ -867,7 +867,7 @@ export function PhoneOverlay({ opens }: { opens?: string } = {}) {
           onTouchStart={stopEventPropagation}
           onTouchEnd={stopEventPropagation}
         >
-          ☰
+          <span>☰</span>
         </button>
       )}
 

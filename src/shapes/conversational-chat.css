@@ -8,6 +8,7 @@
   --conv-text: var(--text-bright);
   --conv-text-muted: var(--text-muted);
   --conv-text-faint: color-mix(in srgb, var(--text-muted) 72%, var(--tlda-canvas-background));
+  --conv-ghost: color-mix(in srgb, var(--text-muted) 45%, var(--tlda-canvas-background));
   --conv-accent: var(--accent);
   --conv-accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
   --conv-danger: var(--red);
@@ -38,7 +39,8 @@
 .fleet-chat-shape--roomy {
   --conv-gutter: 32px;
   --conv-work-line: 32px;
-  --conv-header: 54px;
+  --conv-picker-top: 13px;
+  --conv-picker-clearance: 54px;
   --conv-column: min(700px, 100% - 2 * var(--conv-gutter));
   background: transparent;
   color: var(--conv-text) !important;
@@ -95,8 +97,27 @@
   padding: 0;
   border: 0;
   background: transparent;
-  color: var(--conv-text-muted);
+  color: var(--menu-button-color);
   cursor: pointer;
+}
+
+.conv-picker-trigger > svg,
+.PickerScreen--conversational:has(.fleet-chat-shape--roomy) > .phone-toc-btn > span {
+  opacity: var(--ui-tone-rest);
+}
+
+/* Only the ink fades. Keep a 28px circle of canvas under each icon
+   without shrinking either tap target. */
+.PickerScreen.PickerScreen--conversational:has(> .index-top-chat .fleet-chat-shape--roomy) > .phone-toc-btn {
+  opacity: 1;
+  box-sizing: border-box;
+  padding: 8px;
+  border-radius: 50%;
+  background: var(--tlda-canvas-background) content-box;
+}
+
+.PickerScreen--conversational:has(.fleet-chat-shape--roomy) > .phone-toc-btn:is(:hover, :active) > span {
+  opacity: var(--ui-tone-active);
 }
 
 .conv-circle-btn.is-open {
@@ -105,9 +126,29 @@
 
 .conv-picker-trigger {
   position: absolute;
-  top: calc(12px - var(--conv-header));
+  top: var(--conv-picker-top);
   left: 16px;
   z-index: 30;
+  box-sizing: border-box;
+  padding: 5px;
+  border-radius: 50%;
+  background: var(--tlda-canvas-background) content-box;
+}
+
+/* Over a paper use the same translucent backing as Compact's names. */
+.tl-shape .conv-picker-trigger {
+  background: transparent;
+}
+
+.tl-shape .conv-picker-trigger::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  z-index: -1;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--bg, var(--surface)) 30%, transparent);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -140,14 +181,15 @@
 }
 
 .conv-agent-popover {
-  top: calc(4px + var(--picker-inset, 0px));
+  --picker-top: max(var(--conv-picker-top), var(--picker-inset, 0px) + 4px);
+  top: var(--picker-top);
   left: 16px;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   /* The names scroll between Find and the three choices. Stop above
      the composer or the keyboard, whichever is higher. */
-  max-height: calc(min(100% + var(--conv-arrow-space, 0px), var(--picker-bottom, 100dvh)) - var(--picker-inset, 0px) - 8px);
+  max-height: calc(min(100% + var(--conv-arrow-space, 0px), var(--picker-bottom, 100dvh)) - var(--picker-top) - 4px);
   overflow-y: auto;
   touch-action: pan-y;
 }
@@ -182,7 +224,7 @@
 }
 
 .conv-agent-list {
-  height: 260px;
+  max-height: 260px;
   min-height: 44px;
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -285,11 +327,11 @@
   color: var(--conv-text);
 }
 
-/* Leave the first row clear of the picker even when reading older messages.
-   The log keeps its native scroll padding. The right margin is always there,
-   so the arrow never covers a word or changes the line breaks. */
-.fleet-chat-shape--roomy .fleet-chat-body {
-  margin-top: var(--conv-header);
+/* Move the clearance inside the scrolling log. MessageList measures its
+   content box, so the first row and saved reading positions stay put while
+   older lines can paint all the way to the top. Keep the log's 4px slack. */
+.fleet-chat-shape--roomy .fleet-chat-body > .fleet-chat-log-anchored {
+  padding-top: calc(4px + var(--conv-picker-clearance));
 }
 
 .fleet-chat-shape--roomy :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
@@ -844,7 +886,7 @@ body.conv-chat-active #voice-hud {
   }
 
   .conv-agent-list {
-    height: 100dvh;
+    max-height: 100dvh;
   }
 
   .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
@@ -922,8 +964,13 @@ body.conv-chat-active #voice-hud {
   color: var(--conv-text) !important;
 }
 
+.fleet-chat-shape--roomy .conv-agent-popover input::placeholder {
+  color: color-mix(in srgb, var(--text-muted) 45%, transparent);
+  opacity: 1;
+}
+
 .fleet-chat-shape--roomy .conv-composer-capsule textarea::placeholder {
-  color: var(--conv-text-faint);
+  color: var(--conv-ghost);
   opacity: 1;
   /* A long name must not make the empty box taller. */
   white-space: nowrap;
@@ -978,7 +1025,7 @@ body.conv-chat-active #voice-hud {
   width: min(100%, 180px);
   height: 16px;
   pointer-events: none;
-  color: var(--conv-text-muted);
+  color: var(--conv-ghost);
 }
 
 .conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-wave {

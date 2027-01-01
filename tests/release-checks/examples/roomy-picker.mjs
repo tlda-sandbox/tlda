@@ -135,7 +135,8 @@ export default async function check({ page, screen, copy, origin, people, shot }
       await list(panel).locator('button').nth(25).waitFor()
       await fit(panel, 'paper-' + h)
       await typeOnShortScreen(panel, 'typing-' + h)
-      await pick(panel)
+      await page.keyboard.press('Escape')
+      await list(panel).waitFor({ state: 'hidden' })
     }
     await page.goto('about:blank')
   }
@@ -145,7 +146,8 @@ export default async function check({ page, screen, copy, origin, people, shot }
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('With work folded'))
   await startChat('With work folded', 'Direct messages')
-  await pick(chat)
+  await page.keyboard.press('Escape')
+  await list(chat).waitFor({ state: 'hidden' })
   const opener = page.locator('.phone-toc-btn:visible').first()
   if (await opener.count()) await press(opener)
   await press(page.locator('.doc-panel-tab[aria-label="Settings"]'))

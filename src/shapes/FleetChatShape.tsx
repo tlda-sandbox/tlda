@@ -8964,6 +8964,7 @@ function FleetChatInner({
               grabbing={unreadRailGrabbing}
               roomy={roomyFocus ? {
                 agentId: primaryAgentId,
+                agents,
                 focus: roomyFocus,
                 onFocusChange: value => {
                   if (standalone) setVisitFocus(value)
@@ -10240,6 +10241,7 @@ const UNREAD_RAIL_SIZES: Record<UnreadRailMode, { label: string; lines: string }
 }
 
 type UnreadRailRow = ReturnType<typeof getUnreadAgentRailRows>[number]
+type RoomyRailProps = RoomyPickerProps & { agents: any[] }
 const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
 const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
 
@@ -10254,7 +10256,7 @@ export function FleetUnreadAgentRailView({
   grabbing = false,
 }: {
   rows: UnreadRailRow[]
-  roomy?: RoomyPickerProps
+  roomy?: RoomyRailProps
   startDrag: UnreadRailStartDrag
   onSelectAgent: (name: string, id: string) => void
   /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
@@ -10324,10 +10326,11 @@ export function FleetUnreadAgentRailView({
     return () => { live = false; clearTimeout(timer) }
   }, [finding, findPeople])
 
+  const focusFind = !roomy || choosing
   // Escape closes the list. Without this the chat takes it as an interrupt.
   useEffect(() => {
     if (!enlarged) return
-    if (!_isTouchDevice) findRef.current?.focus()
+    if (focusFind && !_isTouchDevice) findRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       const focus = document.activeElement
@@ -10340,16 +10343,25 @@ export function FleetUnreadAgentRailView({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [enlarged, choosing, move.setChoosing])
+  }, [enlarged, choosing, move.setChoosing, focusFind])
 
   // Unread first, then everybody else. While a pointer is on the list, or it's
   // enlarged, names keep their places: one that's read stays, and new ones go
   // at the end.
+  const chatAgents = roomy?.agents
   const everybody = useMemo(() => {
     if (!enlarged) return rows
-    const unread = new Set(rows.map(unreadRailRowId))
-    return [...rows, ...people.rows.filter(row => !unread.has(unreadRailRowId(row)))]
-  }, [enlarged, rows, people.rows])
+    const ids = new Set(rows.map(unreadRailRowId))
+    // Keep Roomy's first screen of names available on the opening tap.
+    // The complete month of correspondents follows, without a cutoff.
+    const local = chatAgents && rows.length < 20
+      ? getFleetAgentDirectoryRows(chatAgents.filter(a =>
+        a?.id && !a.human && fleetAgentListed(a) && a.id !== 'fleet:tlda' && !ids.has(a.id),
+      ).slice(0, 20 - rows.length))
+      : NO_RAIL_ROWS
+    for (const row of local) ids.add(unreadRailRowId(row))
+    return [...rows, ...local, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, chatAgents, people.rows])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
   const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
   // Names in the list match as you type; the rest follow from the server.
@@ -10505,7 +10517,7 @@ function FleetUnreadAgentRail({
   grabbing = false,
 }: {
   unreadCounts: Record<string, number>
-  roomy?: RoomyPickerProps
+  roomy?: RoomyRailProps
   displayedUnreadSenderIds: ReadonlySet<string>
   startDrag: UnreadRailStartDrag
   onSelectAgent: (name: string, id: string) => void
