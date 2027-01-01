@@ -1,0 +1,41 @@
+---
+title: "Install test"
+---
+
+```{r}
+#| label: install-packages
+#| include: false
+# Install the R packages this lab uses, if they aren't on this computer yet.
+local({
+    needed = c("tidyverse", "CVXR", "knitr", "rmarkdown")
+    missing.or.old = function(p) !nzchar(system.file(package = p)) ||
+        (p == "CVXR" && packageVersion(p, lib.loc = .libPaths()) < "1.9")
+    not.here = function() needed[vapply(needed, missing.or.old, logical(1))]
+    if (!length(not.here())) return(invisible())
+    if (!interactive()) stop("This lab uses R packages that aren't on this computer yet, or a newer version of CVXR. Open it in an editor and run its first chunk, which installs them. Then render it again.", call. = FALSE)
+    if (getRversion() < "4.3") stop("This lab needs R 4.3 or newer. Get it at https://cran.r-project.org, then run this chunk again.", call. = FALSE)
+    if (any(not.here() %in% loadedNamespaces())) stop("This R session is already using an older version of CVXR. Restart R, then run this chunk again.", call. = FALSE)
+    cran = "https://cloud.r-project.org"
+    if (!nrow(suppressWarnings(available.packages(repos = cran)))) stop("This lab uses R packages that aren't on this computer yet, and R can't reach the internet to get them. Connect, then run this chunk again.", call. = FALSE)
+    message("Installing the R packages this lab uses. This happens once. It usually takes a few minutes, and longer on a slow connection, so let it finish.")
+    options(timeout = max(600, getOption("timeout")))
+    # Use your own package folder, so R never has to ask where to put them.
+    own = path.expand(strsplit(Sys.getenv("R_LIBS_USER"), .Platform$path.sep)[[1]][1])
+    if (!is.na(own) && own != "NULL") {
+        dir.create(own, recursive = TRUE, showWarnings = FALSE)
+        .libPaths(c(own, .libPaths()))
+    }
+    install.packages(not.here(), lib = .libPaths()[1], repos = cran, type = .Platform$pkgType)
+    if (length(not.here())) stop("R couldn't install ", paste(not.here(), collapse = ", "), ". Please send me the messages above, and I'll help you sort it out.", call. = FALSE)
+})
+```
+
+```{r}
+#| label: solve
+library(tidyverse)
+library(CVXR)
+m = Variable(2)
+psolve(Problem(Minimize(sum((m - c(1, 2))^2)), list(m >= 0)), solver = "CLARABEL")
+value(m)
+cat("with CVXR", format(packageVersion("CVXR")), "the answer is", round(value(m), 3), "\n")
+```

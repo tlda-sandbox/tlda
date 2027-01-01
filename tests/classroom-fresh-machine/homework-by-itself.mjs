@@ -5,7 +5,8 @@
 //
 // The first chunk installs the packages R doesn't have, and says so; how long
 // that takes is reported. With NO_INTERNET=1, R cannot reach anything, and what
-// counts is that the student is told so plainly.
+// counts is that the student is told so plainly. With CONSOLE_SHOWS, only the
+// chunks are run, and the last one has to print that.
 //
 //   node homework-by-itself.mjs <Positron executable or .app> <homework ZIP> <evidence folder> [folder of another homework to have open]
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
@@ -112,7 +113,11 @@ for (const [i, chunk] of wanted.entries()) {
   report(answered && !errors.length, `The chunk “${label(chunk)}” ran; R is in ${answered ? fs.readFileSync(marker, 'utf8').trim() : 'nowhere: it never answered'}`, errors.join(' '))
   await shot(`2-chunk-${i + 1}`)
 }
-if (process.env.NO_INTERNET) { fs.rmSync(renviron, { force: true }); await browser.close().catch(() => {}); if (app.endsWith('.app')) spawnSync('pkill', ['-f', app]); else if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else try { process.kill(-child.pid) } catch { child.kill() }; await sleep(4000); process.exit(wrong ? 1 : 0) }
+if (process.env.CONSOLE_SHOWS) {
+  const shown = await page.locator('.part.panel').innerText().catch(() => ''), want = process.env.CONSOLE_SHOWS
+  report(shown.includes(want), `The Console shows “${want}”`, shown.split('\n').filter(line => /the answer is/.test(line)).slice(-1).join(''))
+}
+if (process.env.NO_INTERNET || process.env.CONSOLE_SHOWS) { if (process.env.NO_INTERNET) fs.rmSync(renviron, { force: true }); await browser.close().catch(() => {}); if (app.endsWith('.app')) spawnSync('pkill', ['-f', app]); else if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f']); else try { process.kill(-child.pid) } catch { child.kill() }; await sleep(4000); process.exit(wrong ? 1 : 0) }
 const installed = path.join(done, 'packages').replaceAll('\\', '/')
 await ask(`writeLines(as.character(c(requireNamespace("rstudioapi", quietly = TRUE), "rstudioapi" %in% rownames(installed.packages()), getwd())), "${installed}")`)
 await until(() => fs.existsSync(installed), 20_000); await sleep(300)
