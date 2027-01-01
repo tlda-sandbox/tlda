@@ -129,3 +129,45 @@
     font-size: 13px;
   }
 }
+
+/* Phone only: one short row flat along the bottom while a selection stands.
+ * Rendered inside the canvas stacking context, so chats and Roomy cover it. */
+.tlda-phone-selection-row {
+  display: none;
+}
+
+body.phone-mode .tlda-phone-selection-row {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(14px + env(safe-area-inset-bottom) + var(--tlda-vv-bottom, 0px));
+  z-index: 900;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  pointer-events: auto;
+}
+
+.tlda-phone-selection-row__btn {
+  appearance: none;
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: none;
+  color: var(--text);
+  opacity: var(--ui-tone-dormant, 0.55);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.tlda-phone-selection-row__btn:disabled {
+  opacity: 0.25;
+}
+
+.tlda-phone-selection-row__btn:active,
+.tlda-phone-selection-row__btn:focus-visible {
+  opacity: var(--ui-tone-full, 1);
+}

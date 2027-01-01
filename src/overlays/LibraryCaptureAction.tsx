@@ -15,7 +15,7 @@
 
 import { useCallback, useContext, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { stopEventPropagation, TldrawUiMenuItem, useEditor, useValue } from 'tldraw'
+import { stopEventPropagation, TldrawUiButtonIcon, TldrawUiMenuItem, useEditor, useValue } from 'tldraw'
 import type { LibraryCaptureBounds, LibraryCaptureItem } from '../../shared/library-capture.mjs'
 import { ProjectContext } from '../PanelContext'
 import { recognizeAvailable, recognizeShapes } from '../handwritingRecognize'
@@ -364,13 +364,47 @@ export function LibrarySaveQuickAction() {
     <TldrawUiMenuItem
       id="library-save"
       label="Save to Library and copy a link"
-      icon={(
-        <svg className="tlui-icon" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3.5 2.5h8L14.5 5v10.5h-11z" />
-          <path d="M11 2.5V6h3.5M6 15.5v-4h6v4" />
-        </svg>
-      )}
+      icon="bookmark"
       onSelect={() => { window.dispatchEvent(new Event('tlda-library-capture-save')) }}
     />
+  )
+}
+
+/**
+ * The same short row on a phone, where the toolbar itself stays hidden:
+ * Undo, Delete, Duplicate and Save, flat along the bottom while something
+ * is selected, and gone when nothing is. CSS confines it to phone mode.
+ */
+export function PhoneSelectionRow() {
+  const editor = useEditor()
+  const doc = useContext(ProjectContext)
+  const state = useValue('phone-selection-row', () => {
+    const idle = editor.isIn('select.idle') || editor.isIn('browse.idle')
+    const selected = idle ? editor.getSelectedShapeIds() : []
+    return {
+      show: selected.length > 0,
+      canSave: idle && getCapturableSelectedShapes(editor).length > 0,
+      canUndo: editor.getCanUndo(),
+    }
+  }, [editor])
+  if (!state.show) return null
+  const selectedIds = () => editor.getSelectedShapeIds()
+  const item = (label: string, icon: string, onPress: () => void, disabled = false) => (
+    <button key={label} type="button" className="tlda-phone-selection-row__btn" title={label} aria-label={label}
+      disabled={disabled}
+      onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}
+      onClick={event => { event.stopPropagation(); onPress() }}>
+      <TldrawUiButtonIcon icon={icon as never} />
+    </button>
+  )
+  return (
+    <div className="tlda-phone-selection-row" role="toolbar" aria-label="Selection actions"
+      onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation}>
+      {item('Undo', 'undo', () => editor.undo(), !state.canUndo)}
+      {item('Delete', 'trash', () => editor.deleteShapes(selectedIds()))}
+      {item('Duplicate', 'duplicate', () => editor.duplicateShapes(selectedIds()))}
+      {doc?.projectName && state.canSave && item('Save to Library and copy a link', 'bookmark',
+        () => window.dispatchEvent(new Event('tlda-library-capture-save')))}
+    </div>
   )
 }
