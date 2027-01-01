@@ -111,10 +111,11 @@ export function createTldaClassroomAdapter({
       return response.json()
     },
 
-    /** Send a built hand-in. Sending the same one again is the same hand-in. */
-    async handIn({ bytes, pagePath }) {
+    /** Send a built hand-in. Sending the same press again is the same hand-in, whatever came in between. */
+    async handIn({ bytes, pagePath, press }) {
       const address = assignmentUrl('mine/upload')
       address.searchParams.set('pagePath', pagePath)
+      address.searchParams.set('press', press)
       const response = await ask(address, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/zip' }, body: bytes })
       const result = await response.json().catch(() => null)
       if (!response.ok) throw Object.assign(new Error([result?.error || `The server answered HTTP ${response.status}.`, ...(result?.problems || [])].join(' ')), { refused: true })

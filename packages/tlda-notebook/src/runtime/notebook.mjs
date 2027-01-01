@@ -91,6 +91,7 @@ export async function mountNotebook({
   const draft = await adapter.openDraft((message, failed) => {
     status.value = message
     retry.hidden = !failed
+    status.classList.toggle('nb-failed', Boolean(failed))
   }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text) })
   retry.addEventListener('click', () => void draft.save())
 
@@ -112,6 +113,7 @@ export async function mountNotebook({
   const retired = new Map()
   let active = null
   let last = null
+  let handInPressed = false
   let library = null
   let vimOn = readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
@@ -478,7 +480,8 @@ export async function mountNotebook({
     tools.append(button)
     bar.append(receipt)
     followHandIn(button, receipt)
-    void adapter.lastHandIn().then(sent => { if (sent) showReceipt([receipt], sent) }).catch(error => console.warn(error.message))
+    // Unless the button has been pressed since: what came of that is newer.
+    void adapter.lastHandIn().then(sent => { if (sent && !handInPressed) showReceipt([receipt], sent) }).catch(error => console.warn(error.message))
   }
   syncHidden()
   // The plain page is the same homework, so it looks like the one on the canvas.
@@ -891,6 +894,7 @@ export async function mountNotebook({
   }
 
   async function handIn(buttons, receipts) {
+    handInPressed = true
     const busy = is => buttons.forEach(button => { button.disabled = is })
     busy(true)
     const before = receipts.map(receipt => [...receipt.childNodes])
@@ -906,7 +910,7 @@ export async function mountNotebook({
       say('Handing in…')
       // Refused if anything was typed since, here or on another device.
       const own = await adapter.ownFiles(revision)
-      built = await buildHandIn({ answers: found, own })
+      built = { ...await buildHandIn({ answers: found, own }), press: [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('') }
       let sent
       try { sent = await adapter.handIn(built) }
       catch (error) {

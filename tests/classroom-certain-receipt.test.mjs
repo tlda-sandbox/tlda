@@ -96,3 +96,68 @@ test('the same work twice keeps its first receipt and its mark; different work i
   assert.equal(handIns.length, 2)
   assert.equal(handIns[1].submittedAt, first.submittedAt)
 })
+
+test('an old hand-in sent again after its answer was lost never comes back over a newer one', async t => {
+  const { store, server } = await classroom(t)
+  const older = { ...homework(server), archiveBytes: zip('Six.'), press: 'press-older' }
+  const first = await handIn(older)
+  const newer = await handIn({ ...homework(server), archiveBytes: zip('Seven.'), press: 'press-newer' })
+  store.setStatus('beds', 'garden:bea', 'graded')
+  assert.deepEqual(await handIn(older), first, 'it is told its own receipt')
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([mine.submittedAt, mine.gradingStatus, mine.handIns.length], [newer.submittedAt, 'graded', 2])
+  // Handing the older work in on purpose is another press, and is the newest.
+  await handIn({ ...older, press: 'press-on-purpose' })
+  const again = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([again.gradingStatus, again.handIns.length, again.handIns[0].presses], ['ungraded', 3, ['press-on-purpose']])
+})
+
+test('one that began to arrive first and took longer is kept, and is not the newest; its receipt says when it began', async t => {
+  const { store, server } = await classroom(t)
+  const { hostname, port } = new URL(server), slow = zip('Six.'), began = Date.now()
+  const arriving = http.request({ hostname, port, method: 'POST', path: '/api/classroom/assignments/beds/mine/upload?press=press-slow', headers: { 'content-type': 'application/zip', 'content-length': slow.length, 'x-tlda-student-token': homework(server).classroomToken } })
+  const answered = new Promise((resolve, reject) => arriving.on('response', response => { let text = ''; response.on('data', chunk => { text += chunk }); response.on('end', () => resolve(JSON.parse(text))) }).on('error', reject))
+  arriving.write(slow.subarray(0, 20))
+  await new Promise(resolve => setTimeout(resolve, 300))
+  const quick = await handIn({ ...homework(server), archiveBytes: zip('Seven.') })
+  store.setStatus('beds', 'garden:bea', 'graded')
+  arriving.end(slow.subarray(20))
+  const receipt = await answered
+  assert.ok(Date.parse(receipt.submittedAt) - began < 250, 'the time it began')
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([mine.submittedAt, mine.gradingStatus, mine.handIns.length], [quick.submittedAt, 'graded', 2])
+})
+
+test('a second press of the same work is remembered too: sent again after something newer, it changes nothing', async t => {
+  const { store, server } = await classroom(t)
+  const older = { ...homework(server), archiveBytes: zip('Six.') }
+  const first = await handIn({ ...older, press: 'press-first' })
+  store.setStatus('beds', 'garden:bea', 'graded')
+  assert.deepEqual(await handIn({ ...older, press: 'press-second' }), first, 'unchanged work keeps its receipt')
+  assert.equal(store.getSubmission('beds', 'garden:bea').gradingStatus, 'graded', 'and its mark')
+  const newer = await handIn({ ...homework(server), archiveBytes: zip('Seven.'), press: 'press-newer' })
+  assert.deepEqual(await handIn({ ...older, press: 'press-second' }), first)
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([mine.submittedAt, mine.handIns.length], [newer.submittedAt, 2])
+})
+
+test('older work handed in again on purpose, and lost on the way, is not said to be in because it once was', async t => {
+  const { store, server } = await classroom(t)
+  const older = { ...homework(server), archiveBytes: zip('Six.') }
+  await handIn({ ...older, press: 'press-first' })
+  const newer = await handIn({ ...homework(server), archiveBytes: zip('Seven.'), press: 'press-newer' })
+  const nothingArrives = await road(t, server, asked => asked.socket.destroy())
+  const lost = await handIn({ ...older, server: nothingArrives, press: 'press-on-purpose' })
+  assert.equal(lost.state, 'not-handed-in')
+  assert.equal(store.getSubmission('beds', 'garden:bea').submittedAt, newer.submittedAt)
+  // It goes in when it can, as the newest.
+  const sent = await handIn({ ...older, press: 'press-on-purpose' })
+  const mine = store.getSubmission('beds', 'garden:bea')
+  assert.deepEqual([sent.state, mine.submittedAt, mine.handIns.length], ['handed-in', sent.submittedAt, 3])
+})
+
+test('a press is known by its bytes as well: the same name on other work is other work', async t => {
+  const { store, server } = await classroom(t)
+  for (const text of ['Six.', 'Seven.']) await handIn({ ...homework(server), archiveBytes: zip(text), press: 'press-same' })
+  assert.equal(store.getSubmission('beds', 'garden:bea').handIns.length, 2)
+})

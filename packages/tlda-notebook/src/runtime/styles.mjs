@@ -45,7 +45,7 @@ export const NOTEBOOK_STYLES = `
 .nb-status { color: var(--nb-muted); }
 .nb-receipt, .nb-drawing { flex-basis: 100%; }
 .nb-receipt:empty { display: none; }
-@media (max-width: 600px) { .nb-bar { flex-wrap: wrap; } .nb-bar > output.nb-status { flex: 1 1 0; min-width: 0; } .nb-bar-tools { flex: none; } }
+@media (max-width: 600px) { .nb-bar { flex-wrap: wrap; } .nb-bar > output.nb-status { flex: 1 1 0; min-width: 0; } .nb-bar > output.nb-failed { flex-basis: 100%; } .nb-bar-tools { flex: none; } }
 .nb-working::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--nb-accent); vertical-align: 1px; }
 .nb-bar-tools { display: flex; align-items: center; gap: 1px; margin-left: auto; }
 .nb-menu { position: relative; margin: 0; }

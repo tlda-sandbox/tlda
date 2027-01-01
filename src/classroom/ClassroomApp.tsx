@@ -254,7 +254,7 @@ export function ClassroomApp() {
       .then(value => {
         if (!cancelled) {
           setSubmission(value)
-          setPage(current => (current?.sourceUrl || current?.notebook || current?.documentKey === assignment?.solutionsDocKey) ? current : receivedPage(value))
+          setPage(current => current && (current.sourceUrl || current.notebook || current.documentKey === assignment?.solutionsDocKey) ? current : receivedPage(value))
         }
       })
       .catch(failure => {

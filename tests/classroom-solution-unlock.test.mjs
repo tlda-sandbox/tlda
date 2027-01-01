@@ -23,6 +23,7 @@ async function serve() {
     store,
     resolvePrincipal: () => principal,
     resolveTemplateVersion: async () => 'v1',
+    resolveSubmissionBuild: async () => ({}),
   }))
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   const base = `http://127.0.0.1:${server.address().port}/api/classroom`
@@ -46,6 +47,8 @@ test('the solution is withheld until the homework is due, whoever has handed in,
     assert.equal(assignment.solutionsLocked, true)
     assert.equal(assignment.solutionsOpenAt, new Date(LATER).toISOString())
     assert.equal((await get('/courses/c/assignments')).assignments[0].solutionsDocKey, undefined, 'solutions leaked via the list')
+    assert.doesNotMatch(JSON.stringify(await get('/courses/c/status')), /hw-solutions/, 'solutions leaked via the course status')
+    assert.equal((await get('/courses/c/status')).assignments[0].solutionsOpenAt, new Date(LATER).toISOString())
   }
   assign(PAST)
   for (principal of students) {
@@ -53,6 +56,7 @@ test('the solution is withheld until the homework is due, whoever has handed in,
     assert.equal(assignment.solutionsDocKey, 'hw-solutions', `the solution did not open for ${principal.studentId}`)
     assert.equal(assignment.solutionsLocked, undefined)
     assert.equal((await get('/courses/c/assignments')).assignments[0].solutionsDocKey, 'hw-solutions')
+    assert.equal((await get('/courses/c/status')).assignments[0].solutionsDocKey, 'hw-solutions')
   }
 })
 
@@ -64,6 +68,7 @@ test('the instructor always sees the solution', async t => {
   const teacher = store.registerInstructor({ courseId: 'c', displayName: 'Teacher', universityLogin: 'teacher', token: 'teacher-token' })
   principal = { role: 'instructor', instructorId: teacher.id, courseId: 'c' }
   assert.equal((await get('/assignments/hw')).solutionsDocKey, 'hw-solutions')
+  assert.equal((await get('/courses/c/status')).assignments[0].solutionsDocKey, 'hw-solutions')
 })
 
 test('a student is not promised a solution when none is linked', async t => {

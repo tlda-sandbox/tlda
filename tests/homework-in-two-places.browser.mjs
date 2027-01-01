@@ -176,6 +176,11 @@ test('while the class server is down, typing waits for it and handing in says th
   await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
   await write(page, 'typed while it was down')
   assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this device and will be sent when it’s back\.$/.test(await status.innerText())), await status.innerText())
+  const bar = await on(page).locator('.nb-bar').evaluate(bar => {
+    const edge = bar.getBoundingClientRect().right, output = bar.querySelector('output')
+    return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
+  })
+  assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
   await press(button)
   assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar .nb-receipt').innerText())))
   down = false
@@ -210,31 +215,36 @@ test('after somebody else signs in, in the same tab, neither sees the other’s 
   await context.route('**/draft/source**', route => down ? route.fulfill({ status: 502, body: '' }) : route.continue())
   await write(page, 'the first student’s words')
   await sleep(1000)
-  // The page one left open, after two signed in beside it: nothing of two's comes into it, and nothing goes to two.
+  const reader = await on(page).locator('script[data-reader]').getAttribute('data-reader')
+  // Two signs in beside it: the page one left open saves what it has here, and turns into two's.
   const beside = await context.newPage()
   down = false
   await beside.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${two.token}`)
   await on(beside).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
-  await sleep(6000)
-  assert.match(await shown(page), /the first student/)
-  assert.doesNotMatch(await two.saved(), /the first student/)
-  await beside.close()
-  await press(on(page).locator('.nb-bar .nb-hand-in'))
-  assert.ok(await until(async () => /^Not handed in\. .*Somebody else is signed in/.test(await on(page).locator('.nb-bar .nb-receipt').innerText())), await on(page).locator('.nb-bar .nb-receipt').innerText())
-  assert.equal(await two.handIns(), 0)
-  const upload = reader => page.evaluate(async reader => (await fetch('/api/classroom/assignments/hw/mine/upload?pagePath=hw.html', { method: 'POST', headers: { 'x-tlda-draft-reader': reader }, body: 'x' })).status, reader)
-  assert.equal(await upload(await on(page).locator('script[data-reader]').getAttribute('data-reader')), 409)
-  assert.equal(await two.handIns(), 0)
-  // The same tab, as two.
-  await page.reload()
+  assert.ok(await until(async () => await on(page).locator('script[data-reader]').getAttribute('data-reader').catch(() => reader) !== reader), 'the first student’s page is still open')
   await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
   await sleep(1500)
-  assert.doesNotMatch(await shown(page), /the first student/)
+  for (const each of [page, beside]) {
+    assert.doesNotMatch(await shown(each), /the first student/)
+    assert.equal((await on(each).locator('#ans-exr-two .nb-output').innerText()).trim(), 'Run this to see the result here.')
+  }
   assert.doesNotMatch(await two.saved(), /the first student/)
-  assert.equal((await output.innerText()).trim(), 'Run this to see the result here.')
+  // Whatever the first student's page might still send by then is refused, a hand-in too.
+  const sent = await beside.evaluate(async reader => {
+    const headers = { 'x-tlda-draft-reader': reader }
+    const api = '/api/classroom/assignments/hw'
+    return [await fetch(`${api}/mine/upload?pagePath=hw.html`, { method: 'POST', headers, body: 'x' }), await fetch(`${api}/draft/source`, { headers }), await fetch(`${api}/mine`, { headers })].map(({ status }) => status)
+  }, reader)
+  assert.deepEqual([sent, await two.handIns()], [[409, 409, 409], 0])
+  await beside.close()
   // And as one again.
   await page.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${one.token}`)
   assert.ok(await until(async () => (await one.saved()).includes('the first student’s words')), 'what one typed is gone')
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  assert.ok(await until(async () => /10/.test(await output.innerText())), 'the result is gone')
+  // Signed out, the page stops showing any of it.
+  await context.clearCookies()
+  assert.ok(await until(async () => !(await page.content().catch(() => 'data-reader')).includes('data-reader') && !await on(page).locator('#ans-exr-one').count().catch(() => 0)), 'the homework still shows after signing out')
 })
 
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
@@ -332,6 +342,37 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
   await press(on(page).locator('.nb-bar .nb-hand-in'))
   await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => await one.handIns() === 3), 'handing in again on purpose did nothing')
+})
+
+test('a hand-in sent again by itself after its answer was lost does not come back over a newer one from another tab', { timeout: 60_000 }, async () => {
+  const one = student()
+  const first = await one.open(await device()), second = await one.open(await device())
+  const receipt = page => on(page).locator('.nb-receipt')
+  const handIn = async page => {
+    await press(on(page).getByRole('button', { name: 'Hand in', exact: true }))
+    await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
+  }
+  await write(first, 'The older answer.')
+  assert.ok(await until(async () => /The older answer/.test(await shown(second))))
+  let uploads = 0, letGo
+  const newerIsIn = new Promise(resolve => { letGo = resolve })
+  await first.route('**/mine/upload**', async route => {
+    if (uploads++) { await newerIsIn; return route.continue() }
+    await route.fetch()
+    return route.abort()
+  })
+  await handIn(first)
+  assert.ok(await until(() => uploads === 2), 'it is sent again')
+  await write(second, ' And the newer one.')
+  assert.ok(await until(async () => /And the newer one/.test(await one.saved())))
+  await handIn(second)
+  assert.ok(await until(async () => /^Handed in/.test(await receipt(second).innerText())))
+  const latest = async () => (await fetch(`${origin}/api/classroom/assignments/hw/mine`, { headers: { 'x-tlda-student-token': one.token } })).json()
+  const newer = await latest()
+  letGo()
+  assert.ok(await until(async () => /^Handed in/.test(await receipt(first).innerText())))
+  const now = await latest()
+  assert.deepEqual([now.archiveFile, now.handIns.length], [newer.archiveFile, 2])
 })
 
 test('a result shows on the student’s other device, open already or opened later, and changed code says to run it again', { timeout: 60_000 }, async () => {

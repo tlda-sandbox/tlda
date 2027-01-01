@@ -3,6 +3,7 @@
 // only if they say so.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -35,6 +36,7 @@ async function editor(t) {
   const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: dir, roomsRoot: dir, clientLogFile: path.join(dir, 'log') })
   await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
   t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  Object.assign(t, { files: dir })
   const { store } = backend, server = `http://127.0.0.1:${backend.server.address().port}`
   store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
   for (const name of ['Ada', 'Bo']) store.registerStudent({ courseId: 'garden', preferredName: name, universityLogin: name.toLowerCase(), enrollmentToken: name })
@@ -156,4 +158,72 @@ test('a class server that is down, restarting or wrong for a while never costs a
   await commands.sendKept(mine, waiting)
   assert.deepEqual(asked, [])
   assert.ok(store.getSubmission('beds', 'garden:ada'))
+})
+
+/** Holds the class server's answers to hand-ins, which it has already taken, until they are let go. */
+function holdAnswers(backend) {
+  const listeners = backend.server.listeners('request'), held = []
+  let holding = true
+  backend.server.removeAllListeners('request')
+  backend.server.on('request', (request, response) => {
+    if (holding && /\/mine\/upload/.test(request.url)) {
+      const end = response.end.bind(response)
+      response.end = (...args) => { held.push(() => end(...args)); return response }
+    }
+    for (const listener of listeners) listener(request, response)
+  })
+  return { held, letGo() { holding = false; for (const answer of held.splice(0)) answer() } }
+}
+const settled = async check => { for (let i = 0; i < 200 && !check(); i++) await new Promise(resolve => setTimeout(resolve, 20)); assert.ok(check()) }
+
+for (const count of [2, 3]) test(`${count === 2 ? 'submitted again' : 'submitted three times'} before the first answer comes back: the last version goes too, and is the one reported`, async t => {
+  const { backend, store, vscode, commands, waiting, work, signIn } = await editor(t)
+  signIn('Ada')
+  const answers = holdAnswers(backend)
+  const versions = ['Six.', 'Seven.', 'Eight.'].slice(0, count).map(text => ({ ...work(text), pressedAt: new Date().toISOString() }))
+  waiting.keep(versions[0])
+  const first = commands.sendKept(versions[0], waiting)
+  await settled(() => answers.held.length === 1)
+  for (const version of versions.slice(1)) { waiting.keep(version); await commands.sendKept(version, waiting) }
+  assert.equal(waiting.all().length, 1)
+  assert.deepEqual(vscode.calls.info, [], 'nothing says it is handed in yet')
+  answers.letGo()
+  await first
+  const mine = store.getSubmission('beds', 'garden:ada'), last = versions.at(-1)
+  const sha256 = bytes => createHash('sha256').update(bytes).digest('hex')
+  assert.deepEqual(store.receipts('beds', ['garden:ada']).map(row => row.sha256).sort(), [versions[0], last].map(version => sha256(version.archiveBytes)).sort())
+  assert.ok(fs.readFileSync(path.join(t.files, mine.contentRef, 'received', mine.archiveFile)).equals(last.archiveBytes), 'the class server holds the last version, byte for byte')
+  assert.equal(vscode.calls.info.length, 1)
+  assert.match(vscode.calls.info[0], new RegExp(new Date(mine.submittedAt).toLocaleString().replace(/[/.]/g, '\\$&')))
+  assert.deepEqual(waiting.all(), [])
+})
+
+test('the editor closed with an answer still to come: the newer version is there when it opens again, whatever became of the older', async t => {
+  const { backend, store, commands, waiting, work, asked, answers: choices, signIn } = await editor(t)
+  signIn('Ada')
+  const answers = holdAnswers(backend)
+  const older = work('Six.'), newer = work('Seven.')
+  waiting.keep(older)
+  const first = commands.sendKept(older, waiting)
+  await settled(() => answers.held.length === 1)
+  waiting.keep(newer)
+  // Another window of the editor, which knows nothing of this one's sending.
+  waiting.forget(older)
+  const [kept] = waiting.all()
+  assert.ok(kept.archiveBytes.equals(newer.archiveBytes), 'the older one arriving does not take the newer one away')
+  answers.letGo()
+  await first
+  assert.equal(store.receipts('beds', ['garden:ada']).length, 2)
+  choices.push('Hand it in')
+  waiting.keep(newer)
+  await commands.offerWaiting(waiting)
+  assert.match(asked.at(-1), /^Hand in the homework you submitted on/)
+  assert.equal(store.receipts('beds', ['garden:ada']).length, 2, 'the same version again is the same hand-in')
+  assert.deepEqual(waiting.all(), [])
+})
+
+test('two files that do not say which homework they are do not replace each other', async t => {
+  const { waiting, work } = await editor(t)
+  for (const file of ['/one.qmd', '/two.qmd']) waiting.keep({ ...work(file), assignmentId: 'unnamed', file })
+  assert.deepEqual(waiting.all().map(one => one.file).sort(), ['/one.qmd', '/two.qmd'])
 })
