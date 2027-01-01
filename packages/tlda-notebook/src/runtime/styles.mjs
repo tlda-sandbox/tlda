@@ -14,6 +14,9 @@ export const NOTEBOOK_STYLES = `
   --nb-wash: color-mix(in srgb, currentColor 6%, transparent);
   --nb-red: var(--red, #d94343);
 }
+/* The reader's own background, where the page stands alone. */
+.nb-plain { --tlda-canvas-background: #e9eaf2; }
+.nb-plain, .nb-plain body { background: var(--tlda-canvas-background) !important; }
 .nb-ui { font: 12px/1.35 system-ui, sans-serif; color: var(--nb-ink); }
 .nb-page .nb-ui { font-size: .8rem; }
 .nb-ui [hidden], .nb-ui[hidden], .nb-cell [hidden], .nb-empty[hidden] { display: none !important; }
@@ -40,6 +43,9 @@ export const NOTEBOOK_STYLES = `
 /* Bar */
 .nb-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem .6rem; min-height: 28px; margin: .4rem 0 1.1rem; }
 .nb-status { color: var(--nb-muted); }
+.nb-receipt, .nb-drawing { flex-basis: 100%; }
+.nb-receipt:empty { display: none; }
+@media (max-width: 600px) { .nb-bar { flex-wrap: wrap; } .nb-bar > output.nb-status { flex: 1 1 0; min-width: 0; } .nb-bar-tools { flex: none; } }
 .nb-working::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--nb-accent); vertical-align: 1px; }
 .nb-bar-tools { display: flex; align-items: center; gap: 1px; margin-left: auto; }
 .nb-menu { position: relative; margin: 0; }
@@ -100,7 +106,6 @@ table.nb-piece::before { content: none; }
 
 /* Answers */
 .nb-answer .callout-header { align-items: center; }
-.nb-answer-tools { display: flex; margin-left: auto; }
 .nb-answer .callout-body { padding-left: 1.2rem; min-height: 6rem; }
 .nb-answer .callout-body > :last-child { margin-bottom: .6rem; }
 .nb-answer .callout-body > .nb-cell { margin-top: 1.9rem !important; }

@@ -139,7 +139,7 @@ export async function openClassroomPage(): Promise<ClassroomPage | null> {
   if (notebook) {
     const id = decodeURIComponent(notebook[1])
     // A phone gets the page at its own width, so that it can be read and typed in as it opens.
-    const page = { ...homeworkNotebookPage(id), notebook: id, width: window.innerWidth <= 600 ? window.innerWidth - 32 : 1041 }
+    const page = { ...homeworkNotebookPage(id), notebook: id, width: window.innerWidth <= 600 ? window.innerWidth : 1041 }
     // Coming back is to where the reader was, sideways too, as for a chapter.
     const returning = window.history.state?.tldaReaderRoom === classroomReaderKey(page.documentKey, page.file)
     return returning ? page : { ...page, anchor }
@@ -388,7 +388,7 @@ export function ClassroomApp() {
   const licensed = useCanvasIsLicensed()
   if (params().get('workspace') === 'classroom-register') return <ClassroomRegistration />
   if (params().get('workspace') === 'classroom-connect') return <ClassroomConnectEditor />
-  return <ClassroomReaderConnection><main className="classroom-app">
+  return <ClassroomReaderConnection><main className="classroom-app" data-notebook={page?.notebook ? '' : undefined}>
     <ClassroomCourseButton label={status?.course.title || 'Classroom'}>
       <strong>{status?.course.title || 'Classroom'}</strong>
       {page && <button type="button" onClick={() => void saveSticky().then(saved => { if (saved) { setPage(null); setAssignmentId(''); setSubmission(null); reload() } })}>Course</button>}
@@ -456,10 +456,10 @@ function PlainPage({ page, role, returned }: { page: ClassroomPage; role?: Class
   </div>
 }
 
-export function SyncedLayer({ roomId, documentEditor, target, onEditor, visible = true, roomUri }: { roomId: string; roomUri?: string; documentEditor: Editor | null;
+export function SyncedLayer({ roomId, documentEditor, target, onEditor, visible = true, roomUri, alone = false }: { roomId: string; alone?: boolean; roomUri?: string; documentEditor: Editor | null;
   target: boolean; onEditor?: (editor: Editor) => void; visible?: boolean }) {
   const uri = useMemo(() => () => roomUri ?? appendToken(`${STORE_WS}/sync/${roomId}`), [roomId, roomUri])
-  const store = useSync({ uri, getUserPresence: roomUri ? () => null : undefined, shapeUtils: CLASSROOM_SHAPE_UTILS, bindingUtils: CLASSROOM_BINDING_UTILS, assets: INLINE_ASSETS })
+  const store = useSync({ uri, getUserPresence: roomUri || alone ? () => null : undefined, shapeUtils: CLASSROOM_SHAPE_UTILS, bindingUtils: CLASSROOM_BINDING_UTILS, assets: INLINE_ASSETS })
   const [editor, setEditor] = useState<Editor | null>(null)
   useClassroomAnchors(editor, documentEditor)
   useEffect(() => {
@@ -706,7 +706,7 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}
-    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} documentEditor={editor} target={writeTarget === 'mine'} visible={mineVisible || writeTarget === 'mine'} onEditor={setMine} />}
+    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} alone={!!page.notebook} documentEditor={editor} target={writeTarget === 'mine'} visible={mineVisible || writeTarget === 'mine'} onEditor={setMine} />}
     {commonActive && <SyncedLayer roomId={layerRoomId} documentEditor={editor} target={writeTarget === 'common'} onEditor={setCommon} />}
     {identity && classAccess && <div className="classroom-layer-controls"><BookLayersControl
       state={{ target: writeTarget, layers: [
