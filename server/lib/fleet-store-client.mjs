@@ -33,6 +33,7 @@ const AGENT_RESULT_SHAPE = {
   getLiveAgentsByFriendlyName: 'many',
   resolveHumanByToken: 'one',
   getAliveAgents: 'many',
+  getRosterHead: 'page',
   getPendingShellAgents: 'many',
   getDeadAgents: 'many',
   getLineageRoster: 'many',
