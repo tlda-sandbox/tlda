@@ -29,10 +29,11 @@ discovery, `/token` and `/mcp`, chosen by the `Host` header:
 - Gemini's host (optional, enabled when `GEMINI_NAME`, `upstream_token_gemini`,
   and `door gemini` are set up) answers only calls from
   [Google's MCP outbound ranges](https://developers.google.com/connected-apps/mcp/server-optimization)
-  (`108.177.64.0/20`, `142.250.88.0/22`, `172.217.80.0/20`, `192.178.20.0/22`,
-  `192.179.0.0/20`, `74.125.232.0/24`, `136.121.40.0/21`), and logs the refused
-  IP address, visitor name and path (never tokens or codes) when a call is
-  turned away.
+  plus Google's static
+  [user-triggered-fetchers IPv4 ranges](https://developers.google.com/static/search/apis/ipranges/user-triggered-fetchers-google.json)
+  (separate from Google Cloud customer ranges), and logs refused calls, refused
+  `/token` checks, and granted `/token` exchanges without ever logging codes,
+  tokens, or secrets.
 - Any other `Host` gets 404.
 
 Each visitor has its own `oidc-provider`, issuer, OAuth SQLite table (`oauth`
@@ -217,7 +218,7 @@ not finish. These are elsewhere, and are done by hand:
 
 | From | To | Held by |
 | --- | --- | --- |
-| Internet | Cloudflare, and through it `/mcp`, `/token` and discovery on the door for `<DOOR_NAME>` (and `<GEMINI_NAME>` if set) | Tunnel settings on this Mac (`etc/tunnel.yml`), then the door's `Host` check (unknown hosts get 404), per-visitor `cf-connecting-ip` ranges (Anthropic for Claude, Google's 7 ranges for Gemini), and exact path list |
+| Internet | Cloudflare, and through it `/mcp`, `/token` and discovery on the door for `<DOOR_NAME>` (and `<GEMINI_NAME>` if set) | Tunnel settings on this Mac (`etc/tunnel.yml`), then the door's `Host` check (unknown hosts get 404), per-visitor `cf-connecting-ip` ranges (Anthropic for Claude, Google's MCP and user-triggered-fetcher IPv4 ranges for Gemini), and exact path list |
 | Tailnet | The sign-in pages (`/auth`, `/connect/…`, `/gemini/auth`, `/gemini/connect/…`, `/save-passkey`) | `tailscale serve`, then the door's check of the owner's login (Funnel refused) |
 | Tailnet | The front door, if it is on another computer | Each visitor's dedicated 64-hex connector token (checked in constant time) |
 | This Mac's users | Both of the door's ports | The sign-in, the passkey and the per-visitor ten-minute window; a local program can write the headers that name the caller |

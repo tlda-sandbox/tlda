@@ -15,6 +15,8 @@ import net from 'node:net'
 import Provider, { errors } from 'oidc-provider'
 import { base64urlEncode, verifyAuthenticationResponse, verifyRegistrationResponse, WebAuthnValidationError, WEBAUTHN_ALGORITHMS } from '../server/lib/classroom-webauthn.mjs'
 import { connectPage, PAGE_HEADERS, savePage } from './page.mjs'
+import { GEMINI_ADDRESSES } from './gemini-addresses.mjs'
+export { GEMINI_ADDRESSES }
 
 // https://claude.ai/oauth/mcp-oauth-client-metadata. Claude sends that address
 // as its client id; its answers may go to this one return address.
@@ -24,17 +26,7 @@ export const CLAUDE_REDIRECT = 'https://claude.ai/api/mcp/auth_callback'
 // Other Claude customers share them, so they only narrow who can knock.
 export const CLAUDE_ADDRESSES = ['160.79.104.0/21', '153.61.216.0/21']
 
-// Google's MCP outbound ranges (https://developers.google.com/connected-apps/mcp/server-optimization)
-// and exact per-app callback URL form.
-export const GEMINI_ADDRESSES = [
-  '108.177.64.0/20',
-  '142.250.88.0/22',
-  '172.217.80.0/20',
-  '192.178.20.0/22',
-  '192.179.0.0/20',
-  '74.125.232.0/24',
-  '136.121.40.0/21',
-]
+// Exact per-app callback URL form for Gemini custom MCP connectors.
 export const GEMINI_REDIRECT_PATTERN = /^https:\/\/oauth-redirect\.googleusercontent\.com\/r\/user_bound_custom-mcp-[A-Za-z0-9_-]+$/
 export const isValidGeminiRedirect = value => typeof value === 'string' && GEMINI_REDIRECT_PATTERN.test(value)
 
@@ -184,6 +176,17 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     provider.proxy = true
     provider.on('server_error', (_ctx, error) => log(`[claude-door] ${spec.id} sign-in failed: ${error.message}`))
     provider.on('grant.revoked', () => log(`[claude-door] a ${spec.id} sign-in ended: a used refresh token was presented again`))
+    provider.on('grant.error', (ctx, error) => {
+      const name = sanitizeLog(error?.error || error?.name || 'error', 64)
+      const check = sanitizeLog(error?.error_detail || error?.error_description || error?.message || 'unknown', 160)
+      const grantType = /^[a-z0-9_:-]{1,40}$/i.test(ctx.oidc?.params?.grant_type || '') ? ` (${ctx.oidc.params.grant_type})` : ''
+      log(`[claude-door] refused ${spec.id} /token${grantType}: ${name} — ${check}`)
+    })
+    provider.on('grant.success', ctx => {
+      const grantType = /^[a-z0-9_:-]{1,40}$/i.test(ctx.oidc?.params?.grant_type || '') ? ctx.oidc.params.grant_type : 'unknown'
+      const scope = sanitizeLog(ctx.oidc?.entities?.AccessToken?.scope || 'none', 64)
+      log(`[claude-door] granted ${spec.id} /token (${grantType}, scope=${scope})`)
+    })
     const oauth = provider.callback()
 
     const metadata = {
@@ -219,7 +222,17 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     // Looked up on every call, so ending a sign-in ends it now.
     const token = presented && await visitor.provider.AccessToken.find(presented)
     if (!token || token.accountId !== OWNER || token.clientId !== visitor.clientId || token.aud !== visitor.resource || !token.scope?.split(' ').includes(SCOPE)
-      || !await visitor.provider.Grant.find(token.grantId)) return json(res, 401, { error: 'invalid_token' }, visitor.challenge(presented ? 'error="invalid_token", ' : ''))
+      || !await visitor.provider.Grant.find(token.grantId)) {
+      if (token) {
+        const reason = token.accountId !== OWNER ? 'account mismatch'
+          : token.clientId !== visitor.clientId ? 'client mismatch'
+          : token.aud !== visitor.resource ? 'audience mismatch'
+          : !token.scope?.split(' ').includes(SCOPE) ? 'missing required scope'
+          : 'grant ended'
+        log(`[claude-door] refused ${visitor.id} /mcp token: ${reason}`)
+      }
+      return json(res, 401, { error: 'invalid_token' }, visitor.challenge(presented ? 'error="invalid_token", ' : ''))
+    }
     if (req.method !== 'POST') return res.writeHead(405, { allow: 'POST' }).end()
     const body = await readBody(req, MAX_BODY)
     const headers = { authorization: `Bearer ${visitor.upstreamToken}`, 'content-length': body.length }

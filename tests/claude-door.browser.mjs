@@ -236,10 +236,19 @@ test('Claude and Gemini share one door and passkey while staying isolated across
   })
 
   await t.test('network ranges are enforced per visitor and refusals log caller, visitor, and path without secrets', async () => {
+    // All 7 MCP ranges + every user-triggered-fetchers-google IPv4 range work on Gemini and are refused on Claude.
     for (const range of GEMINI_ADDRESSES) {
       const ip = range.split('/')[0].replace(/\.0$/, '.1')
       assert.equal((await knockGemini('GET', '/.well-known/oauth-protected-resource/mcp', { from: ip })).status, 200, `Gemini allows ${ip}`)
       assert.equal((await knockClaude('GET', '/.well-known/oauth-protected-resource/mcp', { from: ip })).status, 403, `Claude refuses Google ${ip}`)
+    }
+    // Specific user-triggered fetcher address observed from Gemini (192.178.10.32/27): allowed on Gemini, refused on Claude.
+    assert.equal((await knockGemini('GET', '/.well-known/oauth-protected-resource/mcp', { from: '192.178.10.45' })).status, 200)
+    assert.equal((await knockClaude('GET', '/.well-known/oauth-protected-resource/mcp', { from: '192.178.10.45' })).status, 403)
+    // Google Cloud customer ranges (cloud.json) are refused on both Claude and Gemini.
+    for (const gcpCustomerIp of ['34.120.0.1', '35.192.0.1']) {
+      assert.equal((await knockGemini('GET', '/.well-known/oauth-protected-resource/mcp', { from: gcpCustomerIp })).status, 403, `Gemini refuses GCP customer ${gcpCustomerIp}`)
+      assert.equal((await knockClaude('GET', '/.well-known/oauth-protected-resource/mcp', { from: gcpCustomerIp })).status, 403, `Claude refuses GCP customer ${gcpCustomerIp}`)
     }
     const before = logs.length
     const refGem = await knockGemini('POST', '/token?code=secret-code-123', { from: '160.79.104.10', headers: { authorization: 'Bearer super-secret-token' } })
@@ -329,10 +338,10 @@ test('Claude and Gemini share one door and passkey while staying isolated across
   const claudeProv = claude()
   let geminiTokensPost, geminiTokensBasic, geminiCodeForIsolation
 
-  await t.test('Gemini signs in with client_secret_post and client_secret_basic, rejects wrong/missing secret, and reuses refresh token twice', async () => {
+  await t.test('Gemini signs in with client_secret_post and client_secret_basic, rejects wrong/missing secret, reuses refresh token twice, and logs /token outcomes without secrets', async () => {
     await approve(claudeProv)
 
-    // 1. client_secret_post (plus wrong secret & missing secret checks first on same code? No, test wrong secret on a fresh code since failed client auth runs before code consumption).
+    const tokenLogsBefore = logs.length
     const first = await approveGemini()
     geminiCodeForIsolation = first.code
     // Cross-visitor: Gemini's code refused at Claude's /token!
@@ -342,9 +351,10 @@ test('Claude and Gemini share one door and passkey while staying isolated across
     })
     assert.equal(crossCode.status, 400)
     // Wrong secret (post) -> 401 invalid_client.
+    const wrongPostSecret = 'wrong-' + geminiSecret.slice(6)
     const wrongPost = await knockGemini('POST', '/token', {
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, client_id: GEMINI_CLIENT, client_secret: 'wrong-' + geminiSecret.slice(6), code_verifier: first.verifier, resource: GEMINI_RESOURCE }).toString(),
+      body: new URLSearchParams({ grant_type: 'authorization_code', code: first.code, redirect_uri: GEMINI_REDIRECT, client_id: GEMINI_CLIENT, client_secret: wrongPostSecret, code_verifier: first.verifier, resource: GEMINI_RESOURCE }).toString(),
     })
     assert.equal(wrongPost.status, 401)
     assert.equal(JSON.parse(wrongPost.text).error, 'invalid_client')
@@ -396,6 +406,17 @@ test('Claude and Gemini share one door and passkey while staying isolated across
     const r2 = JSON.parse(refreshTwice.text)
     assert.equal(r2.refresh_token, geminiTokensPost.refresh_token, 'same refresh token still works a second time')
     geminiTokensPost.access_token = r2.access_token
+
+    // 4. Every /token refusal and success is logged with error name + check, and never leaks secrets/codes/tokens.
+    const tokLogs = logs.slice(tokenLogsBefore).join('\n')
+    assert.match(tokLogs, /refused claude \/token \(authorization_code\): invalid_grant — authorization code not found/)
+    assert.match(tokLogs, /refused gemini \/token \(authorization_code\): invalid_client — invalid secret provided/)
+    assert.match(tokLogs, /refused gemini \/token \(authorization_code\): invalid_client — the provided authentication mechanism does not match the registered client authentication method/)
+    assert.match(tokLogs, /granted gemini \/token \(authorization_code, scope=tlda\)/)
+    assert.match(tokLogs, /granted gemini \/token \(refresh_token, scope=tlda\)/)
+    for (const secret of [first.code, first.verifier, second.code, second.verifier, geminiSecret, wrongPostSecret, 'wrong-secret', geminiTokensPost.access_token, geminiTokensPost.refresh_token, geminiTokensBasic.access_token, geminiTokensBasic.refresh_token]) {
+      assert.equal(tokLogs.includes(secret), false, 'no code, verifier, secret, or token in /token logs')
+    }
   })
 
   await t.test('tokens and refresh tokens never cross between Claude and Gemini, and each forwards only its own upstream token', async () => {
