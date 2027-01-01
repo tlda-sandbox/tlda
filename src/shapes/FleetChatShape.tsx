@@ -4077,7 +4077,7 @@ function FleetChatInner({
   const visit = useMemo(() => ({
     shown: new Set<number>(), working: new Map<string, number>(),
     lines: new Map() as ReturnType<typeof roomyConversation>['live'],
-    sent: null as { id: string; height: number } | null,
+    sent: null as { id: string; height: number; event: { _tempId?: string; _dbId?: number | string } } | null,
   }), [focusKey])
   const [quietTick, checkQuiet] = useState(0)
   const working = useMemo(() => new Map([...thinkingAgents, ...compactingAgents]), [thinkingAgents, compactingAgents])
@@ -4091,7 +4091,11 @@ function FleetChatInner({
   }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
   const chatMessages = transcript?.lines ?? messages
   const sent = roomy && visit.sent
-  const sentItem = sent && chatMessages.find(m => m._tempId === sent.id && !m._failed)
+  // The filtered echo carries the send id. The receipt binds the original
+  // event to its database id and drops its temporary id. Either can arrive
+  // first, and the space below the question must survive both and retries.
+  const sentItem = sent && chatMessages.find(m => m._tempId === sent.id
+    || (sent.event._dbId != null && m._dbId === sent.event._dbId))
   const sentKey = sentItem && String(sentItem._dbId || sentItem._tempId)
   const replySpace = useMemo(() => sent && sentKey ? { key: sentKey, height: sent.height } : undefined, [sent, sentKey])
   useLayoutEffect(() => {
@@ -6944,11 +6948,7 @@ function FleetChatInner({
       clearComposerUploadFailures()
       expireClearedComposerDraft()
       const tempId = `opt-${Date.now()}-${Math.random().toString(36).slice(2)}`
-      if (roomy && chatLogEl) {
-        const line = parseFloat(getComputedStyle(chatLogEl).fontSize) * 1.62
-        visit.sent = { id: tempId, height: Math.round(Math.min(chatLogEl.clientHeight / 3, 6 * line)) }
-      }
-      injectOptimisticEvent({
+      const event = {
         _tempId: tempId,
         type: 'chat',
         event_type: 'chat',
@@ -6960,7 +6960,12 @@ function FleetChatInner({
         text,
         timestamp: new Date().toISOString(),
         read: false,
-      }, chatEventBufferKey)
+      }
+      if (roomy && chatLogEl) {
+        const line = parseFloat(getComputedStyle(chatLogEl).fontSize) * 1.62
+        visit.sent = { id: tempId, event, height: Math.round(Math.min(chatLogEl.clientHeight / 3, 6 * line)) }
+      }
+      injectOptimisticEvent(event, chatEventBufferKey)
       let queued = false
       const settlement = (async () => {
         const context = gatherViewerContext(editor, doc, shape.id, currentDocVersion(panel, editor))

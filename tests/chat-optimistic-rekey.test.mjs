@@ -22,6 +22,7 @@ test('temp-to-db reconciliation preserves the sender panel row', async () => {
     upsertFleetEvent,
     upsertLocalEventIntoBuffer,
     applyFilterEvents,
+    viewFleetEvents,
   } = await import('../src/fleet/fleet-data.ts')
   globalThis.setInterval = realSetInterval
   const bufferKey = 'chat:test-optimistic-rekey'
@@ -59,6 +60,41 @@ test('temp-to-db reconciliation preserves the sender panel row', async () => {
     assert.equal(rows.length, 1)
     assert.equal(rows[0]._dbId, 2005058)
     assert.equal(rows[0].text, 'persist through reconciliation')
+
+    // A correct final list can still flash a gap or a duplicate while the
+    // sender's receipt and the panel's filtered message arrive separately.
+    const view = viewFleetEvents(null, { ...opts, key: 'sender' })
+    const seen = []
+    const stop = view.subscribe(list => {
+      seen.push(list.filter(row => row.text === 'yes').map(row => row.id).sort())
+    })
+    try {
+      const send = id => {
+        const pending = { type: 'chat', from: event.from, text: 'yes', _tempId: id, timestamp: event.timestamp }
+        upsertFleetEvent(pending)
+        upsertLocalEventIntoBuffer(bufferKey, pending)
+        return pending
+      }
+      const first = send('first')
+      const second = send('second')
+      seen.length = 0
+      const acknowledge = (pending, id) => {
+        pending._dbId = id
+        delete pending._tempId
+        upsertFleetEvent(pending)
+      }
+      acknowledge(first, 41)
+      assert.deepEqual(seen, [['db:41', 'tmp:second']])
+      applyFilterEvents(bufferKey, [{ ...first, _tempId: 'first' }])
+      applyFilterEvents(bufferKey, [{ ...second, _dbId: 42 }])
+      assert.deepEqual(seen.at(-1), ['db:41', 'db:42'])
+      acknowledge(second, 42)
+      assert.ok(seen.every(keys => keys.length === 2))
+      assert.deepEqual(seen.at(-1), ['db:41', 'db:42'])
+    } finally {
+      stop()
+      view.dispose()
+    }
   } finally {
     clearFleetEventBuffer(bufferKey)
   }

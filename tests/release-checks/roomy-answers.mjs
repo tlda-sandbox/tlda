@@ -211,9 +211,19 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
   await step('a sent question holds still through repeated starts, stops and a short answer', async () => {
     const question = people.passage(1)
     await chat.locator('textarea').last().fill(question.mark + ' How many seedlings came up?')
-    await press(chat.locator('.conv-send-btn'))
-    await reader.waitToArrive(question.mark)
-    await reader.settle()
+    // Start before Send. Waiting for the server first misses a dip while
+    // the optimistic message is taking its saved id.
+    const sending = await reader.record(question.mark, async () => {
+      await press(chat.locator('.conv-send-btn'))
+      await reader.waitToArrive(question.mark)
+      await reader.settle()
+    })
+    const first = sending.findIndex(frame => frame.top != null)
+    assert.ok(first >= 0 && sending.length - first > 1, 'No question to follow through Send')
+    for (const frame of sending.slice(first)) {
+      assert.ok(frame.top != null && Math.abs(frame.top - sending[first].top) <= 1,
+        `During Send the question moved from ${sending[first].top} to ${frame.top} at ${frame.at}`)
+    }
     const prompt = await talk(question.mark).boundingBox()
     const box = await log.boundingBox()
     const room = box.y + box.height - prompt.y - prompt.height
