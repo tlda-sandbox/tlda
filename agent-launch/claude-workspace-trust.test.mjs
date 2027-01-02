@@ -164,9 +164,13 @@ test('a busy input lock is tried again', async () => {
 })
 
 test('pretrusted startup confirms the measured channel dialog', async () => {
-  const launch = observeStartup(({ keys }) => keys.length ? composer : developmentDialog)
-  assert.equal(await launch.done, true)
-  assert.deepEqual(launch.keys, [{ key: 'C-m', now: 0 }])
+  const capitalized = developmentDialog.replace('enter to confirm · esc to cancel', 'Enter to confirm · Esc to cancel')
+  for (const pane of [developmentDialog, capitalized]) {
+    const launch = observeStartup(({ keys }) => keys.length ? composer : pane)
+    assert.equal(await launch.done, true)
+    assert.deepEqual(launch.keys, [{ key: 'C-m', now: 0 }])
+    assert.deepEqual(launch.problems, [])
+  }
 })
 
 test('a stale or unreadable workspace question receives no input', async () => {

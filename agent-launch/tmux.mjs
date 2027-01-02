@@ -1047,7 +1047,7 @@ function claudeTldaDevelopmentDialog(pane) {
     || blocks[2] !== 'Please use --channels to run a list of approved channels.'
     || blocks[3] !== 'Channels: server:tlda'
     || !/^❯\s+1\. I am using this for local development\n2\. Exit$/.test(blocks[4])
-    || blocks[5] !== 'enter to confirm · esc to cancel') return null
+    || !/^(?:enter to confirm · esc to cancel|Enter to confirm · Esc to cancel)$/.test(blocks[5])) return null
   return blocks.join('\n\n')
 }
 
