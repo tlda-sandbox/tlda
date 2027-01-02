@@ -11,6 +11,7 @@ import { resolveLocalImage } from './shared/local-image.mjs'
 import { buildSwSource } from './src/tailscale/buildSwSource.mjs'
 // @ts-expect-error — vanilla JS module
 import { buildNotebook } from './packages/tlda-notebook/build.mjs'
+import { buildNoteFileParts } from './packages/note-file/parts.mjs'
 
 const tlsDir = join(homedir(), '.config/tlda')
 const tlsCert = join(tlsDir, 'localhost+2.pem')
@@ -182,6 +183,13 @@ function createClassroomNotebookBundle(): Plugin {
 }
 const classroomNotebookBundle = createClassroomNotebookBundle()
 
+// What goes into every note file, made once; the app asks for it when somebody downloads one.
+const noteFileParts: Plugin = {
+  name: 'tlda-note-file-parts',
+  resolveId: id => id === 'virtual:note-file-parts' ? `\0${id}` : null,
+  load: async id => id === '\0virtual:note-file-parts' ? `export default ${JSON.stringify(await buildNoteFileParts())}` : null,
+}
+
 const offlineShellSwPlugin: Plugin = {
   name: 'tlda-offline-shell-sw',
   apply: 'build',
@@ -204,6 +212,7 @@ return {
     activeConfigPlugin,
     classroomPdfAssets,
     classroomNotebookBundle,
+    noteFileParts,
     offlineShellSwPlugin,
     react({
       babel: {

@@ -10,7 +10,8 @@ import { pathToFileURL } from 'node:url'
 import * as playwright from 'playwright'
 import { readNoteFile, toBase64, writeNoteFile } from '../packages/note-file/file.mjs'
 import { outgoing } from '../packages/note-file/outgoing.mjs'
-import { buildNoteFileParts, withMath } from '../packages/note-file/parts.mjs'
+import { withMath } from '../packages/note-file/fonts.mjs'
+import { buildNoteFileParts } from '../packages/note-file/parts.mjs'
 import { note, own, photo, plot } from '../packages/note-file/test/example.mjs'
 
 const keep = process.env.KEEP
@@ -33,7 +34,9 @@ async function open(at, options = {}) {
   page.on('request', request => { if (!/^(?:file|data|blob):/.test(request.url())) asked.push(request.url()) })
   page.on('pageerror', error => errors.push(error.message))
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
-  await context.setOffline(true)
+  await context.route(/^https?:/, route => route.abort())
+  // Playwright's WebKit opens nothing while it is offline, a file on the disk either.
+  if (engine !== 'webkit') await context.setOffline(true)
   await page.goto(pathToFileURL(at).href)
   return { page, asked, errors }
 }

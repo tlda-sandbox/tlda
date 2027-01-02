@@ -15,6 +15,8 @@ import fs from 'fs'
 import { missingLiteralLeanReference } from '../../shared/lean-line-reference.mjs'
 import { sendLeanSourcePage } from '../lib/lean-source-page.mjs'
 import { storeUpload } from '../lib/upload-store.mjs'
+import { isNoteFile, readNoteFile } from '../../packages/note-file/file.mjs'
+import { withPictures } from '../../packages/note-file/outgoing.mjs'
 import { readMarkdownHover, renderMarkdownHover } from '../lib/markdown-hover-preview.mjs'
 import path from 'path'
 import os from 'os'
@@ -204,6 +206,22 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
       if (head.includes('<svg') || (head.includes('<?xml') && head.includes('svg'))) ext = 'svg'
     }
     fileName = `${Math.random().toString(36).slice(2, 8)}.${ext}`
+  }
+  // A note that was downloaded as one file is its Markdown and its pictures again.
+  if (/\.html?$/i.test(fileName)) {
+    const text = body.toString('utf8')
+    if (isNoteFile(text)) {
+      const stem = fileName.replace(/(?:\.md)?(?:[ (]+\d+\)?)?\.html?$/i, '')
+      const { markdown, pictures } = readNoteFile(text)
+      const addresses = new Map([...pictures].flatMap(([name, address]) => {
+        const [, type, data] = /^data:image\/(png|jpeg|gif|webp|svg\+xml|avif)(?:;[\w=-]+)*;base64,(.*)$/.exec(address) || []
+        if (!type) return []
+        const picture = storeUpload({ uploadDir, fileName: name, body: Buffer.from(data, 'base64') })
+        return [[name, `/api/file?path=${encodeURIComponent(picture.path)}`]]
+      }))
+      fileName = `${stem}.md`
+      body = Buffer.from(withPictures(markdown, addresses))
+    }
   }
   const { name, path: filePath } = storeUpload({ uploadDir, fileName, body })
   return { value: { name, path: filePath, url: `/api/file?path=${encodeURIComponent(filePath)}` } }

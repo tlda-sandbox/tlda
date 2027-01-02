@@ -22,9 +22,10 @@ const shownIn = markdown => [...renderNote(markdown).html.matchAll(/<img\b[^>]*?
 /**
  * The file. `pictures` has each picture's address as `data:`, by its name in
  * the Markdown; `start` is the text this began as, which goes along so that what
- * comes back can be shown as changes; `parts` is what `parts.mjs` builds.
+ * comes back can be shown as changes; `parts` is what `parts.mjs` builds, and
+ * `tidy` closes whatever HTML the note leaves open, where there is a browser to ask.
  */
-export function writeNoteFile({ markdown, start = markdown, pictures = new Map(), diagrams = new Map(), parts }) {
+export function writeNoteFile({ markdown, start = markdown, pictures = new Map(), diagrams = new Map(), parts, tidy = html => html }) {
   const missing = shownIn(markdown).filter(name => !pictures.has(name))
   if (missing.length) throw new Error(`The picture ${missing[0]} could not be put into the file.`)
   const plain = renderNote(markdown, { pictures, diagrams, mathFonts: false })
@@ -37,7 +38,7 @@ ${AFTER}
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${parts.style}</style>
 <main id="page" data-of="${nameOf(markdown)}">
-${html}</main>
+${tidy(html)}</main>
 ${math ? `<style id="math">${parts.math(html)}</style>\n` : ''}<script type="text/plain" id="start">${toBase64(deflateSync(strToU8(start), { level: 9 }))}</script>
 <script type="text/plain" id="maker">${parts.maker}</script>
 <script>${parts.opener}</script>

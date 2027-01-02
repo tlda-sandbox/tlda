@@ -78,6 +78,19 @@ export function outgoing(note, { id, own = [] } = {}) {
   return { markdown: (head.length ? ['---', ...head, '---', ''].join(end) : '') + (front || !head.length ? '' : end) + body, pictures }
 }
 
+/** `markdown` with its pictures shown from `addresses`, by the names they have in it. */
+export const withPictures = (markdown, addresses) => aroundCode(markdown, text => text
+  .replace(/(!\[[^\]]*\]\(\s*<?)([^\s<>)]+)/g, (all, before, name) => addresses.has(name) ? before + addresses.get(name) : all)
+  .replace(/(<img\b[^>]*?\bsrc=)(["'])(.*?)\2/gi, (all, before, quote, name) => addresses.has(name) ? before + quote + addresses.get(name) + quote : all))
+
+/** A note's ID, from where its source is: the same each time, and no telling where that is from it. */
+export async function noteId(address) {
+  const place = new URL(address, 'http://tlda.invalid'), path = `${place.pathname}?${place.searchParams.get('path') || ''}`
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`note\0${path}`)))
+  const letters = '23456789abcdefghjkmnpqrstuvwxyz'
+  return [...hash.slice(0, 8)].map(byte => letters[byte % letters.length]).join('').replace(/^(.{4})/, '$1-')
+}
+
 /** The ID of the note a text is from, when its line is still there. */
 export const idIn = markdown => /^note:[ \t]*([\w-]+)[ \t]*$/m.exec(FRONTMATTER.exec(markdown.trimStart())?.[0] || '')?.[1] ?? null
 

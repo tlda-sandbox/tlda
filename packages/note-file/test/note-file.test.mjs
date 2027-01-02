@@ -2,7 +2,8 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { isNoteFile, readNoteFile, toBase64, writeNoteFile } from '../file.mjs'
 import { idIn, leftOver, outgoing } from '../outgoing.mjs'
-import { buildNoteFileParts, withMath } from '../parts.mjs'
+import { withMath } from '../fonts.mjs'
+import { buildNoteFileParts } from '../parts.mjs'
 import { note, own, photo, plot } from './example.mjs'
 
 const parts = withMath(await buildNoteFileParts())
