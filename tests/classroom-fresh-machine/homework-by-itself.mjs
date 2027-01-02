@@ -43,9 +43,9 @@ const args = ['--password-store=basic', `--remote-debugging-port=${port}`, ...(p
 const child = app.endsWith('.app') ? spawn('open', ['-na', app, '--args', ...args], { stdio: 'inherit' }) : spawn(app, args, { stdio: 'ignore', detached: process.platform !== 'win32' })
 
 let browser, page
-for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null) }
+for (let i = 0; i < 300 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null) }
 if (!browser) { console.log('Positron never opened.'); process.exit(1) }
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 300; i++) {
   page = browser.contexts().flatMap(context => context.pages()).find(candidate => candidate.url().includes('workbench'))
   if (page && await page.locator('.tabs-container .tab').count().catch(() => 0)) break
   await sleep(500)
@@ -92,7 +92,26 @@ for (const [i, chunk] of wanted.entries()) {
   await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
   const pressed = Date.now()
   await page.keyboard.press(`${command}+Shift+Enter`)
-  if (!i) { await until(async () => !/no session running/.test(await page.locator('.part.panel').innerText().catch(() => '')), 60_000); await sleep(10_000) }
+  if (!i) {
+    // A slow computer may not have found R yet, and then the key starts nothing.
+    // So it is pressed again, as a person would, and last of all Start Session.
+    const idle = async () => /no session running/i.test(await page.locator('.part.panel').innerText().catch(() => ''))
+    let presses = 1
+    for (; !await until(async () => !await idle(), 45_000) && presses < 5; presses++) {
+      await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
+      await page.keyboard.press(`${command}+Shift+Enter`)
+    }
+    if (await idle()) {
+      await page.locator('.part.panel').getByText('Start Session').click()
+      await sleep(8000)
+      await shot('2-start-session')
+      console.log('  Start Session offers:', (await page.locator('.quick-input-widget').innerText().catch(() => 'nothing')).replace(/\s+/g, ' ').slice(0, 400))
+      report(false, `R starts when a chunk is run, pressed ${presses} times`)
+      process.exit(1)
+    }
+    if (presses > 1) console.log(`  R started only after Run was pressed ${presses} times.`)
+    await sleep(10_000)
+  }
   await sleep(3000)
   const marker = path.join(done, String(i)).replaceAll('\\', '/')
   await ask(`writeLines(getwd(), "${marker}")`)
