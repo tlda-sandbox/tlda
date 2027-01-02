@@ -1108,8 +1108,10 @@ test('ink on typed words is handed in with the words, follows them, and fits a p
   // Rubbed out, it is out of the Library as well.
   await pickPen(page)
   await bring(on(page).locator('#ans-exr-one'))
-  const left = await inkOn(page).first().boundingBox()
   await page.locator('[data-testid="tools.select"]').click()
+  // It has only just come off its words, and may still be on its way to its own place.
+  let left = await inkOn(page).first().boundingBox()
+  assert.ok(await until(async () => { const was = left; await sleep(600); left = await inkOn(page).first().boundingBox(); return Math.abs(was.y - left.y) < 1 && Math.abs(was.x - left.x) < 1 }))
   await stroke(page, [[left.x + left.width / 2, left.y + left.height / 2]])
   await page.keyboard.press('Delete')
   assert.ok(await until(async () => await inkOn(page).count() === 0 && (await kept()).length === 0), 'it is still in the Library')
