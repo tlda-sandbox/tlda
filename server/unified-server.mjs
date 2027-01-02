@@ -236,6 +236,7 @@ import { createStaticPublicationRouter } from './lib/static-publication-router.m
 import { approvedReaderOrigins, classroomPasskeyDeployment, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin } from './lib/classroom-reader-session.mjs'
 import { privatePageCapturePolicy, privatePageIdentityHeaders } from './lib/private-page-policy.mjs'
 import { copyAttachmentsToUploadDir } from './lib/chat-attachment-store.mjs'
+import { createEmailNoticeSender } from './lib/hosted-email-notice.mjs'
 import { applyEmailPolicyDelivery, createEmailNotificationTransport, createSmtpTransport, startImapReceiver } from './lib/email-notification-transport.mjs'
 import { buildRuntimeStatus } from './lib/runtime-status.mjs'
 import { previewWatchFailure } from './lib/preview-integration.mjs'
@@ -4774,6 +4775,24 @@ const startAgy = agyProcessStart(sendDaemonEphemeral, (agentId, { workspaceId, c
 const cloudMachineWake = serverRuntimeConfig.cloudMachines ? createCloudMachineWake({ machines: serverRuntimeConfig.cloudMachines, fleetStore, queueCli: cloudCliQueue, startAgy,
   tell: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata) }) : null
 const studentProject = studentProjects(classroomStore)
+const emailRuntimeConfig = (() => {
+  const configured = serverRuntimeConfig.email
+  if (!configured) return null
+  const password = process.env[configured.transport.passwordEnv]
+  const replySecret = configured.inbound && process.env[configured.replySecretEnv]
+  const inboundPassword = configured.inbound && process.env[configured.inbound.passwordEnv]
+  if (!password || (configured.inbound && (!replySecret || !inboundPassword))) {
+    throw new Error(`server.yaml email is configured but one or more named secret environment variables are absent`)
+  }
+  // Like the hosted credentials, out of the processes this one starts.
+  for (const name of [configured.transport.passwordEnv, configured.inbound && configured.replySecretEnv, configured.inbound?.passwordEnv]) if (name) delete process.env[name]
+  return {
+    ...configured,
+    attachmentRoot: RESOLVED_UPLOAD_DIR,
+    transport: { ...configured.transport, password },
+    ...(configured.inbound ? { replySecret, inbound: { ...configured.inbound, password: inboundPassword, pollIntervalMs: parseDurationMs(configured.inbound.pollInterval) } } : {}),
+  }
+})()
 const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serverRuntimeConfig.hostedEvents, {
   studentProject,
   environment: hostedEnvironment,
@@ -4791,6 +4810,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
   },
   onWorkers: createHostedWorkers({ fleetStore, retire: (id, reason) => markAgentDeadAndRetire(id, reason), changed: id => broadcastState(id) }),
   sendChat: (payload, options) => dispatchInternalChat(payload, options),
+  sendEmail: emailRuntimeConfig && createEmailNoticeSender({ account: emailRuntimeConfig.account, transport: createSmtpTransport(emailRuntimeConfig.transport) }),
   queueCli: cloudCliQueue,
   attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
   documents: createHostedDocuments({ serverUrl: getServerUrl(), configDir: CONFIG_DIR,
@@ -4810,6 +4830,7 @@ const hostedEventsReady = hostedEvents ? hostedEvents.rehydrate()
   .then(({ restored }) => { if (restored) console.log(`[hosted-events] restored ${restored} owner-label binding(s) from the store`) })
   .catch(error => console.warn(`[hosted-events] owner-label restore failed: ${error?.message || error}`)) : null
 if (hostedEvents) hostedEvents.startRenewalSweep()
+if (hostedEvents) hostedEventsReady.then(() => hostedEvents.startEmailSweep())
 // The message broker: how agents are notified (docs/messaging-broker.md).
 // Connected after listen: an unreachable broker must not hold up startup. Until it
 // connects, a notification is held (heldNotifications) and released once it
@@ -5105,24 +5126,7 @@ app.post('/api/voice/whisper/stop', requireOperatorWrite, async (req, res) => {
 // wss://voice.<tailnet>.ts.net), handed to the client so its audio socket does not terminate on this
 // machine and therefore does not die when this machine is deployed. Absent means the browser uses the
 // same-origin proxy, which is the route that ships today.
-const emailRuntimeConfig = (() => {
-  const configured = serverRuntimeConfig.email
-  if (!configured) return null
-  const replySecret = process.env[configured.replySecretEnv]
-  const password = process.env[configured.transport.passwordEnv]
-  const inboundPassword = process.env[configured.inbound.passwordEnv]
-  if (!replySecret || !password || !inboundPassword) {
-    throw new Error(`server.yaml email is configured but one or more named secret environment variables are absent`)
-  }
-  return {
-    ...configured,
-    attachmentRoot: RESOLVED_UPLOAD_DIR,
-    replySecret,
-    transport: { ...configured.transport, password },
-    inbound: { ...configured.inbound, password: inboundPassword, pollIntervalMs: parseDurationMs(configured.inbound.pollInterval) },
-  }
-})()
-const emailNotifications = emailRuntimeConfig ? createEmailNotificationTransport(emailRuntimeConfig, {
+const emailNotifications = emailRuntimeConfig?.inbound ? createEmailNotificationTransport(emailRuntimeConfig, {
   transport: createSmtpTransport(emailRuntimeConfig.transport),
   getEvent: (id) => fleetStore.getEventById(id),
   getAgent: (id) => fleetStore.getAgent(id),

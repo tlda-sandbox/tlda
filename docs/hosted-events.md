@@ -190,8 +190,9 @@ files are present and forwards the matching bearer token to `/mcp/hosted`.
   Changing them applies to existing chats at the next restart.
 - Marking an agent dead ends its key permanently and frees its place.
 
-A chat has no event subscription, so a message cannot start a turn in it. Every
-tool result other than `inbox` says when the chat has unread mail.
+A chat has no event subscription, so a message cannot start a turn in it, unless
+[an email does](#email-for-web-chats). Every tool result other than `inbox` says
+when the chat has unread mail.
 
 The key appears in the chat's transcript. It keeps chats apart; it is not a
 security boundary, because anyone holding the bearer token can log in or
@@ -202,6 +203,52 @@ On a Mac role, `tlda config apply --only imac-role` adds this binding alone,
 installs `TLDA_CHAT_LOGIN_TOKEN` (64 lowercase hex digits, from the apply's
 environment) for the testing server only, edits the binding's permissions and
 limit in place, and removes the binding and token together.
+
+### Email for web chats
+
+Gemini can start a task when an email arrives. So a connector can name one address
+that is told when one of its chats has mail:
+
+```yaml
+chatLogin:
+  prefix: gemini
+  email: owner+tlda@example.com
+```
+
+It is off unless set. The server sends from its own account:
+
+```yaml
+email:
+  account: agents@example.com
+  transport:
+    kind: smtp
+    host: smtp.example.com
+    port: 465
+    secure: true
+    username: agents@example.com
+    passwordEnv: TLDA_EMAIL_PASSWORD
+```
+
+On a Mac role the password is the file `config/secrets/TLDA_EMAIL_PASSWORD` (mode 600).
+
+The email has the subject `[tlda] <agent's name>` and the text "You have mail in
+tlda." It never carries the message, its sender or a key. The task it starts calls
+`reattach` with that name, reads `inbox`, answers with `chat` and then calls
+`ack_inbox`.
+
+- A chat gets one email however many messages arrive, and no other until it has
+  acknowledged the mail that the email was about.
+- If that mail is still unread after two hours, the server sends one more. After
+  that, only newer mail sends another, at least two hours after the last one.
+- A chat that called a tool in the last five minutes is at work and gets no email,
+  since a second run would take the agent away from the first. If mail is still
+  unread once it has stopped, the email goes then.
+- Mail older than a day sends nothing, and neither does mail this chat may not read.
+- Each unread message records the email sent about it (`email_notice` in its
+  metadata). Nothing else is kept, so a restart changes nothing.
+
+The mail server's acceptance does not prove that a task started. That is known only
+when the chat logs in.
 
 ### Public front door
 

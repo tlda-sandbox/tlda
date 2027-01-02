@@ -463,6 +463,8 @@ const STARTER_SERVER_YAML = `# tlda server settings. The file itself is required
 # Optional per-server email notification transport. Addresses are private
 # server identity metadata: agents still address fleet identities, never raw
 # email addresses. Secrets remain in environment variables named here.
+# account and transport alone are enough for a web chat's chatLogin.email
+# (docs/hosted-events.md). The rest is for people who read and answer by email.
 # email:
 #   account: agents@example.com
 #   replyDomain: example.com

@@ -7456,6 +7456,22 @@ export class FleetStore {
     return recent ? page.reverse() : page;
   }
 
+  // What an emailed web chat has unread from `since` on, and the last email sent
+  // about any of it. An email about mail that has since been read no longer counts.
+  emailNoticeState(agentId, since) {
+    const path = `$.email_notice."${agentId}"`;
+    const rows = this.db.prepare(`SELECT e.id, json_extract(e.metadata, ?) AS notice FROM recipients r JOIN events e ON e.id = r.event_id
+      WHERE r.agent_id = ? AND r.read = 0 AND r.timestamp >= ? ORDER BY e.id DESC`).all(path, agentId, since);
+    const last = rows.map(row => row.notice && { ...JSON.parse(row.notice), event_id: row.id }).filter(Boolean)
+      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0] || null;
+    return { newestUnreadId: rows[0]?.id ?? null, last };
+  }
+
+  recordEmailNotice(agentId, { event_id: eventId, at, tries, state }) {
+    return this.db.prepare(`UPDATE events SET metadata = json_patch(COALESCE(metadata, '{}'), ?) WHERE id = ?`)
+      .run(JSON.stringify({ email_notice: { [agentId]: { at, tries, state } } }), eventId).changes === 1;
+  }
+
   getInboxDeliveryCount(agentId, options = null) {
     const since = typeof options === 'string' ? options : options?.since || null;
     if (since) return this._getInboxDeliveryCountSince.get(agentId, since).c;

@@ -6,6 +6,7 @@ import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, o
 import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-event-webhook.mjs'
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
+import { createHostedEmailNotice } from './hosted-email-notice.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-output.mjs'
 import { leanBuildTool } from '../../shared/lean-build.mjs'
@@ -71,7 +72,7 @@ export function subscriptionSetupNotice(recipientId) {
   ].join('\n')
 }
 
-export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, log = null }) {
+export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, sendEmail = null, log = null }) {
   validateHostedEventsConfig(config)
   const bindings = new Map(), tokens = new Map(), inflight = new Map(), mutations = new Map()
   const ownAgents = async binding => {
@@ -208,7 +209,10 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (method !== 'tools/call' || ['login', 'reattach'].includes(params.name) || (explicit && params.name === 'hosted_binding')) return discovery
       const sessionKey = params.arguments?.session_key
       const chat = chatSession(login, sessionKey)
-      if (chat && await allowed(chat)) return { binding: chat, discoveryBindings: [chat], fingerprint: null }
+      if (chat && await allowed(chat)) {
+        emailNotice.atWork(chat.recipientId)
+        return { binding: chat, discoveryBindings: [chat], fingerprint: null }
+      }
       // Recorded as a denial, but answered as a tool result (toolResultBody):
       // the chat can act on it, and a 403 would read as a broken connector.
       deny(sessionKey === undefined ? 'missing-chat-session' : 'unknown-chat-session')
@@ -695,9 +699,35 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     renewalTimer = null
   }
 
+  // The address of whoever owns the chats of this connector, when email starts them.
+  const emailFor = binding => binding?.chatSession && sendEmail ? bindings.get(binding.loginRecipientId)?.chatLogin?.email : undefined
+  const emailNotice = createHostedEmailNotice({ fleetStore, send: options => sendEmail(options), readableUnread: binding => chatPolicy.countReadableUnread(binding), now, log })
+  // Mail left unread, mail that came while a chat was at work, and mail from
+  // before a restart. Asks the same question a new message does.
+  async function emailUnread() {
+    for (const binding of [...bindings.values()]) {
+      const to = emailFor(binding)
+      if (to && await allowed(binding)) await emailNotice.notify(binding, to)
+    }
+  }
+  let emailTimer = null
+  function startEmailSweep(intervalMs = 60_000) {
+    if (emailTimer || !sendEmail || !config.bindings.some(entry => entry.chatLogin?.email)) return
+    let running = false
+    const look = () => {
+      if (running) return
+      running = true
+      emailUnread().catch(error => log?.warn?.(`[hosted-email] looking for unread mail failed: ${error?.message || error}`)).finally(() => { running = false })
+    }
+    look()
+    emailTimer = setInterval(look, intervalMs)
+    emailTimer.unref?.()
+  }
+
   async function notify(recipientId, source = {}) {
     const binding = bindings.get(recipientId)
     if (!binding) return { ok: false, delivered: false, reason: 'not-a-hosted-recipient' }
+    if (emailFor(binding)) return await allowed(binding) ? emailNotice.notify(binding, emailFor(binding)) : { ok: false, delivered: false, reason: 'recipient-not-allowed' }
     if (binding.claudeCloud) return await allowed(binding) ? await notifyCloud(binding, source) : { ok: false, delivered: false, reason: 'recipient-not-allowed' }
     const ids = [...new Set(source.sourceEventIds || [source.sourceEventId])].filter(Number.isSafeInteger)
     const subscriptions = await active(binding)
@@ -780,6 +810,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     }
   }
   async function loggedIn(chat, sessionKey, resumed) {
+    emailNotice.atWork(chat.recipientId)
     const agent = await fleetStore.getAgent(chat.recipientId)
     const value = { recipient_id: chat.recipientId, name: agent?.friendly_name ?? null, session_key: sessionKey, resumed,
       unread_count: await chatPolicy.countReadableUnread(chat) }
@@ -814,7 +845,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   const messageHostedTools = new Set(['inbox', 'ack_inbox', 'attachment', 'reply'])
-  return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep,
+  return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud || emailFor(bindings.get(id)) ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep, emailUnread, startEmailSweep,
     tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => (tool.name !== 'reply' || !binding.fleetChat) && (chatPolicy.mode(binding) !== 'none' || !messageHostedTools.has(tool.name))), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
       .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
       .map(tool => {

@@ -1,0 +1,150 @@
+// A web chat that an email starts: when one is sent, when it is not, and what it says.
+import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { after, test } from 'node:test'
+import { createHostedEvents } from './hosted-events.mjs'
+import { createEmailNoticeSender } from './hosted-email-notice.mjs'
+import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
+import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
+
+const root = mkdtempSync(join(tmpdir(), 'tlda-hosted-email-notice-'))
+process.env.TLDA_CONFIG_DIR = root
+writeFileSync(join(root, 'server.yaml'), '{}\n')
+const { FleetStoreClient } = await import('./fleet-store-client.mjs')
+after(() => rmSync(root, { recursive: true, force: true }))
+
+const token = randomBytes(32).toString('hex'), connector = 'fleet:gemini-connector', OWNER = 'owner+tlda@example.com'
+const MINUTE = 60_000, HOUR = 60 * MINUTE
+const config = (chatLogin = {}) => ({ namespace: 'n', callbackOrigins: [], bindings: [{ recipientId: connector, hostedThreadId: 'gemini', tokenEnv: 'TOK', initializeClient: true,
+  chatLogin: { prefix: 'gemini', email: OWNER, ...chatLogin }, chatMessages: 'all', chatMessagesSince: '2026-12-22T00:00:00Z', fleetRead: true, fleetChat: { mode: 'local' } }] })
+
+async function setup(t, { chatLogin, sendEmail } = {}) {
+  const store = new FleetStoreClient(join(root, randomBytes(5).toString('hex') + '.db'), { taskDoc: false })
+  t.after(() => store.close())
+  await store.upsertAgent({ id: 'fleet:peer', friendly_name: 'peer', dead: false, human: false })
+  const f = { store, clock: Date.now(), emails: [], warnings: [] }
+  f.start = async () => {
+    f.service = createHostedEvents(config(chatLogin), { fleetStore: store, studentProject: () => false, environment: { TOK: token }, now: () => f.clock, log: { warn: line => f.warnings.push(line) },
+      sendEmail: sendEmail === null ? null : async email => { f.emails.push(email); await sendEmail?.() } })
+    await f.service.rehydrate()
+    f.holders = await f.service.authenticateOwner('Bearer ' + token)
+  }
+  f.call = async (name, args = {}) => {
+    const { binding } = await f.service.resolveRequest(f.holders, null, 'tools/call', { name, arguments: args })
+    return (await f.service.toolResult(binding, name, args)).structuredContent
+  }
+  // Mail arrives as in the real dispatcher: stored, then notified.
+  f.mail = async (to, text = 'hi') => {
+    const { id } = await store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to, text, timestamp: new Date(f.clock).toISOString(), unread: true }, { notify: false })
+    return f.service.notify(to, { sourceEventId: Number(id) })
+  }
+  f.read = async key => {
+    const { messages, fetched_receipt } = await f.call('inbox', { session_key: key })
+    await f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids: messages.map(message => message.id) })
+  }
+  await f.start()
+  f.chat = await f.call('login')
+  f.clock += 10 * MINUTE
+  return f
+}
+
+test('a message sends one email that names the agent and nothing else, and no second until it is read', async t => {
+  const f = await setup(t), { recipient_id: id, name, session_key: key } = f.chat
+  assert.equal(await f.service.hasRoute(id), true)
+  const first = await Promise.all([f.mail(id, 'the secret plan'), f.mail(id, 'more')])
+  assert.ok(first.every(result => result.ok && result.channel === 'email' && result.delivered === false))
+  assert.deepEqual(f.emails, [{ to: OWNER, agent: name }])
+  f.clock += MINUTE
+  assert.equal((await f.mail(id)).status, 'already-emailed')
+  await f.service.emailUnread()
+  assert.equal(f.emails.length, 1)
+  await f.read(key)
+  f.clock += 10 * MINUTE
+  await f.service.emailUnread()
+  assert.equal(f.emails.length, 1, 'nothing unread, nothing sent')
+  await f.mail(id)
+  assert.equal(f.emails.length, 2, 'new mail after reading sends again')
+})
+
+test('unread for two hours: one more by itself, then only for newer mail', async t => {
+  const f = await setup(t), id = f.chat.recipient_id
+  await f.mail(id)
+  f.clock += 2 * HOUR - MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 1)
+  f.clock += MINUTE; await f.start(); await f.service.emailUnread()
+  assert.equal(f.emails.length, 2, 'also across a restart')
+  f.clock += 5 * HOUR; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2, 'no third for the same mail')
+  await f.mail(id)
+  assert.equal(f.emails.length, 3)
+})
+
+test('a chat at work is left alone, and emailed once it has stopped', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.call('inbox', { session_key: key })
+  assert.equal((await f.mail(id)).status, 'chat-at-work')
+  f.clock += 4 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 0)
+  f.clock += 2 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 1)
+})
+
+test('mail from days ago, mail the chat may not read, and a retired chat send nothing', async t => {
+  const f = await setup(t), id = f.chat.recipient_id
+  await f.store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to: id, text: 'old', timestamp: new Date(f.clock - 30 * HOUR).toISOString(), unread: true }, { notify: false })
+  await f.service.emailUnread()
+  assert.equal(f.emails.length, 0)
+  const { id: amend } = await f.store.insertEventRecord({ type: 'amend', from: 'fleet:peer', to: id, text: 'x', timestamp: new Date(f.clock).toISOString(), unread: true,
+    metadata: { amends: Number((await f.store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to: 'fleet:peer', text: 'before', timestamp: '2026-12-01T00:00:00.000Z' }, { notify: false })).id) } }, { notify: false })
+  // The old message above is readable, so read it first: what is left is only the amendment.
+  const { messages, fetched_receipt } = await f.call('inbox', { session_key: f.chat.session_key })
+  assert.equal(messages.some(message => message.id === Number(amend)), false)
+  await f.call('ack_inbox', { session_key: f.chat.session_key, fetched_receipt, event_ids: messages.map(message => message.id) })
+  f.clock += 10 * MINUTE
+  assert.match((await f.service.notify(id, { sourceEventId: Number(amend) })).reason, /no-mail-this-chat-can-read/)
+  await f.mail(id); f.emails.length = 0
+  await f.store.markDead(id)
+  f.clock += 3 * HOUR; await f.service.emailUnread()
+  assert.equal(f.emails.length, 0)
+})
+
+test('a refused email is reported, and tried once more two hours later', async t => {
+  const f = await setup(t, { sendEmail: async () => { throw new Error('SMTP 550: no') } }), id = f.chat.recipient_id
+  const result = await f.mail(id)
+  assert.deepEqual([result.ok, result.reason], [false, 'the email was not sent: SMTP 550: no'])
+  assert.match(f.warnings[0], /was not sent/)
+  assert.equal(f.warnings.join().includes(OWNER), false, 'no address in the log')
+  f.clock += HOUR; await f.service.emailUnread()
+  assert.equal(f.emails.length, 1)
+  f.clock += HOUR; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2)
+})
+
+test('without an address, nothing changes', async t => {
+  const f = await setup(t, { chatLogin: { email: undefined } }), id = f.chat.recipient_id
+  assert.equal(await f.service.hasRoute(id), false)
+  assert.equal((await f.mail(id)).ok, false)
+  await f.service.emailUnread()
+  assert.equal(f.emails.length, 0)
+})
+
+test('the address is one plain address, and needs an account to send from', () => {
+  for (const email of ['', 'a', 'a@b.c, d@e.f', 'a@b.c\nBcc: d@e.f', '<a@b.c>', 5]) assert.throws(() => validateHostedEventsConfig(config({ email })), /one plain address/)
+  const email = { account: 'agents@example.com', transport: { kind: 'smtp', host: 'smtp.example.com', port: 465, secure: true, username: 'agents@example.com', passwordEnv: 'TLDA_EMAIL_PASSWORD' } }
+  assert.doesNotThrow(() => validateServerConfigTopLevel({ email, hostedEvents: config() }))
+  assert.throws(() => validateServerConfigTopLevel({ hostedEvents: config() }), /needs the server's "email" account/)
+  assert.throws(() => validateServerConfigTopLevel({ email: { ...email, replyDomain: 'example.com' } }), /replySecretEnv/)
+})
+
+test('the email itself: the agent in the subject, no message text, no way to add a header', async () => {
+  const sent = []
+  await createEmailNoticeSender({ account: 'agents@example.com', transport: { send: async mail => { sent.push(mail) } } })({ to: OWNER, agent: 'chat-a\r\nBcc: x@example.com' })
+  const [head, body] = sent[0].raw.split('\r\n\r\n')
+  assert.equal(body, 'You have mail in tlda.')
+  assert.deepEqual(head.split('\r\n').map(line => line.split(':')[0]), ['From', 'To', 'Subject', 'Date', 'Message-ID', 'MIME-Version', 'Content-Type'])
+  assert.match(head, /^Subject: \[tlda\] chat-a Bcc: x@example\.com$/m)
+  assert.deepEqual([sent[0].envelopeFrom, sent[0].to], ['agents@example.com', OWNER])
+})

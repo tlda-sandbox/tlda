@@ -190,9 +190,12 @@ async function readSmtpReply(socket) {
       else resolve({ code, text })
     }
     const onError = (error) => { cleanup(); reject(error) }
-    const cleanup = () => { socket.off('data', onData); socket.off('error', onError) }
+    const onClose = () => onError(new Error('the mail server closed the connection'))
+    const cleanup = () => { socket.off('data', onData); socket.off('error', onError); socket.off('close', onClose) }
+    if (socket.destroyed) return onClose()
     socket.on('data', onData)
     socket.on('error', onError)
+    socket.on('close', onClose)
   })
 }
 
@@ -211,7 +214,8 @@ export function createSmtpTransport(config, { connect = null } = {}) {
         ? await connect(config)
         : await new Promise((resolve, reject) => {
           const s = tls.connect({ host: config.host, port: config.port, servername: config.host }, () => resolve(s))
-          s.once('error', reject)
+          s.on('error', reject)
+          s.setTimeout(30_000, () => s.destroy(new Error('the mail server stopped answering')))
         })
       try {
         await readSmtpReply(socket)

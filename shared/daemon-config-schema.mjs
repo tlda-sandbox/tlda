@@ -569,7 +569,10 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
     const allowed = ['account', 'replyDomain', 'replySecretEnv', 'transport', 'inbound', 'identities']
     const extra = Object.keys(config.email).filter(key => !allowed.includes(key))
     if (extra.length) throw new Error(`${label}: email supports only ${allowed.join(', ')}; unknown key(s): ${extra.join(', ')}`)
-    for (const key of ['account', 'replyDomain', 'replySecretEnv']) {
+    // Sending alone needs only the account and its transport. The rest is for
+    // people who read and answer their mail by email, and comes together.
+    const answers = ['replyDomain', 'replySecretEnv', 'inbound', 'identities'].some(key => config.email[key] !== undefined)
+    for (const key of ['account', ...(answers ? ['replyDomain', 'replySecretEnv'] : [])]) {
       if (typeof config.email[key] !== 'string' || !config.email[key].trim()) {
         throw new Error(`${label}: email.${key} must be a nonempty string`)
       }
@@ -585,24 +588,29 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
     for (const key of ['username', 'passwordEnv']) {
       if (typeof config.email.transport[key] !== 'string' || !config.email.transport[key].trim()) throw new Error(`${label}: email.transport.${key} must be a nonempty string`)
     }
-    if (!isRecord(config.email.inbound)) throw new Error(`${label}: email.inbound must be an object`)
-    const inboundAllowed = ['kind', 'host', 'port', 'secure', 'username', 'passwordEnv', 'pollInterval']
-    const inboundExtra = Object.keys(config.email.inbound).filter(key => !inboundAllowed.includes(key))
-    if (inboundExtra.length) throw new Error(`${label}: email.inbound supports only ${inboundAllowed.join(', ')}; unknown key(s): ${inboundExtra.join(', ')}`)
-    if (config.email.inbound.kind !== 'imap') throw new Error(`${label}: email.inbound.kind must be "imap"`)
-    if (typeof config.email.inbound.host !== 'string' || !config.email.inbound.host.trim()) throw new Error(`${label}: email.inbound.host must be a nonempty string`)
-    validatePositiveInteger(config.email.inbound.port, 'email.inbound.port', label)
-    if (config.email.inbound.secure !== true) throw new Error(`${label}: email.inbound.secure must be true`)
-    for (const key of ['username', 'passwordEnv']) {
-      if (typeof config.email.inbound[key] !== 'string' || !config.email.inbound[key].trim()) throw new Error(`${label}: email.inbound.${key} must be a nonempty string`)
-    }
-    if (!parseDurationMs(config.email.inbound.pollInterval)) throw new Error(`${label}: email.inbound.pollInterval must be a duration with a unit`)
-    if (!isRecord(config.email.identities)) throw new Error(`${label}: email.identities must be a private identity-to-contact map`)
-    for (const [identity, contact] of Object.entries(config.email.identities)) {
-      if (!identity.startsWith('fleet:') || !isRecord(contact) || typeof contact.address !== 'string' || !contact.address.includes('@') || contact.verified !== true) {
-        throw new Error(`${label}: email identity ${JSON.stringify(identity)} must be { address, verified: true }`)
+    if (answers) {
+      if (!isRecord(config.email.inbound)) throw new Error(`${label}: email.inbound must be an object`)
+      const inboundAllowed = ['kind', 'host', 'port', 'secure', 'username', 'passwordEnv', 'pollInterval']
+      const inboundExtra = Object.keys(config.email.inbound).filter(key => !inboundAllowed.includes(key))
+      if (inboundExtra.length) throw new Error(`${label}: email.inbound supports only ${inboundAllowed.join(', ')}; unknown key(s): ${inboundExtra.join(', ')}`)
+      if (config.email.inbound.kind !== 'imap') throw new Error(`${label}: email.inbound.kind must be "imap"`)
+      if (typeof config.email.inbound.host !== 'string' || !config.email.inbound.host.trim()) throw new Error(`${label}: email.inbound.host must be a nonempty string`)
+      validatePositiveInteger(config.email.inbound.port, 'email.inbound.port', label)
+      if (config.email.inbound.secure !== true) throw new Error(`${label}: email.inbound.secure must be true`)
+      for (const key of ['username', 'passwordEnv']) {
+        if (typeof config.email.inbound[key] !== 'string' || !config.email.inbound[key].trim()) throw new Error(`${label}: email.inbound.${key} must be a nonempty string`)
+      }
+      if (!parseDurationMs(config.email.inbound.pollInterval)) throw new Error(`${label}: email.inbound.pollInterval must be a duration with a unit`)
+      if (!isRecord(config.email.identities)) throw new Error(`${label}: email.identities must be a private identity-to-contact map`)
+      for (const [identity, contact] of Object.entries(config.email.identities)) {
+        if (!identity.startsWith('fleet:') || !isRecord(contact) || typeof contact.address !== 'string' || !contact.address.includes('@') || contact.verified !== true) {
+          throw new Error(`${label}: email identity ${JSON.stringify(identity)} must be { address, verified: true }`)
+        }
       }
     }
+  }
+  if (!config.email && config.hostedEvents?.bindings?.some?.(binding => binding?.chatLogin?.email)) {
+    throw new Error(`${label}: chatLogin.email needs the server's "email" account to send from`)
   }
   // A malformed slot list is refused at load rather than at mint. An agent that
   // comes up with no subscriptions is silent — nothing wakes it and the sender

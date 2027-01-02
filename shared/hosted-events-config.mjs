@@ -113,8 +113,9 @@ export function validateHostedEventsConfig(config) {
       throw new Error('hostedEvents chatMessages "own" requires chatExcludedAgentsFile')
     }
     if (binding.chatLogin !== undefined) {
-      exact(binding.chatLogin, ['maxAgents', 'prefix'], 'chatLogin policy')
-      const { maxAgents, prefix } = binding.chatLogin
+      exact(binding.chatLogin, ['maxAgents', 'prefix', 'email'], 'chatLogin policy')
+      const { maxAgents, prefix, email } = binding.chatLogin
+      if (email !== undefined && (typeof email !== 'string' || !/^[^\s@<>"(),:;]+@[^\s@<>"(),:;]+\.[^\s@<>"(),:;]+$/.test(email))) throw new Error('hostedEvents chatLogin.email must be one plain address')
       if (maxAgents !== undefined && (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 1000)) throw new Error('hostedEvents chatLogin.maxAgents must be 1..1000 (default 50)')
       if (prefix !== undefined && !CHAT_LOGIN_PREFIXES.includes(prefix)) throw new Error(`hostedEvents chatLogin.prefix must be one of ${CHAT_LOGIN_PREFIXES.join(', ')}`)
       if (['claudeCloud', 'openaiCloud', 'paperAssistant', 'leanBuildProjects'].some(key => binding[key] !== undefined)) throw new Error('hostedEvents chatLogin requires a plain binding, without claudeCloud, openaiCloud, paperAssistant or leanBuildProjects')
