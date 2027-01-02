@@ -577,8 +577,8 @@ the paper prints them:
   as not printed, and so do both sides of an `\if`, unless the paper declares and sets that
   switch itself (`\newif\ifdraft`, `\drafttrue`).
 
-Each quote is for one use: if Lean assumes `Bounded f` and `Bounded g`, quote the paper for
-each. For a definition that assumes more than the paper prints, say what it adds, and the
+Each quote is for one use: if Lean assumes `Bounded f` and `Bounded g`, quote a
+passage for each. For a definition that assumes more than the paper prints, say what it adds, and the
 column warns of that: `-- hypothesis: Bounded — a bounded class — adds: every function in
 it is measurable`. Nothing checks that the definition means what the words say, or that
 the words are a premise of the statement and not its conclusion.

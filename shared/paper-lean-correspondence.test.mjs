@@ -718,7 +718,7 @@ ${said.map(line => `-- hypothesis: ${line}\n`).join('')}theorem small (i : IID) 
 
   // Words that stand in the source and aren't sure to be printed count nowhere,
   // also not in the statement itself.
-  const hidden = ['\\newcommand{\\unused}{Every f is measurable.}', '\\newcommand*\\unused[1][x]{Every f is measurable.}', '\\def\\unused#1{Every f is measurable.}', '\\iffalse Every f is measurable. \\fi',
+  const hidden = ['\\newcommand{\\unused}{Every f is measurable.}', '\\providecommand{\\unused}{Every f is measurable.}', '\\renewcommand{\\unused}{Every f is measurable.}', '\\newcommand*\\unused[1][x]{Every f is measurable.}', '\\def\\unused#1{Every f is measurable.}', '\\iffalse Every f is measurable. \\fi',
     '\\ifdraft \\ifx a b c \\fi Every f is measurable. \\else d \\fi', '\\begin{comment} Every f is measurable. \\end{comment}', '% Every f is measurable.\n']
   const bounded = text => small(['Bounded — Every f is measurable'], text).Bounded.role
   for (const words of hidden) {
@@ -748,7 +748,7 @@ test('one quote speaks for one thing a hypothesis is assumed of', () => {
   const two = '(e : Bounded 1) (f : Bounded (1 + 1))'
   assert.equal(bounded('(e : Bounded 1)', '$f$ is bounded').role, 'printed')
   assert.equal(bounded('(e : Bounded 1) (f : Bounded  1)', '$f$ is bounded').role, 'printed')
-  for (const said of [['$f$ is bounded'], ['$f$ is bounded', '$f$ is bounded']])
+  for (const said of [['$f$ is bounded'], ['$f$ is bounded', '$f$ is bounded'], ['$f$ is bounded', '$f$~is  bounded'], ['$f$ is bounded', 'bounded'], ['is bounded', '$f$ is bounded and']])
     assert.deepEqual([bounded(two, ...said).role, bounded(two, ...said).unquoted], ['hypothesis', { uses: 2, quotes: 1 }])
   assert.equal(bounded(two, '$f$ is bounded', '$g$ is bounded').role, 'printed')
 })

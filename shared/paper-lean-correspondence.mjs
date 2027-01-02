@@ -109,7 +109,7 @@ function scanStructure(text) {
 
 const blankRanges = (text, ranges) => ranges.reduce((out, [start, end]) => out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, '\0') + out.slice(end), text)
 
-const DEFINES = /\\(?:(?:re|provide)?newcommand|(?:re)?newenvironment|(?:New|Renew|Provide|Declare)Document(?:Command|Environment)|DeclareRobustCommand|DeclareMathOperator|[egx]?def)(?![A-Za-z])\*?/g
+const DEFINES = /\\(?:(?:re)?newcommand|providecommand|(?:re)?newenvironment|(?:New|Renew|Provide|Declare)Document(?:Command|Environment)|DeclareRobustCommand|DeclareMathOperator|[egx]?def)(?![A-Za-z])\*?/g
 
 /** The branches TeX doesn't print, or may not. A switch the paper declares and
  * sets itself (`\newif\ifarxiv`, `\arxivtrue`) says which; for any other \if both
@@ -200,10 +200,22 @@ function leanUses(text, name) {
   return uses.size
 }
 
-/** Where `words` stand in `text`, whole words only and however the lines break; -1 if nowhere. */
+/** Where `words` stand in `text`, whole words only and however the lines break: [start, end], or null. */
 function placeOfWords(text, words) {
   const pattern = words.trim().split(/[\s~]+/).filter(Boolean).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s~]+')
-  return pattern && /\p{L}/u.test(words) ? text.search(new RegExp(`(?<![\\p{L}\\p{N}\\\\])${pattern}(?![\\p{L}\\p{N}])`, 'u')) : -1
+  const match = pattern && /\p{L}/u.test(words) && new RegExp(`(?<![\\p{L}\\p{N}\\\\])${pattern}(?![\\p{L}\\p{N}])`, 'u').exec(text)
+  return match ? [match.index, match.index + match[0].length] : null
+}
+
+/** How many of these passages stand apart: one quoted twice, or in part, is one. */
+function separatePassages(passages) {
+  let count = 0, last = null
+  for (const passage of [...passages].sort((a, b) => a.target.localeCompare(b.target) || a.end - b.end)) {
+    if (last && passage.target === last.target && passage.start < last.end) continue
+    count++
+    last = passage
+  }
+  return count
 }
 
 const REF = /\\(ref|cref|Cref|eqref|autoref|labelcref|crefrange|Crefrange|cpageref)\*?\s*\{([^{}]+)\}(?:\s*\{([^{}]+)\})?/g
@@ -690,7 +702,11 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // where only a reader can say whether they hold for this item.
   const running = new Map()
   const printedWords = (item, words) => {
-    if (item.anchor) return placeOfWords(item.words, words) < 0 ? null : { words }
+    const found = (at, target, more) => ({ said: { words, ...more }, passage: { target, start: at[0], end: at[1] } })
+    if (item.anchor) {
+      const at = placeOfWords(item.words, words)
+      return at && found(at, item.target)
+    }
     const own = targets.find(t => t.target === item.target)
     for (const t of [own, ...targets.filter(t => t !== own && t.format !== 'qmd')]) {
       if (!running.has(t.target)) {
@@ -699,9 +715,10 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         running.set(t.target, { linear, printed, text: runningText(printed) })
       }
       const { linear, printed, text } = running.get(t.target)
-      if (t === own && placeOfWords(printed.slice(item.range.start, item.range.end), words) >= 0) return { words }
+      const here = t === own && placeOfWords(printed.slice(item.range.start, item.range.end), words)
+      if (here) return found(here.map(at => at + item.range.start), t.target)
       const at = placeOfWords(text, words)
-      if (at >= 0) return { words, elsewhere: sourcePosition(linear, at, t.read) }
+      if (at) return found(at, t.target, { elsewhere: sourcePosition(linear, at[0], t.read) })
     }
     return null
   }
@@ -763,10 +780,12 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         // each for one thing the theorem says the hypothesis of.
         const places = role === 'hypothesis' ? usedIn.get(d.name) || [] : [], quoted = places.flatMap(place => place.quotes)
         if (!quoted.length) return found
-        const printed = quoted.map(h => printedWords(item, h.words)), adds = quoted.flatMap(h => h.adds ? [h.adds] : [])
-        if (!printed.every(Boolean)) return { ...found, notPrinted: quoted.filter((h, i) => !printed[i]).map(h => h.words) }
-        const short = places.find(place => new Set(place.quotes.map(h => h.words)).size < place.uses)
-        if (short) return { ...found, printed, unquoted: { uses: short.uses, quotes: new Set(short.quotes.map(h => h.words)).size } }
+        const placed = quoted.map(h => printedWords(item, h.words)), adds = quoted.flatMap(h => h.adds ? [h.adds] : [])
+        if (!placed.every(Boolean)) return { ...found, notPrinted: quoted.filter((h, i) => !placed[i]).map(h => h.words) }
+        const printed = placed.map(p => p.said)
+        const passages = place => separatePassages(place.quotes.map(h => placed[quoted.indexOf(h)].passage))
+        const short = places.find(place => passages(place) < place.uses)
+        if (short) return { ...found, printed, unquoted: { uses: short.uses, quotes: passages(short) } }
         return { ...found, role: adds.length ? 'stronger' : printed.some(p => p.elsewhere) ? 'elsewhere' : 'printed', printed, ...(adds.length ? { adds } : {}) }
       })
     // Each under the structure that declares it, not the block's first declaration.
