@@ -125,7 +125,7 @@ test('bound eyes open by the setting, close on leaving, and never press the link
 // next tap lands on something it treats as clickable, so a tap elsewhere has to
 // close the preview by itself.
 function boundTouch(mode = 'click') {
-  const m = load('<p><a id="a" href="/x">task</a></p><div id="preview"><span id="inside">preview</span></div><div id="elsewhere">log</div><textarea id="composer"></textarea>', mode)
+  const m = load('<p><a id="a" href="/x">task</a></p><p><a id="b" href="/y">other</a></p><div id="preview"><span id="inside">preview</span></div><div id="elsewhere">log</div><textarea id="composer"></textarea>', mode)
   m.insertPreviewEyes(m.root, 'a[href]')
   const calls = []
   // The surface's own leave path: a press inside its preview keeps it.
@@ -169,6 +169,21 @@ test('a tap on the eye opens its preview, though the chat sends no click after a
     assert.deepEqual(t.calls.filter(c => c[0] === 'open'), [])
     t.unbind()
   }
+})
+
+test('after a tap on a second eye, the first one leaving closes nothing', () => {
+  const t = boundTouch('hover')
+  const first = t.eye, second = t.$('b').previousElementSibling
+  let left = 0
+  first.addEventListener('mouseleave', () => left++)
+  t.tap(first)
+  t.tap(second)
+  assert.deepEqual(t.calls.filter(c => c[0] === 'open'), [['open', 'a'], ['open', 'b']])
+  t.calls.length = 0
+  t.m.fire(first, 'mouseout')
+  first.dispatchEvent(new t.m.dom.window.MouseEvent('mouseleave'))
+  assert.deepEqual([t.calls, left], [[], 0])
+  t.unbind()
 })
 
 test('a tap outside the eye closes the open preview; a tap inside the preview keeps it', () => {

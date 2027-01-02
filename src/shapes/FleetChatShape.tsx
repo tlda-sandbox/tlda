@@ -5525,6 +5525,8 @@ function FleetChatInner({
       // Dismissed: gone now, whatever a phone still counts as hovered.
       if (dismiss) {
         document.querySelector('.chip-hover-popover')?.remove()
+        // Its preview may be in the viewer, which leaves a press on another eye to us.
+        if (!related?.closest('.annotation-viewer')) dispatchManagedAnnotationViewerHide()
         return
       }
       const leaveSeq = chipHoverSeq
