@@ -32,8 +32,8 @@ function cellLabels(element) {
 function readItems(parent, { sourceIds, sourceClasses }, items = []) {
   for (const element of parent.children) {
     if (element.matches(SKIP)) continue
-    // Around figures side by side, the caption of them all is a paragraph of the source.
-    if (element.tagName === 'FIGURE' && element.querySelector('.quarto-layout-row')) {
+    // In a box with an ID, and around figures side by side, the caption is a paragraph of the source.
+    if (element.tagName === 'FIGURE' && (element.querySelector('.quarto-layout-row') || sourceIds.has(element.parentElement?.id))) {
       readItems(element, { sourceIds, sourceClasses }, items)
       const caption = element.querySelector(':scope > figcaption')
       if (caption) items.push({ kind: 'paragraph', element: caption, ...readWords(caption) })
