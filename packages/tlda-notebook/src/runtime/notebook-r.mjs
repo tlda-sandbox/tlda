@@ -239,7 +239,7 @@ export function createNotebookR(setupByQuestion, {
       return webR
     } catch (error) {
       webR.close?.()
-      throw error
+      throw new Error(NO_R, { cause: error })
     }
   }
 

@@ -278,7 +278,8 @@ async function sumOf(file) {
 
 /**
  * The R packages posted beside the page's own R runtime, when the course posts
- * them. `posted` is where the public copy is, for a page that checks its `sha256`.
+ * them. `posted` is where the public copy is, for a page that checks both sums: its
+ * own list may be newer by then than the one it was told of.
  */
 async function pageSharedImage(page, site) {
   const runtime = page && /<script\b[^>]*\bsrc=["']([^"']*\/)live-runtime\.js["']/i.exec(page.html)?.[1]
@@ -286,9 +287,24 @@ async function pageSharedImage(page, site) {
   const folder = posix.join(posix.dirname(page.relPage), runtime)
   try {
     const here = resolveContainedPath(page.rootDir, folder), found = await findSharedImageInDir(here)
-    return found && site ? { ...found, posted: `${site}/book/${folder}`, sha256: await sumOf(join(here, found.dataFile)) } : found
+    return found && site ? { ...found, posted: `${site}/book/${folder}`, sha256: await sumOf(join(here, found.dataFile)), metadataSha256: await sumOf(join(here, found.metadataFile)) } : found
   }
   catch { return null }
+}
+
+const checkedPages = new Map()
+/**
+ * A homework's page, refused if it shows a solution or teaching notes. Each file of
+ * the page asks for this, so it is read and checked again only when it has changed.
+ */
+async function readCheckedPage(file, label) {
+  const { ctimeMs, mtimeMs, size, ino } = await stat(file), version = [ctimeMs, mtimeMs, size, ino].join()
+  const known = checkedPages.get(file)
+  if (known?.version === version) return known.html
+  const html = await readFile(file, 'utf8')
+  assertCleanStudentPage(html, label)
+  checkedPages.set(file, { version, html })
+  return html
 }
 
 /**
@@ -330,8 +346,7 @@ export async function resolveAssignmentHandoutPage(assignment, {
         const rootDir = outcome.filePath.endsWith(suffix)
           ? outcome.filePath.slice(0, -suffix.length).replace(/[/\\]+$/, '')
           : dirname(outcome.filePath)
-        const html = await readFile(outcome.filePath, 'utf8')
-        assertCleanStudentPage(html, `${assignment.id}:${relPage}`)
+        const html = await readCheckedPage(outcome.filePath, `${assignment.id}:${relPage}`)
         return { rootDir, relPage, html, stem, source: 'delivery-cache' }
       }
     }
@@ -349,8 +364,7 @@ export async function resolveAssignmentHandoutPage(assignment, {
       let full
       try { full = resolveContainedPath(candidate.rootDir, candidate.rel) } catch { continue }
       if (existsSync(full) && statSync(full).isFile()) {
-        const html = await readFile(full, 'utf8')
-        assertCleanStudentPage(html, `${assignment.id}:${candidate.rel}`)
+        const html = await readCheckedPage(full, `${assignment.id}:${candidate.rel}`)
         return { rootDir: candidate.rootDir, relPage: candidate.rel, html, stem, source: 'publication' }
       }
     }
@@ -369,8 +383,7 @@ export async function resolveAssignmentHandoutPage(assignment, {
       let full
       try { full = resolveContainedPath(rootDir, relPage) } catch { continue }
       if (existsSync(full) && statSync(full).isFile()) {
-        const html = await readFile(full, 'utf8')
-        assertCleanStudentPage(html, `${assignment.id}:${relPage}`)
+        const html = await readCheckedPage(full, `${assignment.id}:${relPage}`)
         return { rootDir, relPage, html, stem, source: 'handout-project' }
       }
     }

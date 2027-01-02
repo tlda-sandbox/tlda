@@ -401,6 +401,14 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       })
       assert.equal(leakedRes.status, 500)
 
+      // A page that was fine is looked at again once it has changed.
+      const bootPage = join(pubDir, 'static', 'book', 'homework', 'homework-bootstrap.html')
+      assert.equal((await visit('/page/homework/homework-bootstrap.html', aliceToken)).status, 200)
+      writeFileSync(bootPage, leakedHtml)
+      assert.equal((await visit('/page/homework/homework-bootstrap.html', aliceToken)).status, 500)
+      writeFileSync(bootPage, rHtml)
+      assert.equal((await visit('/page/homework/homework-bootstrap.html', aliceToken)).status, 200)
+
       // Case 1: Ordinary {r} homework — unrun edit survives reopen, stale save returns 409
       const bootSrcRes = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
         headers: { 'x-tlda-student-token': aliceToken },

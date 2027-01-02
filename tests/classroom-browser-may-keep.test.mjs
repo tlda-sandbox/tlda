@@ -12,6 +12,7 @@ import { createClassroomBackend } from '../server/classroom-app.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const qmd = '---\ntitle: Beds\n---\n\n::: {#exr-one .callout-exercise}\nCount.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n'
+const sum = text => createHash('sha256').update(text).digest('hex')
 const box = (kind, id) => `<div id="${id}" class="callout callout-${kind}"><div class="callout-header"></div><div class="callout-body"></div></div>`
 
 test('a browser keeps what is the same for everybody, and nothing of a studentâ€™s', async t => {
@@ -35,7 +36,7 @@ test('a browser keeps what is the same for everybody, and nothing of a studentâ€
   const page = '/classroom/assignments/hw/draft/page', api = '/api/classroom/assignments/hw/draft'
 
   const source = await (await get(`${api}/source`)).json()
-  assert.deepEqual(source.sharedImage, { dataFile: 'class.data.gz', metadataFile: 'class.js.metadata', posted: 'https://class.example/pic/static/book/site_libs/live/', sha256: createHash('sha256').update('packages').digest('hex') })
+  assert.deepEqual(source.sharedImage, { dataFile: 'class.data.gz', metadataFile: 'class.js.metadata', posted: 'https://class.example/pic/static/book/site_libs/live/', sha256: sum('packages'), metadataSha256: sum('{}') })
 
   const packages = await get(`${page}/site_libs/live/class.data.gz`)
   assert.deepEqual([packages.status, packages.headers.get('cache-control')], [200, 'private, no-cache'])
