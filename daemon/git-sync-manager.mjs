@@ -32,7 +32,7 @@ import { overleafCheckout } from '../shared/overleaf-checkout.mjs'
 const defaultExecFile = promisify(execFileCb)
 const watchSourceTree = (root, onChange) => fs.watch(root, { recursive: true, persistent: true }, onChange)
 
-export function createRuntimeSourceWatcher({ sourceDir, watchedMembers, membersReady = () => true, note, watch = watchSourceTree, discoverMembers = null, onDiscoveryError = () => {} }) {
+export function createRuntimeSourceWatcher({ sourceDir, watchedMembers, membersReady = () => true, note, onTreeEvent = null, watch = watchSourceTree, discoverMembers = null, onDiscoveryError = () => {} }) {
   const pending = new Set()
   let discovering = false
   const discover = () => {
@@ -52,6 +52,7 @@ export function createRuntimeSourceWatcher({ sourceDir, watchedMembers, membersR
   }
   return watch(sourceDir, (_eventType, filename) => {
     if (filename == null) {
+      onTreeEvent?.()
       note(watchedMembers.values().next().value || path.join(sourceDir, '__tlda_ambiguous_source_event__'))
       return
     }
@@ -60,6 +61,7 @@ export function createRuntimeSourceWatcher({ sourceDir, watchedMembers, membersR
     // Retain its edits until recovery derives that membership; Git's own
     // writes must never feed the edit cluster back into itself.
     const relative = path.relative(sourceDir, file).split(path.sep)
+    if (!relative.includes('.git')) onTreeEvent?.()
     if (watchedMembers.has(file) || (!membersReady() && !relative.includes('.git'))) note(file)
     else if (discoverMembers && !relative.includes('..') && !relative.includes('.git')) {
       // The recursive parent subscription also reports a newly created checks
@@ -176,7 +178,7 @@ export function describeRecoveryProbeFailure({ project, sourceDir, error, observ
     + `(recovery probe failed at ${when}): ${detail}`
 }
 
-export function createGitSyncManager({ bindingsFile, daemonId, server, token = null, log = console, watch = watchSourceTree, execFile: rawExecFile = defaultExecFile, createProjectSync = createGitProjectSync, remoteUrlFor = null, quietMs = 250, recoverySweepMs = 1500, recoveryBackoffBaseMs = RECOVERY_BACKOFF_BASE_MS, recoveryBackoffCapMs = RECOVERY_BACKOFF_CAP_MS, fetchViewing = null, ownsSourceDir = null, onProposalSubmitted = null, onDocumentsDropped = async () => {}, onSyncRefused = async () => {}, onSyncChanged = async () => {}, onSourceStartupWarning = async () => {}, onRemotePublishFailed = async () => {}, addDocumentRoot = null, resolveProposalActor = null, preserveAcceptedBuildTree = false, automaticEdits = true, followSandboxRename = launchSandboxRename, recoveryOperation = 'unknown', syncRefusalReminderMs = SYNC_REFUSAL_REMINDER_MS, branchRefusalAfterMs = 60_000 } = {}) {
+export function createGitSyncManager({ bindingsFile, daemonId, server, token = null, log = console, watch = watchSourceTree, execFile: rawExecFile = defaultExecFile, createProjectSync = createGitProjectSync, remoteUrlFor = null, quietMs = 250, recoverySweepMs = 1500, recoveryBackoffBaseMs = RECOVERY_BACKOFF_BASE_MS, recoveryBackoffCapMs = RECOVERY_BACKOFF_CAP_MS, fetchViewing = null, ownsSourceDir = null, onProposalSubmitted = null, onDocumentsDropped = async () => {}, onSyncRefused = async () => {}, onSyncChanged = async () => {}, onSourceStartupWarning = async () => {}, onRemotePublishFailed = async () => {}, addDocumentRoot = null, resolveProposalActor = null, preserveAcceptedBuildTree = false, automaticEdits = true, followSandboxRename = launchSandboxRename, installSandboxPush: installSandboxPushImpl = installSandboxPush, recoveryOperation = 'unknown', syncRefusalReminderMs = SYNC_REFUSAL_REMINDER_MS, branchRefusalAfterMs = 60_000 } = {}) {
   if (!bindingsFile || !daemonId || !server) throw new Error('bindingsFile, daemonId, and server are required')
   const recordSourceTiming = createSourceTimingLog(log)
 
@@ -281,6 +283,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
   let syncedOnce = false
   const repositoryStarts = new Map()
   const repositoryRecoveries = new Map()
+  const sandboxPushReady = new Set()
+  const knownServerHeads = new Map()
+  const pendingStartupHeads = new Map()
+  const activeRegistrations = new Set()
+  const normalizeSha = value => typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value.trim()) ? value.trim().toLowerCase() : null
   // Lifetime tokens only; the bindings file remains the source of current data.
   const bindingGenerations = new Map()
   const bindingGeneration = Symbol('binding generation')
@@ -418,15 +425,22 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       return fs.promises.realpath(commonDir)
     })
     const identifiedAt = performance.now()
-    return serializeRepository(repositoryStarts, repository, async () => {
+    let preparingAt
+    let repositoryReadyAt
+    await serializeRepository(repositoryStarts, repository, async () => {
       assertCurrentStart(item, reservation)
-      const preparingAt = performance.now()
-      const runtime = await initialize(item, reservation, { startedAt, identifiedAt, preparingAt })
-      runtime.repository = repository
-      return runtime
+      preparingAt = performance.now()
+      await ensureRepo(item, repository)
+      repositoryReadyAt = performance.now()
     }, runStartup, {
       bypass: reservation.interactive,
       onWaiter: promote => reservation.registerPromoter(promote),
+    })
+    return runStartup(async () => {
+      assertCurrentStart(item, reservation)
+      const runtime = await initialize(item, reservation, { startedAt, identifiedAt, preparingAt, repositoryReadyAt })
+      runtime.repository = repository
+      return runtime
     })
   }
 
@@ -741,8 +755,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     return enclosingRepositoryError(item.project, root, path.dirname(dotGit))
   }
 
-  async function ensureRepo(item) {
-    const repository = itemRepository(item.project, item.sourceDir)
+  async function ensureRepo(item, repository = null) {
+    const repositoryInfo = itemRepository(item.project, item.sourceDir)
     if (preserveAcceptedBuildTree) fs.mkdirSync(item.sourceDir, { recursive: true })
     const root = checkoutIdentity(item.sourceDir)
     const nested = enclosingRepository(item)
@@ -757,12 +771,12 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
     if (roomNeedsRepo) await initHere()
     try {
-      if (repository) {
+      if (repositoryInfo) {
         const { stdout } = await execFile('git', ['rev-parse', '--path-format=absolute', '--git-common-dir'], { cwd: item.sourceDir, encoding: 'utf8' })
-        if (stdout.trim() !== repository.common) throw new Error(`Git reported ${stdout.trim()} instead of ${repository.common}.`)
+        if (stdout.trim() !== repositoryInfo.common) throw new Error(`Git reported ${stdout.trim()} instead of ${repositoryInfo.common}.`)
       } else await execFile('git', ['rev-parse', '--git-dir'], { cwd: root })
     } catch (error) {
-      if (repository) throw repository.refuse(error.message)
+      if (repositoryInfo) throw repositoryInfo.refuse(error.message)
       if (initialized || fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) throw error
       await initHere()
     }
@@ -795,8 +809,13 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       }
       await reportSourceStartupWarning(item, `Git configuration failed: ${error.message}; config lock ${lockDescription}; continuing watcher startup`)
     }
-    try { await installSandboxPush(item.sourceDir) } catch (error) {
-      await reportSourceStartupWarning(item, `Sandbox branch push hook installation failed: ${error.message}; continuing watcher startup`)
+    if (!repository || !sandboxPushReady.has(repository)) {
+      try {
+        await installSandboxPushImpl(item.sourceDir)
+        if (repository) sandboxPushReady.add(repository)
+      } catch (error) {
+        await reportSourceStartupWarning(item, `Sandbox branch push hook installation failed: ${error.message}; continuing watcher startup`)
+      }
     }
   }
 
@@ -870,9 +889,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
 
-  async function initialize(item, reservation, { startedAt, identifiedAt, preparingAt }) {
-    await ensureRepo(item)
-    const repositoryReadyAt = performance.now()
+  async function initialize(item, reservation, { startedAt, identifiedAt, preparingAt, repositoryReadyAt }) {
     assertCurrentStart(item, reservation)
     let runtime
     const sync = createProjectSync({
@@ -1015,10 +1032,24 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     async function noticeSyncChanged() {
       await onSyncChanged({ project: item.project, sourceDir: item.sourceDir })
     }
+    let watchEventSeq = 0
+    let membersWalkSeq = -1
+    let lastCaptureFiles = null
     async function refreshWatchedMembers() {
+      const seqAtStart = watchEventSeq
+      if (typeof sync.watchedMembersWithCapture === 'function') {
+        const { watchFiles, captureFiles } = await sync.watchedMembersWithCapture()
+        const next = new Set(watchFiles.map(file => path.join(item.sourceDir, file)))
+        watchedMembers.clear()
+        for (const file of next) watchedMembers.add(file)
+        lastCaptureFiles = captureFiles
+        membersWalkSeq = seqAtStart
+        return
+      }
       const next = new Set((await sync.watchedMembers()).map(file => path.join(item.sourceDir, file)))
       watchedMembers.clear()
       for (const file of next) watchedMembers.add(file)
+      membersWalkSeq = seqAtStart
     }
     // Named so `start()` can run it once, below. It is the ONE settle path:
     // the watcher reaches it through the debouncer, and startup reaches it
@@ -1171,7 +1202,8 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         sourceDir: item.sourceDir,
         watchedMembers,
         membersReady: () => watchedMembers.size > 0,
-        note: file => cluster.note(file),
+        note: file => { watchEventSeq++; cluster.note(file) },
+        onTreeEvent: () => { watchEventSeq++ },
         discoverMembers: async files => {
           const found = await sync.discoverSourceMembers(files.map(file => path.relative(item.sourceDir, file)))
           return runtimeIsActive(runtime) ? found.map(file => path.join(item.sourceDir, file)) : []
@@ -1192,8 +1224,11 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           }
         },
         onStaged: () => {
-          if (runtimeIsActive(runtime)) cluster.note(watchedMembers.values().next().value
-            || path.join(item.sourceDir, '__tlda_staged_index__'), 'index')
+          if (runtimeIsActive(runtime)) {
+            watchEventSeq++
+            cluster.note(watchedMembers.values().next().value
+              || path.join(item.sourceDir, '__tlda_staged_index__'), 'index')
+          }
         },
       })
       indexWatcher.on('error', error => {
@@ -1257,25 +1292,45 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           // recover() threw, which it did on every restart for a proposal the
           // server will never take. The refusal is still raised after it.
           let recoverError = null
+          let recovered = null
+          const knownServerHead = knownServerHeads.get(item.project) || null
           try {
-            const recovered = await sync.recover({ explicitOperation: recoveryOperation })
+            recovered = await sync.recover({ explicitOperation: recoveryOperation, ...(knownServerHead ? { knownServerHead } : {}) })
             revision = recovered?.revision || null
           } catch (error) {
             recoverError = error
           }
           if (!runtimeIsActive(runtime)) { cancelled = true; return }
-          await refreshWatchedMembers()
+          const unchangedRecovery = recovered?.status === 'current' && !recovered?.fetchedChanged && watchEventSeq === membersWalkSeq
+          if (!unchangedRecovery) await refreshWatchedMembers()
           if (!runtimeIsActive(runtime)) { cancelled = true; return }
           // Re-derive edits made while the daemon was down: they emitted no event
           // to this watcher and were never captured at localRef for recover(). The
           // ordinary settle compares trees and captures any outstanding edit. A
           // checkout unchanged since its last proposal has none: settling it
           // anyway cost every project a full settle on every daemon start.
-          if (await sync.settledAtLastProposal?.()) log.info?.(`${item.project}: unchanged since its last proposal; no startup settle`)
-          else await settleEditCluster({ trigger: 'startup' })
+          if (typeof sync.startupSettleCheck === 'function') {
+            const captureFiles = watchEventSeq === membersWalkSeq ? lastCaptureFiles : null
+            const check = await sync.startupSettleCheck({ captureFiles })
+            if (check.status === 'settled') log.info?.(`${item.project}: unchanged since its last proposal; no startup settle`)
+            else if (check.status === 'not-on-work-branch') {
+              watchBranchRefusal()
+              log.warn(`${item.project}: proposal not accepted: not-on-work-branch`)
+            } else await settleEditCluster({ trigger: 'startup' })
+          } else if (await sync.settledAtLastProposal?.()) {
+            log.info?.(`${item.project}: unchanged since its last proposal; no startup settle`)
+          } else {
+            await settleEditCluster({ trigger: 'startup' })
+          }
           if (recoverError) throw recoverError
         })
         if (cancelled || !runtimeIsActive(runtime)) return runtime
+        const pendingHead = pendingStartupHeads.get(item.project) || null
+        if (pendingHead) {
+          if (pendingStartupHeads.get(item.project) === pendingHead) pendingStartupHeads.delete(item.project)
+          await withProjectOperation(item.project, () => applyHeadChange(runtime, pendingHead, { useSlot: false }))
+        }
+        if (!runtimeIsActive(runtime)) return runtime
         if (remoteBridge) await withProjectOperation(item.project, () => remoteBridge.poll())
         outcome = 'returned'
         return runtime
@@ -1750,9 +1805,18 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     })
   }
 
-  async function syncBindings({ prepareOnly = false, viewing = null }, progress) {
+  async function syncBindings({ prepareOnly = false, viewing = null, serverHeads = null }, progress) {
     const startedAt = Date.now()
     const failures = []
+    if (serverHeads) {
+      const entries = typeof serverHeads[Symbol.iterator] === 'function' ? serverHeads : Object.entries(serverHeads)
+      for (const [project, rev] of entries) {
+        if (!project || !rev) continue
+        const sha = normalizeSha(rev)
+        if (sha) knownServerHeads.set(project, sha)
+        if (!prepareOnly) pendingStartupHeads.set(project, sha || rev)
+      }
+    }
     // Worlds ownership still gates: a checkout mapped to another environment
     // is that daemon's, not ours. What no longer gates is presence in the
     // server's project list: a loader GET failure must not silently unwatch
@@ -1795,7 +1859,15 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         } finally { progress.opened++ }
       }
     }
-    await Promise.all(Array.from({ length: Math.min(GIT_CONCURRENCY, items.length) }, () => startNext()))
+    let releaseRegistration
+    const registrationBarrier = new Promise(resolve => { releaseRegistration = resolve })
+    activeRegistrations.add(registrationBarrier)
+    try {
+      await Promise.all(Array.from({ length: Math.min(GIT_CONCURRENCY, items.length) }, () => startNext()))
+    } finally {
+      activeRegistrations.delete(registrationBarrier)
+      releaseRegistration()
+    }
     log.info?.(`source watcher registration completed: ${prepared.length}/${items.length} eligible bindings in ${Date.now() - startedAt}ms`)
     // No recovery, proposal admission or initial remote poll belongs ahead of
     // another binding's local watcher. The daemon already runs sync() in the
@@ -1807,7 +1879,18 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
           await yieldToInteractive()
           if (closed || recoveryNext >= prepared.length) break
           const runtime = prepared[recoveryNext++]
-          try { await finishStartup(runtime) } catch (error) {
+          try {
+            await finishStartup(runtime)
+            // On a reconnect welcome (runtime.startupStarted already true),
+            // finishStartup returns immediately; still observe any head that
+            // arrived during the welcome without duplicating a cold-start run.
+            const pendingHead = pendingStartupHeads.get(runtime.item.project) || null
+            if (pendingHead && runtimeIsActive(runtime)) {
+              if (pendingStartupHeads.get(runtime.item.project) === pendingHead) pendingStartupHeads.delete(runtime.item.project)
+              await withProjectOperation(runtime.item.project, () => applyHeadChange(runtime, pendingHead, { useSlot: true }))
+            }
+          } catch (error) {
+            pendingStartupHeads.delete(runtime.item.project)
             await reportSourceStartupWarning(runtime.item, `startup recovery failed: ${error.message}`)
             failures.push(new Error(`${runtime.item.project}: ${error.message}`, { cause: error }))
           }
@@ -1823,11 +1906,65 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     }
   }
 
+  async function applyHeadChange(runtime, revision = null, { useSlot = true } = {}) {
+    if (!runtimeIsActive(runtime)) return { skipped: true, reason: 'inactive' }
+    const { item } = runtime
+    const { project } = item
+    const normalized = normalizeSha(revision)
+    if (normalized && typeof runtime.sync.isHeadCurrent === 'function' && await runtime.sync.isHeadCurrent(normalized)) {
+      if (automaticEdits && runtime.remoteBridge) await runtime.remoteBridge.publish(normalized)
+      return { ok: true, status: 'observed', revision: normalized }
+    }
+    const runWithSlot = fn => useSlot ? withGitSlot(fn) : fn()
+    if (!automaticEdits) {
+      // Persisted room text includes genuine held drafts. Neither the open
+      // cluster nor post-mirror dirt is permission to publish those bytes.
+      const result = await runWithSlot(() => runtime.sync.headChanged(revision))
+      await runtime.refreshWatchedMembers()
+      await reportHeadConflict(runtime, project, result)
+      return result
+    }
+    const result = await runWithSlot(() => runtime.cluster.serializeMirror(
+      () => runtime.sync.headChanged(revision),
+      // Ordinary settles capture tracked edits, including staged additions.
+      // Keep missed-watch recovery without arming a settle solely for
+      // untracked files that its git add -u will leave out.
+      async () => Boolean((await execFile('git', ['status', '--porcelain', '-z', '--untracked-files=no'], { cwd: item.sourceDir, encoding: 'utf8' })).stdout),
+    ))
+    await runtime.refreshWatchedMembers()
+    await reportHeadConflict(runtime, project, result)
+    // The accepted head was merged into a checkout holding its own unaccepted
+    // commit: that edit lost the race to another participant's and is now a
+    // clean rebase of it. Propose it at once, through the one settle path, as
+    // the in-app editor re-submits after a head change and as a WrongHead
+    // push already does -- not on the person's next edit, which left it
+    // unpublished and unannounced (docs/what-sync-owes.md B1, B3).
+    // The first declared root: a project has no main file.
+    const member = rootPaths(item.documentRoots)[0]
+    if (result?.ok && result.status === 'merged' && member) runtime.cluster.note(path.join(item.sourceDir, member), 'head-merged')
+    if (result?.ok && runtime.remoteBridge && revision) await runtime.remoteBridge.publish(revision)
+    return result
+  }
+
   async function headChanged(project, revision = null) {
     return operationContext.run(BACKGROUND_CONTEXT, async () => {
+      const normalized = normalizeSha(revision)
+      if (normalized) {
+        knownServerHeads.set(project, normalized)
+        pendingStartupHeads.delete(project)
+      }
+      // Do not let a burst of server head notices preempt Phase 1 watcher
+      // registration with network fetches and full startup recoveries.
+      while (activeRegistrations.size && !closed) await Promise.all([...activeRegistrations])
       const item = record(project)
       if (!item) return { skipped: true, reason: 'not-bound' }
       if (item.sourceOwner) return { skipped: true, reason: 'projection-owned', sourceOwner: item.sourceOwner }
+      const existing = runtimes.get(project)
+      if (existing && runtimeIsActive(existing) && normalized && typeof existing.sync.isHeadCurrent === 'function'
+          && await existing.sync.isHeadCurrent(normalized)) {
+        if (automaticEdits && existing.remoteBridge) await existing.remoteBridge.publish(normalized)
+        return { ok: true, status: 'observed', revision: normalized }
+      }
       // A cold source room must observe this head before publishing its retained
       // checkout. The room owner reconciles text after this mirror operation.
       let runtime
@@ -1839,34 +1976,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
         log.warn(error.message)
         return { skipped: true, reason: 'source-dir-missing', sourceDir: item.sourceDir }
       }
-      if (!automaticEdits) {
-        // Persisted room text includes genuine held drafts. Neither the open
-        // cluster nor post-mirror dirt is permission to publish those bytes.
-        const result = await withGitSlot(() => runtime.sync.headChanged(revision))
-        await runtime.refreshWatchedMembers()
-        await reportHeadConflict(runtime, project, result)
-        return result
-      }
-      const result = await withGitSlot(() => runtime.cluster.serializeMirror(
-        () => runtime.sync.headChanged(revision),
-        // Ordinary settles capture tracked edits, including staged additions.
-        // Keep missed-watch recovery without arming a settle solely for
-        // untracked files that its git add -u will leave out.
-        async () => Boolean((await execFile('git', ['status', '--porcelain', '-z', '--untracked-files=no'], { cwd: item.sourceDir, encoding: 'utf8' })).stdout),
-      ))
-      await runtime.refreshWatchedMembers()
-      await reportHeadConflict(runtime, project, result)
-      // The accepted head was merged into a checkout holding its own unaccepted
-      // commit: that edit lost the race to another participant's and is now a
-      // clean rebase of it. Propose it at once, through the one settle path, as
-      // the in-app editor re-submits after a head change and as a WrongHead
-      // push already does -- not on the person's next edit, which left it
-      // unpublished and unannounced (docs/what-sync-owes.md B1, B3).
-      // The first declared root: a project has no main file.
-      const member = rootPaths(item.documentRoots)[0]
-      if (result?.ok && result.status === 'merged' && member) runtime.cluster.note(path.join(item.sourceDir, member), 'head-merged')
-      if (result?.ok && runtime.remoteBridge && revision) await runtime.remoteBridge.publish(revision)
-      return result
+      return applyHeadChange(runtime, revision, { useSlot: true })
     })
   }
 
@@ -2348,6 +2458,9 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
     closed = true
     resumeBackgroundWaiters()
     starts.clear()
+    sandboxPushReady.clear()
+    knownServerHeads.clear()
+    pendingStartupHeads.clear()
     bindingGenerations.clear()
     if (recoveryTimer) clearInterval(recoveryTimer)
     const closing = [...runtimes.values()]

@@ -47,7 +47,7 @@ async function verifyDaemonArchiveExecution(t, documentFile) {
   const sync = options.createProjectSync({ sourceDir: directory, project: 'project', daemonId: 'daemon', bindingId: 'binding' })
   assert.deepEqual(await sync.members(), [])
   assert.ok(calls.length > 1, 'actual project Git calls reached the worker seam')
-  const ordinary = calls.find(([, args]) => args[0] === 'rev-parse')
+  const ordinary = calls.find(([, args]) => args[0] === 'for-each-ref' || args[0] === 'rev-parse')
   assert.equal(ordinary[2].timeout, 120000)
   assert.equal(ordinary[2].maxBuffer, 64 * 1024 * 1024)
   assert.equal(ordinary[2].encoding, 'utf8')

@@ -241,12 +241,13 @@ function reportInvalidProjectSourceOwners(ownerMap) {
   })
 }
 
-function applyProjectWorldOwnership(reason, viewing = null) {
+function applyProjectWorldOwnership(reason, viewing = null, serverHeads = null) {
   const projectSourceOwners = readProjectSourceEnvironmentOwners(PROJECT_WORLDS_FILE)
   reportInvalidProjectSourceOwners(projectSourceOwners)
   projects = serverProjects.filter(project => projectBelongsToEnvironment(project, ACTIVE_ENV, projectSourceOwners))
   part.tell({ projects })
-  sourceSync.sync(projects, { viewing }).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
+  sourceSync.sync(projects, { viewing, ...(serverHeads?.size ? { serverHeads } : {}) })
+    .catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
   const missing = boundProjectRetry.missing()
   log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length + missing.length} projects in ${ACTIVE_ENV}`
     + (missing.length ? `; ${missing.length} could not be read and will be tried again: ${missing.join(', ')}` : ''))
@@ -726,11 +727,23 @@ machineRpc.register({
 })
 
 // ---------- what arrives ----------
+let welcomeLoadingDepth = 0
+const welcomeHeads = new Map()
+
 async function handleServerMessage(msg) {
   if (msg.type === 'source-proposal-refused') return sourceSync.proposalRefused(msg)
   if (msg.type === 'head-changed' || msg.type === 'HeadChanged') {
+    const revision = msg.revision || msg.sourceRevision || null
+    if (welcomeLoadingDepth > 0 && msg.project && revision) {
+      // The server sends one head-changed frame per project immediately after
+      // daemon-welcome while bound project metadata is still loading. Hand them
+      // to sourceSync.sync() so Phase 1 watcher registration runs first in
+      // priority order and Phase 2 skips redundant fetches when already current.
+      welcomeHeads.set(msg.project, revision)
+      return
+    }
     try {
-      await sourceSync.headChanged(msg.project, msg.revision || msg.sourceRevision || null)
+      await sourceSync.headChanged(msg.project, revision)
     } catch (error) {
       // Interrupted by the daemon stopping, which is not a Git failure to report.
       if (part.stopping && error?.code === 'ERR_DAEMON_GIT_EXECUTOR_UNAVAILABLE' && error.reason === 'closed') return
@@ -747,20 +760,26 @@ async function handleServerMessage(msg) {
   }
   if (msg.type === 'daemon-welcome') {
     serverReady = true
-    const [metadata, viewing] = await Promise.all([
-      loadLocallyBoundProjects(),
-      fetchSourceViewing(AbortSignal.timeout(750)).catch(() => null),
-    ])
-    if (part.stopping) return
-    serverProjects = metadata
-    applyProjectWorldOwnership('daemon-welcome', viewing)
-    for (const project of msg.projects || msg.project_heads || []) {
-      const name = project.name || project.project
-      const revision = project.sourceRevision || project.revision || project.head || null
-      if (name && revision) await sourceSync.headChanged(name, revision)
+    welcomeLoadingDepth++
+    try {
+      const [metadata, viewing] = await Promise.all([
+        loadLocallyBoundProjects(),
+        fetchSourceViewing(AbortSignal.timeout(750)).catch(() => null),
+      ])
       if (part.stopping) return
+      serverProjects = metadata
+      for (const project of msg.projects || msg.project_heads || []) {
+        const name = project.name || project.project
+        const revision = project.sourceRevision || project.revision || project.head || null
+        if (name && revision && !welcomeHeads.has(name)) welcomeHeads.set(name, revision)
+      }
+      const heads = new Map(welcomeHeads)
+      welcomeHeads.clear()
+      applyProjectWorldOwnership('daemon-welcome', viewing, heads)
+      log.info(`papers-ready pid=${process.pid} projects=${projects.length}`)
+    } finally {
+      welcomeLoadingDepth--
     }
-    log.info(`papers-ready pid=${process.pid} projects=${projects.length}`)
   }
 }
 
