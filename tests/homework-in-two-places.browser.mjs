@@ -1331,6 +1331,26 @@ test('a Review that took longer than handing in does not take the receipt’s pl
   assert.equal(await one.handIns(), 1)
   await backToWork(page)
 
+  // A Review opened while it is being sent does not send it a second time.
+  let sends = 0, answer
+  const sent = new Promise(resolve => { answer = resolve })
+  await page.context().route('**/mine/upload?*', async route => { sends++; const response = await route.fetch(); await sent; await route.fulfill({ response }) })
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => sends === 1))
+  await button('.nb-review')
+  await bar.waitFor()
+  const press = bar.locator('.nb-hand-in')
+  assert.equal(await press.isDisabled(), true, 'it can be handed in twice at once')
+  await press.evaluate(node => { node.disabled = false; node.click() })
+  await sleep(1500)
+  answer()
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText())), await bar.innerText())
+  await sleep(1000)
+  assert.equal(sends, 1, 'it was sent twice')
+  assert.equal(await press.isDisabled(), false, 'it cannot be handed in again')
+  await page.context().unroute('**/mine/upload?*')
+  await backToWork(page)
+
   // Each look gives back the pictures of the one before.
   await on(page).locator('body').evaluate(body => {
     const view = body.ownerDocument.defaultView, { createObjectURL, revokeObjectURL } = view.URL
@@ -1342,6 +1362,7 @@ test('a Review that took longer than handing in does not take the receipt’s pl
   await button('.nb-review')
   await bar.waitFor()
   const first = await kept()
+  assert.ok(first > 0, 'no picture was made, so nothing is measured')
   await bar.getByRole('button', { name: 'Hand in' }).click()
   assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000))
   assert.equal(await kept(), first, 'the earlier pictures are still held')

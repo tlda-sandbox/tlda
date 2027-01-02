@@ -143,7 +143,7 @@ export async function mountNotebook({
   const retired = new Map()
   let active = null
   let last = null
-  let handInPressed = false
+  let handInPressed = false, handingIn = false
   const handInButtons = [], handInReceipts = [], reviewButtons = []
   let review = null
   // Which look at the hand-in is the newest: one that took longer does not take its place.
@@ -993,10 +993,10 @@ export async function mountNotebook({
       library.close()
       const own = { doc: host.ownerDocument }
       const title = element('span', { ...own, className: 'nb-status nb-receipt', role: 'status' }, 'What you’ll hand in')
-      const press = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
+      const press = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn(), disabled: handingIn }, 'Hand in')
       const back = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button', onclick: closeReview }, 'Back')
       const notes = element('details', { ...own, className: 'nb-review-notes' })
-      review = { here, top, title, press, notes, bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press, notes) }
+      review = { here, top, title, press, notes, urls: [], bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press, notes) }
       const link = body.querySelector('.callout-exercise a[href], p a[href]')
       if (link) review.bar.style.setProperty('--nb-link', getComputedStyle(link).color)
       host.append(review.bar)
@@ -1085,6 +1085,9 @@ export async function mountNotebook({
   }
 
   async function handIn() {
+    // One at a time, whichever button it is.
+    if (handingIn) return
+    handingIn = true
     const buttons = handInButtons, receipts = handInReceipts
     handInPressed = true
     const busy = is => buttons.forEach(button => { button.disabled = is })
@@ -1126,7 +1129,7 @@ export async function mountNotebook({
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
         : error.unreachable ? 'Not handed in. The class server isn’t answering. Your work is saved; press Hand in again when it’s back.'
           : `Not handed in. ${error.message}`)
-    } finally { busy(false) }
+    } finally { handingIn = false; busy(false) }
   }
 
   // ---- Opening and closing pieces.
