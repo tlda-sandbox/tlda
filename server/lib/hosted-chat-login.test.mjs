@@ -368,6 +368,9 @@ test('Claude and Gemini chatLogin bindings stay isolated with separate prefixes 
   const geminiTools = (await gemini.client.listTools()).tools
   assert.equal(geminiTools.find(t => t.name === 'chat').annotations.readOnlyHint, false)
   assert.equal(geminiTools.some(t => t.name === 'search' || t.name === 'tasks'), false)
+  // A tool that says nothing counts as destructive, and a careful client then refuses to
+  // read mail with it (2027-01-02). `reattach` is: it ends the key of whoever had the agent.
+  for (const { name, annotations } of geminiTools) assert.equal(annotations?.destructiveHint, name === 'reattach', name)
 })
 
 test('a chat can wait in inbox for an answer, and gets it when it comes', async t => {
