@@ -1,5 +1,5 @@
 #!/bin/sh
-# Claude's (and optionally Gemini's) way into tlda, on this computer (docs/claude-door.md).
+# Claude's (and optionally Gemini's and Muse's) way into tlda, on this computer (docs/claude-door.md).
 #   sudo /Library/tlda-claude-door/door start         open it, or take up new settings
 #   sudo /Library/tlda-claude-door/door cut           close it and end every sign-in; it stays closed
 #   sudo /Library/tlda-claude-door/door add-passkey   print a code that saves one passkey
@@ -72,20 +72,23 @@ outside() {
       echo "gemini: https://$GEMINI_NAME is not set up yet (run 'door gemini')"
     fi
   fi
+  if muse_ready; then outside_one "$MUSE_NAME" "\"resource\":\"https://$MUSE_NAME/mcp\"" || ok=1
+  elif [ -n "$MUSE_NAME" ]; then echo "muse: https://$MUSE_NAME is not set up yet (upstream_token_muse is missing: run install.sh with it in the prepared folder)"; fi
   return $ok
 }
-gemini_dns_hint() {
-  [ -n "$GEMINI_NAME" ] || return 0
+muse_ready() { [ -n "$MUSE_NAME" ] && [ -s "$ROOT/etc/upstream_token_muse" ]; }
+dns_hint() {
+  [ -n "$GEMINI_NAME$MUSE_NAME" ] || return 0
   tid=$(plutil -extract TunnelID raw -o - "$ROOT/etc/tunnel.json" 2>/dev/null) || tid=
   if [ -n "$tid" ]; then
-    echo "Cloudflare DNS (if not added yet): proxied CNAME $GEMINI_NAME -> $tid.cfargotunnel.com"
+    for name in $GEMINI_NAME $MUSE_NAME; do echo "Cloudflare DNS (if not added yet): proxied CNAME $name -> $tid.cfargotunnel.com"; done
   fi
 }
 case "$1" in
   start)
     start_parts
     echo "Open."
-    gemini_dns_hint
+    dns_hint
     for _ in $(seq "${OUTSIDE_TRIES:-12}"); do outside >/dev/null && break; sleep 5; done
     outside || true ;;
   cut) one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; }
@@ -120,7 +123,7 @@ case "$1" in
     start_parts
     one connect-gemini
     echo "Gemini entrance is open:"
-    gemini_dns_hint
+    dns_hint
     echo "  MCP URL:       https://$GEMINI_NAME/mcp"
     echo "  Client ID:     tlda-gemini"
     echo "  Client Secret: $secret"
@@ -128,7 +131,7 @@ case "$1" in
     echo "If Gemini fails at the last step on Google's side, run 'sudo /Library/tlda-claude-door/door gemini' again." ;;
   status)
     outside || true
-    gemini_dns_hint
+    dns_hint
     one status ;;
   lost-passkey) one forget-passkeys ;;
   remove)

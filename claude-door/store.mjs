@@ -20,8 +20,10 @@ export function openDoorStore(file, now = Date.now) {
     CREATE INDEX IF NOT EXISTS oauth_grant ON oauth(grant_id);
     CREATE TABLE IF NOT EXISTS oauth_gemini(model TEXT NOT NULL, id_hash TEXT NOT NULL, payload TEXT NOT NULL, grant_id TEXT, uid TEXT, expires_at INTEGER, PRIMARY KEY(model, id_hash));
     CREATE INDEX IF NOT EXISTS oauth_gemini_grant ON oauth_gemini(grant_id);
+    CREATE TABLE IF NOT EXISTS oauth_muse(model TEXT NOT NULL, id_hash TEXT NOT NULL, payload TEXT NOT NULL, grant_id TEXT, uid TEXT, expires_at INTEGER, PRIMARY KEY(model, id_hash));
+    CREATE INDEX IF NOT EXISTS oauth_muse_grant ON oauth_muse(grant_id);
   `)
-  const OAUTH_TABLES = new Map([['claude', 'oauth'], ['gemini', 'oauth_gemini']])
+  const OAUTH_TABLES = new Map([['claude', 'oauth'], ['gemini', 'oauth_gemini'], ['muse', 'oauth_muse']])
   const tableFor = visitor => {
     const table = OAUTH_TABLES.get(visitor)
     if (!table) throw new Error(`claude-door: unknown visitor "${visitor}"`)

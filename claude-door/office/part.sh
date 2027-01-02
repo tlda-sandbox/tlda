@@ -37,14 +37,16 @@ case "$part" in
   tunnel)
     id=$(plutil -extract TunnelID raw -o - "$ROOT/etc/tunnel.json" 2>/dev/null) || fail "there is no tunnel yet: run 'door address'"
     # Kept here and not at Cloudflare, so nobody there or in the account can
-    # point it at anything else. Only what Claude (and Gemini if configured)
-    # calls is passed on.
+    # point it at anything else. Only what each app calls is passed on.
     path_regex='^/(mcp|token|\.well-known/(oauth-protected-resource(/mcp)?|oauth-authorization-server|openid-configuration))$'
     {
       printf 'tunnel: %s\ncredentials-file: %s/etc/tunnel.json\ningress:\n' "$id" "$ROOT"
       printf '  - hostname: %s\n    path: %s\n    service: http://127.0.0.1:%s\n' "$DOOR_NAME" "$path_regex" "$PUBLIC_PORT"
       if [ -n "$GEMINI_NAME" ]; then
         printf '  - hostname: %s\n    path: %s\n    service: http://127.0.0.1:%s\n' "$GEMINI_NAME" "$path_regex" "$PUBLIC_PORT"
+      fi
+      if [ -n "$MUSE_NAME" ]; then
+        printf '  - hostname: %s\n    path: %s\n    service: http://127.0.0.1:%s\n' "$MUSE_NAME" "$(printf %s "$path_regex" | sed 's/(mcp|/(mcp|authorize|/')" "$PUBLIC_PORT"
       fi
       printf '  - service: http_status:404\n'
     } > "$ROOT/etc/tunnel.yml"

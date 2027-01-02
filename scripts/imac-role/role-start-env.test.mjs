@@ -13,7 +13,7 @@ import vm from 'node:vm'
 // role-stop.sh, whose pkill patterns are machine-wide.
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const start = join(checkout, 'scripts/imac-role/role-start.sh')
-const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_CHAT_LOGIN_TOKEN', 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
+const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_CHAT_LOGIN_TOKEN', 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN', 'TLDA_MUSE_CHAT_LOGIN_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
 
 function scratchRole(t, imacEnv) {
   const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'role-start-env-')))
@@ -446,7 +446,7 @@ test('the front door loop starts only with its port and credential, and inherits
   assert.deepEqual(env, { FRONT_DOOR_PORT: '5199', FRONT_DOOR_TOKEN_FILE: join(h.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176' })
   assert.ok(fs.existsSync(join(h.role, 'run/front-door.pid')), 'role-stop sees it')
 
-  // With both tokens installed, both files are passed to the front door.
+  // With every app's token installed, every file are passed to the front door.
   const both = scratchRole(t, 'IMAC_QUARTO_R=$R\nIMAC_FRONT_DOOR_PORT=5199\n')
   const bothProbe = join(both.home, 'door.log')
   const bothNode = join(both.role, 'venv/bin/node')
@@ -454,6 +454,7 @@ test('the front door loop starts only with its port and credential, and inherits
   fs.mkdirSync(join(both.role, 'config/secrets'), { recursive: true, mode: 0o700 })
   fs.writeFileSync(join(both.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), 'e'.repeat(64), { mode: 0o600 })
   fs.writeFileSync(join(both.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'f'.repeat(64), { mode: 0o600 })
+  fs.writeFileSync(join(both.role, 'config/secrets/TLDA_MUSE_CHAT_LOGIN_TOKEN'), 'a'.repeat(64), { mode: 0o600 })
   const bothResult = run(both)
   assert.equal(bothResult.status, 0, bothResult.stderr)
   const bothDeadline = Date.now() + 10000
@@ -463,6 +464,7 @@ test('the front door loop starts only with its port and credential, and inherits
     FRONT_DOOR_PORT: '5199',
     FRONT_DOOR_TOKEN_FILE: join(both.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'),
     FRONT_DOOR_GEMINI_TOKEN_FILE: join(both.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'),
+    FRONT_DOOR_MUSE_TOKEN_FILE: join(both.role, 'config/secrets/TLDA_MUSE_CHAT_LOGIN_TOKEN'),
     FRONT_DOOR_UPSTREAM: 'http://127.0.0.1:5176',
   })
 

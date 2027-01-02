@@ -1,7 +1,7 @@
-# The owner's claude.ai and gemini.google.com chats
+# The owner's claude.ai, gemini.google.com and Muse chats
 
 claude.ai connects from Anthropic's servers (and optionally gemini.google.com
-from Google's), so their chats cannot reach a tailnet address. This is the way
+from Google's, and Muse from Meta's), so their chats cannot reach a tailnet address. This is the way
 in for one person, the owner. Each visitor's chats get its own hosted connector
 (see [One agent per chat](hosted-events.md#one-agent-per-chat)) with the
 permissions of its `chatLogin` binding. A message cannot start a turn in a chat;
@@ -10,6 +10,7 @@ it sees its mail the next time it calls tlda.
 ```
 Claude's servers ──> Cloudflare ══ tunnel, opened from inside ══> tunnel ──> door ── tailnet ──> front door ──> tlda
 Gemini's servers ──> Cloudflare ══^                                            ^
+Muse's servers ────> Cloudflare ══^                                            ^
 owner's browser ── tailnet ────────────────────────────────────────────────────┘
 ```
 
@@ -34,10 +35,20 @@ discovery, `/token` and `/mcp`, chosen by the `Host` header:
   (separate from Google Cloud customer ranges), and logs refused calls, refused
   `/token` checks, and granted `/token` exchanges without ever logging codes,
   tokens, or secrets.
+- Muse's host (optional, enabled when `MUSE_NAME` and `upstream_token_muse` are
+  installed) answers calls from anywhere, because Meta publishes no addresses for
+  Muse. What keeps strangers out there is the sign-in: the return address is part of
+  the program (`MUSE_REDIRECT`), PKCE with S256 is required, and a connection needs
+  the window and the passkey. The log names each address a signed-in Muse calls from,
+  so the host can be narrowed if they turn out to be few. Muse accepts sign-in
+  addresses on the issuer's own domain only, so its `/authorize` sends the browser on
+  to the private page, and does nothing else.
 - Any other `Host` gets 404.
 
+At most 60 refusals a minute are written to the log for each host.
+
 Each visitor has its own `oidc-provider`, issuer, OAuth SQLite table (`oauth`
-for Claude, `oauth_gemini` for Gemini), upstream token (`etc/upstream_token` vs
+for Claude, `oauth_gemini` for Gemini, `oauth_muse` for Muse), upstream token (`etc/upstream_token` vs
 `etc/upstream_token_gemini`), client, return address, cookie names, and
 ten-minute connect window (`expected` vs `expected_visitor`). A token, code,
 refresh token, client, return address, IP range, or window for one visitor is
@@ -45,15 +56,19 @@ always refused at the other.
 
 The private one, published on the tailnet, serves the pages where the owner
 approves a connection with a passkey (`/auth` and `/connect/…` for Claude,
-`/gemini/auth` and `/gemini/connect/…` for Gemini), and the page that saves a
+`/gemini/auth` and `/gemini/connect/…` for Gemini, `/muse/auth` and `/muse/connect/…`
+for Muse), the page where the owner says which app to expect (`/expect`), and the page that saves a
 passkey (`/save-passkey`), which needs a one-time code printed by
 `door add-passkey`. It answers only the owner's own tailnet login, as
 `tailscale serve` reports it, so turning on Funnel for it shows a stranger
 nothing. Every connection needs a new touch, and is refused unless
-`door connect` (for Claude) or `door gemini` (for Gemini) was run in the last
-ten minutes. Each run accepts one connection for that visitor alone. A passkey
-shows that the owner was there, not that they started the connection, so
-without this an agent could start one and send the owner the link.
+the owner said in the last ten minutes which app to expect: on `/expect`, with the
+passkey, or with `door connect` (for Claude) or `door gemini` (for Gemini). Each
+time accepts one connection, for that app alone. A passkey shows that the owner was
+there, not that they started the connection, so without this an agent could start one
+and send the owner the link. `/expect` is a blank choice that no link can fill in, and
+it lists only the apps that are installed. To allow another app, or another return
+address, takes the administrator password.
 
 ## Why separate macOS users
 
@@ -105,12 +120,15 @@ deployment. Names and addresses are examples.
    - `upstream_token`, a copy of the role's `config/secrets/TLDA_CHAT_LOGIN_TOKEN`.
    - `upstream_token_gemini` (optional, for Gemini), a copy of the role's
      `config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN` (must differ from `upstream_token`).
+   - `upstream_token_muse` (optional, for Muse), a copy of the role's
+     `config/secrets/TLDA_MUSE_CHAT_LOGIN_TOKEN` (must differ from the others).
    - `door.env`:
 
    | Line | What it is |
    | --- | --- |
    | `DOOR_NAME=example.org` | The web address Claude uses: the domain bought for this, or a name directly under it. |
    | `GEMINI_NAME=gemini.example.org` | Optional. The web address Gemini uses (must differ from `DOOR_NAME`). Without it, Gemini's entrance does not exist. |
+   | `MUSE_NAME=muse.example.org` | Optional. The web address Muse uses. Without it, Muse's entrance does not exist. |
    | `PRIVATE_URL=https://mac.example-tailnet.ts.net:8447` | The sign-in page as the owner's browser opens it. Passkeys belong to this host name, so changing it means saving them again. |
    | `PRIVATE_PORT=8452` | Any free port on the Mac; the one `tailscale serve` points to. |
    | `OWNER_LOGIN=owner@example.org` | The owner's tailnet login, as `tailscale whois` shows it. The page answers nobody else. |
@@ -162,6 +180,14 @@ deployment. Names and addresses are examples.
      Gemini, press **Next**, and approve with your passkey on the tailnet.
    - If Gemini stops at the last step on Google's side, run `door gemini` again
      (press Return to keep the saved return address) and retry.
+6. **Owner (Muse, optional).**
+   - Add a **proxied CNAME** DNS record at Cloudflare pointing `<MUSE_NAME>` to
+     `<tunnel id>.cfargotunnel.com` (`door start` and `door status` print it).
+   - Open `<PRIVATE_URL>/expect`, choose Muse, and use the passkey.
+   - Within ten minutes, give Muse the address `https://<MUSE_NAME>/mcp` and the
+     client ID `tlda-muse`. There is no client secret. Approve with the passkey.
+
+To connect any of them again later, start at `<PRIVATE_URL>/expect`.
 
 ## When tlda's server moves
 
@@ -237,11 +263,13 @@ nothing starts while tlda is down.
 | Cloudflare API token | Nowhere. Typed once into `door address`. | |
 | Tunnel key | `etc/tunnel.json` | root, `_claudetunnel` |
 | Claude connector token | `etc/upstream_token`, and on tlda's server (`TLDA_CHAT_LOGIN_TOKEN`) | root, `_claudedoor` |
+| Muse connector token | `etc/upstream_token_muse`, and on tlda's server (`TLDA_MUSE_CHAT_LOGIN_TOKEN`) | root, `_claudedoor` |
 | Gemini connector token | `etc/upstream_token_gemini`, and on tlda's server (`TLDA_GEMINI_CHAT_LOGIN_TOKEN`) | root, `_claudedoor` |
 | Gemini OAuth client secret & saved return address | `etc/gemini_client_secret`, `etc/gemini_redirect` | root, `_claudedoor` |
-| Passkeys (public halves), sign-ins (`oauth` for Claude, `oauth_gemini` for Gemini), per-visitor windows (`expected`, `expected_visitor`), the one-time code | `data/door.db`; tokens and codes only as hashes | root, `_claudedoor` |
+| Passkeys (public halves), sign-ins (`oauth` for Claude, `oauth_gemini` for Gemini, `oauth_muse` for Muse), per-visitor windows (`expected`, `expected_visitor`), the one-time code | `data/door.db`; tokens and codes only as hashes | root, `_claudedoor` |
 | Claude's access token (10 minutes) and refresh token (30 days, replaced at each use) | At Anthropic | |
 | Gemini's access token (10 minutes) and refresh token (30 days, reused without rotation per Google's MCP OAuth requirement) | At Google | |
+| Muse's access token (10 minutes) and refresh token (30 days, replaced at each use) | At Meta | |
 | Settings | `etc/door.env`, `etc/tunnel.yml` | everyone on this Mac; only root can change them |
 
 ## What somebody gets by taking over

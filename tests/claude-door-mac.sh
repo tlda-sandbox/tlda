@@ -283,8 +283,26 @@ for file in etc/upstream_token_gemini etc/gemini_client_secret etc/gemini_redire
   check '*Permission denied*' "tunnel cannot read $file" sudo -u _claudetunnel cat $R/$file
 done
 check '*Sign-ins in force: 1 (Claude: 1, Gemini: 0)*Mac, saved*' 'status shows both Claude and Gemini counts' sudo $R/door status
+# Add Muse, whose return address is part of the program.
+MNAME=muse.example.org
+rm -rf "$T/prepared-muse"; cp -R "$T/prepared-gemini" "$T/prepared-muse"
+echo "MUSE_NAME=$MNAME" >> "$T/prepared-muse/door.env"
+cp "$T/prepared-muse/upstream_token_gemini" "$T/prepared-muse/upstream_token_muse"
+check '*upstream_token_muse must differ from upstream_token_gemini*' 'install refuses a token that two apps share' sudo $SRC/claude-door/office/install.sh "$T/prepared-muse"
+openssl rand -hex 32 | tr -d '\n' > "$T/prepared-muse/upstream_token_muse"
+check '*Muse address:*'"$MNAME"'*' 'install prepared folder with Muse' sudo $SRC/claude-door/office/install.sh "$T/prepared-muse"
+check '*Open.*proxied CNAME '"$MNAME"' -> *' 'start with Muse' sudo env OUTSIDE_TRIES=1 $R/door start
+check '200' 'Claude live sign-in still works with Muse installed' mcp_status "$NAME" 160.79.104.10 "$LIVE_TOK"
+check '401' 'Claude token is refused on Muse host' mcp_status "$MNAME" 203.0.113.50 "$LIVE_TOK"
+check '*"authorization_endpoint":"https://'"$MNAME"'/authorize"*' 'Muse is answered wherever it calls from' ask 203.0.113.50 /.well-known/oauth-authorization-server "$MNAME"
+check '*"resource":"https://'"$GNAME"'/mcp"*' 'Gemini still answers after Muse was added' ask 108.177.64.10 /.well-known/oauth-protected-resource/mcp "$GNAME"
+muse_path() { grep -A1 "hostname: $MNAME" $R/etc/tunnel.yml | tail -1; }; other_paths() { grep -A1 -e "hostname: $NAME" -e "hostname: $GNAME" $R/etc/tunnel.yml | grep -c authorize || true; }
+check '*(mcp|authorize|token*' 'the tunnel passes /authorize for Muse' muse_path
+check '0' 'and for nobody else' other_paths
+check '*Permission denied*' 'everyday user cannot read etc/upstream_token_muse' cat $R/etc/upstream_token_muse
+check '*Permission denied*' 'tunnel cannot read etc/upstream_token_muse' sudo -u _claudetunnel cat $R/etc/upstream_token_muse
 check '*Closed.*Ended 1 sign-in*' 'cut ends sign-ins after Gemini setup' sudo $R/door cut
-check '*tunnel: stopped*door: stopped*Sign-ins in force: 0 (Claude: 0, Gemini: 0)*' 'status after cut shows both stopped and zero sign-ins' sudo $R/door status
+check '*tunnel: stopped*door: stopped*Sign-ins in force: 0 (Claude: 0, Gemini: 0, Muse: 0)*' 'status after cut shows both stopped and zero sign-ins' sudo $R/door status
 check 'Removed from this computer.*' 'remove after Gemini setup' sudo $R/door remove
 gone 2>/dev/null > "$T/left"; check '' 'nothing of it is left after update test' cat "$T/left"
 sudo rm -rf "$OLD"

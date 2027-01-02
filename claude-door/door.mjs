@@ -1,5 +1,5 @@
-// Lets the owner's claude.ai (and optionally gemini.google.com) chats use the
-// hosted connector (docs/claude-door.md).
+// Lets the owner's claude.ai (and optionally gemini.google.com and Muse) chats
+// use the hosted connector (docs/claude-door.md).
 //
 // Two listeners, and nothing is on both:
 // - public: what each visitor's servers call, through Cloudflare and the tunnel
@@ -14,7 +14,7 @@ import http from 'node:http'
 import net from 'node:net'
 import Provider, { errors } from 'oidc-provider'
 import { base64urlEncode, verifyAuthenticationResponse, verifyRegistrationResponse, WebAuthnValidationError, WEBAUTHN_ALGORITHMS } from '../server/lib/classroom-webauthn.mjs'
-import { connectPage, PAGE_HEADERS, savePage } from './page.mjs'
+import { connectPage, expectPage, PAGE_HEADERS, savePage } from './page.mjs'
 import { GEMINI_ADDRESSES } from './gemini-addresses.mjs'
 export { GEMINI_ADDRESSES }
 
@@ -29,6 +29,12 @@ export const CLAUDE_ADDRESSES = ['160.79.104.0/21', '153.61.216.0/21']
 // Exact per-app callback URL form for Gemini custom MCP connectors.
 export const GEMINI_REDIRECT_PATTERN = /^https:\/\/oauth-redirect\.googleusercontent\.com\/r\/user_bound_custom-mcp-[A-Za-z0-9_-]+$/
 export const isValidGeminiRedirect = value => typeof value === 'string' && GEMINI_REDIRECT_PATTERN.test(value)
+
+// Where Meta's Muse takes its answers, as the makers of several servers it
+// connects to document it. Meta publishes neither this nor the addresses it
+// calls from, so its entrance cannot turn a stranger away by address.
+export const MUSE_CLIENT = 'tlda-muse'
+export const MUSE_REDIRECT = 'https://agent.meta.ai/api/hatch/oauth/callback'
 
 const OWNER = 'owner', SCOPE = 'tlda', DAY = 86400
 const MAX_BODY = 256 * 1024
@@ -54,7 +60,7 @@ function checkOrigin(name, raw) {
   return url
 }
 
-export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, ownerLogin, cookieKeys, store, addresses = CLAUDE_ADDRESSES, gemini = null, log = console.log }) {
+export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, ownerLogin, cookieKeys, store, addresses = CLAUDE_ADDRESSES, gemini = null, muse = null, refusalsAMinute = 60, log = console.log, now = Date.now }) {
   const claudePub = checkOrigin('publicUrl', publicUrl), priv = checkOrigin('privateUrl', privateUrl), front = new URL(upstream)
   if (!/^[a-f0-9]{64}$/.test(upstreamToken || '')) throw new Error('claude-door: the upstream token must be 64 lowercase hex digits')
   if (!ownerLogin) throw new Error('claude-door: the owner\'s tailnet login must be set')
@@ -78,7 +84,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     connectPrefix: '/connect',
     cookieNames: null,
     connectHint: 'Press Connect in Claude again.',
-    windowHint: 'If you just pressed Connect in Claude yourself, run "door connect" and try again.',
+    windowHint: 'If you just pressed Connect in Claude yourself, expect Claude first (see above) and try again.',
   }]
 
   if (gemini) {
@@ -114,8 +120,49 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       connectPrefix: '/gemini/connect',
       cookieNames: { session: '_gemini_session', interaction: '_gemini_interaction', resume: '_gemini_interaction_resume' },
       connectHint: 'Start connecting Gemini again.',
-      windowHint: 'If you just started connecting Gemini yourself, run "door gemini" and try again.',
+      windowHint: 'If you just started connecting Gemini yourself, expect Gemini first (see above) and try again.',
     })
+  }
+
+  if (muse) {
+    const musePub = checkOrigin('muse.publicUrl', muse.publicUrl)
+    if (specs.some(spec => spec.publicUrl.host.toLowerCase() === musePub.host.toLowerCase())) throw new Error('claude-door: Muse publicUrl must differ from the others')
+    if (!/^[a-f0-9]{64}$/.test(muse.upstreamToken || '')) throw new Error('claude-door: Muse upstream token must be 64 lowercase hex digits')
+    if (specs.some(spec => spec.upstreamToken === muse.upstreamToken)) throw new Error('claude-door: Muse upstream token must differ from the others')
+    specs.push({
+      id: 'muse',
+      label: 'Muse',
+      publicUrl: musePub,
+      clientId: MUSE_CLIENT,
+      clientSecret: null,
+      authMethods: ['none'],
+      clientAuthMethod: 'none',
+      redirectUri: MUSE_REDIRECT,
+      addresses: null,
+      upstreamToken: muse.upstreamToken,
+      rotateRefreshToken: true,
+      fixedScope: true,
+      // Muse accepts sign-in addresses on the issuer's own domain only. This one
+      // does nothing but send the browser on to the private page.
+      publicAuthorize: '/authorize',
+      clientMetadataDocumentSupported: false,
+      authPath: '/muse/auth',
+      connectPrefix: '/muse/connect',
+      cookieNames: { session: '_muse_session', interaction: '_muse_interaction', resume: '_muse_interaction_resume' },
+      connectHint: 'Start connecting Muse again.',
+      windowHint: 'If you just started connecting Muse yourself, expect Muse first (see above) and try again.',
+    })
+  }
+  for (const spec of specs) spec.windowHint = spec.windowHint.replace('(see above)', `at ${priv.origin}/expect`)
+
+  // Strangers can cause these lines, so there is a limit to how many. Each
+  // entrance has its own, or a flood at one would hide what happens at another.
+  const refusals = new Map()
+  const logRefusal = (visitor, line) => {
+    if (now() - (refusals.get(visitor)?.since ?? -Infinity) >= 60_000) refusals.set(visitor, { since: now(), count: 0 })
+    const count = ++refusals.get(visitor).count
+    if (count <= refusalsAMinute) log(line)
+    else if (count === refusalsAMinute + 1) log(`[claude-door] more refusals of ${visitor} in this minute are not written down`)
   }
 
   // The library builds its addresses from the request, so the request always
@@ -181,7 +228,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       const name = sanitizeLog(error?.error || error?.name || 'error', 64)
       const check = sanitizeLog(error?.error_detail || error?.error_description || error?.message || 'unknown', 160)
       const grantType = /^[a-z0-9_:-]{1,40}$/i.test(ctx.oidc?.params?.grant_type || '') ? ` (${ctx.oidc.params.grant_type})` : ''
-      log(`[claude-door] refused ${spec.id} /token${grantType}: ${name} — ${check}`)
+      logRefusal(spec.id, `[claude-door] refused ${spec.id} /token${grantType}: ${name} — ${check}`)
     })
     provider.on('grant.success', ctx => {
       const grantType = /^[a-z0-9_:-]{1,40}$/i.test(ctx.oidc?.params?.grant_type || '') ? ctx.oidc.params.grant_type : 'unknown'
@@ -191,7 +238,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     const oauth = provider.callback()
 
     const metadata = {
-      issuer, authorization_endpoint: `${priv.origin}${spec.authPath}`, token_endpoint: `${issuer}/token`,
+      issuer, authorization_endpoint: spec.publicAuthorize ? `${issuer}${spec.publicAuthorize}` : `${priv.origin}${spec.authPath}`, token_endpoint: `${issuer}/token`,
       response_types_supported: ['code'], response_modes_supported: ['query'], grant_types_supported: ['authorization_code', 'refresh_token'],
       token_endpoint_auth_methods_supported: spec.authMethods, code_challenge_methods_supported: ['S256'],
       scopes_supported: [SCOPE, 'offline_access'],
@@ -204,10 +251,10 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       ['/.well-known/oauth-authorization-server', metadata], ['/.well-known/openid-configuration', metadata],
     ])
     const challenge = extra => ({ 'www-authenticate': `Bearer ${extra}resource_metadata="${issuer}/.well-known/oauth-protected-resource/mcp", scope="${SCOPE}"` })
-    const allowed = new net.BlockList()
-    for (const range of spec.addresses) { const [address, bits] = range.split('/'); allowed.addSubnet(address, Number(bits), 'ipv4') }
+    const allowed = spec.addresses && new net.BlockList()
+    for (const range of spec.addresses || []) { const [address, bits] = range.split('/'); allowed.addSubnet(address, Number(bits), 'ipv4') }
 
-    return { ...spec, issuer, resource, provider, oauth, documents, challenge, allowed }
+    return { ...spec, issuer, resource, provider, oauth, documents, challenge, allowed, callers: new Set() }
   }
 
   const visitors = specs.map(buildVisitor)
@@ -230,10 +277,14 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
           : token.aud !== visitor.resource ? 'audience mismatch'
           : !token.scope?.split(' ').includes(SCOPE) ? 'missing required scope'
           : 'grant ended'
-        log(`[claude-door] refused ${visitor.id} /mcp token: ${reason}`)
+        logRefusal(visitor.id, `[claude-door] refused ${visitor.id} /mcp token: ${reason}`)
       }
       return json(res, 401, { error: 'invalid_token' }, visitor.challenge(presented ? 'error="invalid_token", ' : ''))
     }
+    // Which addresses a visitor without published ones calls from: signed in, so
+    // it is the visitor and not somebody knocking.
+    const caller = req.headers['cf-connecting-ip']
+    if (!visitor.allowed && visitor.callers.size < 100 && !visitor.callers.has(caller)) { visitor.callers.add(caller); log(`[claude-door] ${visitor.id} calls from ${caller}`) }
     if (req.method !== 'POST') return res.writeHead(405, { allow: 'POST' }).end()
     const body = await readBody(req, MAX_BODY)
     const headers = { authorization: `Bearer ${visitor.upstreamToken}`, 'content-length': body.length }
@@ -268,15 +319,18 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     // Cloudflare writes this header itself and discards one the caller sent.
     // Without it, or with two, the call did not come through Cloudflare.
     const caller = req.headers['cf-connecting-ip'] || ''
-    if (!net.isIPv4(caller) || !visitor.allowed.check(caller, 'ipv4')) {
+    if (visitor.allowed ? !net.isIPv4(caller) || !visitor.allowed.check(caller, 'ipv4') : !net.isIP(caller)) {
       const safeCaller = sanitizeLog(caller || 'missing', 64)
       const safePath = sanitizeLog(String(req.url || '/').split('?', 1)[0], 128)
-      log(`[claude-door] refused ${visitor.id} request from ${safeCaller} for ${safePath}`)
-      return json(res, 403, { error: visitor.notAllowed })
+      logRefusal(visitor.id, `[claude-door] refused ${visitor.id} request from ${safeCaller} for ${safePath}`)
+      return json(res, 403, { error: visitor.notAllowed || 'this call did not come through the tunnel' })
     }
     asOrigin(req, visitor.publicUrl)
     if (req.url === '/mcp') return mcp(visitor, req, res)
     if (req.url === '/token' && req.method === 'POST') return visitor.oauth(req, res)
+    if (visitor.publicAuthorize && req.method === 'GET' && req.url.split('?', 1)[0] === visitor.publicAuthorize) {
+      return res.writeHead(302, { location: `${priv.origin}${visitor.authPath}${new URL(req.url, visitor.publicUrl).search}`, 'cache-control': 'no-store', 'referrer-policy': 'no-referrer' }).end()
+    }
     const document = req.method === 'GET' && visitor.documents.get(req.url)
     return document ? json(res, 200, document) : json(res, 404, { error: 'not found' })
   })
@@ -297,19 +351,11 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       if (step) refuse(ended, 410)
       return res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end(ended)
     }
-    if (!step) return res.writeHead(200, PAGE_HEADERS).end(connectPage(visitor.id))
+    if (!step) return res.writeHead(200, PAGE_HEADERS).end(connectPage(visitor))
     if (!store.connectionExpected(visitor.id)) refuse(`tlda is not expecting a connection, so nothing was connected. ${visitor.windowHint} If somebody sent you this link, close it.`, 403)
     const body = await parse(req), purpose = `connect ${visitor.id} ${uid}`
-    if (step === 'options') {
-      const saved = store.passkeys()
-      if (!saved.length) refuse('No passkey is saved yet. Run "door add-passkey" first.', 409)
-      return json(res, 200, { challenge: newChallenge(purpose), rpId, userVerification: 'required', allowCredentials: saved.map(descriptor) })
-    }
-    if (!store.spendChallenge(purpose, body.challenge)) refuse('That took too long, or was already used. Try again.', 409)
-    const passkey = store.passkey(body.credential?.id)
-    if (!passkey) refuse('This passkey is not one of the saved ones.', 401)
-    const { newSignCount } = verifyAuthenticationResponse({ credential: body.credential, storedPasskey: passkey, expectedChallenge: body.challenge, expectedOrigin: priv.origin, expectedRpId: rpId, requireUserVerification: true })
-    store.usedPasskey({ ...passkey, signCount: newSignCount })
+    if (step === 'options') return askPasskey(res, purpose)
+    const passkey = checkPasskey(purpose, body)
     if (!store.spendConnection(visitor.id)) refuse('That connection was already used for another request. Nothing was connected.', 409)
     const grant = new visitor.provider.Grant({ accountId: OWNER, clientId: visitor.clientId })
     grant.addResourceScope(visitor.resource, SCOPE)
@@ -317,6 +363,34 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     const next = await visitor.provider.interactionResult(req, res, { login: { accountId: OWNER, remember: false }, consent: { grantId: await grant.save() } })
     log(`[claude-door] ${visitor.label} was connected with the passkey "${passkey.label}"`)
     return json(res, 200, { next })
+  }
+
+  const askPasskey = (res, purpose) => {
+    const saved = store.passkeys()
+    if (!saved.length) refuse('No passkey is saved yet. Run "door add-passkey" first.', 409)
+    return json(res, 200, { challenge: newChallenge(purpose), rpId, userVerification: 'required', allowCredentials: saved.map(descriptor) })
+  }
+  // Spends the challenge, and returns the saved passkey that answered it.
+  const checkPasskey = (purpose, body) => {
+    if (!store.spendChallenge(purpose, body.challenge)) refuse('That took too long, or was already used. Try again.', 409)
+    const passkey = store.passkey(body.credential?.id)
+    if (!passkey) refuse('This passkey is not one of the saved ones.', 401)
+    const { newSignCount } = verifyAuthenticationResponse({ credential: body.credential, storedPasskey: passkey, expectedChallenge: body.challenge, expectedOrigin: priv.origin, expectedRpId: rpId, requireUserVerification: true })
+    store.usedPasskey({ ...passkey, signCount: newSignCount })
+    return passkey
+  }
+
+  // The owner says, with a passkey, which app to expect. Nothing is chosen for
+  // them, by a link or otherwise, and only apps the installation allows are here.
+  async function expect(req, res, step) {
+    if (!step) return res.writeHead(200, PAGE_HEADERS).end(expectPage(visitors))
+    const body = await parse(req), visitor = visitors.find(value => value.id === body.who)
+    if (!visitor) refuse('Choose the app first.')
+    if (step === 'options') return askPasskey(res, `expect ${visitor.id}`)
+    const passkey = checkPasskey(`expect ${visitor.id}`, body)
+    store.expectConnection(10 * 60_000, visitor.id)
+    log(`[claude-door] ${visitor.label} is expected for ten minutes, with the passkey "${passkey.label}"`)
+    return json(res, 200, { said: `tlda expects ${visitor.label} for ten minutes, once. Now connect tlda in ${visitor.label}.` })
   }
 
   async function savePasskey(req, res, step) {
@@ -361,6 +435,8 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
         if (uid && req.method === (step ? 'POST' : 'GET')) return connect(visitor, req, res, uid, step)
       }
     }
+    const [, expecting, expectStep] = /^(\/expect)(?:\/(options|verify))?$/.exec(path) || []
+    if (expecting && req.method === (expectStep ? 'POST' : 'GET')) return expect(req, res, expectStep)
     const [, saving, saveStep] = /^(\/save-passkey)(?:\/(options|verify))?$/.exec(path) || []
     if (saving && req.method === (saveStep ? 'POST' : 'GET')) return savePasskey(req, res, saveStep)
     return json(res, 404, { error: 'not found' })

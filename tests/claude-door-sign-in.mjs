@@ -14,7 +14,7 @@ export const createKnock = (port, defaultHost = 'door.example.org') => (method, 
   req.on('error', reject); req.end(body)
 })
 
-export async function createSignIn({ expect, browser, knock, publicOrigin, privateOrigin, privatePort, login, redirectUrls = [CLAUDE_REDIRECT] }) {
+export async function createSignIn({ expect, browser, knock, publicOrigin, privateOrigin, privatePort, login, redirectUrls = [CLAUDE_REDIRECT], app = null }) {
   const resource = `${publicOrigin}/mcp`
   const fetchFn = async (url, init = {}) => {
     const { origin, pathname, search } = new URL(url)
@@ -29,6 +29,12 @@ export async function createSignIn({ expect, browser, knock, publicOrigin, priva
   await context.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url())
     if (redirectUrls.some(prefix => url.href.startsWith(prefix))) { seen.returned = url; return route.fulfill({ body: 'back in app' }) }
+    // An app that signs in on its own address is sent on from there.
+    if (app && url.origin === publicOrigin) {
+      const reply = await knock('GET', url.pathname + url.search, { from: '203.0.113.50' })
+      assert.equal(reply.status, 302, reply.text); assert.equal(new URL(reply.headers.location).origin, privateOrigin)
+      return route.fulfill({ contentType: 'text/html', body: `<meta http-equiv="refresh" content="0;url=${reply.headers.location.replaceAll('&', '&amp;')}">` })
+    }
     assert.equal(url.origin, privateOrigin)
     const headers = await request.allHeaders()
     for (const key of Object.keys(headers)) if (key.startsWith(':') || key === 'content-length') delete headers[key]
@@ -51,15 +57,16 @@ export async function createSignIn({ expect, browser, knock, publicOrigin, priva
   const press = async () => { await page.click('#go'); await page.waitForFunction(() => document.getElementById('said')?.textContent || !document.getElementById('go') || document.getElementById('go').hidden); return page.textContent('#said').catch(() => '') }
   const save = async code => { await page.goto(`${privateOrigin}/save-passkey`); await page.fill('#code', code); return press() }
 
+  const back = app?.redirect ?? CLAUDE_REDIRECT
   const claude = (saved = {}) => ({
-    saved, redirectUrl: CLAUDE_REDIRECT, clientMetadataUrl: CLAUDE_CLIENT,
-    clientMetadata: { client_name: 'Claude', redirect_uris: [CLAUDE_REDIRECT], token_endpoint_auth_method: 'none' },
-    clientInformation: () => saved.client, saveClientInformation: value => { saved.client = value },
+    saved, redirectUrl: back, ...(app ? {} : { clientMetadataUrl: CLAUDE_CLIENT }),
+    clientMetadata: { client_name: 'Claude', redirect_uris: [back], token_endpoint_auth_method: 'none' },
+    clientInformation: () => app ? { client_id: app.clientId } : saved.client, saveClientInformation: value => { saved.client = value },
     tokens: () => saved.tokens, saveTokens: value => { saved.tokens = value },
     redirectToAuthorization: url => { saved.url = url }, state: () => 'the-state',
     saveCodeVerifier: value => { saved.verifier = value }, codeVerifier: () => saved.verifier,
   })
-  const begin = async provider => { assert.equal(await auth(provider, { serverUrl: resource, fetchFn }), 'REDIRECT'); assert.equal(provider.saved.url.origin, privateOrigin); return provider.saved.url.href }
+  const begin = async provider => { assert.equal(await auth(provider, { serverUrl: resource, fetchFn }), 'REDIRECT'); assert.equal(provider.saved.url.origin, app ? publicOrigin : privateOrigin); return provider.saved.url.href }
   const approve = async provider => {
     seen.returned = null
     await expect()

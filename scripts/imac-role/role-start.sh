@@ -40,12 +40,12 @@ fi
 # The broker password is never taken from the environment this script was
 # started in, nor from imac.env: it is read from its own file below and handed
 # to each broker's config and its owning server alone.
-unset TLDA_BROKER_PASSWORD TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN TLDA_GEMINI_CHAT_LOGIN_TOKEN TLDA_CHATGPT_CHAT_LOGIN_TOKEN
+unset TLDA_BROKER_PASSWORD TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN TLDA_GEMINI_CHAT_LOGIN_TOKEN TLDA_CHATGPT_CHAT_LOGIN_TOKEN TLDA_MUSE_CHAT_LOGIN_TOKEN
 # shellcheck disable=SC1091
 set -a
 . "$ROLE/config/imac.env"
 set +a
-unset TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN TLDA_GEMINI_CHAT_LOGIN_TOKEN TLDA_CHATGPT_CHAT_LOGIN_TOKEN
+unset TLDA_PAPER_ASSISTANT_TOKEN TLDA_CHAT_LOGIN_TOKEN TLDA_GEMINI_CHAT_LOGIN_TOKEN TLDA_CHATGPT_CHAT_LOGIN_TOKEN TLDA_MUSE_CHAT_LOGIN_TOKEN
 if [ -n "${TLDA_BROKER_PASSWORD+set}" ]; then
   echo "role-start: FATAL: $ROLE/config/imac.env sets TLDA_BROKER_PASSWORD, which would reach every role process; it belongs in $ROLE/config/secrets/TLDA_BROKER_PASSWORD (mode 600) instead. Move it there and remove it from imac.env." >&2
   exit 1
@@ -396,7 +396,7 @@ done
 # code. The server takes the broker password out of its own environment as it
 # starts, so what it spawns does not inherit it either (server/lib/broker-password.mjs).
 unset TLDA_ATTENDED_EXECUTOR_TOKEN TLDA_ATTENDED_EXECUTOR_GIT_TOKEN
-TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_PAPER_ASSISTANT_TOKEN' '$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_CHATGPT_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_PAPER_ASSISTANT_TOKEN|TLDA_CHAT_LOGIN_TOKEN|TLDA_GEMINI_CHAT_LOGIN_TOKEN|TLDA_CHATGPT_CHAT_LOGIN_TOKEN|TLDA_BROKER_PASSWORD|TLDA_ATTENDED_EXECUTOR_TOKEN|TLDA_ATTENDED_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
+TESTING_SECRETS="for f in '$ROLE/config/secrets'/TLDA_LAUNCH_TOKEN* '$ROLE/config/secrets/TLDA_PAPER_ASSISTANT_TOKEN' '$ROLE/config/secrets/TLDA_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_CHATGPT_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_MUSE_CHAT_LOGIN_TOKEN' '$ROLE/config/secrets/TLDA_BROKER_PASSWORD' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_TOKEN' '$ROLE/config/secrets/TLDA_ATTENDED_EXECUTOR_GIT_TOKEN'; do [ -f \"\$f\" ] && [ ! -L \"\$f\" ] || continue; case \"\${f##*/}\" in *[!A-Z0-9_]*) continue ;; TLDA_LAUNCH_TOKEN|TLDA_LAUNCH_TOKEN_?*|TLDA_PAPER_ASSISTANT_TOKEN|TLDA_CHAT_LOGIN_TOKEN|TLDA_GEMINI_CHAT_LOGIN_TOKEN|TLDA_CHATGPT_CHAT_LOGIN_TOKEN|TLDA_MUSE_CHAT_LOGIN_TOKEN|TLDA_BROKER_PASSWORD|TLDA_ATTENDED_EXECUTOR_TOKEN|TLDA_ATTENDED_EXECUTOR_GIT_TOKEN) export \"\${f##*/}=\$(cat \"\$f\")\" ;; esac; done;"
 
 PREVIEW_SECRETS=""
 if [ "$PREVIEW_BROKER" = 1 ]; then
@@ -505,7 +505,7 @@ if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
       else
         DOOR_ENV=""
         DOOR_ERROR=""
-        DOOR_GEMINI_WARN=""
+        DOOR_LEFT_OUT="" DOOR_WARNED=""
         if [ -e "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
           if [ ! -f "$DOOR_TOKEN" ] || [ -L "$DOOR_TOKEN" ]; then
             DOOR_ERROR="no $DOOR_TOKEN"
@@ -515,25 +515,36 @@ if owns_listener testing && [ -n "${IMAC_FRONT_DOOR_PORT:-}" ]; then
             DOOR_ENV="$DOOR_ENV FRONT_DOOR_TOKEN_FILE='$DOOR_TOKEN'"
           fi
         fi
-        if [ -z "$DOOR_ERROR" ] && { [ -e "$DOOR_GEMINI_TOKEN" ] || [ -L "$DOOR_GEMINI_TOKEN" ]; }; then
-          if [ ! -f "$DOOR_GEMINI_TOKEN" ] || [ -L "$DOOR_GEMINI_TOKEN" ]; then
-            DOOR_GEMINI_WARN="$DOOR_GEMINI_TOKEN is not a regular file"
-          elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_GEMINI_TOKEN"; then
-            DOOR_GEMINI_WARN="$DOOR_GEMINI_TOKEN is not 64 lowercase hex digits"
-          elif [ -f "$DOOR_TOKEN" ] && cmp -s "$DOOR_TOKEN" "$DOOR_GEMINI_TOKEN"; then
-            DOOR_GEMINI_WARN="$DOOR_TOKEN and $DOOR_GEMINI_TOKEN must differ"
+        # Each other app's token, which must be its own. A bad one leaves that app out.
+        for DOOR_APP in Gemini Muse; do
+          [ -z "$DOOR_ERROR" ] || break
+          DOOR_KEY=$(printf %s "$DOOR_APP" | tr '[:lower:]' '[:upper:]')
+          DOOR_APP_TOKEN="$ROLE/config/secrets/TLDA_${DOOR_KEY}_CHAT_LOGIN_TOKEN"
+          [ -e "$DOOR_APP_TOKEN" ] || [ -L "$DOOR_APP_TOKEN" ] || continue
+          DOOR_WARN=""
+          if [ ! -f "$DOOR_APP_TOKEN" ] || [ -L "$DOOR_APP_TOKEN" ]; then
+            DOOR_WARN="$DOOR_APP_TOKEN is not a regular file"
+          elif ! LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$DOOR_APP_TOKEN"; then
+            DOOR_WARN="$DOOR_APP_TOKEN is not 64 lowercase hex digits"
           else
-            DOOR_ENV="$DOOR_ENV FRONT_DOOR_GEMINI_TOKEN_FILE='$DOOR_GEMINI_TOKEN'"
+            for DOOR_OTHER in "$DOOR_TOKEN" "$DOOR_GEMINI_TOKEN"; do
+              [ "$DOOR_OTHER" = "$DOOR_APP_TOKEN" ] || [ ! -f "$DOOR_OTHER" ] || ! cmp -s "$DOOR_OTHER" "$DOOR_APP_TOKEN" || DOOR_WARN="$DOOR_OTHER and $DOOR_APP_TOKEN must differ"
+            done
           fi
-          [ -z "$DOOR_GEMINI_WARN" ] || echo "role-start: front door leaving out Gemini ($DOOR_GEMINI_WARN)" >&2
-        fi
+          if [ -n "$DOOR_WARN" ]; then
+            DOOR_LEFT_OUT="${DOOR_LEFT_OUT:+$DOOR_LEFT_OUT, }$DOOR_APP"; DOOR_WARNED=$DOOR_WARN
+            echo "role-start: front door leaving out $DOOR_APP ($DOOR_WARN)" >&2
+          else
+            DOOR_ENV="$DOOR_ENV FRONT_DOOR_${DOOR_KEY}_TOKEN_FILE='$DOOR_APP_TOKEN'"
+          fi
+        done
         if [ -n "$DOOR_ERROR" ]; then
           DOOR_STATE="front door off ($DOOR_ERROR)"
         elif [ -z "$DOOR_ENV" ]; then
-          DOOR_STATE="front door off (${DOOR_GEMINI_WARN:-no $DOOR_TOKEN})"
+          DOOR_STATE="front door off (${DOOR_WARNED:-no $DOOR_TOKEN})"
         else
           launch front-door "hosted-front-door.mjs" "exec env -i PATH=\"\$PATH\" FRONT_DOOR_PORT='$IMAC_FRONT_DOOR_PORT'$DOOR_ENV FRONT_DOOR_UPSTREAM=http://127.0.0.1:5176 node '$CHECKOUT/scripts/hosted-front-door.mjs'" "$IMAC_FRONT_DOOR_PORT"
-          DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT${DOOR_GEMINI_WARN:+ (Claude only; Gemini left out)}"
+          DOOR_STATE="front door running on 127.0.0.1:$IMAC_FRONT_DOOR_PORT${DOOR_LEFT_OUT:+ ($DOOR_LEFT_OUT left out)}"
         fi
       fi ;;
   esac

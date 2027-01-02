@@ -24,6 +24,11 @@ function geminiConfig() {
   return { publicUrl, upstreamToken, clientId, clientSecret, redirectUri }
 }
 
+function museConfig() {
+  const publicUrl = process.env.DOOR_MUSE_PUBLIC_URL || '', upstreamToken = readOptional('DOOR_MUSE_UPSTREAM_TOKEN_FILE')
+  return publicUrl && upstreamToken ? { publicUrl, upstreamToken } : null
+}
+
 const commands = {
   async serve() {
     for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => process.exit(0))
@@ -33,12 +38,12 @@ const commands = {
       upstreamToken: readFileSync(need('DOOR_UPSTREAM_TOKEN_FILE'), 'utf8').trim(), ownerLogin: need('DOOR_OWNER_LOGIN'),
       // Only a connection being approved right now uses these.
       cookieKeys: [randomBytes(32).toString('hex')], store,
-      gemini,
+      gemini, muse: museConfig(),
     })
     createPublicServer(door).listen(Number(need('DOOR_PUBLIC_PORT')), '127.0.0.1')
     createPrivateServer(door).listen(Number(need('DOOR_PRIVATE_PORT')), '127.0.0.1')
-    const geminiNote = door.resources.gemini ? `, ${door.resources.gemini} for Gemini` : ''
-    console.log(`[claude-door] ${door.resource} for Claude${geminiNote}, ${need('DOOR_PRIVATE_URL')} for the owner; passkeys saved:\n${saved()}`)
+    const others = ['gemini', 'muse'].filter(id => door.resources[id]).map(id => `, ${door.resources[id]} for ${id === 'muse' ? 'Muse' : 'Gemini'}`).join('')
+    console.log(`[claude-door] ${door.resource} for Claude${others}, ${need('DOOR_PRIVATE_URL')} for the owner; passkeys saved:\n${saved()}`)
   },
   'add-passkey'() {
     console.log(`Code: ${store.newCode()}\nOpen ${new URL('/save-passkey', need('DOOR_PRIVATE_URL'))} on the device, and type it there. It works once, for ten minutes.\nPasskeys saved already:\n${saved()}`)
@@ -48,11 +53,10 @@ const commands = {
   'forget-passkeys'() { console.log(`Forgot ${store.forgetPasskeys()} passkey(s) and ended ${store.signIns()} sign-in(s).`); store.cancelSignIns() },
   cancel() { const n = store.signIns(); store.cancelSignIns(); console.log(`Ended ${n} sign-in(s). Connected apps have to connect again.`) },
   status() {
-    const claude = store.signIns('claude'), gemini = store.signIns('gemini')
-    const detail = process.env.DOOR_GEMINI_PUBLIC_URL || gemini
-      ? ` (Claude: ${claude}, Gemini: ${gemini})`
-      : ''
-    console.log(`Sign-ins in force: ${claude + gemini}${detail}\nPasskeys saved:\n${saved()}`)
+    const claude = store.signIns('claude'), gemini = store.signIns('gemini'), muse = store.signIns('muse')
+    const each = [`Claude: ${claude}`, ...(process.env.DOOR_GEMINI_PUBLIC_URL || gemini ? [`Gemini: ${gemini}`] : []), ...(process.env.DOOR_MUSE_PUBLIC_URL || muse ? [`Muse: ${muse}`] : [])]
+    const detail = each.length > 1 ? ` (${each.join(', ')})` : ''
+    console.log(`Sign-ins in force: ${claude + gemini + muse}${detail}\nPasskeys saved:\n${saved()}`)
   },
 }
 const command = commands[process.argv[2] || 'serve']

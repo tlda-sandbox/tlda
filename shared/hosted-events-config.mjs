@@ -13,14 +13,14 @@ export const ownerLabelRecipientId = (namespace, owner, selector) => `fleet:chat
 // A chat that logged in with a session key (docs/hosted-events.md, "One agent
 // per chat"). Its rows share the owner-label table; no OpenAI owner can contain
 // the colon, so the two never meet.
-export const CHAT_LOGIN_PREFIXES = ['claude-ai', 'gemini', 'chatgpt-web']
+export const CHAT_LOGIN_PREFIXES = ['claude-ai', 'gemini', 'chatgpt-web', 'muse']
 export const chatLoginOwner = binding => `chat:${binding.recipientId}`
 export const chatLoginPrefix = binding => binding?.chatLogin?.prefix || 'claude-ai'
 export const chatRecipientId = (namespace, owner, selector, prefix = 'claude-ai') => `fleet:${prefix}-${ownerLabelDigest(namespace, owner, selector).slice(0, 24)}`
 
 // What tlda says about a message from one of those chats, wherever an agent
 // reads it. The sender's id decides it, never the sender's words.
-const CHAT_NAMES = { 'claude-ai': 'Claude', gemini: 'Gemini', 'chatgpt-web': 'ChatGPT' }
+const CHAT_NAMES = { 'claude-ai': 'Claude', gemini: 'Gemini', 'chatgpt-web': 'ChatGPT', muse: 'Muse' }
 const CHAT_ID = new RegExp(`^fleet:(${CHAT_LOGIN_PREFIXES.join('|')})-[a-f0-9]{24}$`)
 export const webChatNote = from => {
   const prefix = CHAT_ID.exec(from || '')?.[1]
@@ -34,7 +34,8 @@ export const PAPER_ASSISTANT_TOKEN = 'TLDA_PAPER_ASSISTANT_TOKEN'
 export const CHAT_LOGIN_TOKEN = 'TLDA_CHAT_LOGIN_TOKEN'
 export const GEMINI_CHAT_LOGIN_TOKEN = 'TLDA_GEMINI_CHAT_LOGIN_TOKEN'
 export const CHATGPT_CHAT_LOGIN_TOKEN = 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN'
-export const CHAT_LOGIN_TOKENS = [CHAT_LOGIN_TOKEN, GEMINI_CHAT_LOGIN_TOKEN, CHATGPT_CHAT_LOGIN_TOKEN]
+export const MUSE_CHAT_LOGIN_TOKEN = 'TLDA_MUSE_CHAT_LOGIN_TOKEN'
+export const CHAT_LOGIN_TOKENS = [CHAT_LOGIN_TOKEN, GEMINI_CHAT_LOGIN_TOKEN, CHATGPT_CHAT_LOGIN_TOKEN, MUSE_CHAT_LOGIN_TOKEN]
 // Installed by the role apply as their own secret files, for the testing server
 // alone, and kept out of the processes it spawns.
 export const DEDICATED_HOSTED_TOKENS = [PAPER_ASSISTANT_TOKEN, ...CHAT_LOGIN_TOKENS]
