@@ -1543,11 +1543,13 @@ body.power-light-mode .fleet-shape .fleet-layout-btn.active {
   margin-right: 4px;
 }
 
-/* --- Agent nicks are draggable --- */
+/* --- Agent nicks are draggable, yet stay selectable when copying prose --- */
 .fleet-chat-shape .agent-nick {
   font-weight: 500;
   cursor: grab;
-  user-select: none;
+  user-select: text;
+  -webkit-user-select: text;
+  -webkit-touch-callout: none;
   touch-action: none;
 }
 

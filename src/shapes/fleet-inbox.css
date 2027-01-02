@@ -706,7 +706,12 @@ body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.
   padding: 8px 0;
   overflow-wrap: anywhere;
 }
-.fleet-inbox-task-ledger :is(.agent-nick, .ref-chip, .code-block-copy) {
+/* Inline agent names and references stay selectable so copying prose in WebKit
+   preserves them; only the Copy button stays out of text selection. */
+.fleet-inbox-task-ledger :is(.agent-nick, .ref-chip) {
+  cursor: pointer;
+}
+.fleet-inbox-task-ledger .code-block-copy {
   cursor: pointer;
   -webkit-user-select: none !important;
   user-select: none !important;
@@ -718,6 +723,7 @@ body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.
   max-width: 100%;
   cursor: grab;
   touch-action: none;
+  -webkit-touch-callout: none;
 }
 .fleet-inbox-task-ledger-entry ul {
   margin: 5px 0 0;
