@@ -175,6 +175,12 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   flex: none;
 }
 
+/* The list takes drops on tasks. Once a name leaves the list, show the
+   chat's drop targets above it so the middle of Send is reachable. */
+.fleet-chat-shape--roomy .fleet-chat-body > .fleet-filter-mode-overlay:has(.fleet-filter-drop-panes) {
+  z-index: 61;
+}
+
 .conv-options-popover {
   right: 0;
 }
@@ -186,7 +192,7 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   min-width: 196px;
 }
 
-.fleet-chat-shape .conv-agent-popover > input.fleet-unread-rail-find {
+.fleet-chat-shape .conv-agent-popover input.fleet-unread-rail-find {
   box-sizing: border-box;
   flex: none;
   width: calc(100% - 8px);
@@ -224,8 +230,187 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   text-align: left;
 }
 
-.conv-popover-new-chat {
-  font-weight: 500;
+.conv-contact, .conv-contact-find {
+  display: flex;
+  align-items: center;
+  border-radius: 10px;
+  min-width: 0;
+}
+
+.conv-contact.is-active {
+  background: var(--conv-surface-2);
+}
+
+.conv-contact.is-active .conv-contact-name {
+  color: var(--conv-accent);
+}
+
+.conv-contact-name {
+  flex: 1;
+  min-width: 0;
+  min-height: 50px;
+  padding-block: 5px;
+  line-height: 20px;
+}
+
+.conv-contact-copy, .conv-contact-project {
+  min-width: 0;
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conv-contact-project {
+  color: var(--conv-text-faint);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.conv-contact-project span {
+  color: var(--conv-text-muted);
+  white-space: pre;
+}
+
+.conv-contact-name .conv-popover-item-title {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+
+.conv-contact-action {
+  border: none;
+  background: transparent;
+  color: var(--conv-text-faint);
+  display: grid;
+  place-items: center;
+  flex: 0 0 44px;
+  height: 44px;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.conv-contact-action:disabled {
+  opacity: 0.5;
+}
+
+.fleet-chat-shape .conv-contact-find input.fleet-unread-rail-find {
+  flex: 1;
+  min-width: 0;
+  margin: 4px 0;
+  padding-inline: 12px;
+}
+
+.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-move {
+  order: 2;
+}
+
+.fleet-chat-shape .conv-agent-popover .fleet-unread-rail-project {
+  height: 48px;
+  line-height: 20px;
+  font-size: 14.5px;
+}
+
+.conv-agent-popover .fleet-unread-rail-project > span {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.fleet-chat-shape .fleet-inbox-list {
+  flex: none;
+  overflow: visible;
+  opacity: 1;
+}
+
+.fleet-chat-shape .fleet-inbox-list :is(button, .fleet-inbox-pill, .conv-popover-item-title) {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}
+
+.conv-agent-list .fleet-inbox-task {
+  line-height: 1.35;
+  padding: 6px 12px;
+  color: var(--conv-text);
+}
+
+.conv-agent-list .fleet-inbox-task-text {
+  font-size: 14px;
+}
+
+.conv-agent-list .fleet-inbox-task-sub {
+  font-size: 12px;
+}
+
+.conv-agent-list:has(.conv-contact, .fleet-inbox-task) .conv-popover-empty {
+  display: none;
+}
+
+.index-inbox-detail > .fleet-chat-shape--roomy > .fleet-inbox-header {
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 29;
+  pointer-events: none;
+  box-sizing: border-box;
+  height: calc(2 * var(--conv-picker-top) + 38px);
+  padding: 0 60px 0 16px;
+  border: 0;
+}
+
+/* The first line starts beside Back and scrolls away with the task. */
+.index-inbox-detail .fleet-inbox-task-ledger > .fleet-inbox-detail-title {
+  margin-inline: 52px 50px;
+  line-height: calc(2 * var(--conv-picker-top) + 38px);
+  font-size: var(--fleet-font-body);
+  color: var(--conv-text-muted);
+}
+
+/* A linked chat also has its own Conversations button beside Back. */
+.index-inbox-detail .fleet-inbox-conv-panel .conv-picker-trigger {
+  left: 62px;
+}
+
+.index-inbox-detail .conv-circle-btn.fleet-inbox-back {
+  pointer-events: auto;
+  color: var(--menu-button-color);
+  touch-action: manipulation;
+}
+
+.fleet-inbox-task-composer .conv-composer-field-slot {
+  padding-left: 10px;
+}
+
+.fleet-inbox-task-composer .conv-composer-right-slot .fleet-inbox-task-report-close {
+  font: inherit;
+  font-size: 14px;
+  min-height: 36px;
+  padding-inline: 6px;
+  color: var(--conv-text-muted);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fleet-inbox-task-composer:has(textarea:placeholder-shown) .conv-send-btn {
+  color: var(--conv-text-faint);
+}
+
+.fleet-chat-shape .fleet-terminal-hover-pane[data-over-chat] {
+  z-index: 100000;
+  box-sizing: border-box;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+}
+
+.fleet-chat-shape [data-over-chat] .fleet-terminal-hover-close {
+  width: 44px;
+  height: 44px;
+  font-size: 20px;
+  color: rgba(200, 200, 218, 0.75);
+  margin-top: env(safe-area-inset-top);
 }
 
 @media (hover: hover) {
@@ -455,29 +640,6 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-@keyframes roomy-breathe {
-  50% { opacity: 0.72; }
-}
-
-@keyframes roomy-fade {
-  from { opacity: 0.45; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .fleet-chat-shape--roomy .roomy-thinking,
-  .fleet-chat-shape--roomy .roomy-live {
-    animation: roomy-breathe 5s ease-in-out infinite;
-  }
-
-  .fleet-chat-shape--roomy .roomy-updated {
-    animation: roomy-fade 240ms ease-out;
-  }
-
-  .fleet-chat-shape--roomy .roomy-updated.roomy-live {
-    animation: roomy-fade 240ms ease-out, roomy-breathe 5s ease-in-out 240ms infinite;
-  }
 }
 
 .fleet-chat-shape--roomy .roomy-work:not(.collapsed) .activity-expand {
@@ -819,7 +981,8 @@ body.conv-chat-active #voice-hud {
 .conv-composer-capsule {
   width: min(700px, 100%);
   margin: 0 auto;
-  border: 1px solid color-mix(in srgb, var(--text-muted) 30%, transparent);
+  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text-muted) 20%, transparent);
   border-radius: 26px;
   padding: 6px 7px;
   box-sizing: border-box;
@@ -827,19 +990,12 @@ body.conv-chat-active #voice-hud {
 }
 
 .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
-  position: absolute;
-  right: max(0px, (100% - 700px) / 2 - var(--conv-gutter));
-  bottom: 0;
-  width: var(--conv-gutter);
-  height: 44px;
-  padding: 0;
   color: var(--menu-button-color);
   opacity: var(--ui-tone-rest);
-  touch-action: manipulation;
 }
 
 @media (pointer: coarse), (max-width: 520px) {
-  .fleet-chat-shape .conv-agent-popover > input.fleet-unread-rail-find {
+  .fleet-chat-shape .conv-agent-popover input.fleet-unread-rail-find {
     height: 44px;
   }
 
@@ -869,10 +1025,7 @@ body.conv-chat-active #voice-hud {
   }
 
   .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
-    width: 44px;
     padding-top: 8px;
-    right: calc(50% - 22px);
-    z-index: 1;
   }
 }
 
@@ -1019,14 +1172,47 @@ body.conv-chat-active #voice-hud {
   opacity: 0;
 }
 
-.conv-wave {
+.conv-composer-field-slot:has(.conv-pending-words) textarea {
+  opacity: 0;
+}
+
+.conv-pending-words {
   position: absolute;
+  inset-inline: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.conv-wave {
+  /* Two 36px buttons on the right, one on the left, with a 4px gap.
+     Center on the whole box, keeping the bars clear of both ends. */
+  --extra-button: 40px;
+  position: absolute;
+  left: calc(50% + var(--extra-button) / 2);
+  transform: translateX(-50%);
   display: flex;
   justify-content: space-between;
-  width: min(100%, 180px);
+  width: clamp(0px, 100% - var(--extra-button) + 8px, 100%);
   height: 16px;
   pointer-events: none;
   color: var(--conv-ghost);
+}
+
+.conv-wave::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto 0;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.65;
+}
+
+/* With several lines the field spans the box above the buttons. */
+.conv-composer-row.is-multiline .conv-wave {
+  --extra-button: 0px;
 }
 
 .conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-wave {
@@ -1038,7 +1224,7 @@ body.conv-chat-active #voice-hud {
   flex: 0 1 2px;
   background: currentColor;
   border-radius: 1px;
-  transform: scaleY(0.12);
+  transform: scaleY(0);
   transition: transform 250ms linear;
 }
 
@@ -1046,30 +1232,58 @@ body.conv-chat-active #voice-hud {
   .conv-wave > span { transition: none; }
 }
 
-/* In the space under the row, so it moves nothing. */
+/* Float in the gap below the last message. No change to the scroll area
+   or to the composer's dimensions when a warning comes and goes. */
 .conv-mic-failure,
 .conv-composer-capsule > .fleet-voice-strip {
   position: absolute;
-  left: 52px;
-  right: 92px;
-  bottom: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10.5px;
-  line-height: 12px;
+  bottom: calc(100% + 3px);
+  right: 14px;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  overflow: visible;
+  white-space: normal;
+  text-align: right;
+  font-size: 11px;
+  line-height: 14px;
   color: var(--conv-text-faint);
   pointer-events: none;
 }
 
-.conv-mic-failure {
-  left: 4px;
-  right: 4px;
-  text-align: center;
+/* While reading earlier messages, the log extends right to the box.
+   Keep warnings clear of the centered arrow and the text scrolling behind them. */
+.fleet-chat-shape--roomy:has(.conv-to-bottom) :is(.conv-mic-failure, .conv-composer-capsule > .fleet-voice-strip) {
+  max-width: calc(50% - 40px);
+  background: var(--tlda-canvas-background);
+  box-shadow: 0 0 0 2px var(--tlda-canvas-background);
+  opacity: 1;
 }
 
+.conv-mic-failure > button {
+  display: block;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  background: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.conv-mic-failure > button,
 .conv-composer-capsule > button.fleet-voice-strip {
   pointer-events: auto;
+}
+
+/* Extend the tap upward, away from the mic and Send. */
+.conv-mic-failure > button::before,
+.conv-composer-capsule > button.fleet-voice-strip::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: max(100%, 44px);
+  height: 44px;
 }
 
 @media (max-width: 520px) {

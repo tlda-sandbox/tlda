@@ -1,4 +1,5 @@
 import type { ParticipantResolver } from './participant-resolver'
+import { recipientIds } from './fleet-chat-visibility.mjs'
 
 // Whether a message to me is unread BY ME. `read` is my own state on history
 // rows, but on the update the server pushes after a read receipt it means
@@ -10,18 +11,19 @@ export function isUnreadForMe(ev: any, myId: string): boolean {
   return !(Array.isArray(ev.readers) && ev.readers.includes(myId))
 }
 
-// Groups the inbox's chat events into one thread per correspondent, and counts
-// each thread's unread messages to me, by the same test markThreadRead uses to
-// decide what opening the thread marks read.
+// A dot means the latest exchange was an unread message to me. Older unseen
+// messages still count individually, even after I've answered a newer one.
 export function inboxThreadBuckets(events: any[], resolveParticipant: ParticipantResolver, myId: string) {
   const byPartner = new Map<string, any[]>()
   const unreadByPartner = new Map<string, number>()
+  const latest = new Map<string, any>()
+  const newByPartner = new Set<string>()
   for (const ev of events) {
     if (ev.type !== 'chat') continue
     const from = resolveParticipant(ev.from || ev.from_id || ev.agent)
     // A recipient that resolves to no known agent is dropped, not threaded
     // under a null partner.
-    const recipients = (Array.isArray(ev.recipients) ? ev.recipients : [])
+    const recipients = recipientIds(ev)
       .map((id: string) => resolveParticipant(id))
       .filter((id: string | null): id is string => !!id)
     // Determine the non-me parties. A group message has several, and belongs
@@ -35,10 +37,17 @@ export function inboxThreadBuckets(events: any[], resolveParticipant: Participan
       if (!partner || partner === myId) continue
       if (!byPartner.has(partner)) byPartner.set(partner, [])
       byPartner.get(partner)!.push(ev)
-      if (toMe && isUnreadForMe(ev, myId)) unreadByPartner.set(partner, (unreadByPartner.get(partner) || 0) + 1)
+      const unread = toMe && isUnreadForMe(ev, myId)
+      if (unread) unreadByPartner.set(partner, (unreadByPartner.get(partner) || 0) + 1)
+      const previous = latest.get(partner)
+      if (previous && (previous.timestamp > ev.timestamp || (previous.timestamp === ev.timestamp &&
+        Number(previous._dbId ?? previous.id) > Number(ev._dbId ?? ev.id)))) continue
+      latest.set(partner, ev)
+      if (unread) newByPartner.add(partner)
+      else newByPartner.delete(partner)
     }
   }
-  return { byPartner, unreadByPartner }
+  return { byPartner, unreadByPartner, newByPartner }
 }
 
 // What an opened thread asks its messages by: the correspondent's name, or its

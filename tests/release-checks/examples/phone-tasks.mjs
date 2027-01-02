@@ -3,43 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createProject, drawChats } from './app-copy.mjs'
 import { OTHER_HELPER, READER } from './people.mjs'
-import { placePanel, SCREENS } from './reader.mjs'
-
-async function dragToCanvas(page, item, target, mode) {
-  const box = await item.boundingBox()
-  const from = [box.x + box.width / 2, box.y + box.height / 2]
-  if (mode === 'mouse') {
-    await page.mouse.move(...from)
-    await page.mouse.down()
-    await page.mouse.move(...target, { steps: 16 })
-    await page.mouse.up()
-    return
-  }
-  // WebKit's driver can tap but cannot slide a finger. Exercise the hold and
-  // drag handlers there, and the full browser gesture under Chromium.
-  const session = mode === 'chromium-touch' ? await page.context().newCDPSession(page) : null
-  const send = (type, position) => {
-    const [x, y] = position
-    if (session) return session.send('Input.dispatchTouchEvent', {
-      type: 'touch' + type, touchPoints: type === 'End' ? [] : [{ x, y, id: 1 }],
-    })
-    return item.evaluate((node, { type, x, y }) => {
-      node.dispatchEvent(new PointerEvent({ Start: 'pointerdown', Move: 'pointermove', End: 'pointerup' }[type], {
-        bubbles: true, cancelable: true, pointerId: 17, pointerType: 'touch', isPrimary: true,
-        button: type === 'Move' ? -1 : 0, buttons: type === 'End' ? 0 : 1, clientX: x, clientY: y,
-      }))
-    }, { type, x, y })
-  }
-  try {
-    await send('Start', from)
-    await page.waitForTimeout(320)
-    for (let step = 1; step <= 12; step++) {
-      await send('Move', from.map((v, i) => v + (target[i] - v) * step / 12))
-      await page.waitForTimeout(16)
-    }
-    await send('End', target)
-  } finally { await session?.detach() }
-}
+import { dragToCanvas, placePanel, SCREENS } from './reader.mjs'
 
 export default async function check({ page, context, copy, people, origin, url, screen, shot, save }) {
   if (screen === 'iphone') await page.setViewportSize({ width: 375, height: 812 })

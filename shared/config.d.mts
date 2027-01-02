@@ -8,6 +8,7 @@ export interface ResolvedTldaConfig {
   database: ResolvedTldaEndpoint
   store: ResolvedTldaEndpoint
   licenseKey: string
+  noteNotebook?: string
   frontend?: 'tlda' | 'classroom'
 }
 

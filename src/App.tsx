@@ -62,9 +62,10 @@ import {
   getFleetAgentDirectoryRows,
   sortFleetAgentDirectoryRowsByRecency,
   type FleetAgentDirectoryRowModel,
+  type SpawnModelCatalogEntry,
 } from './shapes/FleetAgentDirectoryModel'
 import { PrettyName } from './shapes/PrettyName'
-import { FleetAgentHoverHost, useFleetAgentHoverActions } from './shapes/FleetAgentHoverCard'
+import { FleetAgentHoverHost, useFleetAgentHoverActions, useSharedSpawnModels } from './shapes/FleetAgentHoverCard'
 // @ts-ignore — vanilla JS module
 import {
   IndexChatPanel,
@@ -72,6 +73,7 @@ import {
   resolveMessageDeepLink,
   type MessageDeepLinkState,
 } from './fleet/StandaloneChatPanel'
+import { FleetInboxInner } from './shapes/FleetInboxShape'
 import { DocumentPanel, PhoneOverlay } from './DocumentPanel'
 import { PrefsTab } from './panels/PrefsTab'
 import { JoinVoiceVideoToggle } from './panels/TocTab'
@@ -89,7 +91,8 @@ import {
 import { getChatLook, getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, retargetChatMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
-import { chatDraftTargets } from './stores/composerDraftStore'
+import { loadPanelState, savePanelState } from './fleet/utils.mjs'
+import { classifyFleetComposerTrafficMode } from '../shared/filter-semantics.mjs'
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
 // @ts-ignore — vanilla JS module
@@ -1205,7 +1208,7 @@ function fleetChatFilterForAgent(
   mode: FleetChatDefaultMode,
 ): FleetChatFilter | null {
   if (!row?.exactName) return null
-  return fleetChatTargetForMode(humanLabel, row.exactName, mode).filter
+  return fleetChatTargetForMode(humanLabel, inboxDmLabel(row.id, row.exactName), mode).filter
 }
 
 // The document table's agents cell: the project's agents, most recently active
@@ -1221,10 +1224,12 @@ const AGENT_CELL_RENDER_CAP = 8
 
 export function ProjectAgentCell({
   rows,
+  spawnModels,
   selectedAgentId,
   onSelectAgent,
 }: {
   rows: FleetAgentDirectoryRowModel[]
+  spawnModels?: readonly SpawnModelCatalogEntry[]
   selectedAgentId: string | null
   onSelectAgent: (row: FleetAgentDirectoryRowModel) => void
 }) {
@@ -1243,6 +1248,7 @@ export function ProjectAgentCell({
               agentId: row.id || row.exactName,
               agentName: row.displayName || row.exactName,
               agent: row.agent,
+              spawnModels,
             })
           }}
           onMouseLeave={e => {
@@ -1287,7 +1293,8 @@ function DocumentPicker({
   const identity = useFleetIdentity()
   const agents = useFleetAgents()
   const fontSize = useSyncExternalStore(subscribePref, () => getReadabilityProfile().fontSize)
-  const agentRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(agents)), [agents])
+  const spawnModels = useSharedSpawnModels({ user: identity.id })
+  const agentRows = useMemo(() => sortFleetAgentDirectoryRowsByRecency(getFleetAgentDirectoryRows(agents, { spawnModels })), [agents, spawnModels])
   const [meta, setMeta] = useState<ProjectMeta>({})
   const [tagState, setTagState] = useState<'loading' | 'ready' | 'failed'>('loading')
   const projectChoices = useFleetProjectChoices()
@@ -1720,11 +1727,7 @@ function DocumentPicker({
     if (!selectedAgentId) return null
     return agentRows.find(row => row.id === selectedAgentId || row.exactName === selectedAgentId) || null
   }, [agentRows, selectedAgentId])
-  // The dep array is narrowed to `.exactName` on purpose, and `exhaustive-deps`
-  // will tell you it is incomplete. It is not: `fleetChatFilterForAgent` reads
-  // `row.exactName` and nothing else, so this is every value the closure
-  // consumes. The rule tracks whole identifiers and cannot express
-  // "only this property," which is why it ships as a warning.
+  // The filter reads only the id and exact name.
   //
   // Widening it to `selectedAgent` is a regression, not a cleanup. This filter
   // feeds the `subscribeChat` effect below, and `agentRows` rebuilds its row
@@ -1737,7 +1740,7 @@ function DocumentPicker({
   const selectedAgentFilter = useMemo(
     () => fleetChatFilterForAgent(selectedAgent, humanChatLabel, chatDefaultMode)
       || (selectedAgentId ? fleetChatTargetForMode(humanChatLabel, selectedAgentId, chatDefaultMode).filter : null),
-    [selectedAgent?.exactName, selectedAgentId, humanChatLabel, chatDefaultMode],
+    [selectedAgent?.id, selectedAgent?.exactName, selectedAgentId, humanChatLabel, chatDefaultMode],
   )
   const [chromeChatOverride, setChromeChatOverride] = useState<{
     agentId: string | null
@@ -1745,15 +1748,24 @@ function DocumentPicker({
   } | null>(null)
   const messageLinkActive = Boolean(initialMessageLink)
   const messageLinkFilter = initialMessageLink?.status === 'ready' ? initialMessageLink.filter : ([] as FleetChatFilter)
-  // Resolved once, when identity lands. Suppressed when a `?message=` deep
-  // link is active so we never override it (or its error) with an arbitrary agent.
-  const [initialChatAgentId, setInitialChatAgentId] = useState<string | null>(null)
+  // The index belongs to this reader on this device. A link to a message
+  // is a visit of its own, and never replaces the conversation left here.
+  const conversationScope = identity.id && !messageLinkActive ? JSON.stringify(['index', identity.id]) : null
+  const remembered = useMemo(() => {
+    const saved = conversationScope && loadPanelState(conversationScope, 'openPartner')
+    return typeof saved?.id === 'string' && saved.id && typeof saved.name === 'string'
+      ? { id: saved.id as string, name: saved.name as string, all: saved.all === true }
+      : null
+  }, [conversationScope])
+  const [firstChat, setFirstChat] = useState<{ reader: string; id: string } | null>(null)
+  const initialChatAgentId = remembered?.id ?? (firstChat?.reader === identity.id ? firstChat.id : null)
   useEffect(() => {
-    if (!identity.id || messageLinkActive) return
+    const reader = identity.id
+    if (!reader || messageLinkActive || remembered) return
     let live = true
-    void resolveInitialChatAgent(identity.id).then(id => { if (live) setInitialChatAgentId(id) })
+    void resolveInitialChatAgent(reader).then(id => { if (live) setFirstChat({ reader, id }) })
     return () => { live = false }
-  }, [identity.id, messageLinkActive])
+  }, [identity.id, messageLinkActive, remembered])
   // Two memos rather than one, because `agentRows` rebuilds on every roster
   // refresh: this one returns a string, so its value stops changing once the
   // roster knows the agent, and the filter below is keyed on that string instead
@@ -1764,17 +1776,19 @@ function DocumentPicker({
     () => {
       if (!initialChatAgentId) return null
       const row = agentRows.find(candidate => candidate.id === initialChatAgentId)
-      return inboxDmLabel(initialChatAgentId, row?.exactName)
+      const previous = remembered?.name
+      const reused = previous && agentRows.some(candidate => candidate.exactName === previous && candidate.id !== initialChatAgentId)
+      return inboxDmLabel(initialChatAgentId, row?.exactName || (!reused && previous) || null)
     },
-    [initialChatAgentId, agentRows],
+    [initialChatAgentId, remembered, agentRows],
   )
-  // A message left half-written here in the last hour comes first: a phone
-  // reloads the page by itself, and somebody else may have written since.
-  const [draftTargets] = useState(() => chatDraftTargets('shape:standalone-chat:index', Date.now() - 60 * 60 * 1000))
+  // Restore the same Direct/All filter the existing scroll anchor names.
+  // Drafts stay with their recipients, regardless of which was edited last.
+  const initialMode = !remembered ? chatDefaultMode
+    : remembered.all ? 'agent' : chatDefaultMode === 'agent' ? 'dm' : chatDefaultMode
   const initialChatFilter = useMemo(
-    () => (draftTargets.length ? draftTargets : initialChatAgentName ? [initialChatAgentName] : [])
-      .flatMap(name => fleetChatTargetForMode(humanChatLabel, name, chatDefaultMode).filter) as FleetChatFilter,
-    [draftTargets, initialChatAgentName, humanChatLabel, chatDefaultMode],
+    () => fleetChatTargetForMode(humanChatLabel, initialChatAgentName || '', initialMode).filter,
+    [initialChatAgentName, humanChatLabel, initialMode],
   )
   const defaultIndexTrafficMode = useMemo(
     () => fleetChatTargetForMode(humanChatLabel, 'probe', chatDefaultMode).trafficMode,
@@ -1783,6 +1797,17 @@ function DocumentPicker({
   const chromeChatFilter = chromeChatOverride?.agentId === selectedAgentId
     ? chromeChatOverride.filter
     : selectedAgentFilter || (messageLinkActive ? messageLinkFilter : initialChatFilter)
+  // The filter is also changed by Compact, links and drops. Observe the
+  // conversation itself so every way of choosing a person is covered.
+  const conversationMode = classifyFleetComposerTrafficMode(chromeChatFilter, defaultIndexTrafficMode, '', '')
+  const partnerName = conversationMode !== 'custom' ? chromeChatFilter[0]?.[0]?.[1] : null
+  const partnerId = partnerName && (agentRows.find(row => row.exactName === partnerName || row.id === partnerName)?.id
+    || (partnerName === initialChatAgentName ? initialChatAgentId : partnerName))
+  useEffect(() => {
+    if (conversationScope && partnerId && partnerName) {
+      savePanelState(conversationScope, 'openPartner', { id: partnerId, name: partnerName, all: conversationMode === 'agent' })
+    }
+  }, [conversationScope, partnerId, partnerName, conversationMode])
   const selectProjectAgent = (row: FleetAgentDirectoryRowModel) => {
     const agentId = row.id || row.exactName
     const mode = roomy ? retargetChatMode({ filter: chromeChatFilter, trafficMode: defaultIndexTrafficMode }, chatDefaultMode) : chatDefaultMode
@@ -2140,6 +2165,7 @@ function DocumentPicker({
         </div>
         <ProjectAgentCell
           rows={projectAgents[key] || []}
+          spawnModels={spawnModels}
           selectedAgentId={selectedAgentId}
           onSelectAgent={selectProjectAgent}
         />
@@ -2199,7 +2225,7 @@ function DocumentPicker({
           <span>{key}</span>
           <span className="picker-date">{count} projects</span>
         </div>
-        <ProjectAgentCell rows={projectAgents[key] || []} selectedAgentId={selectedAgentId}
+        <ProjectAgentCell rows={projectAgents[key] || []} spawnModels={spawnModels} selectedAgentId={selectedAgentId}
           onSelectAgent={selectProjectAgent} />
       </div>
     )
@@ -2522,6 +2548,9 @@ function DocumentPicker({
           to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx.
           One chat however the page is laid out, so changing that keeps its place. */}
       <IndexChatPanel
+        inbox={(shape, links, renderChat) => <FleetInboxInner shape={shape} index={{
+          links, renderChat, projects: baseEntries.map(([name, config]) => ({ name, title: config.name || name })),
+        }} />}
         filter={chromeChatFilter}
         trafficMode={(!roomy && conversationalActive) || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
         homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}

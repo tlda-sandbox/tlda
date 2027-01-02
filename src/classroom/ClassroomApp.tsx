@@ -1,6 +1,6 @@
 /* eslint-disable react-hooks/set-state-in-effect -- These effects reconcile the external Classroom session, requested document and media loader. Their state resets are bounded by those inputs, rather than derived from a render. Keep them with the corresponding subscriptions until those external loaders expose a subscribable state. */
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Tldraw, AssetRecordType, createShapeId, type Editor, type TLShape, type TLShapePartial } from 'tldraw'
+import { useValue, Tldraw, AssetRecordType, createShapeId, type Editor, type TLShape, type TLShapePartial } from 'tldraw'
 import { useSync } from '@tldraw/sync'
 import { unzipSync, strFromU8 } from 'fflate'
 import { STORE_HTTP, STORE_WS, LICENSE_KEY, ACTIVE_CONFIG } from '../activeConfig'
@@ -20,6 +20,7 @@ import { DrawToolsButton } from './DrawToolsButton'
 import { StickyBar } from '../sticky/StickyBar'
 import { ClassroomStickyInbox } from './ClassroomStickyInbox'
 import { canvasIsLicensed } from './homeworkNotebook'
+import { HomeworkDrawing, HomeworkQuickActions, PhoneQuickActions, PhoneToolbar, useAnswerInk, reviewing, shownInPictures } from './homeworkDrawing'
 import { setMarkingLayerEditor } from './markingSelection'
 import { ClassroomMarking } from './ClassroomMarking'
 import { fetchManifest, FILES_BASE } from '../pageSource'
@@ -72,13 +73,15 @@ const documentUrl = (page: ClassroomPage) => page.notebook
   : page.sourceUrl || `${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/${page.file.split('/').map(encodeURIComponent).join('/')}`
 /** The width a page has on opening: the side panel stands beside it, except on a phone, where it opens over it. */
 const roomBesidePanel = (editor: Editor) => editor.getViewportScreenBounds().w - (isPhoneViewport() ? 0 : 220)
-const annotationVisibility = (shape: TLShape) => ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
+const annotationVisibility = (shape: TLShape) => shownInPictures.get().has(shape.id) || ['html-page', 'svg-page', 'doc-version', 'doc-clip', 'inline-doc'].includes(shape.type as string) || (shape.type as string).startsWith('fleet-') ? 'hidden' as const : 'inherit' as const
 // Testing's presentation chrome (SvgDocument): no page, main or share menus, no
 // cursor chat, and the compact layout that folds the style panel into the toolbar.
 // The toolbar is testing's, limited to presenting and annotating tools.
 const CLASSROOM_TOOL_IDS = classroomToolIds()
 const readerComponents = { PageMenu: null, MainMenu: null, SharePanel: null, CursorChatBubble: null,
   Toolbar: () => <FormatToolbar toolIds={CLASSROOM_TOOL_IDS} />, HelperButtons: () => <PenHelperButtons /> }
+const homeworkComponents = { ...readerComponents, QuickActions: HomeworkQuickActions }
+const phoneHomeworkComponents = { ...readerComponents, ActionsMenu: null, Toolbar: () => <PhoneToolbar toolIds={CLASSROOM_TOOL_IDS} />, QuickActions: PhoneQuickActions }
 const toolsAwayComponents = { ...readerComponents, Toolbar: null }
 
 /**
@@ -516,6 +519,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   const commonActive = !!identity && !!classAccess && commonEnabled
   const writeTarget = commonActive && classAccess === 'write' && target === 'common' ? 'common' : 'mine'
   const shapeId = useMemo(() => createShapeId(`classroom-${encodeURIComponent(page.file)}`), [page.file])
+  const homeworkDrawing = useMemo(() => page.notebook ? { layer: mine, book: editor, page: shapeId } : null, [page.notebook, mine, editor, shapeId])
+  useAnswerInk(page.notebook ? mine : null, editor, shapeId)
   const besideShapeId = useMemo(() => createShapeId(`classroom-beside-${encodeURIComponent(page.file)}`), [page.file])
   const besideUrl = beside && !media ? appendToken(documentUrl(beside)) : ''
   const besideWidth = beside?.width || 800
@@ -552,7 +557,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // A student's own homework on a phone, being written or come back with marks.
   const phoneHomework = window.innerWidth <= 600 && (!!page.notebook || (identity?.role === 'student' && page.file.startsWith('received/')))
   const [toolsOut, setToolsOut] = useState(false)
-  const toolsAway = phoneHomework && !toolsOut
+  const inReview = useValue(reviewing) && !!page.notebook
+  const toolsAway = inReview || (phoneHomework && !toolsOut)
   const restingHand = useMemo(() => page.notebook && editor ? createRestingHand() : null, [page.notebook, editor])
   useEffect(() => {
     // A page that had already loaded.
@@ -680,8 +686,8 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
   // placeholder in for a page seen from far out, and a phone opens a page
   // further out than that: the page would never load, and the camera fit that
   // follows its load would never happen.
-  return <ClassroomNavigation.Provider value={navigation}><section className="classroom-reader" aria-label={page.title || 'Homework reader'}>
-    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : readerComponents} forceMobile
+  return <ClassroomNavigation.Provider value={navigation}><section className={`classroom-reader${page.notebook && !toolsAway ? ' classroom-ink-in-hand' : ''}`} aria-label={page.title || 'Homework reader'}>
+    <PublishedBookContext.Provider value={page.sourceUrl ? book : null}><HomeworkDrawing.Provider value={homeworkDrawing}><VisibilityViewportProvider fullDetail><Tldraw shapeUtils={CLASSROOM_SHAPE_UTILS} licenseKey={LICENSE_KEY} assets={INLINE_ASSETS} components={toolsAway ? toolsAwayComponents : page.notebook && phoneHomework ? phoneHomeworkComponents : page.notebook ? homeworkComponents : readerComponents} forceMobile
       persistenceKey={`${readerKey}:${canvasOwner}`}
       onMount={documentEditor => {
         ensureEditorPenWheel(documentEditor, documentEditor)
@@ -697,18 +703,18 @@ export function ClassroomDocument({ page, beside = null, identity, assignment, s
         return () => setEditor(null)
       }}>
       <DarkModeSync />
-      {!phoneHomework && <HighlighterButton />}
-      {phoneHomework && <DrawToolsButton out={toolsOut} onChange={setToolsOut} />}
-      <PenToolWheel />
+      {!phoneHomework && !inReview && <HighlighterButton />}
+      {phoneHomework && !inReview && <DrawToolsButton out={toolsOut} onChange={setToolsOut} />}
+      {!inReview && <PenToolWheel />}
       <ToolNameHud />
       {page.sourceUrl && <Suspense><PublishedBookPanel page={page} shapeId={shapeId}
         assignments={status?.assignments} signedIn={!!identity}
         onOpen={(file, anchor) => void openTocPage(file, anchor).catch(error => setMediaError(error.message))} /></Suspense>}
-    </Tldraw></VisibilityViewportProvider></PublishedBookContext.Provider>
+    </Tldraw></VisibilityViewportProvider></HomeworkDrawing.Provider></PublishedBookContext.Provider>
     {editor && !media && <ClassroomDeckNavigator editor={editor} shapeId={shapeId} anchor={page.anchor} documentKey={`${page.documentKey}/${page.file}`} />}
     {mediaError && <div className="classroom-message" role="alert">{mediaError}{media && <button type="button" onClick={() => retryMedia(value => value + 1)}>Retry document</button>}</div>}
     {media && !mediaReady && !mediaError && <div className="classroom-media-progress" role="status">{mediaProgress}</div>}
-    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} alone={!!page.notebook} documentEditor={editor} target={writeTarget === 'mine'} visible={mineVisible || writeTarget === 'mine'} onEditor={setMine} />}
+    {identity && mineRoom && mineAccess !== 'deny' && <SyncedLayer roomId={mineRoom} alone={!!page.notebook} documentEditor={editor} target={writeTarget === 'mine' && !inReview} visible={!inReview && (mineVisible || writeTarget === 'mine')} onEditor={setMine} />}
     {commonActive && <SyncedLayer roomId={layerRoomId} documentEditor={editor} target={writeTarget === 'common'} onEditor={setCommon} />}
     {identity && classAccess && <div className="classroom-layer-controls"><BookLayersControl
       state={{ target: writeTarget, layers: [

@@ -204,7 +204,7 @@ class TemporalMembership {
   }
 }
 
-export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans } = {}) {
+export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans, ownerId, ownerActivityHiddenIds } = {}) {
   if (typeof getAgentsByIds !== 'function') {
     throw new Error('createFilterSubscriptions requires getAgentsByIds()')
   }
@@ -362,6 +362,7 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
     const out = []
     let evaluations = 0
     let eventAgents = null
+    let hiddenForOwner
     for (const entry of byFilter.values()) {
       if (entry.subs.size === 0) continue
       if (entry.eventTypes.size && !entry.eventTypes.has(event?.type)) continue
@@ -382,6 +383,10 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
       for (const sub of entry.subs.values()) humanKeys.add(humanKeyOf(sub))
       if (humanKeys.size === 1) {
         const first = entry.subs.values().next().value
+        if (first.humanId === ownerId && ownerActivityHiddenIds) {
+          hiddenForOwner ??= (await ownerActivityHiddenIds([event], ownerId)).length > 0
+          if (hiddenForOwner) continue
+        }
         if (await verdict(entry.filter, event, { ...first, participantLabels })) {
           entry.deliveries += entry.subs.size
           entry.lastDeliveryAt = new Date().toISOString()
@@ -391,6 +396,10 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
       }
       const verdicts = new Map()
       for (const sub of entry.subs.values()) {
+        if (sub.humanId === ownerId && ownerActivityHiddenIds) {
+          hiddenForOwner ??= (await ownerActivityHiddenIds([event], ownerId)).length > 0
+          if (hiddenForOwner) continue
+        }
         const hk = humanKeyOf(sub)
         if (!verdicts.has(hk)) {
           if (verdicts.size > 0) evaluations++
@@ -493,6 +502,8 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
       reads++
       const rows = (await queryPage({ before: cursor, beforeId: cursorId, blocks, limit: pageSize, viewer })) || []
       if (rows.length === 0) { exhausted = true; break }
+      const hidden = humanId === ownerId && ownerActivityHiddenIds
+        ? new Set(await ownerActivityHiddenIds(rows, ownerId)) : null
       // History uses only the spans at each row's timestamp. Live match()
       // observes current participants itself when the next event arrives.
       let examined = 0
@@ -502,7 +513,7 @@ export function createFilterSubscriptions({ getAgentsByIds, loadMembershipSpans 
         cursorId = Number.isSafeInteger(row.id) ? row.id : null
         // A row the store read but that is not chat history: it holds the
         // read's place in time, so the cursor moves past it, and nothing else.
-        if (row._skipped) continue
+        if (row._skipped || hidden?.has(row.id)) continue
         const participantLabels = temporal.participantLabels(row)
         if (await verdict(filter, row, { humanId, humanName, participantLabels })) {
           // Internal temporal state never crosses the subscription boundary.

@@ -43,6 +43,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     await shot(label)
     assert.ok(dimensions.hit && dimensions.height >= (screen === 'laptop' ? 32 : 44))
     assert.ok(dimensions.above >= -1 && dimensions.below >= -1)
+    if (screen === 'iphone' && label === 'picker') assert.ok(dimensions.below <= 5, 'A long phone list uses the space down to the composer')
     assert.ok(dimensions.list >= 44 && dimensions.scroll <= 1 && dimensions.separate)
     assert.ok(dimensions.result && dimensions.choices === 3)
   }
@@ -72,7 +73,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     } finally {
       await keyboard(false)
     }
-    await list(panel).locator('button').nth(25).waitFor()
+    await panel.locator('.conv-contact-name').nth(25).waitFor()
   }
   const checkScope = async (chat, scope) => {
     const add = chat.locator('.conv-add-btn')
@@ -85,6 +86,15 @@ export default async function check({ page, screen, copy, origin, people, shot }
     if (mode) await saveSettings(copy.origin, READER.id, { 'fleet-chat-default-mode': mode })
     await page.goto(href)
     await chat.getByText('The beds are planted.', { exact: false }).first().waitFor({ timeout: 45000 })
+  }
+  // Each default is a first visit. Keep the person's other choices.
+  const leaveFirstVisit = async () => {
+    await page.evaluate(id => {
+      const panels = JSON.parse(localStorage.getItem('fleet-panel-state') ?? '{}')
+      delete panels[JSON.stringify(['index', id])]
+      localStorage.setItem('fleet-panel-state', JSON.stringify(panels))
+    }, READER.id)
+    await page.goto('about:blank')
   }
   const startChat = async (label, scope) => {
     const response = page.waitForResponse(r => r.url().endsWith('/api/agents/mint') && r.request().method() === 'POST')
@@ -104,6 +114,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     await pick(chat)
     assert.ok((await selected(chat).innerText()).includes(label))
     console.log(screen, 'New Chat', label, scope)
+    return reply
   }
   // A server with just one project opens it directly, skipping the front page.
   const project = await createProject(copy.origin, {
@@ -118,6 +129,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
   }
   // This person has never written to the reader. Only a server search can find them.
   await people.addAgent('arborist')
+  await people.readerSays('How are the beds?')
   await people.helperSays('The beds are planted.')
   if (screen === 'ipad') {
     await page.addInitScript(appOrigin => {
@@ -132,7 +144,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
       const size = { ...SCREENS.ipad.panel, x: 640, y: 60, h }
       assert.ok(await placePanel(page, { panel: size, mode: 'quiet', mine: 'checks-one' }))
       await pick(panel)
-      await list(panel).locator('button').nth(25).waitFor()
+      await panel.locator('.conv-contact-name').nth(25).waitFor()
       await fit(panel, 'paper-' + h)
       await typeOnShortScreen(panel, 'typing-' + h)
       await page.keyboard.press('Escape')
@@ -161,7 +173,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     const response = await fetch('/api/fleet/prefs?user=' + encodeURIComponent(user))
     return response.ok && (await response.json())['fleet-chat-default-mode'] === 'dm'
   }, READER.id, { polling: 250, timeout: 10000 })
-  await page.goto('about:blank')
+  await leaveFirstVisit()
   await people.helperSays('The beds are planted.')
   for (const [mode, label] of [['dm', 'Everything'], ['dm-chat', 'Just talk'], ['agent', 'Everything']]) {
     await open(mode === 'dm' ? undefined : mode)
@@ -176,7 +188,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     assert.ok((await selected(chat).innerText()).includes(label))
     console.log(screen, mode, label, scope, 'before and after switching')
     await startChat(label, scope)
-    await page.goto('about:blank')
+    await leaveFirstVisit()
     await people.helperSays('The beds are planted.')
   }
 
@@ -185,7 +197,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('With work folded'))
   const names = list(chat)
-  await names.locator('button').nth(25).waitFor()
+  await chat.locator('.conv-contact-name').nth(25).waitFor()
   assert.ok(await names.locator('.conv-popover-unread-dot').count() > 0)
   const find = search(chat)
   const positions = async () => [(await find.boundingBox()).y, (await selected(chat).boundingBox()).y]
@@ -211,14 +223,22 @@ export default async function check({ page, screen, copy, origin, people, shot }
   await page.keyboard.press('Escape')
   await names.waitFor({ state: 'hidden' })
   await page.reload()
-  // The picker mounts before the front page has resolved the most recent DM.
+  // Just talk was chosen for gardener. It carries across a switch, but
+  // on a fresh visit to beekeeper the default applies again.
+  await chat.getByText('The bees are quiet.', { exact: false }).first().waitFor()
+  await pick(chat)
+  assert.ok((await selected(chat).innerText()).includes('With work folded'))
+  await press(names.getByText('gardener', { exact: true }))
   await chat.getByText('The beds are planted.', { exact: false }).first().waitFor()
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('Just talk'))
-  await startChat('With work folded', 'Direct messages')
+  const reply = await startChat('With work folded', 'Direct messages')
   await page.goto('about:blank')
   await people.otherWorks({ said: 'The honey is ready.', wrote: 'I counted the jars.', ran: 'ls jars' })
   await page.goto(href)
+  await chat.locator(`[data-chat-item-key="${reply}"] .chat-line`).waitFor()
+  await pick(chat)
+  await press(names.getByText('beekeeper', { exact: true }))
   await chat.getByText('The honey is ready.', { exact: false }).first().waitFor()
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('With work folded'))

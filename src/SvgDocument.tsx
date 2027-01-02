@@ -25,6 +25,7 @@ import {
   Box,
 } from 'tldraw'
 import type { TLComponents, Editor, TLPageId, TLShapeId } from 'tldraw'
+import { unsafe__withoutCapture } from '@tldraw/state'
 import { HighlighterShapeUtil, PenShapeUtil } from './shapes/PiecewiseStrokes'
 import 'tldraw/tldraw.css'
 import { probe } from './perf-probe'
@@ -1808,9 +1809,14 @@ export function SvgDocumentEditor({ document, roomId, initialCamera, controls, a
 
           function saveSession() {
             try {
-              const cam = editor.getCamera()
-              const tool = editor.getCurrentToolId()
-              const pageId = editor.getCurrentPageId()
+              // Called inside reactors for the page and the tool. Read without
+              // subscribing, or they'd save, and lay out the page for
+              // window.scrollY, on every step of a scroll or zoom.
+              const { cam, tool, pageId } = unsafe__withoutCapture(() => ({
+                cam: editor.getCamera(),
+                tool: editor.getCurrentToolId(),
+                pageId: editor.getCurrentPageId(),
+              }))
               localStorage.setItem(sessionKey, JSON.stringify({
                 camera: { x: cam.x, y: cam.y, z: cam.z },
                 pageId,

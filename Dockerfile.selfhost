@@ -91,7 +91,9 @@ COPY --from=builder /app/node_modules ./node_modules
 COPY --from=builder /app/dist ./dist
 COPY --from=builder /app/server ./server
 COPY --from=builder /app/shared ./shared
+COPY --from=builder /app/packages/paper-export ./packages/paper-export
 COPY --from=builder /app/packages/tlda-notebook ./packages/tlda-notebook
+COPY --from=builder /app/packages/note-file ./packages/note-file
 COPY --from=builder /app/cli ./cli
 COPY --from=builder /app/bin ./bin
 COPY --from=builder /app/daemon ./daemon
@@ -101,7 +103,6 @@ COPY --from=builder /app/mcp-server ./mcp-server
 COPY --from=builder /app/migrations ./migrations
 COPY --from=builder /app/scripts ./scripts
 COPY --from=builder /app/config/examples ./config/examples
-COPY --from=builder /app/src/fleet/thread-markdown.mjs /app/src/fleet/chat-card-markdown.mjs /app/src/fleet/build-failure-retention.mjs ./src/fleet/
 COPY --from=builder /app/extensions/tlda-classroom-positron/src/classroom-upload.js ./extensions/tlda-classroom-positron/src/classroom-upload.js
 COPY --from=builder /app/extensions/tlda-classroom-positron/src/merge-answers.cjs ./extensions/tlda-classroom-positron/src/merge-answers.cjs
 # classroom-upload.js is CommonJS only under its own package.json (no "type": "module").

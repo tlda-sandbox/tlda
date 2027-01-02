@@ -25,7 +25,7 @@
 // once, and a per-row guess at why one result is missing would be inference.
 // Results also reach the store by a separate path, the session corpus, which
 // this function never sees: it takes one event.
-import { humanToolName } from '../../shared/activity-tool-classification.mjs'
+import { humanToolName } from './activity-tool-classification.mjs'
 import { chatCardMarkdown } from './chat-card-markdown.mjs'
 
 export const NO_LIMITS = null

@@ -21,7 +21,7 @@ import {
 import { useToasts } from './shapeToasts'
 import { fleetChatProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { timeShort } from '../../shared/time-short.mjs'
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useContext, memo, useSyncExternalStore, useId } from 'react'
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useCallback, useRef, useMemo, useContext, memo, useSyncExternalStore, useId } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { probe } from '../perf-probe'
@@ -32,7 +32,7 @@ import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
 import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars, type FocusSalience } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
-import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
+import { buildFailureRetentionText } from '../../shared/build-failure-retention.mjs'
 
 // @ts-ignore — vanilla JS module
 import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, renderChatText, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
@@ -40,6 +40,7 @@ import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLin
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
 import { addCompareContext } from '../fleet/compareContext'
 import { useEditsSummary } from '../columns/editsSummaryStore'
+import { returnedNotesSent } from '../columns/returnedNote'
 // @ts-ignore — vanilla JS module
 import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
 // @ts-ignore — vanilla JS module
@@ -54,7 +55,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, stopPendingVoiceInput, isRecording, isRecordingInto, onVoiceTargetChange, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
@@ -83,6 +84,7 @@ import {
   type RoomyPickerProps,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
+import { FrontInboxContext } from './FrontInboxContext'
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
@@ -140,7 +142,7 @@ import { CANONICAL_REFERENCE_SOURCE, canonicalEventReference, parseCanonicalEven
 import { autoDereferenceChatHtml, findReferencedAgent, loadCommitReferencePreview, loadDocumentLinkPreview, loadFileReferencePreview, loadGuidanceSkillNames, loadProjectLinkPreview, loadRangeReferencePreview, loadReferencePreview, loadTaskReferencePreview, parseFileReference, projectLinkTarget, referenceTimeHtml, renderLinkDestinationPreview, renderReferencePreview, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { loadPaperItemPreview } from '../fleet/paper-item-preview'
 import { paperItemHref } from '../../shared/paper-item-link.mjs'
-import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
+import { isTerminalAvailableForAgent, recipientIds, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
 import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
@@ -159,7 +161,7 @@ import {
   sendZoneNames,
   type FleetFilterDropRole,
 } from './fleet-filter-drop-preview'
-import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, agentExactName, consumePendingVoiceClaim, createFleetShape, searchResultHomeMessage, isFleetShapeForOwnerKey, nudgeFleetPanelResize, nudgeFleetPanelTranslate, settleFleetPanelTranslate } from './fleet-utils'
 import { useAgentDirectoryFamilies, useAgentDirectoryOrder, usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { useHeldRows } from './held-order'
 
@@ -190,7 +192,7 @@ import type { Terminal } from 'xterm'
 import { useXterm } from './lazyXterm'
 // @ts-ignore — vanilla JS module
 import { effectiveTerminalInputAllowed } from '../fleet/daemon-capabilities.mjs'
-import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
+import { FleetAgentHoverHost, useFleetAgentHoverActions, useSharedSpawnModels } from './FleetAgentHoverCard'
 // @ts-ignore — vanilla JS module
 import {
   INTERACTION_MODE_OPTIONS,
@@ -248,7 +250,7 @@ import {
   type UnreadRailMode,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
-import { isUnreadForMe } from '../fleet/inbox-threads'
+import { inboxDmLabel, inboxThreadBuckets, isUnreadForMe } from '../fleet/inbox-threads'
 import { FleetSearchResultsView } from './FleetSearchResultsView'
 import './fleet-chat.css'
 import { installPenCorrectionConsumer } from '../tools/PenTool/penCorrectionConsumer'
@@ -656,6 +658,7 @@ type TerminalOutputFrame = {
 // Hover mode: read-only snapshot that resets on each server push.
 // Pinned mode: stays open, shows input bar for sending commands, resizable.
 type TerminalHoverPaneProps = {
+  overChat?: boolean
   agentId: string
   agentName: string
   pinned: boolean
@@ -683,25 +686,33 @@ function TerminalHoverPane(props: TerminalHoverPaneProps) {
     >
       <span>Terminal failed to load: {error}</span>
       <button type="button" onClick={retry}>Retry</button>
+      {props.overChat && <button type="button" onClick={props.onDismiss}>Close</button>}
     </div>,
     document.body,
   )
 }
 
-function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllowed: advertisedTerminalInputAllowed, anchorRef, onDismiss, onMouseEnter, onMouseLeave, Terminal }: TerminalHoverPaneProps & { Terminal: typeof import('xterm').Terminal }) {
+function TerminalHoverPaneLoaded({ agentId, agentName, pinned, overChat, terminalInputAllowed: advertisedTerminalInputAllowed, anchorRef, onDismiss, onMouseEnter, onMouseLeave, Terminal }: TerminalHoverPaneProps & { Terminal: typeof import('xterm').Terminal }) {
   // The pane is portaled to <body> so it's OUTSIDE the chat shape's opacity group
   // (the chat sits at a semi-transparent resting opacity; a child can't be more
   // opaque than its parent). Rendered fixed, anchored to the chat input's bottom
   // edge, re-measured each frame so it tracks the panel as the canvas pans/zooms.
-  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number } | null>(null)
+  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; height?: number } | null>(null)
   useEffect(() => {
     const remeasure = () => {
-      const el = anchorRef.current
+      const el = overChat ? anchorRef.current?.closest('.fleet-chat-shape') : anchorRef.current
       if (el) {
         const r = el.getBoundingClientRect()
-        setAnchor(prev => (prev && prev.left === r.left && prev.top === r.bottom && prev.width === r.width)
-          ? prev
-          : { left: r.left, top: r.bottom, width: r.width })
+        const viewport = window.visualViewport
+        let box: { left: number; top: number; width: number; height?: number } = { left: r.left, top: r.bottom, width: r.width }
+        if (overChat && isPhoneViewport()) {
+          box = { left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0, width: viewport?.width ?? innerWidth, height: viewport?.height ?? innerHeight }
+        } else if (overChat) {
+          const width = Math.min(r.width, 860)
+          const height = Math.min(r.height, 560, viewport?.height ?? innerHeight)
+          box = { left: r.left + (r.width - width) / 2, top: r.top + (r.height - height) / 2, width, height }
+        }
+        setAnchor(prev => prev && prev.left === box.left && prev.top === box.top && prev.width === box.width && prev.height === box.height ? prev : box)
       }
     }
     let raf = 0
@@ -729,7 +740,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
       window.removeEventListener('resize', remeasure)
       window.removeEventListener('scroll', remeasure, true)
     }
-  }, [anchorRef])
+  }, [anchorRef, overChat])
   const containerRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -982,12 +993,14 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
     <div className="fleet-chat-shape" style={{ display: 'contents' }}>
     <div
       ref={paneRef}
+      data-over-chat={overChat || undefined}
       className={`fleet-terminal-hover-pane${pinned ? ' fleet-terminal-hover-pane-pinned' : ''}`}
       style={{
         position: 'fixed',
         left: anchor?.left ?? 0,
         top: anchor?.top ?? 0,
         width: anchor?.width ?? 0,
+        height: anchor?.height,
         right: 'auto',
         visibility: anchor ? 'visible' : 'hidden',
       }}
@@ -1011,7 +1024,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
       <div
         ref={bodyRef}
         className="fleet-terminal-hover-body"
-        style={{ height, flex: 'none' }}
+        style={overChat ? { flex: 1, minHeight: 0 } : { height, flex: 'none' }}
       >
         {/* Live scaled screen for the hover/pinned peek. */}
         <div
@@ -1092,7 +1105,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
           </button>
         </div>
       )}
-      {pinned && (
+      {pinned && !overChat && (
         <div
           className="fleet-terminal-hover-resize-handle"
           onPointerDown={handleResizePointerDown}
@@ -1177,9 +1190,10 @@ async function uploadMarkdownWithImages(
   fd.append('file', rewrittenFile, rewrittenFile.name)
   const r = await fetch(`${FLEET_API}/api/upload`, { method: 'POST', body: fd })
   if (!r.ok) throw new Error(`markdown upload failed: ${r.status}`)
-  const { url, name } = await r.json()
-  let link = `[${name}](${FLEET_API}${url})`
-  if (warnOnUnresolved && localPaths.size > 0) {
+  const { url, name, returned } = await r.json()
+  let link = `[${name}](${FLEET_API}${url})${whatCameBack(returned)}`
+  // The pictures of a note that came back are in the note it is from.
+  if (warnOnUnresolved && localPaths.size > 0 && !returned) {
     const hasUnresolved = [...localPaths].some(p => !urlMap.has(p) || failedUploads.has(p))
     if (hasUnresolved) {
       link += '\n⚠️ Some images couldn\'t be uploaded — drag the containing folder instead of the file.'
@@ -1188,15 +1202,23 @@ async function uploadMarkdownWithImages(
   return link
 }
 
+/** Under the link to a note that came back: what was changed in it, and where that is beside the note. */
+function whatCameBack(returned?: { words: string; sentFound?: boolean; file?: string; count?: number; href?: string }): string {
+  if (!returned) return ''
+  if (!returned.href) return `\nChanged since it went out: ${returned.words}`
+  const now = returned.sentFound ? '' : ' as it is now, since the version that was sent can’t be found'
+  return `\n${returned.count} ${returned.count === 1 ? 'change' : 'changes'} to ${returned.file}${now}. [See ${returned.count === 1 ? 'it' : 'them'} in Edits](${returned.href})`
+}
+
 async function uploadFileAsChatLink(file: File): Promise<string> {
   const formData = new FormData()
   formData.append('file', file, file.name)
   const resp = await fetch(`${FLEET_API}/api/upload`, { method: 'POST', body: formData })
   if (!resp.ok) throw new Error(`upload failed: ${resp.status}`)
-  const { url, name } = await resp.json()
+  const { url, name, returned } = await resp.json()
   return file.type.startsWith('image/')
     ? `![${name}](${FLEET_API}${url})`
-    : `[${name}](${FLEET_API}${url})`
+    : `[${name}](${FLEET_API}${url})${whatCameBack(returned)}`
 }
 
 async function uploadEntriesAsChatLinks(entries: { file: File, path: string }[], isFlat: boolean): Promise<string[]> {
@@ -1798,6 +1820,7 @@ export class FleetChatShapeUtil extends BaseBoxShapeUtil<any> {
   override canEdit = () => false
   override canResize = () => true
   override onTranslate = (initial: any, current: any) => nudgeFleetPanelTranslate(this.editor, initial, current)
+  override onTranslateEnd = (_initial: any, current: any) => settleFleetPanelTranslate(this.editor, current)
   override onResize = (shape: any, info: any) => nudgeFleetPanelResize(this.editor, shape, info)
   override canSnap = () => true
   override canBind = () => false
@@ -3367,6 +3390,54 @@ function SemanticChatOperationView({
   )
 }
 
+// Virtual rows mount well outside the window. Only acknowledge the start
+// of a message that has reached the foreground, even for a page-tall reply.
+function watchChatRead(row: HTMLElement, reader: string, eventId: number) {
+  let frame = 0
+  let intersecting = false
+  function check() {
+    frame = 0
+    if (!intersecting || !row.isConnected || row.closest('[inert]') || getHumanId() !== reader ||
+        document.visibilityState !== 'visible' || !document.hasFocus()) return
+    const line = row.querySelector('.chat-line') ?? row
+    const rect = line.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + Math.min(10, rect.height / 2)
+    // Intersection alone includes a row underneath an open task or menu.
+    if (!row.contains(document.elementFromPoint(x, y))) return
+    stop()
+    fleetDurable('mark-event-read', { event_id: eventId, agent: reader }).catch((error: unknown) => {
+      log.warn('chat', 'read receipt failed', { eventId, reader, error: String(error) })
+    })
+  }
+  function schedule() {
+    if (intersecting && !frame) frame = requestAnimationFrame(check)
+  }
+  const observer = new IntersectionObserver(entries => {
+    intersecting = entries[entries.length - 1].isIntersecting
+    schedule()
+  })
+  observer.observe(row)
+  // Scrolling to the start of a long message or uncovering the chat
+  // needn't change whether the row intersects the viewport.
+  document.addEventListener('scroll', schedule, true)
+  document.addEventListener('visibilitychange', schedule)
+  document.addEventListener('click', schedule, true)
+  document.addEventListener('keyup', schedule, true)
+  window.addEventListener('focus', schedule)
+  function stop() {
+    intersecting = false
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+    document.removeEventListener('scroll', schedule, true)
+    document.removeEventListener('visibilitychange', schedule)
+    document.removeEventListener('click', schedule, true)
+    document.removeEventListener('keyup', schedule, true)
+    window.removeEventListener('focus', schedule)
+  }
+  return stop
+}
+
 // --- Virtual chat message row ---
 // Defined outside FleetChatInner so React.memo comparisons are stable.
 // Receives raw rendered HTML from renderChatLine/renderActivityGroup and a
@@ -3375,6 +3446,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   html,
   postProcess,
   itemKey,
+  reader,
   expandedRowsRef,
   semanticRenderCtx,
   currentProject,
@@ -3386,6 +3458,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   html: string
   postProcess: (html: string) => string
   itemKey: string
+  reader?: string
   expandedRowsRef: React.RefObject<Set<string>>
   semanticRenderCtx: any
   currentProject?: string
@@ -3405,6 +3478,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   // render left the rewritten folds unwired, so they would not open.
   const innerHtml = useMemo(() => ({ __html: processed }), [processed])
   const divRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (reader && divRef.current) return watchChatRead(divRef.current, reader, Number(itemKey))
+  }, [reader, itemKey])
   const reportedActivityIdsRef = useRef<Set<string>>(new Set())
   // Replacing a row's HTML must not briefly empty an unchanged nested card.
   // The list measures that transient height and moves the reader mid-fold.
@@ -3440,7 +3516,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     return addCompareContext(divRef.current!, itemKey, (text, macros) => renderMarkdownUtil(esc(text), macros, { breaks: false }))
   }, [processed, itemKey])
 
-  const lastWorkText = useRef('')
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {
     const t0 = probe.isEnabled('chat') ? performance.now() : 0
@@ -3450,14 +3525,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     const reportedIds = reportedActivityIdsRef.current
     const newlyRendered: Array<{ from?: string; _dbId?: string; timestamp?: string }> = []
     el.querySelectorAll<HTMLElement>('.chat-activity-card').forEach(card => {
-      if (card.classList.contains('roomy-work')) {
-        const summary = card.querySelector<HTMLElement>('.activity-latest-prose')
-        const text = summary?.textContent || ''
-        if (summary && (lastWorkText.current || summary.classList.contains('roomy-live')) && lastWorkText.current !== text) {
-          summary.classList.add('roomy-updated')
-        }
-        lastWorkText.current = text
-      }
       if (!card.dataset.browserMountedAtMs) {
         card.dataset.browserMountedAtMs = String(mountedAtMs)
       }
@@ -3614,7 +3681,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <div ref={divRef} data-item-key={itemKey} onClick={toggleThreadMiddle} dangerouslySetInnerHTML={innerHtml} />
   )
-}, (prev, next) => prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.activityAutoFoldSeconds === next.activityAutoFoldSeconds && prev.editor === next.editor)
+}, (prev, next) => prev.reader === next.reader && prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.activityAutoFoldSeconds === next.activityAutoFoldSeconds && prev.editor === next.editor)
 
 /**
  * A yank's outcome, as a toast: the markdown that went to the clipboard, or why
@@ -3685,7 +3752,7 @@ function FleetChatInner({
   const filterOpenRef = useRef(filterOpen)
   filterOpenRef.current = filterOpen
   const [filterOpenByPill, setFilterOpenByPill] = useState(false)
-  const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag()
+  const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag(surface !== 'index')
 
   // Keep a ref to the current filter so the rename effect can read it without a stale closure
   const filterRef = useRef(filter)
@@ -4298,9 +4365,10 @@ function FleetChatInner({
   }, [chatLogEl, editor])
 
   // Unread-per-sender for the rail (and the quiet single static dot on the
-  // Conversational top-left thread-picker icon), read from the shared to-me
+  // Conversational top-left thread-picker icon), read from the shared chat
   // buffer only when either is active.
   const watchOtherUnread = showUnreadRail || roomy
+  const frontInbox = useContext(FrontInboxContext)
   const railMe = railIdentity.name || railIdentity.id || ''
   const railEvents = useFleetEvents(
     watchOtherUnread ? unreadRailFilter(railMe) : null,
@@ -4311,12 +4379,17 @@ function FleetChatInner({
     const humanId = getHumanId()
     const counts: Record<string, number> = {}
     if (!watchOtherUnread || !humanId) return counts
+    if (roomy) {
+      const fresh = frontInbox?.newByPartner ?? inboxThreadBuckets(railEvents, id => typeof id === 'string' ? id : null, humanId).newByPartner
+      for (const sender of fresh) counts[sender] = 1
+      return counts
+    }
     for (const event of railEvents) {
-      if (event.type !== 'chat' || !isUnreadForMe(event, humanId) || !event.from) continue
+      if (event.type !== 'chat' || !recipientIds(event).includes(humanId) || !isUnreadForMe(event, humanId) || !event.from) continue
       counts[event.from] = (counts[event.from] || 0) + 1
     }
     return counts
-  }, [watchOtherUnread, railEvents])
+  }, [watchOtherUnread, railEvents, roomy, frontInbox?.newByPartner])
 
   const displayedUnreadSenderIds = useMemo(() => {
     const humanId = getHumanId()
@@ -4413,6 +4486,7 @@ function FleetChatInner({
   // status row is a real measured item so the anchored list remains the scroll
   // authority when status/suggestions change height.
   type RawItem = {
+    reader?: string
     key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean
     turn?: boolean; afterGap?: boolean; own?: boolean; answer?: boolean; thinking?: string; choices?: Suggestion[]
   }
@@ -4790,6 +4864,9 @@ function FleetChatInner({
         }
         if (html) {
           const item: RawItem = { key: itemKey, html }
+          if (!hasHistoryClock && ctx.viewerIsHuman && ctx.viewerId && m.type === 'chat' &&
+              m._dbId && m.from !== ctx.viewerId && recipientIds(m).includes(ctx.viewerId) &&
+              isUnreadForMe(m, ctx.viewerId)) item.reader = ctx.viewerId
           if (roomy) {
             item.own = m.from === ctx.viewerId
             item.answer = !!m._isText
@@ -5700,6 +5777,11 @@ function FleetChatInner({
   }, [chatLogEl, showAnnotationChip])
 
   const agentHover = useFleetAgentHoverActions()
+  const chatSpawnModels = useChatSpawnModels()
+  const chatSpawnModelsRef = useRef(chatSpawnModels)
+  useEffect(() => {
+    chatSpawnModelsRef.current = chatSpawnModels
+  }, [chatSpawnModels])
   const agentByIdRef = useRef(agentById)
   useEffect(() => {
     agentByIdRef.current = agentById
@@ -5727,6 +5809,7 @@ function FleetChatInner({
         nowName: nick.dataset.agentNow || null,
         agent: knownAgent || null,
         agentMetadata: knownAgent?.metadata || null,
+        spawnModels: chatSpawnModelsRef.current,
       })
     }
     function onNickOut(e: MouseEvent) {
@@ -6268,6 +6351,7 @@ function FleetChatInner({
 	  const sendWithFailedRetry = useCallback(async (to: string, text: string, tempId: string, opts: any = {}, attempt = 1): Promise<boolean> => {
 	    try {
 	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId, keepOnRejection: attempt < 3 })
+	      if (result?.queued || result?.ok) returnedNotesSent(text)
 	      if (result?.queued) {
 	        updateOptimisticEvent(tempId, { _failed: false, _queued: true }, chatEventBufferKey)
 	        return true
@@ -7191,6 +7275,7 @@ function FleetChatInner({
   }
 
   const composerKeyActivity = () => {
+    setUnsentVoiceKey(null)
     setComposerDraftVersion(v => v + 1)
     if ((inputRef.current as HTMLTextAreaElement | null)?.value) {
       expireClearedComposerDraft()
@@ -7395,11 +7480,14 @@ function FleetChatInner({
   const [composerRecording, setComposerRecording] = useState(() => isRecording())
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
-  const voiceStatus = voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
+  const [unsentVoiceKey, setUnsentVoiceKey] = useState<string | null>(null)
+  const voiceStatus: VoiceStripStatus | null = unsentVoiceKey === composerDraftKey ? {
+    text: 'Still waiting for words. Message not sent.', title: null, action: null,
+  } : voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
     text: voiceIndicator.stripText, title: voiceIndicator.stripTitle, action: voiceIndicator.stripAction,
   } : null
 
-  // Dictation begun by the shortcut: its words appear in the box as you speak.
+  // The shortcut and a tap from another chat initially target the textarea.
   const convLiveVoice = composerRecording && voiceIndicator.isTarget
 
   const toggleComposerVoice = () => {
@@ -7408,7 +7496,7 @@ function FleetChatInner({
       ta.focus()
       setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
     }
-    toggleRecording()
+    toggleRecording(ta)
   }
 
   // --- Conversational dictation: the words stay hidden until you stop ---
@@ -7420,25 +7508,35 @@ function FleetChatInner({
   const [hasSpoken, setHasSpoken] = useState(false)
   const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
   const convMicFailure = convDictFailure || (!convDictating && voiceStatus?.text)
-  const showWave = convDictating
-  const convMicListening = convDictating || convLiveVoice
-  const canFinish = convDictating && hasSpoken && !convMicNeedsTap
+  const stopAfterRetry = convDictating && getVoiceStatusSnapshot().stopAfterRetry
+  const convMicListening = (convDictating || convLiveVoice) && !convMicNeedsTap && !stopAfterRetry
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
-    : canFinish ? 'Stop recording'
+    : stopAfterRetry ? 'Stop dictation'
+    : convDictating && hasSpoken ? 'Stop recording'
     : convDictating ? 'Listening' : convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convDictStoppingRef = useRef<{ key: string, send?: () => void } | null>(null)
+  const convDictStoppingRef = useRef<{ key: string, send?: () => void, keepRecording: boolean } | null>(null)
   const [finishingVoice, setFinishingVoice] = useState<{ key: string, sending: boolean } | null>(null)
   const waitingForWords = finishingVoice?.key === composerDraftKey
   const sendingVoice = waitingForWords && finishingVoice.sending
-  const finishVoice = useCallback((finish: () => void, sending: boolean) => {
+  const [pendingWords, setPendingWords] = useState('')
+  const previewWords = useRef(false)
+  const showWords = convDictating && (sendingVoice || unsentVoiceKey === composerDraftKey) && !!pendingWords
+  const showWave = convDictating && !showWords
+  const finishVoice = useCallback((finish: () => void, sending: boolean, keepDraft?: () => void) => {
     const done = () => {
       setFinishingVoice(null)
       finish()
     }
     const onPending = () => setFinishingVoice({ key: composerDraftKey, sending })
-    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending })) finish()
+    const onUnsent = () => {
+      setFinishingVoice(null)
+      keepDraft?.()
+      setUnsentVoiceKey(composerDraftKey)
+    }
+    setUnsentVoiceKey(null)
+    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending, onUnsent, stopInput: !sending })) finish()
   }, [composerDraftKey])
   const convDictBufferRef = useRef('')
   const dictation = useRef<{
@@ -7455,7 +7553,7 @@ function FleetChatInner({
     const session = dictation.current
     if (!convDictatingRef.current || !session) return
     convDictatingRef.current = false
-    const stopping = { key: session.key, send: then }
+    const stopping = { key: session.key, send: then, keepRecording: !!then }
     convDictStoppingRef.current = stopping
     // Send waits for the same final as Stop, but keeps this input open.
     if (!then) setConvDictating(false)
@@ -7467,7 +7565,7 @@ function FleetChatInner({
       if (dictation.current === session) {
         const ta = inputRef.current as HTMLTextAreaElement | null
         const words = convDictBufferRef.current
-        if (then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
+        if (stopping.keepRecording && then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
           convDictatingRef.current = true
           session.send(words, then)
           return
@@ -7487,27 +7585,41 @@ function FleetChatInner({
       stopping.send?.()
     }
     if (discard || interrupted) return putIn()
-    finishVoice(putIn, !!then)
+    previewWords.current = true
+    session.save()
+    finishVoice(putIn, !!then, () => {
+      stopping.send = undefined
+      if (stopping.keepRecording && dictation.current === session && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
+        // The microphone still owns queued audio. Keep it and the draft
+        // together until the person presses Send again or stops recording.
+        convDictStoppingRef.current = null
+        convDictatingRef.current = true
+      } else putIn()
+    })
   }, [finishVoice, composerClearedKey])
 
   const startConversationalDictation = useCallback(() => {
     const field = inputRef.current as HTMLTextAreaElement | null
     if (!field || dictation.current || convDictStoppingRef.current) return
     convDictBufferRef.current = ''
+    previewWords.current = false
+    setUnsentVoiceKey(null)
+    setPendingWords('')
     setHasSpoken(false)
     setConvDictFailure(null)
     // Roomy hides the words while listening. Keep the same recoverable draft
     // that Stop would put in the box, including the selection it replaces.
     let { value, selectionStart: from, selectionEnd: to } = field
     const save = (discard = false) => {
-      if (field.dataset.composerDraftKey === composerDraftKey) {
+      if (field.dataset.composerDraftKey === session.key) {
         value = field.value
         from = field.selectionStart
         to = field.selectionEnd
       }
       const before = value.slice(0, from), after = value.slice(to)
       const words = discard ? '' : dictationBetween(before, convDictBufferRef.current, after)
-      flushComposerDraft(composerDraftKey, words ? before + words + after : value)
+      if (previewWords.current) setPendingWords(before + words + after)
+      flushComposerDraft(session.key, words ? before + words + after : value)
     }
     const applyEdit = (start: number, end: number, insert: string) => {
       convDictBufferRef.current = applyDeferredDictationEdit(convDictBufferRef.current, start, end, insert)
@@ -7522,6 +7634,8 @@ function FleetChatInner({
       // Insertion fires input synchronously. Its draft listener must see
       // the words in the field exactly once, not also in the hidden buffer.
       convDictBufferRef.current = ''
+      previewWords.current = false
+      setUnsentVoiceKey(null)
       insertDictation(field, words, false)
       setHasSpoken(false)
       submit()
@@ -7558,30 +7672,69 @@ function FleetChatInner({
     if (!isRecording()) toggleRecording()
   }, [composerDraftKey])
 
+  // A tap in another box moves the mic there. Use the same hidden draft
+  // as its own Record button, before the recognizer can write into the field.
+  useLayoutEffect(() => {
+    if (!roomy) return
+    const followMic = () => {
+      if (isRecordingInto(inputRef.current)) startConversationalDictation()
+    }
+    followMic()
+    return onVoiceTargetChange(followMic)
+  }, [roomy, composerRecording, startConversationalDictation])
+
   useEffect(() => {
-    if (!showWave) return
-    const bars = Array.from(convWaveRef.current?.children ?? []) as HTMLElement[]
-    const levels = bars.map(() => 0)
+    const wave = convWaveRef.current
+    if (!showWave || !wave) return
+    // Every width shows the same eight seconds. Resizing changes only the
+    // number of bars between the first and last sample.
+    const levels = Array<number>(32).fill(0)
+    let bars: HTMLSpanElement[] = []
+    const draw = () => {
+      bars.forEach((bar, i) => {
+        const at = i * (levels.length - 1) / (bars.length - 1)
+        const left = Math.floor(at)
+        const right = Math.ceil(at)
+        const level = levels[left] + (levels[right] - levels[left]) * (at - left)
+        bar.style.transform = `scaleY(${Math.sqrt(level).toFixed(2)})`
+      })
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      const count = Math.max(2, Math.round(entry.contentRect.width / 6))
+      if (count === bars.length) return
+      bars = Array.from({ length: count }, () => document.createElement('span'))
+      wave.replaceChildren(...bars)
+      draw()
+    })
+    observer.observe(wave)
     let sum = 0, samples = 0
+    let quiet: number
     const unsubLevel = onMicLevelChange((heard: number) => {
       if (heard >= 0.035 && dictation.current) {
         dictation.current.heard = true
         sum += heard
+        if (!wave.hasAttribute('data-speaking')) wave.setAttribute('data-speaking', '')
+        // Settle the bars onto the line without stopping the mic.
+        window.clearTimeout(quiet)
+        quiet = window.setTimeout(() => {
+          wave.removeAttribute('data-speaking')
+          levels.fill(0)
+          draw()
+        }, 1500)
       }
       samples++
     })
-    // Average the real input in quarter-second windows. Only the bars paint,
-    // never the transcript or the text field. Silence leaves a dotted baseline.
+    // Average the real input in quarter-second windows. Only the bars paint.
     const paint = window.setInterval(() => {
       levels.shift()
       levels.push(samples ? sum / samples : 0)
       samples = sum = 0
-      bars.forEach((bar, i) => {
-        bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(levels[i])).toFixed(2)})`
-      })
+      draw()
     }, 250)
     return () => {
+      observer.disconnect()
       unsubLevel()
+      window.clearTimeout(quiet)
       window.clearInterval(paint)
     }
   }, [showWave])
@@ -7591,13 +7744,24 @@ function FleetChatInner({
     const session = dictation.current
     if (!session) return
     const interrupted = () => finishConversationalDictation(undefined, false, true)
+    // The front page can learn its first recipient while the device is
+    // opening. The untargeted draft follows them. Keep an empty mic with
+    // that draft, never move a pending Send or speech to another recipient.
+    if (session.key !== composerDraftKey && session.key === chatDraftKey(shape.id, []) &&
+        !convDictStoppingRef.current && !session.heard && !convDictBufferRef.current &&
+        !getVoiceStatusSnapshot().soundPending) {
+      session.key = composerDraftKey
+      // ComposerField may have just merged this recipient’s saved text.
+      // Remember it before a switch takes the field away.
+      session.save()
+    }
     if (session.key !== composerDraftKey) {
       // A tap still owns its pending final, even after a switch.
       if (convDictStoppingRef.current?.key === session.key) setConvDictating(false)
       else interrupted()
       return
     }
-    let quietSince: number | null = null
+    let missingSince: number | null = null
     const checkFailure = () => {
       if (!convDictatingRef.current || session !== dictation.current) return
       const voice = getVoiceStatusSnapshot()
@@ -7606,7 +7770,8 @@ function FleetChatInner({
         if (voice.backend === 'none') setConvDictFailure('Voice is off in Settings')
         return
       }
-      if (voice.paused || voice.stopAfterRetry || (voice.retryMic && voice.muted)) {
+      if (voice.paused || voice.stopAfterRetry || voice.retryMic) {
+        missingSince = null
         session.startedAt = Date.now()
         session.retried = true // The device recovery path already owns the retry.
         session.heard = false
@@ -7614,31 +7779,27 @@ function FleetChatInner({
         setConvDictFailure(voice.reason)
         return
       }
-      // iOS temporarily removes the stream while replacing a muted track.
-      // Keep the session and words. Only an actual stop or retarget ends it.
-      if (session.heard && !voice.capturing && voice.backend === 'deepgram') {
-        session.heard = false
-        session.startedAt = Date.now()
-        session.retried = false
-      }
-      // A slow permission prompt or worklet load is not silence. The warning
-      // starts at the tap, but never interrupt an input that's still opening.
+      // Quiet room samples are a working input. Only missing frames or
+      // digital zeros warrant reopening it, never a gap between words.
+      if (voice.micOpening) return
       const now = Date.now()
-      if (voice.micOpening) quietSince = null
-      else quietSince ??= now
       if (voice.soundPending && voice.capturing) session.heard = true
-      const elapsed = now - session.startedAt
-      if (session.heard) {
+      if (!voice.inputMissing) {
+        missingSince = null
+        session.retried = false
         setConvDictRetry(false)
-        // A working meter does not mean the recognizer is answering.
-        setConvDictFailure(elapsed >= 2000 ? voice.reason : null)
-      } else if (elapsed >= 2000) {
-        if (!session.retried && quietSince !== null && now - quietSince >= 2000) {
-          session.retried = true
-          retryQuietMicrophone(session.applyEdit)
-        }
-        setConvDictRetry(elapsed >= 5000)
-        setConvDictFailure(elapsed >= 5000 ? 'The microphone isn’t working. Tap to try again.' : 'Can’t hear you yet')
+        if (session.heard || now - session.startedAt >= 2000) setConvDictFailure(voice.reason)
+        return
+      }
+      missingSince ??= now
+      const elapsed = now - Math.max(missingSince, session.startedAt)
+      if (!session.retried && elapsed >= 2000) {
+        session.retried = true
+        retryQuietMicrophone(session.applyEdit)
+      }
+      if (elapsed >= 5000) {
+        setConvDictRetry(true)
+        setConvDictFailure('The microphone isn’t working. Tap to try again.')
       }
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
@@ -7652,22 +7813,29 @@ function FleetChatInner({
       unsubRecording()
       window.clearInterval(watch)
     }
-  }, [convDictating, composerDraftKey, finishConversationalDictation])
+  }, [convDictating, composerDraftKey, finishConversationalDictation, shape.id])
 
-  // Enter sends what you have said along with what is written.
+  // Tapping the mic can leave focus on its button or the page. A hardware
+  // keyboard still belongs to this recording, including on a touch screen.
+  const sendDictation = useEffectEvent(() => submitComposer())
   useEffect(() => {
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    if (!convDictating || !ta || _isTouchDevice) return
+    if (!convDictating) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.defaultPrevented) return
+      const field = inputRef.current
+      const session = dictation.current
+      if (!field || !session || !ownsVoiceAccumulator(session.applyEdit)) return
+      const target = e.target
+      if (target instanceof Element && target !== field &&
+          target.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]') &&
+          !field.closest('.conv-composer-capsule')?.querySelector('.conv-mic-btn')?.contains(target)) return
       e.preventDefault()
       e.stopPropagation()
-      finishConversationalDictation(composerVoiceTargetSnapshotRef.current?.()?.captureSubmit())
+      if (!e.repeat) sendDictation()
     }
-    ta.addEventListener('keydown', onKey, true)
-    return () => ta.removeEventListener('keydown', onKey, true)
-  }, [convDictating, finishConversationalDictation])
-
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [convDictating])
   // If user switches to Compact while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
@@ -7697,12 +7865,11 @@ function FleetChatInner({
     const set = new Set<string>()
     for (const [senderId, count] of Object.entries(unreadRailCounts)) {
       if (count <= 0) continue
-      if (effectiveDisplayedUnreadSenderIds.has(senderId)) continue
       if (activeConversationalParticipantIds.has(senderId)) continue
       set.add(senderId)
     }
     return set
-  }, [unreadRailCounts, effectiveDisplayedUnreadSenderIds, activeConversationalParticipantIds])
+  }, [unreadRailCounts, activeConversationalParticipantIds])
 
   const [convAddMenuOpen, setConvAddMenuOpen] = useState(false)
   const convAddMenuRef = useRef<HTMLDivElement>(null)
@@ -7852,10 +8019,6 @@ function FleetChatInner({
   const activateComposerRailAction = (action: string, value: string | null) => {
     if (action === 'image') {
       imageFileInputRef.current?.click()
-      return
-    }
-    if (action === 'bottom') {
-      scrollToBottom()
       return
     }
     if (action.startsWith('terminal-')) {
@@ -8968,6 +9131,33 @@ function FleetChatInner({
     activateComposerRailAction(action, value)
   }
 
+  const pressRoomyMic = () => {
+    setConvAddMenuOpen(false)
+    if (convDictating) {
+      const stopping = convDictStoppingRef.current
+      if (stopping?.key === composerDraftKey && stopping.keepRecording) {
+        stopping.keepRecording = false
+        setConvDictating(false)
+        stopPendingVoiceInput(stopping.key)
+        return
+      }
+      const { retryMic, paused, stopAfterRetry, micOpening } = getVoiceStatusSnapshot()
+      const session = dictation.current
+      if (retryMic || paused || stopAfterRetry) toggleRecording()
+      else if (convDictRetry && session) {
+        session.startedAt = Date.now()
+        session.retried = false
+        setConvDictRetry(false)
+        setConvDictFailure(null)
+        retryQuietMicrophone(session.applyEdit)
+      } else if (session && !micOpening && Date.now() - session.startedAt >= 500) {
+        finishConversationalDictation()
+      }
+    }
+    else if (convLiveVoice) toggleComposerVoice()
+    else startConversationalDictation()
+  }
+
   return (
     <HTMLContainer
       style={{
@@ -9071,7 +9261,7 @@ function FleetChatInner({
           {(roomyFocus || showUnreadRail) && (
             <FleetUnreadAgentRail
               unreadCounts={unreadRailCounts}
-              displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
+              displayedUnreadSenderIds={roomy ? activeConversationalParticipantIds : effectiveDisplayedUnreadSenderIds}
               chatAgent={moveTarget}
               startDrag={startUnreadRailDrag}
               onSelectAgent={roomyFocus ? selectConversationalAgent : moveChatToAgent}
@@ -9197,6 +9387,7 @@ function FleetChatInner({
                     html={item.html || ''}
                     postProcess={postProcess}
                     itemKey={String(item.key)}
+                    reader={item.reader}
                     expandedRowsRef={expandedRowsRef}
                     semanticRenderCtx={ctx}
                     currentProject={doc?.projectName}
@@ -9213,16 +9404,16 @@ function FleetChatInner({
                 </>}
               />
             </>
-          {roomy && showRoomyArrow && !atBottom && !filterOpen && (
+          {(!roomy || showRoomyArrow) && !atBottom && !filterOpen && (
             <button
               type="button"
-              className="fleet-go-bottom conv-to-bottom"
+              className={roomy ? 'fleet-go-bottom conv-to-bottom' : 'fleet-go-bottom'}
               title="Go to bottom"
               aria-label="Go to bottom"
               onPointerDown={stopEventPropagation}
               onClick={scrollToBottom}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg width={roomy ? 16 : 12} height={roomy ? 16 : 12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={roomy ? 1.4 : 2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" />
               </svg>
             </button>
@@ -9349,8 +9540,14 @@ function FleetChatInner({
               if (session?.key === composerDraftKey) session.save()
               else if (!session && !convDictating) setConvDictFailure(null)
             }}>
-              {voiceStatus && !convDictating && !convDictFailure ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
-                <span className="conv-mic-failure" role="status">{convMicFailure}</span>
+              {voiceStatus && (unsentVoiceKey === composerDraftKey || (!convDictating && !convDictFailure)) ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
+                <span className="conv-mic-failure" role="status">
+                  {convDictRetry ? (
+                    <button type="button" onMouseDown={e => e.preventDefault()} onClick={pressRoomyMic}>
+                      {convMicFailure}
+                    </button>
+                  ) : convMicFailure}
+                </span>
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
@@ -9422,10 +9619,9 @@ function FleetChatInner({
                 <div className="conv-composer-field-slot">
                   {dropGhost}
                   {showWave && (
-                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true">
-                      {Array.from({ length: 32 }, (_, i) => <span key={i} />)}
-                    </span>
+                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true" />
                   )}
+                  {showWords && <span className="conv-pending-words" role="status">{pendingWords}</span>}
                   <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
                     sendTargets={sendTargets}
@@ -9464,32 +9660,12 @@ function FleetChatInner({
                   <button
                     type="button"
                     className={`conv-slot-btn conv-mic-btn${convMicListening ? ' is-listening' : ''}`}
-                    onClick={() => {
-                      setConvAddMenuOpen(false)
-                      if (convDictating) {
-                        const { muted, paused, stopAfterRetry } = getVoiceStatusSnapshot()
-                        const session = dictation.current
-                        if (muted || paused || stopAfterRetry) toggleRecording()
-                        else if (convDictRetry && session) {
-                          session.startedAt = Date.now()
-                          session.retried = false
-                          setConvDictRetry(false)
-                          setConvDictFailure(null)
-                          retryQuietMicrophone(session.applyEdit)
-                        } else if (canFinish) finishConversationalDictation()
-                      }
-                      else if (convLiveVoice) toggleComposerVoice()
-                      else startConversationalDictation()
-                    }}
+                    onClick={pressRoomyMic}
                     aria-pressed={convMicListening}
                     aria-label={convMicLabel}
                     title={convMicLabel}
                   >
-                    {canFinish ? (
-                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="m3 8 3.5 3.5L13 5" />
-                      </svg>
-                    ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
+                    <VoiceMicGlyph glyph={null} slashed={false} size={17} />
                   </button>
                   <RoomySendButton
                     inputRef={inputRef}
@@ -9548,23 +9724,6 @@ function FleetChatInner({
                 <path d="M2 12 L6 8 L9 11 L11 9 L14 12" />
               </ComposerIconFrame>
             </button>
-            {!atBottom && (
-              <button
-                className="fleet-go-bottom"
-                data-composer-rail-action="bottom"
-                data-composer-rail-label="Bottom"
-                onClick={(e) => {
-                  stopEventPropagation(e)
-                  if (e.detail === 0) activateComposerRailAction('bottom', null)
-                }}
-                title="Go to bottom"
-                aria-label="Go to bottom"
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M6 1 L6 10 M2.5 6.5 L6 10 L9.5 6.5"/>
-                </svg>
-              </button>
-            )}
             {/* Terminal peek icons — always present for the composer target.
                 Unavailable targets stay visible and explain their route state. */}
             {terminalComposerControls.map((control) => {
@@ -9692,6 +9851,7 @@ function FleetChatInner({
                 sendTargets={sendTargets}
                 agentNames={agentNames}
                 onSend={composerSend}
+                onVoiceEnter={composerRecording ? submitComposer : undefined}
                 onCommand={composerCommand}
                 onKeyActivity={composerKeyActivity}
                 onDrop={composerDrop}
@@ -9845,16 +10005,17 @@ function unreadRailBufferKey(me: string) {
 }
 
 function unreadRailFilter(me: string): [string, string][][] | null {
-  return me ? [[['to', me]]] : null
+  return me ? [[['to', me]], [['from', me]]] : null
 }
 
 const sharedUnreadRailSubs = new Map<string, { refs: number; dispose: () => void }>()
 
 function useUnreadRailSubscription(enabled: boolean) {
   const identity = useFleetIdentity()
+  const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
   const me = identity.name || identity.id || ''
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled && !roomy) return
     const dnf = unreadRailFilter(me)
     if (!dnf) return
     const bufferKey = unreadRailBufferKey(me)
@@ -9879,7 +10040,7 @@ function useUnreadRailSubscription(enabled: boolean) {
         current.dispose()
       }
     }
-  }, [me, enabled])
+  }, [me, enabled, roomy])
 }
 
 /**
@@ -10209,6 +10370,14 @@ function useSendGesture(
   return { micRef, sendRef, pointed, dragTier, gestures, onSendClick }
 }
 
+export function RoomySendArrow() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
+    </svg>
+  )
+}
+
 function RoomySendButton({ inputRef, hasTargets, hasText, dictating, sendingVoice, onEmpty, onSubmit, onInterruptTier }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   hasTargets: boolean
@@ -10239,11 +10408,7 @@ function RoomySendButton({ inputRef, hasTargets, hasText, dictating, sendingVoic
       {...gestures}
       onClick={onSendClick}
     >
-      {sendingVoice ? '…' : (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
-        </svg>
-      )}
+      {sendingVoice ? '…' : <RoomySendArrow />}
       {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
     </button>
   )
@@ -10429,6 +10594,16 @@ type RoomyRailProps = RoomyPickerProps & { agents: any[] }
 const unreadRailRowId = (row: UnreadRailRow) => row.id || row.exactName
 const NO_RAIL_ROWS: readonly UnreadRailRow[] = []
 
+// Model labels in a chat belong to this reader's own spawn-availability
+// context (their identity, this document's project, the usual machine): the
+// Agents panel publishes that context's list, and its remembered list covers
+// a chat with no panel open. Another context's list never labels these rows.
+function useChatSpawnModels() {
+  const identity = useFleetIdentity()
+  const doc = useContext(ProjectContext)
+  return useSharedSpawnModels({ user: identity.id, project: doc?.projectName, machine: null })
+}
+
 export function FleetUnreadAgentRailView({
   rows,
   roomy,
@@ -10452,10 +10627,21 @@ export function FleetUnreadAgentRailView({
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
+  const inbox = useContext(FrontInboxContext)
+  const [terminal, setTerminal] = useState<UnreadRailRow | null>(null)
   const [hovering, setHovering] = useState(false)
-  const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
+  // Model labels come from the shared catalog (last time's until the live one
+  // lands), so rows are derived from the agents rather than stored with the
+  // labels of whatever list happened to be loaded when they were fetched.
+  const spawnModels = useChatSpawnModels()
+  const [people, setPeople] = useState<{ agents: any[] | null; failed?: boolean }>({ agents: null })
+  const peopleRows = useMemo(() => getFleetAgentDirectoryRows(people.agents ?? [], { spawnModels }), [people.agents, spawnModels])
   const [findText, setFindText] = useState('')
-  const [found, setFound] = useState<{ text: string; rows: readonly UnreadRailRow[]; failed?: boolean }>({ text: '', rows: NO_RAIL_ROWS })
+  const [found, setFound] = useState<{ text: string; agents: any[]; failed?: boolean }>({ text: '', agents: [] })
+  const foundRows = useMemo(
+    () => found.agents.map((agent) => toFleetAgentDirectoryRow(agent, { spawnModels })),
+    [found.agents, spawnModels],
+  )
   const railRef = useRef<HTMLDivElement>(null)
   const findRef = useRef<HTMLInputElement>(null)
   const { mode } = railState
@@ -10463,7 +10649,7 @@ export function FleetUnreadAgentRailView({
   const setPickerOpen = useCallback((open: boolean) => {
     setRailState(prev => sizeUnreadRail(prev, open ? 'enlarged' : 'folded'))
   }, [])
-  const move = useAgentProjectMove(chatAgent, mode !== 'folded')
+  const move = useAgentProjectMove(chatAgent, mode !== 'folded', undefined, !!roomy)
   const choosing = enlarged && move.choosing
   const typed = enlarged ? findText.trim().toLowerCase() : ''
   const finding = choosing ? '' : typed
@@ -10492,7 +10678,7 @@ export function FleetUnreadAgentRailView({
     if (!enlarged) { setFindText(''); return }
     let open = true
     loadPeople().then(
-      agents => { if (open) setPeople({ rows: getFleetAgentDirectoryRows(agents) }) },
+      agents => { if (open) setPeople({ agents }) },
       () => { if (open) setPeople(last => ({ ...last, failed: true })) },
     )
     return () => { open = false }
@@ -10503,8 +10689,8 @@ export function FleetUnreadAgentRailView({
     let live = true
     const timer = setTimeout(() => {
       findPeople(finding).then(
-        agents => { if (live) setFound({ text: finding, rows: agents.map(agent => toFleetAgentDirectoryRow(agent)) }) },
-        () => { if (live) setFound({ text: finding, rows: NO_RAIL_ROWS, failed: true }) },
+        agents => { if (live) setFound({ text: finding, agents }) },
+        () => { if (live) setFound({ text: finding, agents: [], failed: true }) },
       )
     }, 150)
     return () => { live = false; clearTimeout(timer) }
@@ -10513,10 +10699,16 @@ export function FleetUnreadAgentRailView({
   const focusFind = !roomy || choosing
   // Escape closes the list. Without this the chat takes it as an interrupt.
   useEffect(() => {
-    if (!enlarged) return
+    if (!enlarged || inbox?.taskOpen) return
     if (focusFind && !_isTouchDevice) findRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      if (terminal) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setTerminal(null)
+        return
+      }
       const focus = document.activeElement
       const host = railRef.current || findRef.current
       if (focus && focus !== document.body && !host?.closest('.fleet-chat-shape')?.contains(focus)) return
@@ -10527,7 +10719,7 @@ export function FleetUnreadAgentRailView({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [enlarged, choosing, move.setChoosing, focusFind])
+  }, [enlarged, choosing, move.setChoosing, focusFind, terminal, inbox?.taskOpen])
 
   // Unread first, then everybody else. While a pointer is on the list, or it's
   // enlarged, names keep their places: one that's read stays, and new ones go
@@ -10541,31 +10733,44 @@ export function FleetUnreadAgentRailView({
     const local = chatAgents && rows.length < 20
       ? getFleetAgentDirectoryRows(chatAgents.filter(a =>
         a?.id && !a.human && fleetAgentListed(a) && a.id !== 'fleet:tlda' && !ids.has(a.id),
-      ).slice(0, 20 - rows.length))
+      ).slice(0, 20 - rows.length), { spawnModels })
       : NO_RAIL_ROWS
     for (const row of local) ids.add(unreadRailRowId(row))
-    return [...rows, ...local, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
-  }, [enlarged, rows, chatAgents, people.rows])
+    return [...rows, ...local, ...peopleRows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [enlarged, rows, chatAgents, peopleRows, spawnModels])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
-  const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  const railRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  // Only the front Inbox mixes tasks and people. In a paper useHeldRows
+  // already appends late correspondents without moving the first names.
+  const opening = useRef<{ rows: readonly UnreadRailRow[]; partners: Set<string> } | null>(null)
+  const front = !!inbox
+  const pending = enlarged && inbox && !inbox.ready
+  if (!enlarged || !inbox || pending) opening.current = null
+  else opening.current ??= { rows: railRows, partners: inbox.partners }
+  const firstRows = opening.current?.rows ?? railRows
+  const heldRows = useMemo(() => {
+    if (!enlarged || !front || !peopleRows.length) return firstRows
+    const ids = new Set(firstRows.map(unreadRailRowId))
+    return [...firstRows, ...peopleRows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [firstRows, enlarged, front, peopleRows])
   // Names in the list match as you type; the rest follow from the server.
   const matches = useMemo(() => {
     if (!finding) return heldRows
     const near = heldRows.filter(row => row.exactName.toLowerCase().includes(finding) || row.displayName.toLowerCase().includes(finding))
     const ids = new Set(near.map(unreadRailRowId))
-    return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
-  }, [finding, found, heldRows])
+    return [...near, ...(found.text === finding ? foundRows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
+  }, [finding, found.text, foundRows, heldRows])
   const ordered = useHeldRows(matches, held, finding, unreadRailRowId)
   // The held order starts with unread senders from the folded rail. In
   // Roomy, show the current conversation first, even while people load.
   const shownRows = useMemo(() => {
     const id = roomy?.agentId
-    if (!id || !enlarged || finding) return ordered
+    if (!id || !enlarged) return ordered
     const current = ordered.find(row => row.id === id)
     const agent = chatAgent?.id === id ? chatAgent : chatAgents?.find(agent => agent.id === id)
     if (!current && !agent) return ordered
-    return [current ?? toFleetAgentDirectoryRow(agent), ...ordered.filter(row => row.id !== id)]
-  }, [ordered, enlarged, finding, roomy?.agentId, chatAgent, chatAgents])
+    return [current ?? toFleetAgentDirectoryRow(agent, { spawnModels }), ...ordered.filter(row => row.id !== id)]
+  }, [ordered, enlarged, finding, roomy?.agentId, chatAgent, chatAgents, spawnModels])
   const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
   const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
 
@@ -10581,11 +10786,15 @@ export function FleetUnreadAgentRailView({
     stopEventPropagation(e)
     setRailState((prev) => sizeUnreadRail(prev, next))
   }
-  const pick = (row: UnreadRailRow) => {
-    onSelectAgent(row.exactName, unreadRailRowId(row))
+  const select = (name: string, id: string) => {
+    onSelectAgent(front ? inboxDmLabel(id, name) : name, id)
     // Found who they wanted: the full list goes. The compact one stays for the next unread.
     setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
   }
+  const pick = (row: UnreadRailRow) => select(row.exactName, unreadRailRowId(row))
+  const directoryRows = pending ? shownRows.filter(row => row.id === roomy?.agentId) : opening.current?.partners
+    ? shownRows.filter(row => row.id === roomy?.agentId || !opening.current?.partners?.has(row.id))
+    : shownRows
   const find = enlarged && (
     <input
       ref={findRef}
@@ -10607,29 +10816,37 @@ export function FleetUnreadAgentRailView({
           if (roomy) return
           const project = moveProjectRows(move.options, typed).find(p => p.canStart)
           if (project) void move.pick(project)
-        } else if (shownRows[0]) pick(shownRows[0])
+        } else if (ordered[0]) pick(ordered[0])
       }}
     />
   )
   if (roomy) {
-    const emptyText = failed ? 'Couldn’t load' : finding
+    const emptyText = pending ? '' : failed ? 'Couldn’t load' : finding
       ? found.text === finding ? 'No matches' : ''
-      : people.rows === NO_RAIL_ROWS ? '' : 'No conversations yet.'
-    return (
+      : people.agents === null ? '' : 'No conversations yet.'
+    return <>
       <ConversationalHeader
         {...roomy}
         pickerOpen={enlarged}
         setPickerOpen={setPickerOpen}
-        rows={shownRows}
+        rows={directoryRows}
         unreadIds={unreadIds}
         move={move}
         projectQuery={typed}
         onChooseProject={chooseProject}
         find={find}
         emptyText={emptyText}
-        onSelectAgent={pick}
+        onSelectAgent={select}
+        onDragName={(event, row, complete) => startDrag(event, 'agent', row.exactName, row.displayName, row.color, undefined, complete)}
+        onTerminal={setTerminal}
+        terminalOpen={!!terminal}
       />
-    )
+      {terminal && enlarged && <TerminalHoverPane
+        agentId={terminal.id} agentName={terminal.exactName} pinned overChat
+        terminalInputAllowed={effectiveTerminalInputAllowed(terminal.agent)}
+        anchorRef={findRef} onDismiss={() => setTerminal(null)}
+        onMouseEnter={() => {}} onMouseLeave={() => {}} />}
+    </>
   }
   return (
     <div
@@ -10676,11 +10893,13 @@ export function FleetUnreadAgentRailView({
       </div>
       {mode !== 'folded' && (
         <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
-          {choosing ? <AgentMoveProjects move={move} finding={typed} /> : shownRows.map((row) => (
+          {enlarged && !choosing && inbox?.list({ query: finding, pick: select })}
+          {choosing ? <AgentMoveProjects move={move} finding={typed} /> : directoryRows.map((row) => (
             <div key={unreadRailRowId(row)} className="fleet-unread-rail-row">
               {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
               <FleetAgentDirectoryNameColumn
                 row={row}
+                spawnModels={spawnModels}
                 onAgentPointerDown={(event, agentRow) => startDrag(
                   event,
                   'agent',
@@ -10723,9 +10942,10 @@ function FleetUnreadAgentRail({
     agents => agents.filter((agent: any) => (unreadCounts[agent.id] || 0) > 0 && !displayedUnreadSenderIds.has(agent.id)),
     [unreadCounts, displayedUnreadSenderIds],
   )
+  const spawnModels = useChatSpawnModels()
   const unreadRows = useMemo(
-    () => getUnreadAgentRailRows(unreadAgents, unreadCounts, displayedUnreadSenderIds),
-    [unreadAgents, unreadCounts, displayedUnreadSenderIds],
+    () => getUnreadAgentRailRows(unreadAgents, unreadCounts, displayedUnreadSenderIds, { spawnModels }),
+    [unreadAgents, unreadCounts, displayedUnreadSenderIds, spawnModels],
   )
 
   return (
@@ -10783,7 +11003,8 @@ export function FleetChatFilterMode({
   const holdOrder = () => setHeldView(view)
   // Use the panel's existing metadata without fetching projects or accounts on open.
   const { subscribe, getDirectoryMetadata } = useFleetAgentHoverActions()
-  const { projects, spawnModels } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const { projects } = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const spawnModels = useChatSpawnModels()
   const choices = useMemo(() => ({ agents: choiceAgents.filter(agent => fleetAgentListed(agent)) }), [choiceAgents])
   useEffect(() => {
     loadAwakeFleetAgents().catch((error: Error) => console.warn('[fleet] awake agents unavailable:', error.message))
@@ -11380,6 +11601,7 @@ export function FleetChatFilterMode({
               }}
             >
               <FleetAgentDirectoryList
+                spawnModels={spawnModels}
                 rows={visibleFilterRows}
                 families={families}
                 knownProjects={projects}

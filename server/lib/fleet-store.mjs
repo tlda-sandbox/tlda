@@ -2416,7 +2416,7 @@ export class FleetStore {
     // the agent's MCP reconnecting (every daemon restart re-logs everyone in)
     // and a synthetic event (spawn of an existing agent) is recorded on the
     // agent's behalf; neither is the agent doing anything.
-    if (event.from && isActualFleetActivity(event.type, metadata, event.text)) {
+    if (event.from && isActualFleetActivity(event.type, metadata, event.text, event.from)) {
       this._wAwait(this._updateAgentLastActive, [ts, ts, JSON.stringify([event.from])]);
       this._noteLastActive(event.from, ts);
     } else if (event.from && isUsageLimitRefusal(event.type, metadata, event.text)) {
@@ -7804,6 +7804,53 @@ export class FleetStore {
 
   getChatCounterpartIdsForCandidates(humanId, candidateIds) {
     return chatCounterpartsForCandidates(this.db, humanId, candidateIds, this._hasIndex('idx_events_from_type_ts'));
+  }
+
+  // This is a chat projection only. The terminal text is still an activity
+  // event. A new page or a restart must make the same decision from the rows
+  // before this line, including chats outside the page.
+  ownerActivityHiddenIds(events, ownerId) {
+    const hidden = [];
+    for (const { id, timestamp, from } of events) {
+      if (!id || !timestamp || !from || from === ownerId) continue;
+      this._ownerChatHasUnansweredMessage ??= this.db.prepare(`
+        WITH prior AS MATERIALIZED (
+          SELECT timestamp, id FROM events
+          WHERE from_id = @agent AND type = 'activity'
+            AND (timestamp, id) < (@timestamp, @id)
+            AND json_extract(metadata, '$.tool') = '_text'
+            AND COALESCE(json_extract(metadata, '$.synthetic'), 0) = 0
+            AND COALESCE(json_extract(metadata, '$.textPhase'), '') != 'progress'
+          ORDER BY timestamp DESC, id DESC LIMIT 1
+        ), bounds AS (
+          SELECT COALESCE((SELECT timestamp FROM prior), '') AS timestamp,
+                 COALESCE((SELECT id FROM prior), 0) AS id
+        )
+        SELECT EXISTS (
+          SELECT 1 FROM bounds b CROSS JOIN events e
+          WHERE e.from_id = @owner AND e.type = 'chat'
+            AND (e.timestamp, e.id) > (b.timestamp, b.id)
+            AND (e.timestamp, e.id) < (@timestamp, @id)
+            AND EXISTS (SELECT 1 FROM recipients r WHERE r.event_id = e.id AND r.agent_id = @agent)
+            AND (json_type(e.metadata, '$.addressed_to') IS NULL OR EXISTS (
+              SELECT 1 FROM json_each(e.metadata, '$.addressed_to') WHERE value = @agent
+            ))
+        ) AND NOT EXISTS (
+          SELECT 1 FROM bounds b CROSS JOIN events e
+          WHERE e.from_id = @agent AND e.type = 'chat'
+            AND (e.timestamp, e.id) > (b.timestamp, b.id)
+            AND (e.timestamp, e.id) < (@timestamp, @id)
+            AND EXISTS (SELECT 1 FROM recipients r WHERE r.event_id = e.id AND r.agent_id = @owner)
+            AND (json_type(e.metadata, '$.addressed_to') IS NULL OR EXISTS (
+              SELECT 1 FROM json_each(e.metadata, '$.addressed_to') WHERE value = @owner
+            ))
+        ) AS visible
+      `);
+      if (!this._ownerChatHasUnansweredMessage.get({ owner: ownerId, agent: from, timestamp, id }).visible) {
+        hidden.push(id);
+      }
+    }
+    return hidden;
   }
 
   getAgentActivityPage(agentId, options) {

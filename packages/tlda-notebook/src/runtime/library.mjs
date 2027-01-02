@@ -23,13 +23,14 @@ function readDataUrl(file) {
 
 const markdownFor = item => item.kind === 'pdf' ? classroomPdfMarkdown(item) : classroomImageMarkdown(item)
 
-export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, getScope, getSource, insertChunk, insertMarkdown, addToAnswer, onChange, onOpen }) {
+export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, getScope, getSource, insertChunk, insertMarkdown, replaceMarkdown, addToAnswer, onChange, onOpen }) {
   const doc = host.ownerDocument
   const make = (tag, properties, ...children) => element(tag, { doc, ...properties }, ...children)
   const button = (name, label, onClick, options) => iconButton(name, label, onClick, { doc, ...options })
   const scopes = new Map()
   let removable = adapter.capabilities?.libraryRemoval !== false
   let tables = adapter.capabilities?.tableLibrary !== false
+  const cropsInPlace = adapter.capabilities?.cropsInPlace === true
   let queue = Promise.resolve()
 
   // Browsers refuse to open a PDF from a data: address, so give it one of its own.
@@ -59,7 +60,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     if (panel.open) placeDrawer()
     toggle.setAttribute('aria-expanded', String(panel.open))
     onOpen(panel.open)
-    if (panel.open) draw()
+    if (panel.open) { draw(); void refresh() }
   }
   const close = () => { if (panel.open) { panel.open = false; sync() } }
   for (const part of [panel, drawer]) {
@@ -103,7 +104,8 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     inputs.append(button(name, label, () => input.click()), input)
   }
   if (camera) picker('camera', 'Take photo', 'image/*', true)
-  picker('image', 'Choose photo or PDF', 'image/*,application/pdf,.pdf')
+  const pdfs = adapter.capabilities?.pdfs !== false
+  picker('image', pdfs ? 'Choose photo or PDF' : 'Choose photo', pdfs ? 'image/*,application/pdf,.pdf' : 'image/*')
 
   function add(scope, payload) {
     const save = queue.then(async () => {
@@ -154,6 +156,9 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
       meta: payload.meta ? { ...payload.meta, version: versions.length ? Math.max(...versions) + 1 : 1 } : null,
     })
     if (saved && copyReference) await copy(classroomImageMarkdown(saved), null, saved.name)
+    // Where a crop takes the photo's place, nobody has to find a second one to take out.
+    const whole = saved && insert && cropsInPlace && photos(scope).find(item => item.id === parent)
+    if (whole && replaceMarkdown(whole.path, saved.path)) { close(); return saved }
     if (saved && insert) { close(); insertMarkdown(classroomImageMarkdown(saved), { block: false }) }
     return saved
   }
@@ -161,7 +166,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   function crop(scope, item, options = {}) {
     openClassroomCropModal({
       item: { ...item, url: resolve(item.url) }, title: options.title || null, initialMeta: options.initialMeta || null,
-      pdfjsBase, host, onSave: (payload, choice) => saveCrop(scope, payload, choice),
+      pdfjsBase, host, inPlace: cropsInPlace, onSave: (payload, choice) => saveCrop(scope, payload, choice),
     })
   }
 
@@ -193,8 +198,9 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     const actions = make('div', { className: 'nb-over' },
       copyButton,
       button('insert', `Insert ${item.name}`, () => { close(); insertMarkdown(text, { block: kind === 'table' || item.kind === 'pdf' }) }),
-      kind === 'table' ? null : button('crop', `Crop ${item.name}`, () => crop(scope, item)),
-      parent && !parent.removed ? button('adjust', `Adjust crop of ${item.name}`, () => crop(scope, parent, { initialMeta: item.meta, title: `Adjust crop of ${parent.name}` })) : null)
+      // A cropped drawing would still have all of it inside.
+      kind === 'table' || (cropsInPlace && !/^image\/(?:png|jpeg|webp)$/.test(item.mimeType || '')) ? null : button('crop', `Crop ${item.name}`, () => crop(scope, item)),
+      parent && !parent.removed && !cropsInPlace ? button('adjust', `Adjust crop of ${item.name}`, () => crop(scope, parent, { initialMeta: item.meta, title: `Adjust crop of ${parent.name}` })) : null)
     if (removable && item.id) {
       const drop = button('trash', `Remove ${item.name} from the Library`, () => void remove(scope, item, kind, drop))
       actions.append(drop)
@@ -230,6 +236,14 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   sync()
   return {
     refresh, close, copy, addFile,
+    /** Drawings saved from the canvas, each with the answer it is kept under. */
+    drawings: () => [...scopes].flatMap(([scope, { photos: list = [] }]) => list.filter(item => item.meta?.ink && !item.removed).map(item => ({ scope, ...item }))),
+    addDrawing: (scope, data, ink) => add(scope, { id: crypto.randomUUID(), kind: 'photo', name: null, data, meta: { ink } }),
+    /** A drawing that a newer one has taken the place of. */
+    async retire({ scope, id }) {
+      scopes.set(scope, await adapter.removeMedia(scope, 'image', id, { source: getSource() }))
+      draw()
+    },
     redraw: draw,
     /** On a phone the button sits in the open piece's spare line, not over the text. */
     dock(line, screen = null) {
@@ -258,17 +272,18 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
         trigger.append(element('span', { className: 'nb-words' }, words))
         return trigger
       }
+      const putIn = adapter.name === 'note' ? 'Put in note' : 'Put in answer'
       return element('div', { className: 'nb-over nb-ui' },
-        act('save', 'Save to Library', `Keep this ${kind === 'table' ? 'table' : 'plot'}`, async trigger => {
+        act('save', 'Save to Library', 'Save to library', async trigger => {
           const item = await save()
           if (!item) return
           notices.say(`${item.name} saved to the Library.`)
           setIcon(trigger, 'check')
           setTimeout(() => setIcon(trigger, 'save'), 1800)
         }),
-        act('saveCopy', 'Save to Library and copy its Markdown', '', async trigger => {
+        act('insert', putIn, putIn, async () => {
           const item = await save()
-          if (item) await copy(kind === 'table' ? data : classroomImageMarkdown(item), trigger, item.name)
+          if (item) addToAnswer(scope, kind === 'table' ? data : classroomImageMarkdown(item), item.name)
         }))
     },
     destroy: () => { stopWatching(); panel.remove() },

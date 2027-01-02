@@ -14,7 +14,7 @@ import { pretty_name_plain_text } from '../../shared/pretty_name.mjs'
 import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
 // @ts-ignore - vanilla JS module
 import { resolveModelAlias } from '../../shared/model-alias-history.mjs'
-import { agentPanelColumnOrder, compareFleetAgentActivityBins, fleetAgentActivityBin, type AgentPanelActivitySort, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
+import { agentPanelColumnOrder, compareFleetAgentActivityBins, fleetAgentActivityBin, updateActivityOrder, type AgentPanelActivitySort, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
 
 import { agentNickColor as getFleetAgentNickColor } from '../fleet/agent-palette.mjs'
 export { getFleetAgentNickColor }
@@ -87,6 +87,7 @@ export type SpawnModelCatalogEntry = {
   level?: number | null
   aliasOf?: string | null
   aliasedBy?: string | null
+  pinned?: boolean
 }
 
 export type FleetAgentDirectoryFormatOptions = {
@@ -117,6 +118,18 @@ export function formatFleetAgentModel(model: string | null | undefined, options:
       const canonical = catalog.find((entry) => entry.alias === match.aliasedBy)
       return canonical?.description || canonical?.alias || match.aliasedBy
     }
+    // No primary alias is recorded, but an unversioned sibling with the same
+    // model id is one: `sonnet56` beside `sonnet` (same id) is just the
+    // default, so show `sonnet`. A pinned entry keeps its number — there the
+    // number is the point — and so does a versioned entry whose unversioned
+    // sibling now names a different id (`astra62` once `astra` moved on).
+    if (!match.pinned && match.alias && match.id) {
+      const unversioned = match.alias.replace(/\d+$/, '')
+      if (unversioned && unversioned !== match.alias) {
+        const primary = catalog.find((entry) => entry.alias === unversioned && entry.id === match.id)
+        if (primary) return primary.description || primary.alias || unversioned
+      }
+    }
     return match.description || match.alias || current
   }
   let s = current.includes('/') ? current.split('/').pop()! : current
@@ -132,6 +145,24 @@ export function fleetAgentModelLabel(
   if (agent?.human) return ''
   const meta = { ...(effectiveAgentMetadata(agent) || {}), ...(agent?.metadata || {}) }
   return formatFleetAgentModel(meta.model || agent?.model, options)
+}
+
+/** The recorded model without shortening: the exact version for tooltips. */
+export function formatFleetAgentExactModel(model: string | null | undefined, options: FleetAgentDirectoryFormatOptions = {}): string {
+  if (!model) return ''
+  const current = resolveModelAlias(model)
+  const catalog = options.spawnModels || []
+  const match = catalog.find((entry) => entry.alias === current) || catalog.find((entry) => entry.id === current)
+  return match?.alias || current
+}
+
+export function fleetAgentExactModelLabel(
+  agent: Parameters<typeof fleetAgentModelLabel>[0],
+  options: FleetAgentDirectoryFormatOptions = {},
+): string {
+  if (agent?.human) return ''
+  const meta = { ...(effectiveAgentMetadata(agent) || {}), ...(agent?.metadata || {}) }
+  return formatFleetAgentExactModel(meta.model || agent?.model, options)
 }
 
 /** Use the same model identity as the displayed cell, including retired aliases. */
@@ -505,7 +536,9 @@ export function orderFleetAgentDirectory<T extends { id: string }>(
   options: FleetAgentParentOptions & { activity?: AgentPanelActivitySort } = {},
 ): T[] {
   const activity = options.activity ?? { now: Date.now() }
-  const sorted = [...agents].sort((a, b) => agentPanelColumnOrder(a, b, view, keys, activity))
+  const sorted = view.sort === 'active' && activity.prevOrder && activity.previousTimes
+    ? updateActivityOrder(agents, view.asc, activity)
+    : [...agents].sort((a, b) => agentPanelColumnOrder(a, b, view, keys, activity))
   // Active retains its family order; an explicit column sort must stay in
   // that column's order even when a child sorts before its parent.
   return view.sort === 'active' ? orderFleetAgentsByParent(sorted, options) : sorted
@@ -585,6 +618,8 @@ export type FleetAgentDirectoryRowModel = {
   cwd: string
   cwdLabel: string
   model: string
+  /** The exact recorded version behind `model`, for tooltips. */
+  modelExact: string
   /** A human has no model. See the model cell in FleetAgentDirectoryRow. */
   human: boolean
   spawnOptions: string[]
@@ -677,11 +712,12 @@ export function toFleetAgentDirectoryRow(agent: any, options: FleetAgentDirector
   const cwd = String(meta.cwd || agent?.cwd || '').trim()
   const cwdLabel = readablePath(cwd)
   const model = fleetAgentModelLabel(agent, options)
+  const modelExact = fleetAgentExactModelLabel(agent, options)
   const spawnOptions = formatFleetAgentSpawnOptions(meta)
   const permission = formatFleetAgentPermission(meta)
   const activityHealth = formatFleetAgentActivityHealthForAgent(agent)
   const folderTitle = project ? `project:${project}` : cwd ? `cwd:${cwd}` : ''
-  const hoverTitle = [displayName, machine && `machine: ${machine}`, folderTitle, model && `model: ${model}`, spawnOptions.length && spawnOptions.join(' · '), activityHealth && `activity ${activityHealth}`, ago && `seen ${ago}`]
+  const hoverTitle = [displayName, machine && `machine: ${machine}`, folderTitle, modelExact && `model: ${modelExact}`, spawnOptions.length && spawnOptions.join(' · '), activityHealth && `activity ${activityHealth}`, ago && `seen ${ago}`]
     .filter(Boolean)
     .join('  ·  ')
   return {
@@ -700,6 +736,7 @@ export function toFleetAgentDirectoryRow(agent: any, options: FleetAgentDirector
     cwd,
     cwdLabel,
     model,
+    modelExact,
     human: !!agent?.human,
     spawnOptions,
     permission,

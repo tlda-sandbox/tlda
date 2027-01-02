@@ -42,6 +42,10 @@
   border-color: color-mix(in srgb, var(--border) calc(100% * var(--fleet-chrome-alpha, 1) / 1.5), transparent);
 }
 
+.fleet-shape.fleet-chat-shape.fleet-chat-shape--roomy {
+  border-color: transparent;
+}
+
 .fleet-chat-shape .fleet-unread-agent-rail {
   position: absolute;
   top: 0;
@@ -3306,7 +3310,7 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 }
 
 .fleet-agents-shape .fleet-agents-body {
-  /* Apply Focus once, including expanded rows and hibernating agents. */
+  /* The chat filter follows the conversation's Focus setting. */
   opacity: var(--fleet-directory-alpha);
   flex: 1;
   min-height: 0;
@@ -3444,8 +3448,8 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   /* Room for the longest count, "123+/456 awake", in the field's own monospace. */
   padding-right: 16ch;
 }
-.fleet-agents-shape .fleet-agents-spawn-btns .fleet-agents-spawn-search:not(.is-invalid),
-.fleet-agents-shape .fleet-agents-spawn-btns .fleet-agents-spawn-search:not(.is-invalid):focus {
+.fleet-agents-shape .fleet-agents-spawn-btns .fleet-agents-spawn-search,
+.fleet-agents-shape .fleet-agents-spawn-btns .fleet-agents-spawn-search:focus {
   border-color: transparent;
   border-radius: 0;
 }
@@ -3460,7 +3464,30 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
 .fleet-agents-shape .fleet-agents-row:hover {
   background: rgba(100, 140, 255, 0.05);
 }
-/* Sleep is already shown in the status column. Keep names readable. */
+/* In the standalone panel set the final opacity on each row, once. The
+   status level can go down to 0.25 in Discussion, below legibility. */
+.fleet-shape.fleet-agents-shape .fleet-agents-body {
+  opacity: 1;
+  --fleet-row-alpha: max(0.75, var(--fleet-directory-alpha));
+}
+/* Dark backgrounds reach the same contrast with less ink. */
+html[data-theme="dark"] .fleet-shape.fleet-agents-shape .fleet-agents-body {
+  --fleet-row-alpha: max(0.7, var(--fleet-directory-alpha));
+}
+.fleet-shape.fleet-agents-shape .fleet-agents-row {
+  opacity: var(--fleet-row-alpha);
+}
+.fleet-shape.fleet-agents-shape .fleet-agents-row[data-runtime-status="hibernating"] {
+  opacity: calc(var(--fleet-row-alpha) * 0.8);
+}
+/* Use the nickname hue from chat. Keep the lightness in range and limit
+   out-of-gamut colors so sleeping yellow never outshines awake violet. */
+.fleet-shape.fleet-agents-shape :is([data-runtime-status="awake"], [data-runtime-status="hibernating"]) .fleet-agents-col-name > span:first-child {
+  color: light-dark(oklch(from currentColor 0.34 min(c, 0.12) h), oklch(from currentColor 0.76 min(c, 0.16) h));
+}
+.fleet-shape.fleet-agents-shape .fleet-agents-row[data-runtime-status="hibernating"] :is(.fleet-agents-machine-icon, .fleet-agents-col-model.unrecorded, .fleet-agents-health, .fleet-agents-detail-health) {
+  opacity: 1;
+}
 .fleet-agents-shape .fleet-agents-row-main {
   display: flex;
   align-items: center;
@@ -4040,14 +4067,10 @@ body.phone-mode .fleet-agents-shape .fleet-agents-body::-webkit-scrollbar-thumb 
 .fleet-agents-shape .fleet-agents-respawn-btn:hover {
   opacity: var(--fleet-agents-chrome-full) !important;
 }
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-respawn-btn,
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-fold-btn,
-.fleet-agents-shape .fleet-agents-row.dimmed .fleet-agents-kill-btn {
+.fleet-filter-choices .fleet-agents-row.dimmed :is(.fleet-agents-respawn-btn, .fleet-agents-fold-btn, .fleet-agents-kill-btn) {
   opacity: calc(0.34 * var(--fleet-chrome-alpha, 1));
 }
-.fleet-agents-shape .fleet-agents-row.dimmed:hover .fleet-agents-respawn-btn,
-.fleet-agents-shape .fleet-agents-row.dimmed:hover .fleet-agents-fold-btn,
-.fleet-agents-shape .fleet-agents-row.dimmed:hover .fleet-agents-kill-btn {
+.fleet-filter-choices .fleet-agents-row.dimmed:hover :is(.fleet-agents-respawn-btn, .fleet-agents-fold-btn, .fleet-agents-kill-btn) {
   opacity: calc(0.62 * var(--fleet-chrome-alpha, 1));
 }
 
@@ -4371,11 +4394,6 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
     min-height: 44px;
   }
 }
-.fleet-agents-shape .fleet-agents-spawn-search.is-invalid,
-.fleet-agents-shape .fleet-agents-spawn-search.is-invalid:focus {
-  border-color: rgba(200,90,90,0.6);
-  color: #c85a5a;
-}
 .fleet-agents-shape .fleet-agents-spawn-error {
   grid-column: 1 / -1;
   grid-row: 4;
@@ -4383,18 +4401,13 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   margin: 3px 0;
   max-width: 220px;
   padding: 3px 6px;
-  border: 1px solid rgba(200,90,90,0.55);
-  border-radius: 3px;
-  background: var(--surface);
-  color: #d56a6a;
-  box-shadow: 0 2px 8px var(--shadow-lg, rgba(0,0,0,0.3));
+  color: var(--text);
   font-size: var(--fleet-font-micro);
   line-height: 1.25;
   white-space: normal;
   z-index: 12;
 }
 .fleet-agents-shape .fleet-agents-spawn-notice {
-  border-color: rgba(120, 150, 190, 0.45);
   color: var(--text-dim);
 }
 .fleet-agents-shape .fleet-agents-spawn-ghost {
@@ -5710,16 +5723,22 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   }
 }
 .fleet-chat-shape .fleet-go-bottom {
-  order: 3;
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  width: 44px;
+  height: 44px;
   pointer-events: auto;
-  height: 100%;
+  touch-action: manipulation;
   border: none;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--composer-rest);
+  opacity: calc(var(--ui-tone-dormant) * var(--fleet-chrome-alpha, 1));
   transition: opacity 0.3s;
-  padding: 0 4px;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;

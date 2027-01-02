@@ -88,7 +88,7 @@ export async function openPeople({ origin, appDir, dir }) {
   const helperLine = await openLine({ origin, appDir })
   const seatAgent = async (line, agent) => {
     const seat = { agent_id: agent.id, machine_id: MACHINE, env_name: ENVIRONMENT, kind: 'claude' }
-    await line.ask('reserve-shell', { ...seat, name: agent.name })
+    await line.ask('reserve-shell', { ...seat, name: agent.name, metadata: agent.metadata })
     await line.ask('login', seat)
   }
   await seatAgent(helperLine, HELPER)
@@ -112,12 +112,16 @@ export async function openPeople({ origin, appDir, dir }) {
   return {
     passage, passagesOf, picture,
     /** One more agent. By default it talks to the gardener, outside the reader's inbox. */
-    addAgent: async (name, id = `fleet:0c4ed${String(++extras).padStart(3, '0')}`) => {
-      const agent = { id, name }
+    addAgent: async (name, id = `fleet:0c4ed${String(++extras).padStart(3, '0')}`, metadata) => {
+      const agent = { id, name, metadata }
       const line = await openLine({ origin, appDir })
       extraLines.push(line)
       await seatAgent(line, agent)
-      return { ...agent, says: (to = HELPER.name) => chatFrom(line, agent.id, to, passage(1).text) }
+      return {
+        ...agent,
+        says: (to = HELPER.name) => chatFrom(line, agent.id, to, passage(1).text),
+        alive: alive => daemon.socket.send(JSON.stringify({ type: 'process-liveness', agent_id: agent.id, alive })),
+      }
     },
     /** A subagent of `parent`, made known the way a machine does when one of its agents starts one. `works` counts as being active. */
     addSubagent: async (parent, name) => {
@@ -138,6 +142,20 @@ export async function openPeople({ origin, appDir, dir }) {
       return { id, name: `${parent.name}:${name}`, works: () => activity({ tool: '_text', arg: passage(1).text }, { id }) }
     },
     helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
+    // Send the app's own completion notice to the reader of this copy.
+    wakeNotice: async () => {
+      const { deliverWakeCompletion } = await load('server/lib/wake-completion.mjs')
+      const app = await openLine({ origin, appDir })
+      try {
+        return await deliverWakeCompletion({
+          kind: 'spawn', id: randomUUID(), status: 'completed', ownerId: READER.id,
+          result: { agentId: HELPER.id, label: HELPER.name, alreadyAlive: true },
+        }, {
+          operationId: randomUUID(),
+          chat: (from, to, text, metadata) => chatFrom(app, from, to, text, { metadata }),
+        })
+      } finally { app.close() }
+    },
     readerSays: message => chatFrom(readerLine, READER.id, HELPER.name, message),
     /** The other agent sends a chat, writes in its terminal and runs a tool. */
     otherWorks: async ({ said, wrote, ran }) => {

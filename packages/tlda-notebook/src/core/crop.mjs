@@ -103,6 +103,16 @@ export function validateCropMeta(meta) {
   }
   const keys = Object.keys(meta)
   if (keys.length === 0) return { ok: true, value: null }
+  // A drawing from the canvas: which strokes it is of, so that saving them again
+  // changes the same picture.
+  if (meta.ink !== undefined) {
+    const { number, shapes } = meta.ink || {}
+    if (keys.length > 1 || !Number.isInteger(number) || number < 1 || number > 9999
+      || !Array.isArray(shapes) || !shapes.length || shapes.length > 5000 || !shapes.every(id => typeof id === 'string' && /^shape:[\w-]{1,80}$/.test(id))) {
+      return { ok: false, error: 'A drawing needs its number and its strokes.' }
+    }
+    return { ok: true, value: { ink: { number, shapes } } }
+  }
   for (const key of keys) {
     if (!ALLOWED_META_KEYS.has(key)) {
       return { ok: false, error: `Unsupported metadata field "${key}".` }

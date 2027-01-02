@@ -24,6 +24,31 @@ declarations there. A successful build can include partial proofs.
 If a file or dependency changes before submission, read the current source
 and request a new build. An unconfirmed submission may still land.
 
+## The Lean bot
+
+A project listed under `leanBot` in `server.yaml` is built by that bot instead of a
+linked checkout:
+
+```yaml
+leanBot:
+  agent: fleet:lean-bot
+  projects: [example-paper]
+```
+
+Asking is the same. The request is a message in the bot's inbox, so it is kept while
+the bot is down, and the bot answers with a message to whoever asked. `job` is that
+message's ID, and only whoever asked can follow it. Its state is what the bot last
+said; when the bot has not been heard for two minutes, a check that had not ended shows
+as `queued` with `waits_for: bot`. The bot lists a check for a day after it
+ended. After that the state is `expired`; look for the bot's message. `file` may be a package's
+`lakefile.toml` instead of a companion: that builds the package's default targets, saves
+no record, and names the files with a `sorry` and every file that was not built. The
+list of `sorry` files covers only what was built, and is all of those only if
+`sorries_complete` is true. `accepted` then means that the package builds at that
+revision, and nothing was added to it. An
+agent or a person has to ask, not a bare operator
+token, since somebody has to get the answer.
+
 ## Operator setup
 
 Use one linked checkout for the project. Its daemon needs Python 3.11 or later,

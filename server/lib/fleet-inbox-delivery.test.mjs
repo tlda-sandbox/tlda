@@ -23,7 +23,7 @@ import {
   resolveMarkdownImagesForMcp,
 } from '../../mcp-server/fleet-tools.mjs'
 import { FleetStore } from './fleet-store.mjs'
-import { choiceTaskChips, projectOwnedFleetTasks } from '../../src/shapes/fleet-task-inbox.mjs'
+import { choiceTaskChips, openTasksForOwner } from '../../src/shapes/fleet-task-inbox.mjs'
 import { NEED_NATS, startTestBroker } from './test-support/broker.mjs'
 import { openBrokerDaemon } from './test-support/broker-daemon.mjs'
 import { NOTIFY_STREAM, notifyDurable } from '../../shared/fleet-notify-subjects.mjs'
@@ -432,7 +432,7 @@ test('chat and roster expose broker channel health without changing awake or res
         await assert.rejects(answer(reader, fourth, { optionIndex: 0 }))
         await assert.rejects(answer(reader, fourth, { text: 'Too late' }))
         const afterDismissTasks = (await inbox()).tasks
-        assert.ok(!projectOwnedFleetTasks(afterDismissTasks, human).some(t => t.id === fourth.id))
+        assert.ok(!openTasksForOwner(afterDismissTasks, human).some(t => t.id === fourth.id))
         assert.ok(!choiceTaskChips(afterDismissTasks, human).some(c => c.taskId === fourth.id))
         assert.equal(choiceTaskChips(afterDismissTasks, human).length, 4)
         const dbDismiss = new Database(dbPath, { readonly: true })

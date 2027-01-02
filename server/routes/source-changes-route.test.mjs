@@ -18,7 +18,7 @@ test('source comparison returns changed and deleted dependencies from exact acce
     await initProjectStore(join(root, 'projects'))
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     const url = `http://127.0.0.1:${server.address().port}/api/projects`
-    const created = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'deck', mainFile: 'deck.qmd', format: 'qmd' }) })
+    const created = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'deck', documentRoots: [{ path: 'deck.qmd', format: 'qmd' }] }) })
     assert.equal(created.status, 201)
     const git = await (await sourceLifecycleStore('deck')).gitRepository()
     // `gone.svg` IS part of the document at base -- the deck references it --

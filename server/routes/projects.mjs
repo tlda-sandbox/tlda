@@ -18,7 +18,7 @@
 import { Router } from 'express'
 import { overlaySvgProblem } from '../../shared/overlay-svg.mjs'
 import { reversibleSpan } from '../../shared/compare-text.mjs'
-import { passageOptionsRouter, persistOptions, prepareSelection } from './passage-options.mjs'
+import { passageOptionsRouter, persistOptions, picturesFor, prepareSelection } from './passage-options.mjs'
 import { isLockedSourceCardRetarget } from '../../shared/document-shape-schemas.mjs'
 import { describeSilent, firstAnsweringViewer, mostRecentConnection, VIEWER_PING_WAIT_MS } from '../lib/viewer-capture-target.mjs'
 import { execFile } from 'child_process'
@@ -33,6 +33,7 @@ import { requireTeachingOperation, teachingOverrideFromRequest } from '../../sha
 import { RESOLVED_UPLOAD_DIR, bareUploadLinks, resolveUploadPath } from './fleet.mjs'
 import { roomAccessFor } from '../lib/room-access.mjs'
 import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
+import { isMintPlace } from '../../shared/web-chat.mjs'
 import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
   createProject, readProject, updateProject, listProjects, addProjectDocumentRoot, removeProjectDocumentRoot,
@@ -326,7 +327,7 @@ router.get('/', requireRead, async (req, res) => {
   if (req.query.purpose === 'mint') {
     try {
       const names = await req.app.locals.mintableProjectNames(req.query.user, req.query.machine ? String(req.query.machine) : null)
-      if (req.query.include === 'checkout' && req.query.machine !== 'cloud') {
+      if (req.query.include === 'checkout' && !isMintPlace(req.query.machine)) {
         projects = machineProjectChoices(projects, { projects: names })
       } else {
         projects = projects.filter(project => names.has(project.name))
@@ -3401,11 +3402,11 @@ async function readOutlineSource(req, name, file) {
   }
 }
 
-async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null, waitMs = undefined) {
+async function submitOpenedFile(req, name, path, content, expectedRevision, editedBy, restoredProse = null, waitMs = undefined, more = []) {
   const daemon = req.app?.locals?.sourceRoomDaemon
   if (!daemon?.submitFiles) throw Object.assign(new Error('source-room Git submission is not configured'), { status: 503 })
   return daemon.submitFiles(name, {
-    files: [{ path, content, encoding: 'utf8' }], expectedRevision, ...(editedBy && { editedBy }),
+    files: [{ path, content, encoding: 'utf8' }, ...more], expectedRevision, ...(editedBy && { editedBy }),
   }, { restoredProse, gone: () => req.res?.destroyed, ...(waitMs !== undefined && { waitMs }) })
 }
 
@@ -3449,7 +3450,9 @@ async function applyPassage(req, res, until) {
         ? 'This passage is in the file more than once.' : 'This passage has changed since. Nothing was written.' })
     }
     const { slots, slot, option, selectedOption } = await prepareSelection(name, text, head, req.body, replaced)
-    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy, null, 0)
+    const more = slot.options.some(({ pictures }) => pictures)
+      ? await picturesFor(slot, req.body.next, new Set((await (await (await sourceLifecycleStore(name)).gitRepository()).readManifest(head)).map(({ path }) => path))) : []
+    const submitted = await submitOpenedFile(req, name, file, replaced.text, head, editedBy, null, 0, more)
     if (submitted.body?.status === 'busy' && Date.now() < until) return false
     const written = submitted.status < 300 && submitted.body?.ok === true
     if (written) {

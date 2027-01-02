@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { DATABASE_HTTP } from '../activeConfig'
 // @ts-ignore — shared vanilla module used by server + frontend; lives in shared/ so the live image ships it.
 import { spawnModelsFromCapabilitiesResponse } from '../../shared/spawn-model-options.mjs'
+import { spawnModelCatalogContextKey, type SpawnModelLoadStatus } from './spawn-model-catalog-memory'
 
 export type SpawnModelOptionSpec = {
   default: string
@@ -50,6 +51,10 @@ export type AvailableSpawnModels = {
   daemonKey: string | null
   route: string | null
   loading: boolean
+  // Which request the load state belongs to, so a reader can tell a settled
+  // reply for this context from the previous context's list kept for Mint.
+  loadStatus: SpawnModelLoadStatus
+  loadContextKey: string | null
   error: string | null
 }
 
@@ -65,6 +70,8 @@ export const EMPTY_SPAWN_MODELS: AvailableSpawnModels = {
   daemonKey: null,
   route: null,
   loading: false,
+  loadStatus: 'idle',
+  loadContextKey: null,
   error: null,
 }
 
@@ -72,7 +79,7 @@ export async function loadAvailableSpawnModels(
   userId: string,
   contextOrFetch: { project?: string | null; machine?: string | null } | typeof fetch = {},
   fetchFn: typeof fetch = fetch,
-): Promise<Omit<AvailableSpawnModels, 'loading'>> {
+): Promise<Omit<AvailableSpawnModels, 'loading' | 'loadStatus' | 'loadContextKey'>> {
   const context = typeof contextOrFetch === 'function' ? {} : contextOrFetch
   const fetcher = typeof contextOrFetch === 'function' ? contextOrFetch : fetchFn
   const params = new URLSearchParams({
@@ -116,7 +123,11 @@ export function useAvailableSpawnModels(
     }
 
     let cancelled = false
-    setModels(prev => ({ ...prev, loading: true, error: null }))
+    const loadContextKey = spawnModelCatalogContextKey({ user: userId, project: project || null, machine: machine || null })
+    // Mint keeps the list it has while the next context loads; loadStatus and
+    // loadContextKey are how label readers tell that kept list is not this
+    // context's settled reply.
+    setModels(prev => ({ ...prev, loading: true, loadStatus: 'loading', loadContextKey, error: null }))
     loadAvailableSpawnModels(userId, { project: project || null, machine: machine || null })
       .then(next => {
         if (cancelled) return
@@ -132,6 +143,8 @@ export function useAvailableSpawnModels(
           daemonKey: next.daemonKey,
           route: next.route,
           loading: false,
+          loadStatus: next.error ? 'failed' : 'loaded',
+          loadContextKey,
           error: next.error,
         })
       })
@@ -139,6 +152,8 @@ export function useAvailableSpawnModels(
         if (cancelled) return
         setModels({
           ...EMPTY_SPAWN_MODELS,
+          loadStatus: 'failed',
+          loadContextKey,
           error: e?.message || String(e),
         })
       })

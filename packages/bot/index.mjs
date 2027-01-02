@@ -638,3 +638,7 @@ export { startWsRequest } from '../../shared/ws-request-policy.mjs';   // all bo
 export { checkChatRender } from '../../shared/chat-render-check.mjs';  // lint
 export { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'; // todd/kicks, todd/activity-report
 export { reapIdlePreviews } from '../../cli/lib/dev-worktree.mjs';     // dev
+export { tldaFetch } from '../../shared/http-client.mjs';              // lean
+export { leanCheckRecordPath } from '../../shared/lean-check-record.mjs'; // lean
+export { submitLeanCheck } from '../../daemon/lean-build.mjs';         // lean
+export { prepareAcceptedLean } from '../../scripts/agy-cloud-worker/prepare-lean.mjs'; // lean

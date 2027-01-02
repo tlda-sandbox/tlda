@@ -298,6 +298,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       buildTestHandoutZip('homework-bootstrap', {
         'homework-bootstrap.qmd': rQmd,
         'data.csv': 'a,b\n1,2\n',
+        'shared/setup.R': 'library(tidyverse)\nlibrary(gt)\n',
       }),
     )
 
@@ -380,7 +381,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       store.upsertStudent({ id: 'fall:cy', courseId: 'fall', displayName: 'Cy', enrollmentToken: 'cy-secret-token-123456' })
       app.locals.classroomReaderUrls = ['https://class.example/']
       const visit = (path, token) => fetch(`${base}/classroom/assignments/hw-boot/draft${path}`, { redirect: 'manual', headers: token ? { 'x-tlda-student-token': token } : {} })
-      const joining = 'https://class.example/app.html?workspace=classroom-register&course=qtm285&location=static%2Fbook%2Fhomework%2Fhomework-bootstrap.html'
+      const joining = 'https://class.example/app.html?workspace=classroom-register&course=qtm285&homework=hw-boot'
       for (const token of [null, 'cy-secret-token-123456']) for (const path of ['', '/page/homework/homework-bootstrap.html']) {
         const answer = await visit(path, token)
         assert.deepEqual([answer.status, answer.headers.get('location')], [302, joining], `${token} ${path}`)
@@ -400,6 +401,14 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       })
       assert.equal(leakedRes.status, 500)
 
+      // A page that was fine is looked at again once it has changed.
+      const bootPage = join(pubDir, 'static', 'book', 'homework', 'homework-bootstrap.html')
+      assert.equal((await visit('/page/homework/homework-bootstrap.html', aliceToken)).status, 200)
+      writeFileSync(bootPage, leakedHtml)
+      assert.equal((await visit('/page/homework/homework-bootstrap.html', aliceToken)).status, 500)
+      writeFileSync(bootPage, rHtml)
+      assert.equal((await visit('/page/homework/homework-bootstrap.html', aliceToken)).status, 200)
+
       // Case 1: Ordinary {r} homework — unrun edit survives reopen, stale save returns 409
       const bootSrcRes = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
         headers: { 'x-tlda-student-token': aliceToken },
@@ -408,7 +417,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       const bootSrc = await bootSrcRes.json()
       assert.equal(bootSrc.defaultFence, '{r}')
       assert.deepEqual(bootSrc.questions, ['exr-boot-1'])
-      assert.deepEqual(bootSrc.resources, ['data.csv'])
+      assert.deepEqual(bootSrc.resources, ['data.csv', 'shared/setup.R'])
       assert.deepEqual(bootSrc.runContext, { chunks: [{ before: 'exr-boot-1', source: 'x <- 1:5' }] })
 
       const editedBoot = replaceClassroomQmdAnswer(bootSrc.document, 'exr-boot-1', 'My unrun edit.\n\n```{r}\n#| label: cell-unrun\nsum(x) + 99\n```')
@@ -424,6 +433,10 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       // The homework's data comes from the student's own draft; its text and anything hidden do not.
       const file = path => fetch(`${base}/api/classroom/assignments/hw-boot/draft/files/${path}`, { headers: { 'x-tlda-student-token': aliceToken } })
       assert.equal(await (await file('data.csv')).text(), 'a,b\n1,2\n')
+      // The browser's R has no tidyverse bundle, in a file that the homework sources either.
+      const setup = await (await file('shared/setup.R')).text()
+      assert.match(setup, /library\("ggplot2"/)
+      assert.doesNotMatch(setup, /tidyverse|library\("?gt/)
       for (const path of ['nothing.csv', 'homework-bootstrap.qmd', '..%2Fmeta.json', '.git/config.txt']) assert.equal((await file(path)).status, 404, path)
       assert.equal((await fetch(`${base}/api/classroom/assignments/hw-boot/draft/files/data.csv`)).status, 401)
 

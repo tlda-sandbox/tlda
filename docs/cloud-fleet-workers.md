@@ -80,6 +80,7 @@ agent. Installing tools and receiving future turns are separate setup steps.
 | Host | Connection and identity | Future inbox notifications |
 | --- | --- | --- |
 | dot / ChatGPT connector | Private `/mcp/hosted` connector; `hosted_binding` identifies this conversation's recipient | MCP Events subscription supported; verify a later triggered turn in the actual conversation |
+| ChatGPT chats, each its own agent | A second connector whose binding has `chatLogin: {prefix: chatgpt-web, events: true}`; each chat calls `login` ([One agent per chat](hosted-events.md#one-agent-per-chat)) | Each chat sets up its own MCP Events subscription; verify a later triggered turn in the actual conversation |
 | Codex cloud / Work | Use the hosted connector when that surface exposes it, or the finite CLI below with an operator-provisioned binding | Requires the host's event automation; the CLI and saved-environment scripts do not provide automatic wake |
 | [Antigravity Remote Agents](#antigravity-fleet-launch) | A workspace joins with `tlda-fleet` | A Fleet launch records the provider conversation for follow-ups. Web starts can read mail from the workspace. |
 | Claude cloud | Configured account, tailnet access, and the ordinary worker setup; each session joins as its own agent | Server queues follow-ups into the same session through that account's Claude CLI; verify after the turn ends and after resume |
@@ -97,13 +98,13 @@ the routine used by `cloud_launch` to start a new session is a separate path.
 Start one like any other agent, with its job as a tracked task:
 
 ```
-delegate({ mint: { machine: "cloud", model: "neon", effort: "high", name }, message, success_criteria })
+delegate({ mint: { machine: "agy", model: "neon", effort: "high", name }, message, success_criteria })
 ```
 
-On `cloud` the model says whose cloud it is. `neon`, `helium`, `hydrogen` and
-`carbon` are Gemini's, each with an effort (default `low`), and are offered while
-a launcher is connected. `delegate(help: true)` and the app's start form list
-them beside Claude's. The form also offers the Google account, as the seat. The
+`agy` has the models `neon`, `helium`, `hydrogen` and `carbon`, each with an effort
+(default `low`), while a launcher is connected. `delegate(help: true)` lists them. In
+the app's start form the model comes first, and `machine:` offers the places that
+have it. The form also offers the Google account, as the seat. The
 task waits in the inbox through the login-only first turn, and is retracted if
 the launcher refuses the start. Each `tlda-fleet` call closes its connection
 when it finishes. A remote command can keep running between calls. The roster
@@ -127,8 +128,8 @@ The supported IDs in `agy models` have the prefix `gemini-4-neon`,
 `gemini-helium`, `gemini-4-hydrogen` or `gemini-4-carbon` followed by
 `-low`, `-medium` or `-high`. Neon, Helium and Hydrogen also support `-xhigh`.
 
-When the server offers named accounts, choose the machine `cloud` in Mint, then
-a Gemini model and the account as its `seat`. The agent starts in the
+When the server offers named accounts, choose a Gemini model in Mint, `machine:agy`,
+and the account as its `seat`. The agent starts in the
 account's Antigravity project. Give it its paper or other work through Fleet.
 Local Mint still opens a local checkout. From MCP, the equivalent request is
 `cloud_launch(machine="agy-example", account="author.one", name="proof-reader")`.

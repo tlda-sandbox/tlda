@@ -50,7 +50,7 @@ test('the configuration accepts one default and one routine per model', () => {
   bad(m => { m['claude-cloud-b'].launch.models.opus = { routineId: 'trig_x', tokenEnv: 'TLDA_LAUNCH_TOKEN_X' } }, /opus/)
 })
 
-function fixture(t, { session = 'session_minted', delegate, fire, login = { ok: true } } = {}) {
+function fixture(t, { session = 'session_minted', delegate, fire, login = { ok: true }, startWebChat } = {}) {
   const store = new FleetStore(join(root, randomBytes(5).toString('hex') + '.db'), { taskDoc: false })
   t.after(() => store.close())
   const fires = [], delegated = [], watched = [], settled = []
@@ -61,7 +61,7 @@ function fixture(t, { session = 'session_minted', delegate, fire, login = { ok: 
     mailboxes: { start: entry => ({ id: 'mailbox-1', ...entry }), complete: (id, detail) => ({ id, detail }), fail: (id, reason) => ({ id, reason }) },
     spawns: { awaitLogin: async () => login },
     report: (entry, status) => settled.push(status),
-    watch: launched => watched.push(launched) })
+    watch: launched => watched.push(launched), startWebChat })
   return { store, fires, delegated, watched, settled, mint }
 }
 const BY = 'fleet:launcher'
@@ -115,4 +115,22 @@ test('a refused launch attaches no task; a refused task says the agent is runnin
   const untasked = fixture(t, { delegate: () => ({ error: 'task not found' }) })
   await assert.rejects(untasked.mint({ machine: 'cloud', name: 'y', launchedBy: BY, operationId: 'op-5', delegate: { message: 'm' } }),
     /registration-incomplete: .*y.*is running.*task not found.*do not start another/s)
+})
+
+test('a chat on the web starts no session: the agent is made, then its task is attached', async t => {
+  const started = []; let told = 0
+  const { store, fires, delegated, watched, mint } = fixture(t, { startWebChat: async request => {
+    started.push(request); store.upsertAgent({ id: 'fleet:gemini-1', friendly_name: request.name, registered_at: new Date().toISOString() })
+    return { agent_id: 'fleet:gemini-1', model: request.model }
+  }, delegate: () => ({ reply: { task_id: 'task-1' }, finish: async () => { told++ } }) })
+  const request = { machine: 'google', name: 'reader', model: 'neon', project: 'deck', launchedBy: BY, delegate: { from: 'fleet:someone-else', description: 'Read' } }
+  const result = await mint(request)
+  assert.deepEqual(started, [{ place: 'google', model: 'neon', name: 'reader', launchedBy: BY }])
+  assert.equal(fires.length + watched.length, 0)
+  assert.equal(delegated[0].from, BY); assert.equal(delegated[0].agent, 'fleet:gemini-1')
+  assert.equal(result.status, 'completed'); assert.equal(result.task_id, 'task-1'); assert.equal(result.mailbox_id, undefined)
+  assert.ok((await store.getAgent('fleet:gemini-1')).labels.includes('project:deck'))
+  await assert.rejects(mint({ ...request, effort: 'high' }), /refused: an agent on google takes no effort/)
+  await assert.rejects(fixture(t).mint(request), /refused: this server has no connector/)
+  assert.equal(started.length, 1); assert.equal(told, 1)
 })

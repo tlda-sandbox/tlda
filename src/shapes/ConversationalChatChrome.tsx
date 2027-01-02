@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { FrontInboxContext, type PickerProject } from './FrontInboxContext'
+import { useFleetProjectListing } from '../fleet-data-adapter'
+import { registerWMDropTarget } from '../wm/drop-targets'
 import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, type AgentProjectMoveState } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
 import type { FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel'
@@ -42,6 +45,9 @@ export function ConversationalHeader({
   newChatError,
   onSelectAgent,
   onNewChat,
+  onDragName,
+  onTerminal,
+  terminalOpen,
 }: RoomyPickerProps & {
   rows: readonly FleetAgentDirectoryRowModel[]
   unreadIds: ReadonlySet<string>
@@ -52,20 +58,35 @@ export function ConversationalHeader({
   emptyText: string
   pickerOpen: boolean
   setPickerOpen: (open: boolean) => void
-  onSelectAgent: (row: FleetAgentDirectoryRowModel) => void
+  onSelectAgent: (name: string, id: string) => void
+  onDragName: (event: React.PointerEvent, row: FleetAgentDirectoryRowModel, complete: () => void) => void
+  onTerminal: (row: FleetAgentDirectoryRowModel) => void
+  terminalOpen: boolean
 }) {
   const headerRef = useRef<HTMLDivElement>(null)
   const menuRef = useRef<HTMLDivElement>(null)
   const namesRef = useRef<HTMLDivElement>(null)
+  const inbox = useContext(FrontInboxContext)
+  const dragged = useRef(false)
+  const current = rows.find(row => row.id === agentId)
 
-  // Fit the names as they arrive. Keep this space when Find narrows the
-  // list so the buttons underneath stay where the reader saw them.
+  // Fit the rows on opening. Filtering and incoming mail leave the three
+  // actions where they were. Flex still shrinks the list for the keyboard.
   useLayoutEffect(() => {
     const names = namesRef.current
-    if (!names || projectQuery) return
-    names.style.height = 'auto'
-    names.style.height = names.scrollHeight + 'px'
-  }, [pickerOpen, move.choosing, projectQuery, rows.length])
+    if (names) names.style.height = inbox && !inbox.ready ? '100%' : names.scrollHeight + 'px'
+  }, [pickerOpen, move.choosing])
+
+  // A name passing over the list must not open the chat filter underneath.
+  // Individual task rows are closer drop targets and keep their assignment.
+  useEffect(() => {
+    const menu = menuRef.current
+    if (!menu) return
+    return registerWMDropTarget(menu, {
+      accepts: (payload): payload is typeof payload => payload.kind === 'fleet-pill',
+      drop: () => {},
+    })
+  }, [pickerOpen])
 
   // The keyboard can resize and pan the visual viewport without resizing
   // the page. Limit the menu to the visible part of this particular panel.
@@ -96,14 +117,46 @@ export function ConversationalHeader({
   }, [pickerOpen])
 
   useEffect(() => {
-    if (!pickerOpen) return
+    if (!pickerOpen || terminalOpen || inbox?.taskOpen) return
     const onPointerDown = (e: PointerEvent) => {
       if (headerRef.current?.contains(e.target as Node)) return
       setPickerOpen(false)
     }
     document.addEventListener('pointerdown', onPointerDown, true)
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
-  }, [pickerOpen, setPickerOpen])
+  }, [pickerOpen, setPickerOpen, terminalOpen, inbox?.taskOpen])
+
+  const contact = (row: FleetAgentDirectoryRowModel, preview = '', open = () => onSelectAgent(row.exactName, row.id)) => {
+    const selected = row.id === agentId
+    const project = row.project || row.labels.find((s: string) => s.startsWith('project:'))?.slice(8)
+    const agent = !row.human && !row.agent?.dead && row.id !== 'fleet:tlda'
+    return <div key={row.id || row.exactName} className={`conv-contact${selected ? ' is-active' : ''}`}>
+      <button type="button" role="menuitemradio" aria-checked={selected} aria-label={row.exactName}
+        className="conv-popover-item conv-contact-name"
+        onPointerDownCapture={() => { dragged.current = false }}
+        onClick={event => { if (!dragged.current || event.detail === 0) open() }}>
+        <span className="conv-contact-copy">
+          <span className="conv-popover-item-title"
+            onPointerDown={event => onDragName(event, row, () => { dragged.current = true })}>{row.exactName}</span>
+          {(project || preview) && <span className="conv-contact-project">{project}{preview && <span>{project && '  '}{preview}</span>}</span>}
+        </span>
+        {!selected && (inbox?.newByPartner.has(row.id) || unreadIds.has(row.id)) && <span className="conv-popover-unread-dot" aria-hidden="true" />}
+      </button>
+      {agent && <button type="button" className="conv-contact-action" aria-label={`Open terminal for ${row.exactName}`}
+        title="Open terminal" onClick={() => onTerminal(row)}>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <polyline points="4,5 7,8 4,11" /><path d="M8.5 11h4" />
+        </svg>
+      </button>}
+      {selected && agent && <button type="button" className="conv-contact-action" data-rail-action="move"
+        aria-label="Move to project" title="Move to project" onClick={onChooseProject}
+        disabled={move.busy || !!move.unsaved || move.move?.state === 'waiting' || move.move?.state === 'moving'}>
+        <svg width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M15.5 11v2.5A1.5 1.5 0 0 1 14 15H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3l2 2h1.5M9 9h7m-3-3 3 3-3 3" />
+        </svg>
+      </button>}
+    </div>
+  }
 
   return (
     <div ref={headerRef} className="conv-top-overlay">
@@ -126,19 +179,24 @@ export function ConversationalHeader({
         </button>
         {pickerOpen && (
           <div ref={menuRef} className="conv-popover conv-agent-popover" role="menu" aria-label="Conversations">
+            {!inbox && move.name && <PaperMoveProjects move={move} finding={projectQuery} />}
             {move.choosing ? <>
               <AgentMoveHeading move={move} />
               {find}
-              <div className="conv-agent-list">
-                <AgentMoveProjects move={move} finding={projectQuery} />
-              </div>
+              {inbox && <div className="conv-agent-list">
+                <AgentMoveProjects move={move} finding={projectQuery} known={inbox.projects} />
+              </div>}
             </> : <>
             {/* This corner covers the bubble. A second tap must never start a chat. */}
+            {current && contact(current)}
+            <div className="conv-contact-find">
             {find}
             <button
               type="button"
               role="menuitem"
-              className="conv-popover-item conv-popover-new-chat"
+              className="conv-contact-action conv-popover-new-chat"
+              aria-label="New Chat"
+              title="New Chat"
               disabled={isCreatingChat}
               onClick={() => {
                 void Promise.resolve(onNewChat()).then(ok => {
@@ -146,36 +204,20 @@ export function ConversationalHeader({
                 })
               }}
             >
-              <span className="conv-popover-item-title">
-                {isCreatingChat ? 'Starting…' : 'New Chat'}
-              </span>
               <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true">
                 <path d="M8 3v10M3 8h10" />
               </svg>
             </button>
+            </div>
             {newChatError && (
               <div className="conv-popover-error" role="alert">{newChatError}</div>
             )}
-            <div className="conv-popover-divider" />
             <div className="conv-agent-list" ref={namesRef}>
-              {rows.length === 0 && emptyText && (
+              {inbox?.list({ current: agentId, query: projectQuery, renderThread: contact, pick: onSelectAgent })}
+              {rows.filter(row => row.id !== agentId).map(row => contact(row))}
+              {emptyText && (
                 <div className="conv-popover-empty">{emptyText}</div>
               )}
-              {rows.map(row => (
-                <button
-                  key={row.id || row.exactName}
-                  type="button"
-                  role="menuitemradio"
-                  aria-checked={row.id === agentId}
-                  className={`conv-popover-item${row.id === agentId ? ' is-active' : ''}`}
-                  onClick={() => onSelectAgent(row)}
-                >
-                  <span className="conv-popover-item-title">{row.exactName}</span>
-                  {unreadIds.has(row.id) && row.id !== agentId && (
-                    <span className="conv-popover-unread-dot" aria-hidden="true" />
-                  )}
-                </button>
-              ))}
             </div>
             <div className="conv-popover-divider" />
             <div role="group" aria-label="Show in this chat">
@@ -193,6 +235,19 @@ export function ConversationalHeader({
       </div>
     </div>
   )
+}
+
+// A paper doesn't have the index's manifest. Read its ordinary project
+// choices while the menu is open, without asking any agent about a move.
+function PaperMoveProjects({ move, finding }: { move: AgentProjectMoveState; finding: string }) {
+  const { projects, loading, error } = useFleetProjectListing()
+  if (!move.choosing) return null
+  // AgentMoveProjects holds its first list still. Don't give it the
+  // empty array from before the paper's project names came back.
+  if (!projects.length && loading) return null
+  if (!projects.length && error) return <span role="alert">{error}</span>
+  const known: PickerProject[] = projects.filter(p => !p.archived).map(p => ({ name: p.name, title: p.title || p.name }))
+  return <div className="conv-agent-list" style={{ order: 1 }}><AgentMoveProjects move={move} finding={finding} known={known} /></div>
 }
 
 /**

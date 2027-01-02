@@ -96,7 +96,7 @@ function seedProject(projectsDir) {
   write(output, 'app/homework/hw-solutions.html', `<html><body>${SOLUTION_BLOCK}</body></html>`)
   write(output, 'app/homework/hw.html', '<html><body><p>Exercise 1</p></body></html>')
   // An html-format project, so `_combined.html` concatenates its pages.
-  write(join(projectsDir, PROJECT), 'project.json', JSON.stringify({ name: PROJECT, format: 'html' }))
+  write(join(projectsDir, PROJECT), 'project.json', JSON.stringify({ name: PROJECT, documentRoots: [{ path: 'homework/hw.html', format: 'html' }] }))
 }
 
 function seedClassroom(dbPath) {

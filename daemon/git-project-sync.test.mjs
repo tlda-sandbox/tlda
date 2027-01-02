@@ -442,9 +442,16 @@ test('a reference to a file that does not exist skips without stopping the settl
   )
 })
 
+// Where a book's item lives: in `_projects/` of its course checkout.
+function courseItem(root) {
+  mkdirSync(join(root, 'course', '_projects'), { recursive: true })
+  writeFileSync(join(root, 'course', '_quarto.yml'), 'project:\n  type: book\n')
+  return join(root, 'course', '_projects', 'book-item')
+}
+
 test('project revisions carry base build requirements while filtering ordinary closure changes', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-build-requirement-carry-'))
-  const checkout = join(root, 'checkout')
+  const checkout = courseItem(root)
   await git(root, ['init', '-b', 'main', checkout])
   await git(checkout, ['config', 'user.name', 'fixture'])
   await git(checkout, ['config', 'user.email', 'fixture@example.test'])
@@ -538,7 +545,7 @@ test('project revisions carry base build requirements while filtering ordinary c
 test('an item settle carries missing book-owned paths from its base into the submitted revision', async () => {
   const root = mkdtempSync(join(tmpdir(), 'tlda-settle-book-path-carry-'))
   const remote = join(root, 'server.git')
-  const checkout = join(root, 'checkout')
+  const checkout = courseItem(root)
   await git(root, ['init', '--bare', remote])
   await git(root, ['init', '-b', 'main', checkout])
   await git(checkout, ['config', 'user.name', 'fixture'])
@@ -1154,7 +1161,7 @@ test('a book item still carries book-owned paths from its accepted inputs, not i
   const root = mkdtempSync(join(tmpdir(), 'tlda-settle-item-accepted-base-'))
   t.after(() => rmSync(root, { recursive: true, force: true }))
   const remote = join(root, 'server.git')
-  const checkout = join(root, 'checkout')
+  const checkout = courseItem(root)
   await git(root, ['init', '--bare', remote])
   await git(root, ['init', '-b', 'main', checkout])
   await git(checkout, ['config', 'user.name', 'fixture'])
@@ -1194,4 +1201,94 @@ test('a book item still carries book-owned paths from its accepted inputs, not i
     )
   }
   assert.ok(first.dropped.includes('_quarto.yml'), 'the item\'s config edit is reported as dropped')
+})
+
+// 2027-01-02: a notebook project with its own extension. Each save carried the old
+// extension files from the accepted revision, and the warning named a book base that
+// the project doesn't have.
+test('a project outside any book gets its own config, extension, shared and bin files accepted', async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-settle-own-book-paths-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const remote = join(root, 'server.git')
+  const checkout = join(root, 'checkout')
+  await git(root, ['init', '--bare', remote])
+  await git(root, ['init', '-b', 'main', checkout])
+  await git(checkout, ['config', 'user.name', 'fixture'])
+  await git(checkout, ['config', 'user.email', 'fixture@example.test'])
+  await git(checkout, ['remote', 'add', 'tlda', remote])
+  const write = (file, content) => {
+    mkdirSync(dirname(join(checkout, file)), { recursive: true })
+    writeFileSync(join(checkout, file), content)
+  }
+  const show = async (revision, file) => (await git(remote, ['show', `${revision}:${file}`])).stdout
+  const owned = ['_quarto.yml', '_extensions/notebook/_extension.yml', '_extensions/notebook/notebook.js', 'bin/prepare.py', 'shared/setup.qmd']
+  write('_quarto.yml', 'project:\n  type: default\n')
+  write('_extensions/notebook/_extension.yml', 'title: Notebook\n')
+  write('_extensions/notebook/notebook.js', 'old()\n')
+  write('bin/prepare.py', 'old\n')
+  write('bin/gone.py', 'old\n')
+  write('shared/setup.qmd', 'old\n')
+  write('one.qmd', '# One\n\n{{< include shared/setup.qmd >}}\n')
+  await git(checkout, ['add', '.'])
+  await git(checkout, ['commit', '-m', 'first state'])
+  const accepted = await acceptInputs(checkout, 'notebooks', (await git(checkout, ['rev-parse', 'HEAD'])).stdout.trim())
+  await git(checkout, ['push', 'tlda', `${accepted}:refs/tlda/source/notebooks`])
+  await git(checkout, ['update-ref', 'refs/tlda/applied/binding-a', accepted])
+  const sync = createGitProjectSync({
+    sourceDir: checkout, project: 'notebooks', daemonId: 'daemon-a', bindingId: 'binding-a', remote: 'tlda', documentRoots: ['one.qmd'],
+  })
+  await sync.standOnWorkBranch()
+
+  write('_quarto.yml', 'project:\n  type: default\nlang: en\n')
+  write('_extensions/notebook/_extension.yml', 'title: The notebook\n')
+  write('_extensions/notebook/notebook.js', 'new()\n')
+  write('bin/prepare.py', 'new\n')
+  write('shared/setup.qmd', 'new\n')
+  write('shared/more.qmd', 'more\n') // included below, and not added to Git by anybody
+  rmSync(join(checkout, 'bin/gone.py'))
+  write('one.qmd', '# One\n\n{{< include shared/setup.qmd >}}\n{{< include shared/more.qmd >}}\n')
+  const first = await sync.editClusterSettled()
+  assert.equal(first.status, 'SubmittedToBuildQueue')
+  for (const file of [...owned, 'shared/more.qmd']) assert.equal(await show(first.revision, file), readFileSync(join(checkout, file), 'utf8'), file)
+  await assert.rejects(show(first.revision, 'bin/gone.py'), 'a file deleted here is not copied back')
+  assert.deepEqual(first.dropped, [])
+  await git(remote, ['update-ref', 'refs/tlda/source/notebooks', first.revision])
+  await sync.headChanged(first.revision)
+  for (const file of owned) assert.equal(await show(first.revision, file), readFileSync(join(checkout, file), 'utf8'), `${file} after acceptance`)
+
+  // An edit to one of them alone is a change of the project, and a save of
+  // something else keeps it.
+  write('_extensions/notebook/notebook.js', 'newer()\n')
+  const second = await sync.editClusterSettled()
+  assert.equal(second.status, 'SubmittedToBuildQueue')
+  assert.equal(await show(second.revision, '_extensions/notebook/notebook.js'), 'newer()\n')
+  write('one.qmd', '# One more\n')
+  const third = await sync.editClusterSettled()
+  for (const file of owned) assert.equal(await show(third.revision, file), readFileSync(join(checkout, file), 'utf8'), `${file} in a later save`)
+})
+
+for (const config of ['_quarto.yml', '_quarto.yaml']) test(`any other worktree of a course with ${config} leaves the book its files`, async t => {
+  const root = mkdtempSync(join(tmpdir(), 'tlda-settle-course-worktree-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const course = join(root, 'course')
+  const checkout = join(root, 'elsewhere')
+  await git(root, ['init', '-b', 'main', course])
+  await git(course, ['config', 'user.name', 'fixture'])
+  await git(course, ['config', 'user.email', 'fixture@example.test'])
+  for (const dir of ['bin', 'shared']) mkdirSync(join(course, dir))
+  writeFileSync(join(course, config), 'project:\n  type: book\n')
+  writeFileSync(join(course, 'shared/setup.qmd'), 'the book\'s\n')
+  writeFileSync(join(course, 'bin/schedule.json'), '{}\n')
+  writeFileSync(join(course, 'chapter.qmd'), '# Chapter\n\n{{< include shared/setup.qmd >}}\n')
+  await git(course, ['add', '.'])
+  await git(course, ['commit', '-m', 'course'])
+  await git(course, ['worktree', 'add', '-b', 'side', checkout])
+  await acceptInputs(checkout, 'chapter', (await git(course, ['rev-parse', 'HEAD'])).stdout.trim())
+  rmSync(join(checkout, 'bin/schedule.json')) // so that only the primary worktree tells
+  writeFileSync(join(checkout, 'shared/setup.qmd'), 'an edit\n')
+  await git(checkout, ['commit', '-am', 'an edit of the book'])
+  const sync = createGitProjectSync({ sourceDir: checkout, project: 'chapter', daemonId: 'daemon-a', bindingId: 'binding-a', documentRoots: ['chapter.qmd'] })
+  const { commit, dropped } = await sync.projectRevision((await git(checkout, ['rev-parse', 'HEAD'])).stdout.trim())
+  assert.equal((await git(checkout, ['show', `${commit}:shared/setup.qmd`])).stdout, 'the book\'s\n')
+  assert.deepEqual(dropped, ['shared/setup.qmd'])
 })

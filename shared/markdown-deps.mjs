@@ -21,6 +21,8 @@ import { readFile, realpath, stat } from 'fs/promises'
 import { MARKDOWN_DEPENDENCY_EXTENSIONS } from './source-manifest.mjs'
 import { executesFromProjectRoot } from './quarto-project-config.mjs'
 import { quartoRootProfile } from './qmd-deck-roots.mjs'
+import { LAKE_CONFIGS, LAKE_INPUTS, leanFilesForIds } from './tex-deps.mjs'
+import { leanCheckRecordPath } from './lean-check-record.mjs'
 
 const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g
 const MD_LINK_RE = /(?<!!)\[[^\]]*\]\(([^)]+)\)/g
@@ -221,6 +223,35 @@ function containedTarget(realRoot, real, excluded) {
   return rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel) && !excluded(rel) ? rel : null
 }
 
+// The ids a Quarto page gives its own statements: `::: {#thm-bound}`, `{#clm-rate}`.
+// Attributes are read one at a time, as Pandoc does, because a `#` in a value is no id.
+// Braces that hold anything else are not attributes. Of two ids, Pandoc keeps the last, and
+// a quoted value ends before a blank line.
+const PAGE_ATTRIBUTE_RE = /\s*(?:#([A-Za-z][\w:.-]*)|\.[\p{L}_][\p{L}\p{N}_:.-]*|-(?=[\s}])|[\p{L}_:][\p{L}\p{N}_:.-]*=(?:"(?:\\[^]|(?!\n[ \t]*\n)[^"\\])*"|'(?:\\[^]|(?!\n[ \t]*\n)[^'\\])*'|[^\s{}"']*))\s*/uy
+const pageIds = content => {
+  const text = withoutInlineCode(content.replace(FENCED_CODE_RE, '').replace(/<!--[\s\S]*?-->/g, ''))
+  const ids = []
+  for (let open = text.indexOf('{'), next; open !== -1; open = text.indexOf('{', next)) {
+    let id = null
+    let end = open + 1
+    PAGE_ATTRIBUTE_RE.lastIndex = end
+    for (let match; (match = PAGE_ATTRIBUTE_RE.exec(text)); end = PAGE_ATTRIBUTE_RE.lastIndex) id = match[1] ?? id
+    const closed = text[end] === '}'
+    if (closed && id) ids.push(id)
+    next = closed ? end : open + 1 // a value may hold braces too
+  }
+  return ids
+}
+
+// What a linked Lean file brings along, as a TeX paper's companion does: its check
+// record, and the inputs of the Lake package it belongs to, the nearest folder above it
+// that holds a Lake configuration. Never the modules it imports, and nothing of .lake.
+const leanFolders = file => {
+  const folders = []
+  for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) { folders.push(dir); if (dir === '.') return folders }
+}
+const inFolder = (dir, name) => dir === '.' ? name : `${dir}/${name}`
+
 // A referenced asset is a member by reference. The junk test in
 // isSourceFilePath exists to exclude unreferenced build outputs, but it runs
 // before the format branch, so using it here dropped every PDF figure a
@@ -333,6 +364,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
     if (targetRel === rel || excluded(targetRel)) return
     if (isMarkdownPath(targetRel)) markdown.add(targetRel)
     else assets.add(targetRel)
+    return targetRel
   }
 
   const fromProjectRoot = executesFromProjectRoot(root, quartoRootProfile(root, main))
@@ -342,13 +374,46 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   // A file reached from two run directories reads different files from each,
   // so a file is walked once per (file, base), not once.
   const walked = new Set()
-  const queue = [{ rel: main, base: path.dirname(main) }]
+  const queue = [{ rel: main, base: path.dirname(main), own: true }]
+  // The statements of the page itself and what it includes, not of pages it links.
+  const ids = new Set()
+
+  // What a page links to itself, as against what a linked Lean file brought along.
+  const linked = new Set()
+  const leanMembers = new Map()
+  const admitLeanMember = rel => {
+    if (!leanMembers.has(rel)) {
+      let present = false
+      if (!excluded(rel)) {
+        const abs = path.resolve(root, rel)
+        present = (diskCapture ? rememberDiskMember(rel) : fs.existsSync(abs) && fs.statSync(abs).isFile()) === true
+          && !!containedTarget(realRoot, fs.realpathSync.native(abs), excluded)
+      }
+      if (present) {
+        assets.add(rel)
+        const target = admitLinkTarget(rel)
+        if (target) leanMembers.set(target, true)
+      }
+      leanMembers.set(rel, present)
+    }
+    return leanMembers.get(rel)
+  }
+  const admitLeanCompanions = file => {
+    admitLeanMember(leanCheckRecordPath(file))
+    for (const dir of leanFolders(file)) {
+      if (!LAKE_CONFIGS.some(name => admitLeanMember(inFolder(dir, name)))) continue
+      for (const name of LAKE_INPUTS) admitLeanMember(inFolder(dir, name))
+      return
+    }
+  }
 
   while (queue.length > 0) {
-    const { rel: current, base: currentBase } = queue.shift()
+    const { rel: current, base: currentBase, own } = queue.shift()
     const rSource = isRSource(current)
-    if (!current || walked.has(`${current}\0${currentBase}`)) continue
-    walked.add(`${current}\0${currentBase}`)
+    // Once more if a page that was linked first turns out to be part of this one.
+    const visit = `${current}\0${currentBase}\0${own ? 'own' : ''}`
+    if (!current || walked.has(visit)) continue
+    walked.add(visit)
     const abs = path.resolve(root, current)
     const rel = path.relative(root, abs).replace(/\\/g, '/')
     if (!rel || rel.startsWith('../') || path.isAbsolute(rel)) continue
@@ -363,8 +428,9 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       if (!containedTarget(realRoot, realpath(abs), excluded)) continue
       assets.add(rel)
     } else markdown.add(rel)
-    admitLinkTarget(rel)
+    linked.add(admitLinkTarget(rel))
     const content = fs.readFileSync(abs, 'utf8')
+    if (own && /\.qmd$/i.test(main)) for (const id of pageIds(content)) ids.add(id)
     // The carried base, not this file's own directory — see the note above the queue.
     const scanBase = path.resolve(root, currentBase)
     const deps = rSource ? scanReadDeps(content, root) : scanMarkdownDeps(content, scanBase, { includeNavigationLinks })
@@ -396,16 +462,21 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       if (isMarkdownPath(targetRel)) {
         // An include keeps the current base; anything else starts from itself.
         const childBase = dep.kind === 'include' ? currentBase : path.dirname(targetRel)
-        queue.push({ rel: targetRel, base: childBase })
+        queue.push({ rel: targetRel, base: childBase, own: own && dep.kind === 'include' })
       } else if (asset) {
         if (!diskCapture && /\.lean$/i.test(targetRel) && !containedTarget(realRoot, fs.realpathSync.native(targetAbs), excluded)) continue
         assets.add(targetRel)
-        admitLinkTarget(targetRel)
+        linked.add(targetRel).add(admitLinkTarget(targetRel))
+        if (/\.lean$/i.test(targetRel)) admitLeanCompanions(targetRel)
         // A sourced script runs where the sourcing chunk runs.
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, base: currentBase })
       }
     }
   }
+
+  // Lean changes nothing that the page computes or renders, so a walk that asks only
+  // for that leaves it out, as it leaves out links.
+  if (includeNavigationLinks) for (const file of leanFilesForIds(root, ids, { page: path.posix.basename(main).replace(/\.qmd$/i, ''), exclude })) admitLeanMember(file)
 
   return {
     mainFile: main,
@@ -414,6 +485,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
     files: [...markdown, ...assets].sort(),
     missing: uniqueMissing(missing),
     warnings: [...warnings],
+    leanInputs: [...leanMembers].filter(([rel, present]) => present && !linked.has(rel)).map(([rel]) => rel).sort(),
     ...(diskCapture ? { captureFiles: [...captureFiles].sort(), watchFiles: [...watchFiles].sort() } : {}),
   }
 }
@@ -504,6 +576,27 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
   const warnings = new Set() // return value only, as in the sync walk
   const walked = new Set() // (file, run directory), as in the sync walk
 
+  const leanMembers = new Map()
+  const admitLeanMember = async rel => {
+    if (!leanMembers.has(rel)) {
+      const abs = path.resolve(root, rel)
+      const present = !excluded(rel) && (!selectAsset || selectAsset(rel)) && await isFile(abs) && !!containedTarget(realRoot, await realpath(abs), excluded)
+      if (present) assets.add(rel)
+      leanMembers.set(rel, present)
+    }
+    return leanMembers.get(rel)
+  }
+  const admitLeanCompanions = async file => {
+    await admitLeanMember(leanCheckRecordPath(file))
+    for (const dir of leanFolders(file)) {
+      let config = false
+      for (const name of LAKE_CONFIGS) if (!config) config = await admitLeanMember(inFolder(dir, name))
+      if (!config) continue
+      for (const name of LAKE_INPUTS) await admitLeanMember(inFolder(dir, name))
+      return
+    }
+  }
+
   while (queue.length > 0) {
     const { rel: current, runDir } = queue.shift()
     const rSource = isRSource(current)
@@ -550,6 +643,7 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
       } else if (isReferencedAsset(targetRel, rel, dep.kind)) {
         if (/\.lean$/i.test(targetRel) && !containedTarget(realRoot, await realpath(targetAbs), excluded)) continue
         assets.add(targetRel)
+        if (/\.lean$/i.test(targetRel)) await admitLeanCompanions(targetRel)
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, runDir })
       }
     }

@@ -67,7 +67,7 @@ test('heldOrder keeps the held rows\' order and drops rows that no longer match'
 test('the Agents panel holds while hovered or grabbing and Filter holds from the first interaction', () => {
   const panel = readFileSync(new URL('../src/shapes/FleetAgentsShape.tsx', import.meta.url), 'utf8')
   assert.match(panel, /const shownAgents = useHeldOrder\(sortedAgents, holding, `\$\{view\.sort\}:\$\{view\.asc\}`, agentId, arrivals\)/)
-  assert.match(panel, /useAgentDirectoryOrder\(\s*directoryContext, view, tasks, projectContextNames, spawnModelInfo\.models, panelHovered \|\| grabbing,/)
+  assert.match(panel, /useAgentDirectoryOrder\(\s*directoryContext, view, tasks, projectContextNames, catalogModels, panelHovered \|\| grabbing,/)
   assert.match(panel, /projectFleetAgentDirectoryFolding\(shownAgents,/, 'the rows shown are the held ones')
   assert.match(panel, /onPointerEnter=\{\(\) => setPanelHovered\(true\)\}\s+onPointerLeave=\{\(\) => setPanelHovered\(false\)\}/)
   assert.match(panel, /dragRef\.current = initialDrag\s+setGrabbing\(true\)/, 'a grab starts the hold')
@@ -100,7 +100,9 @@ async function loadPicker(live: Record<string, unknown>) {
     useEffect: React.useEffect, useLayoutEffect: React.useLayoutEffect, useSyncExternalStore: React.useSyncExternalStore,
     ROW_CLOCK_MS: 10000, FILTER_SEARCH_PAUSE_MS: 20, agentId: (row: Row) => row.id,
     subscribePref: () => () => {}, getPref: () => undefined, loadAwakeFleetAgents: async () => {},
-    findFleetAgents: async () => null, ...live,
+    findFleetAgents: async () => null,
+    useChatSpawnModels: () => (live.useFleetAgentHoverActions as (() => any) | undefined)?.()?.getDirectoryMetadata?.()?.spawnModels || [],
+    ...live,
   }
   const usePicker = new Function(...Object.keys(deps), stripTypeScriptTypes(`
     ${hooks.replaceAll('export function', 'function')}

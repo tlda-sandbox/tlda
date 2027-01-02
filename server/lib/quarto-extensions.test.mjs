@@ -238,7 +238,7 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   assert.match(firstStatuses.at(-1)?.msg || '', /saved in this browser/i)
   firstDraft.update(editedQmd)
   await firstDraft.save()
-  assert.equal(firstStatuses.at(-1)?.msg, 'Saved locally in this browser')
+  assert.equal(firstStatuses.at(-1)?.msg, 'Saved in this browser')
 
   const reloadStatuses = []
   const setup = ['```{r}', '#| setup: true', 'n <- 8', '```', ''].join('\n')

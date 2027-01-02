@@ -210,6 +210,8 @@ function standaloneChatShape(
 }
 
 type StandaloneChatProps = {
+  inbox?: (shape: IndexEditorShape, links: Partial<ChatLinkActions>,
+    renderChat: (actions: Partial<ChatLinkActions>) => React.ReactNode) => React.ReactNode
   filter: ChatFilter
   trafficMode?: 'normal' | 'quiet' | 'chat'
   onFilterCommit?: (filter: ChatFilter) => void
@@ -270,7 +272,7 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'fillsScreen' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'inbox' | 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'fillsScreen' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
   const [wantsMaximized, setMaximized] = useState(initialMaximize)
   const maximized = wantsMaximized && !props.fillsScreen
@@ -375,6 +377,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
       panelKey={panelKey}
       fillsScreen={props.fillsScreen}
       links={indexChatLinks}
+      inbox={props.inbox}
       maximize={{ maximized, toggle: () => setMaximized(value => !value) }}
       browseSidebarOpen={props.browseSidebarOpen}
       onToggleBrowseSidebar={props.onToggleBrowseSidebar}
@@ -388,6 +391,7 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'filter' | 'traf
 }
 
 export function StandaloneChatPanel({
+  inbox,
   filter,
   trafficMode = 'normal',
   onFilterCommit,
@@ -497,25 +501,28 @@ export function StandaloneChatPanel({
   const shape = useValue('standalone-chat-shape', () => editor.getShape(shapeId), [editor, shapeId])
   const linkActions = useMemo(() => links?.(editor, shapeId), [editor, links, shapeId])
   const contextValue = useMemo(() => asEditorContextValue(editor), [editor])
+  const renderChat = (actions?: Partial<ChatLinkActions>) => (
+    <FleetChatMounted
+      shape={shape}
+      standalone
+      surface={surface}
+      maximize={maximize}
+      senderDragCanvas={senderDragCanvas}
+      links={actions}
+      browseSidebarOpen={browseSidebarOpen}
+      onToggleBrowseSidebar={onToggleBrowseSidebar}
+      onJumpToProjects={onJumpToProjects}
+      onExitTrial={onExitTrial}
+      onSelectConversationalAgent={onSelectConversationalAgent}
+    />
+  )
 
   return (
     <div ref={containerRef} className={`standalone-chat-panel${className ? ` ${className}` : ''}`}>
       {shape && (
         <EditorContext.Provider value={contextValue}>
           <TldrawUiToastsProvider>
-            <FleetChatMounted
-              shape={shape}
-              standalone
-              surface={surface}
-              maximize={maximize}
-              senderDragCanvas={senderDragCanvas}
-              links={linkActions}
-              browseSidebarOpen={browseSidebarOpen}
-              onToggleBrowseSidebar={onToggleBrowseSidebar}
-              onJumpToProjects={onJumpToProjects}
-              onExitTrial={onExitTrial}
-              onSelectConversationalAgent={onSelectConversationalAgent}
-            />
+            {inbox && linkActions ? inbox(shape, linkActions, renderChat) : renderChat(linkActions)}
           </TldrawUiToastsProvider>
         </EditorContext.Provider>
       )}

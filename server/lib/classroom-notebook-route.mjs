@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
 import express from 'express'
+import { bringDrawingsIn } from './classroom-drawings.mjs'
+import { answerOf, knowDrawings, placedDrawings } from '../../packages/tlda-notebook/src/core/drawings.mjs'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix } from 'node:path'
@@ -25,11 +27,12 @@ import {
   listClassroomDraftFiles,
   readClassroomDraftFile,
   readClassroomDraftSource,
+  readHandedOutSource,
   saveClassroomDraftSource,
   zipClassroomDraft,
 } from './classroom-draft-source.mjs'
 import { correctedParts, firstSeen, homeworkParts } from './classroom-homework-corrections.mjs'
-import { classroomRunContext } from './classroom-run-context.mjs'
+import { classroomRunContext, codeForBrowser } from './classroom-run-context.mjs'
 import { findSharedImageInDir } from './deck-r-context.mjs'
 import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
 import { validateCropMeta, validateSafeSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
@@ -199,7 +202,7 @@ function formatQuestionLibrary(items, apiBase) {
         ? `Plot ${++plotCount}`
         : item.kind === 'pdf'
           ? (item.name || `PDF ${++pdfCount}`)
-          : `Photo ${++photoCount}`
+          : item.meta?.ink ? `Drawing ${item.meta.ink.number}` : item.meta?.handwriting ? 'Handwriting' : `Photo ${++photoCount}`
       photos.push({
         id: item.id,
         kind: item.kind,
@@ -263,12 +266,45 @@ function extractSeedFromArchive(archiveBytes, assignmentId) {
   return { qmdFile: chosen.path, files: seededFiles, parts: homeworkParts(chosen.bytes.toString('utf8'), files) }
 }
 
-/** The R packages posted beside the page's own R runtime, when the course posts them. */
-async function pageSharedImage(page) {
+const sums = new Map()
+/** A file's SHA-256, worked out again only when the file changes. */
+async function sumOf(file) {
+  const { mtimeMs, size } = await stat(file), known = sums.get(file)
+  if (known?.mtimeMs === mtimeMs && known.size === size) return known.sum
+  const sum = crypto.createHash('sha256').update(await readFile(file)).digest('hex')
+  sums.set(file, { mtimeMs, size, sum })
+  return sum
+}
+
+/**
+ * The R packages posted beside the page's own R runtime, when the course posts
+ * them. `posted` is where the public copy is, for a page that checks both sums: its
+ * own list may be newer by then than the one it was told of.
+ */
+async function pageSharedImage(page, site) {
   const runtime = page && /<script\b[^>]*\bsrc=["']([^"']*\/)live-runtime\.js["']/i.exec(page.html)?.[1]
   if (!runtime || /^(?:[a-z]+:|\/)/i.test(runtime)) return null
-  try { return await findSharedImageInDir(resolveContainedPath(page.rootDir, posix.join(posix.dirname(page.relPage), runtime))) }
+  const folder = posix.join(posix.dirname(page.relPage), runtime)
+  try {
+    const here = resolveContainedPath(page.rootDir, folder), found = await findSharedImageInDir(here)
+    return found && site ? { ...found, posted: `${site}/book/${folder}`, sha256: await sumOf(join(here, found.dataFile)), metadataSha256: await sumOf(join(here, found.metadataFile)) } : found
+  }
   catch { return null }
+}
+
+const checkedPages = new Map()
+/**
+ * A homework's page, refused if it shows a solution or teaching notes. Each file of
+ * the page asks for this, so it is read and checked again only when it has changed.
+ */
+async function readCheckedPage(file, label) {
+  const { ctimeMs, mtimeMs, size, ino } = await stat(file), version = [ctimeMs, mtimeMs, size, ino].join()
+  const known = checkedPages.get(file)
+  if (known?.version === version) return known.html
+  const html = await readFile(file, 'utf8')
+  assertCleanStudentPage(html, label)
+  checkedPages.set(file, { version, html })
+  return html
 }
 
 /**
@@ -310,8 +346,7 @@ export async function resolveAssignmentHandoutPage(assignment, {
         const rootDir = outcome.filePath.endsWith(suffix)
           ? outcome.filePath.slice(0, -suffix.length).replace(/[/\\]+$/, '')
           : dirname(outcome.filePath)
-        const html = await readFile(outcome.filePath, 'utf8')
-        assertCleanStudentPage(html, `${assignment.id}:${relPage}`)
+        const html = await readCheckedPage(outcome.filePath, `${assignment.id}:${relPage}`)
         return { rootDir, relPage, html, stem, source: 'delivery-cache' }
       }
     }
@@ -329,8 +364,7 @@ export async function resolveAssignmentHandoutPage(assignment, {
       let full
       try { full = resolveContainedPath(candidate.rootDir, candidate.rel) } catch { continue }
       if (existsSync(full) && statSync(full).isFile()) {
-        const html = await readFile(full, 'utf8')
-        assertCleanStudentPage(html, `${assignment.id}:${candidate.rel}`)
+        const html = await readCheckedPage(full, `${assignment.id}:${candidate.rel}`)
         return { rootDir: candidate.rootDir, relPage: candidate.rel, html, stem, source: 'publication' }
       }
     }
@@ -349,8 +383,7 @@ export async function resolveAssignmentHandoutPage(assignment, {
       let full
       try { full = resolveContainedPath(rootDir, relPage) } catch { continue }
       if (existsSync(full) && statSync(full).isFile()) {
-        const html = await readFile(full, 'utf8')
-        assertCleanStudentPage(html, `${assignment.id}:${relPage}`)
+        const html = await readCheckedPage(full, `${assignment.id}:${relPage}`)
         return { rootDir, relPage, html, stem, source: 'handout-project' }
       }
     }
@@ -441,6 +474,8 @@ export function createClassroomDraftManager({
   handoutDeps = {},
 }) {
   const inflightInit = new Map()
+  let readRoomRecords = null
+  const drawing = new Map()
 
   function draftPaths(assignmentId, studentId) {
     const dir = join(draftsRoot, 'classroom-drafts', draftKey(assignmentId, studentId))
@@ -450,6 +485,13 @@ export function createClassroomDraftManager({
   const publicationDir = () => typeof handoutDeps.classroomPublicationDir === 'function' ? handoutDeps.classroomPublicationDir() : handoutDeps.classroomPublicationDir
 
   const withPage = assignment => withPostedPage(assignment, publicationDir())
+
+  /** Where these pages are posted for everybody, if their manifest says. */
+  async function postedSite() {
+    const text = publicationDir() && await readFile(join(publicationDir(), 'manifest.json'), 'utf8').catch(() => null)
+    const sites = Object.values((text && JSON.parse(text).documents) || {}).map(document => document?.classSiteUrl)
+    return sites.find(url => /^https:\/\//.test(url || ''))?.replace(/\/$/, '') || null
+  }
 
   async function resolvePage(assignment) {
     assignment = await withPage(assignment)
@@ -465,7 +507,23 @@ export function createClassroomDraftManager({
       : resolveAssignmentHandoutArchive(assignment, handoutDeps)
   }
 
+  /** The student's draft, with the handwriting in its answers as it is now. */
   async function ensureStudentDraft(assignment, studentId) {
+    const draft = await findStudentDraft(assignment, studentId)
+    if (!readRoomRecords) return draft
+    // One at a time for each homework: those who ask meanwhile wait for the same answer.
+    const key = `${assignment.id}\0${studentId}`
+    if (!drawing.has(key)) {
+      drawing.set(key, bringDrawingsIn({ ...draft, assignmentId: assignment.id, studentId, readRoomRecords, store })
+        // The strokes are kept whatever happens here, and the next reader tries again.
+        .catch(error => console.error(`[classroom] the handwriting in ${assignment.id} could not be brought up to date:`, error))
+        .finally(() => drawing.delete(key)))
+    }
+    await drawing.get(key)
+    return draft
+  }
+
+  async function findStudentDraft(assignment, studentId) {
     const key = `${assignment.id}\0${studentId}`
     const existing = inflightInit.get(key)
     if (existing) return existing
@@ -532,11 +590,13 @@ export function createClassroomDraftManager({
     draftPaths,
     corrections,
     posted,
-    withPage,
     resolvePage,
+    postedSite,
     resolveArchive,
     ensureStudentDraft,
     resolveGitDraftForToken,
+    /** Where the canvas's strokes are read from. */
+    drawingsFrom(read) { readRoomRecords = read },
   }
 }
 
@@ -556,6 +616,7 @@ export function refuseOtherReader(req, res) {
  * inside `createClassroomRouter` (already gated by `classroomPrincipal`).
  */
 export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg, readRoomRecords = null }) {
+  draftManager.drawingsFrom?.(readRoomRecords)
   const resolveStudentAssignment = (req, res, next) => {
     // Before anything else is refused: an open page has to hear that its student
     // is gone, whoever is signed in now.
@@ -606,11 +667,12 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         title: assignment.title,
         revision,
         document: source,
+        handedOut: await readHandedOutSource(repoPath, qmdFile),
         qmdFile,
         defaultFence: defaultClassroomChunkInfo(source),
         questions: readClassroomQmdAnswerIds(source),
         runContext,
-        sharedImage: await pageSharedImage(await draftManager.resolvePage(assignment)),
+        sharedImage: await pageSharedImage(await draftManager.resolvePage(assignment), await draftManager.postedSite()),
         resources: files.filter(path => RUN_FILE.test(path)),
         corrected: await draftManager.corrections(assignment, studentId, source).catch(error => { console.error(`[classroom] Corrections to ${assignment.id} were not read: ${error.message}`); return null }),
       })
@@ -623,7 +685,8 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   router.put('/assignments/:assignmentId/draft/source', resolveStudentAssignment, async (req, res, next) => {
     const assignment = req.classroomDraftAssignment
     const studentId = req.classroomPrincipal.studentId
-    const { document, revision, changeId } = req.body || {}
+    const { document: sent, revision, changeId } = req.body || {}
+    let document = sent
     if (typeof document !== 'string' || document.length > MAX_QMD_CHARS
       || typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision)
       || typeof changeId !== 'string' || !/^[a-f0-9-]{36}$/.test(changeId)) {
@@ -631,6 +694,8 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     }
     try {
       const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
+      // A page that has made room for its first stroke, and the picture already made of it here.
+      document = knowDrawings(sent, placedDrawings((await readClassroomDraftSource(repoPath, qmdFile)).source))
       const apiBase = basePathFor(assignment.id)
       const pageBase = `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
       const linkedPaths = classroomLinkedPaths(document, [apiBase, pageBase])
@@ -646,6 +711,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
           revision: result.revision,
         })
       }
+      if (document !== sent && result.source === undefined) Object.assign(result, { source: document, base: result.revision, keptBoth: [] })
       res.set('Cache-Control', 'private, no-store')
       return res.json({ revision: result.revision, changeId,
         ...(result.source === undefined ? {} : { document: result.source, base: result.base, keptBoth: result.keptBoth }) })
@@ -655,14 +721,14 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     }
   })
 
-  // Whether the student has drawn on the homework, for a page that cannot show it.
+  // Whether the student has drawn on the homework outside its answers, for a page that cannot show that.
   router.get('/assignments/:assignmentId/draft/drawing', resolveStudentAssignment, async (req, res, next) => {
     const { documentKey, file } = homeworkNotebookPage(req.classroomDraftAssignment.id)
     try {
       const records = !readRoomRecords ? [] : await readRoomRecords(studentOverlayRoomId(pageRoomId(`doc-${documentKey}`, file), req.classroomPrincipal.studentId))
         .catch(error => { if (error.code === 'ENOENT') return []; throw error })
       res.set('Cache-Control', 'private, no-store')
-      return res.json({ drawn: records.some(record => record.typeName === 'shape') })
+      return res.json({ drawn: records.some(record => record.typeName === 'shape' && !answerOf(record)) })
     } catch (error) { next(error) }
   })
 
@@ -671,9 +737,11 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const path = [req.params.filePath].flat().join('/')
     if (!RUN_FILE.test(path) || path.split('/').some(part => !part || part.startsWith('.'))) return res.sendStatus(404)
     try {
-      const { repoPath } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
-      const bytes = await readClassroomDraftFile(repoPath, path)
+      const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
+      let bytes = await readClassroomDraftFile(repoPath, path)
       if (!bytes) return res.sendStatus(404)
+      // The homework's own R files load the class's packages, as its chunks do.
+      if (/\.r$/i.test(path)) bytes = Buffer.from(codeForBrowser(bytes.toString('utf8'), qmdFile))
       res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment' })
       return res.type('application/octet-stream').send(bytes)
     } catch (error) {
@@ -895,14 +963,13 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   })
 }
 
-/** The class website's page for joining this homework's class, which leads back to the homework as posted. */
+/** The class website's page for joining this homework's class, which leads back to the homework. */
 function joinClassUrl(reader, assignment) {
   if (!reader) return null
   const url = new URL('app.html', reader)
   url.searchParams.set('workspace', 'classroom-register')
   url.searchParams.set('course', assignment.courseId)
-  const page = normalizeBookPage(assignment.bookPageFile)
-  if (page) url.searchParams.set('location', `static/book/${page}`)
+  url.searchParams.set('homework', assignment.id)
   return url.href
 }
 
@@ -968,7 +1035,7 @@ export function createClassroomDraftPageRouter({
     // earlier one, is sent to join it. What the page itself loads is refused.
     const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
     const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
-      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], await draftManager.withPage(wanted)) : null
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
     if (joining) {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
       return res.redirect(302, joining)
@@ -1133,6 +1200,8 @@ export function createClassroomDraftPageRouter({
       if (/\.html?$/i.test(target)) {
         assertCleanStudentPage(readFileSync(target, 'utf8'), `${assignment.id}:${requested}`)
       }
+      // Kept by the browser, which asks each time whether it is still the same: R's packages are 20 MB.
+      res.set('Cache-Control', 'private, no-cache')
       return res.sendFile(target, { dotfiles: 'allow' })
     } catch (error) { next(error) }
   })

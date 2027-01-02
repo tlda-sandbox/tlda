@@ -2,7 +2,7 @@ import { backfillShadowRepo, indexShadowCommit } from './doc-history-index.mjs'
 import { DocHistoryStore, docHistoryDbPath } from './doc-history-store.mjs'
 import { FleetStore } from './fleet-store.mjs'
 import { createFilterSubscriptions } from './filter-subscriptions.mjs'
-import { resolveSubscriptionEvents } from './fleet-history.mjs'
+import { ownerActivityHiddenIdsFor, resolveSubscriptionEvents } from './fleet-history.mjs'
 
 const store = new FleetStore(process.env.TLDA_FLEET_DB, { readonly: true, taskDoc: false })
 // The historical document index, in its own file beside fleet.db. This child
@@ -17,6 +17,8 @@ const readBlockPage = store.db.transaction(page =>
 const LOCAL_METHODS = {
   async querySubscriptionCatchUp({ filter, humanId, humanName, limit, after, reader, spans }) {
     const subscriptions = createFilterSubscriptions({
+      ownerId: reader.serverOwnerId,
+      ownerActivityHiddenIds: ownerActivityHiddenIdsFor(store),
       getAgentsByIds: ids => store.getAgentsByIds(ids),
       loadMembershipSpans: (labels, bounds) => spans ?? store.filterMembershipSpans(labels, bounds),
     })

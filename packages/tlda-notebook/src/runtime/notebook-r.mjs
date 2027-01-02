@@ -1,6 +1,7 @@
 import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from './webr-helpers.mjs'
 import { classroomTableMarkdown } from '../core/result-table.mjs'
 import { isNotebookResource } from '../core/standalone-notebook.mjs'
+import { spellOutTidyverse } from '../core/tidyverse.mjs'
 import {
   explicitParallelPlan,
   explicitSequentialPlan,
@@ -9,6 +10,8 @@ import {
   TLDA_WEBR_FUTURE_BACKEND_R,
 } from '../core/webr-parallel.mjs'
 import { NotebookWebRWorkerPool, mountResourcesInWebR } from './webr-workers.mjs'
+
+const NO_R = 'R can’t be reached right now, so code doesn’t run on this page. You can go on writing, and it’s saved as usual. Try again in a few minutes, or run the code in Positron.'
 
 const captureTables = `local({
   tables <- list()
@@ -109,6 +112,7 @@ export function createNotebookR(setupByQuestion, {
   getSavedDataState = () => ({ files: [], provenance: {} }),
   onWorkerChange = null,
   onInstall = null,
+  unreachable = '',
 } = {}) {
   let session
   let activeWebR = null
@@ -228,14 +232,17 @@ export function createNotebookR(setupByQuestion, {
       throw new Error('Quarto is still loading the R runtime. Try Run again.')
     }
     const url = new URL('webr.mjs', WEBR_CDN_BASE_URL).href
+    // A browser may remember that an address failed, so the second try has one of its own.
     const { WebR } = await import(/* @vite-ignore */ url)
+      .catch(() => import(/* @vite-ignore */ `${url}?again=${Date.now()}`))
+      .catch(error => { throw new Error(unreachable || NO_R, { cause: error }) })
     const webR = new WebR({ baseUrl: WEBR_CDN_BASE_URL })
     try {
       await webR.init()
       return webR
     } catch (error) {
       webR.close?.()
-      throw error
+      throw new Error(unreachable || NO_R, { cause: error })
     }
   }
 
@@ -318,7 +325,8 @@ export function createNotebookR(setupByQuestion, {
         new Promise((_resolve, reject) => { abandon = reject }),
       ])
     },
-    async execute(question, source, audio) {
+    async execute(question, written, audio) {
+      const source = spellOutTidyverse(written)
       runCount += 1
       session ??= getSession().catch(error => {
         session = undefined

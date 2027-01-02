@@ -72,7 +72,7 @@ export function ClassroomHomeworks({ courseId, status, onChange }: { courseId: s
               <button type="button" disabled={busy} onClick={() => { setMoving(null); setError('') }}>Cancel</button>
               {moved && movingMeans(row.due, to, handedInAt, now).map(line => <p key={line}>{line}</p>)}
             </form>}</td>
-          <td>{row.due <= now ? `Open since ${day(row.due)}` : 'Open when it’s due'}</td>
+          <td>{!row.solutionsDocKey ? 'None yet' : row.due <= now ? `Open since ${day(row.due)}` : 'Open when it’s due'}</td>
           <td>{handedInAt.length} of {status.rows.length}</td>
         </tr>
       })}

@@ -46,6 +46,7 @@ test('tasks load behind the page', async t => {
   assert.equal(opened, true, 'the page is open while the task list is still unanswered')
   await init
   assert.equal(requests('tasks-page').length, 1)
+  assert.equal(fleet.taskPagePending(), true)
   assert.equal(requests('tasks-page')[0].withoutAgentBriefs, true)
 
   // Page one is read; then 3 finishes, 2 starts and 5 is new; then page two arrives.
@@ -53,9 +54,11 @@ test('tasks load behind the page', async t => {
   await settle()
   delta({ changed: [task(2, { status: 'working' }), task(5)], removed: [3], overflow: false })
   assert.deepEqual(shown(), ['5:pending', '2:working'], 'changes show before the list has loaded')
+  assert.equal(fleet.taskPagePending(), true)
   reply(requests('tasks-page')[1], { tasks: [task(2), task(1)], nextCursor: null })
   await settle()
   assert.deepEqual(shown(), ['5:pending', '4:pending', '2:working', '1:pending'])
+  assert.equal(fleet.taskPagePending(), false)
 
   // Two overflows. The older load answers last and must not replace the newer.
   delta({ changed: [], removed: [], overflow: true })

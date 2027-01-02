@@ -1,3 +1,6 @@
+// @ts-ignore — shared vanilla module used by server + frontend.
+import { isMintPlace } from '../../shared/web-chat.mjs'
+
 export type MintInput = {
   project: string
   name: string | undefined
@@ -73,9 +76,7 @@ export function applyMintCandidate(input: string, candidate: string): string {
 export type MintOptionSpec = { default: string; values: Record<string, { options?: Record<string, MintOptionSpec> }> }
 export type MintOptionSpecs = Record<string, MintOptionSpec>
 
-/** The machine that starts a Claude agent in its own cloud box (server.yaml cloudMachines). */
-export const CLOUD_MACHINE = 'cloud'
-/** What the project field holds when a cloud agent gets no project label. */
+/** What the project field holds when an agent outside the connected machines gets no project label. */
 export const NO_PROJECT = 'no-project'
 
 /** The keys that route a mint rather than configure the model. */
@@ -128,7 +129,7 @@ export function mintOptionSpecs({ modelOptions = {}, machines = [], machineTyped
   defaultAccount?: string | null
 }): MintOptionSpecs {
   const out: MintOptionSpecs = {}
-  if (machineTyped || machines.length > 1 || machines.includes(CLOUD_MACHINE)) {
+  if (machineTyped || machines.length > 1 || machines.some(isMintPlace)) {
     const displayByKey = mintMachineDisplayNames(machines)
     const displayMachines = machines.map(m => displayByKey.get(m) || m)
     const resolvedDefault = defaultMachine ? (displayByKey.get(defaultMachine) || defaultMachine) : ''

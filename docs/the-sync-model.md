@@ -90,10 +90,18 @@ project syncs again if the folder comes back.
 `git add -u` for tracked paths, plus the untracked files that the dependency
 walk from a Markdown or Quarto root reaches: an include, an image, a data file
 the document reads. Files the checkout's `.gitignore` excludes are left out,
-and so are book-level paths. A new file that no root references, such as a
+and so, in a course, are book-level paths. A new file that no root references, such as a
 scratch file or a new document of its own, reaches nobody; `tlda project add
 <file>` stages it and makes it a document root. A TeX root captures nothing
 untracked, so its new files need a `git add`.
+
+**`_quarto.yml`, `bin/`, `shared/` and `_extensions/` belong to the course, when
+there is one.** An item of a course submits the copies that were last accepted,
+not its own edits to them, and the daemon names the edits it left out. A course is
+a repository whose primary worktree has `_quarto.yml` (or `.yaml`) and either
+`bin/schedule.json` or `_projects/`. Any other project owns these files, and an
+edit to them in its checkout is submitted like any other. An edit made in the
+browser isn't yet: make it in the checkout.
 
 ## How an existing checkout gets fixed
 

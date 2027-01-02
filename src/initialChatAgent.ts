@@ -29,8 +29,8 @@ function others(row: ChatRow, me: string): string[] {
  * anybody most recently spoke to, which is never a bot or a person; and at the
  * end of the chain, the user, so the chain always ends.
  *
- * One `fleet-search` per index mount, limit 1. The rest runs only for a viewer
- * with no chat history at all, so it is not a fleet-wide read on every load.
+ * One `fleet-search`, limit 1, when there is no remembered conversation.
+ * Only a reader with no previous recipient needs the wider search.
  *
  * `me` is passed explicitly rather than left to searchFleet's getHumanId()
  * default, because the server resolves the `me` in the filter expression from
@@ -40,10 +40,9 @@ export async function resolveInitialChatAgent(me: string, { search, describe }: 
   search: searchFleet,
   describe: ids => fleetEphemeral('store-agents-by-ids', { ids }),
 }): Promise<string> {
-  // `agent` reads only this person's messages. As a filter, `from:me | to:me`
-  // is tested against every chat there is until one matches, so for someone
-  // with nothing but notices it would read them all.
-  const mine = await search('', 1, { ...INITIAL_CHAT_QUERY, me, agent: me, filterExpression: NOT_A_NOTICE })
+  // On a device with no conversation yet, use the last person the reader
+  // wrote to. An incoming message must not choose the reader's recipient.
+  const mine = await search('', 1, { ...INITIAL_CHAT_QUERY, me, agent: me, fromOnly: true, filterExpression: NOT_A_NOTICE })
   const [spokenTo] = mine[0] ? others(mine[0], me) : []
   if (spokenTo) return spokenTo
 

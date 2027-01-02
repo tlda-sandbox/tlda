@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { isLeanReadingFile } from '../shared/tex-deps.mjs'
+import { isCompanionPath, isLeanReadingFile } from '../shared/tex-deps.mjs'
 import {
   BUILD_TREE_SCOPE_CLOSURE_TRAILER,
   buildTreeMessageBody,
@@ -21,7 +21,7 @@ import { documentRootsIn } from '../shared/document-roots.mjs'
 import { redactProcessError, redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 import { isGeneratedSourceHistoryPath, isQuartoRenderOutput, isSourceFilePath } from '../shared/source-manifest.mjs'
 import { DocClosureBuilder, scanQuartoConfigInputs } from '../shared/qmd-doc-closure.mjs'
-import { deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
+import { belongsToCourse, deriveCourseBookSpec } from '../shared/course-book-spec.mjs'
 import { DECK_PROFILE, SUPPLEMENTAL_PROFILE, qmdChunkSourcedFiles, qmdDeckRenderRoots } from '../shared/qmd-deck-roots.mjs'
 import { BOOK_NAMES, QUARTO_NAMES, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig, isBookProjectType } from '../shared/quarto-project-config.mjs'
 import { parseGitPointerFile } from '../shared/checkout-dependency-check.mjs'
@@ -166,6 +166,14 @@ function isPrimaryBookCheckout(sourceDir, log) {
     log.warn?.(`Cannot identify a book owner in ${root}. Keeping the project branch. ${error.message}`)
     return false
   }
+}
+
+// A Quarto page finds its Lean by reading what is under checks/, so a tree that holds
+// only what was asked for has to hold that first, with the modules it may import.
+function leanSeeds(candidates, treeEntries) {
+  if (!candidates.some(file => /\.qmd$/i.test(file))) return []
+  const files = [...treeEntries].filter(([file, entry]) => entry.type !== 'tree' && isLeanReadingFile(file)).map(([file]) => file)
+  return files.some(isCompanionPath) ? files : []
 }
 
 export function createGitProjectSync({
@@ -729,6 +737,7 @@ export function createGitProjectSync({
           }
         }
         await materializePaths([
+          ...leanSeeds(candidates, treeEntries),
           ...QUARTO_NAMES,
           ...BOOK_NAMES,
           `_quarto-${DECK_PROFILE}.yml`,
@@ -958,6 +967,15 @@ export function createGitProjectSync({
     return (await git(['diff', '--name-only', '--diff-filter=U', '-z'])).stdout.split('\0').filter(Boolean)
   }
 
+  // Whether `_quarto.yml`, `bin/`, `shared/` and `_extensions/` are this project's
+  // own. In a course they are the book's. A source room stands on a revision and not
+  // in the checkout, so it cannot tell, and keeps what was accepted.
+  async function ownsBookPaths() {
+    if (preserveAcceptedBuildTree || belongsToCourse(sourceDir)) return false
+    const listing = (await git(['worktree', 'list', '--porcelain'])).stdout
+    return !belongsToCourse(sourceDir, listing.match(/^worktree (.+)$/m)?.[1] ?? null)
+  }
+
   async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, fallbackActor = null, requireSourceCommit = false, markPhase } = {}) {
     // A pinned overlay changes files within the accepted project. Reuse its
     // recorded roots so a dependency on disk cannot become a new document.
@@ -1030,6 +1048,9 @@ export function createGitProjectSync({
           baseTreeEntries.set(record.slice(tab + 1), { mode, type, sha })
         }
       }
+      // A project outside any book has no base that could give it newer files: what
+      // it has is what it means, and an accepted copy would only undo its edits.
+      const bookLevelEntries = carryBase && !(await ownsBookPaths()) ? baseTreeEntries : treeEntries
       const paths = [...treeEntries.entries()]
         .filter(([, entry]) => entry.type !== 'tree')
         .map(([file]) => file)
@@ -1165,6 +1186,7 @@ export function createGitProjectSync({
           }
         }
         await materializePaths([
+          ...leanSeeds(candidates, treeEntries),
           ...QUARTO_NAMES,
           ...BOOK_NAMES,
           `_quarto-${DECK_PROFILE}.yml`,
@@ -1419,14 +1441,11 @@ export function createGitProjectSync({
         }
         closures.set(candidate, files)
       }
-      const pulled = new Set()
-      for (const [candidate, files] of closures) {
-        if (/\.(?:qmd|html?|md|markdown)$/i.test(candidate)) continue
-        for (const other of candidates) if (other !== candidate && files.has(other)) pulled.add(other)
-      }
-      const roots = candidates.filter(candidate => !pulled.has(candidate))
-      if (!roots.length) throw new Error(`${project}: document dependency graph contains a cycle`)
-      const members = new Set(roots.flatMap(root => [...closures.get(root)]))
+      // Every document of this revision brings its own closure, also one that another
+      // reaches. What the other reaches is its text and figures. The Lean companions
+      // are attached only for the document itself, so leaving it out lost them: a
+      // letter and a supplement that both include main.tex took its checks/ with it.
+      const members = new Set(candidates.flatMap(root => [...closures.get(root)]))
       // A tracked document no root reaches is not in the closure, so it is not in
       // the revision. That is the design and this does not change it — what it
       // changes is that the settle now says which documents it left behind.
@@ -1484,7 +1503,7 @@ export function createGitProjectSync({
       // A file under a book-owned path that has no base entry was authored by
       // this item room, so it cannot enter the item revision through closure.
       for (const member of [...members]) {
-        if (isBookLevelPath(member) && !baseTreeEntries.has(member)) members.delete(member)
+        if (isBookLevelPath(member) && !bookLevelEntries.has(member)) members.delete(member)
       }
       // The revision is the document closure plus unchanged build inputs. Keep
       // these inputs in the tree without treating paths that are only build
@@ -1499,7 +1518,7 @@ export function createGitProjectSync({
         if (entry.type === 'tree') throw new Error(`${project}: closure member ${member} is a directory, and a revision holds only files; refusing rather than writing it as one tree entry`)
         revisionEntries.set(member, entry)
       }
-      for (const [file, entry] of baseTreeEntries) {
+      for (const [file, entry] of bookLevelEntries) {
         if (entry.type !== 'tree' && isBookLevelPath(file)) revisionEntries.set(file, entry)
       }
       for (const file of requiredButNotMember) {
@@ -1710,7 +1729,7 @@ export function createGitProjectSync({
           && (!parentRoots || sameDocumentRoots(parentRoots, candidates))
           && (!acceptedParent || await isAncestor(acceptedParent, parent))
           && (await git(['rev-parse', `${parent}^{tree}`])).stdout.trim() === tree) {
-        return { commit: parent, tree, buildTree: parentBuildTree, roots, members: [...members], dropped, changed: false }
+        return { commit: parent, tree, buildTree: parentBuildTree, roots: candidates, members: [...members], dropped, changed: false }
       }
 
       if (namesBuildTree && !buildTreeCommit) {
@@ -1809,7 +1828,7 @@ export function createGitProjectSync({
       }
       for (const commit of parents) args.push('-p', commit)
       const commit = (await git(args)).stdout.trim()
-      return { commit, tree, buildTree: namedBuildTree, roots, members: [...members], consumeAttribution: consume, dropped, changed: true }
+      return { commit, tree, buildTree: namedBuildTree, roots: candidates, members: [...members], consumeAttribution: consume, dropped, changed: true }
     } finally {
       markPhase?.('revision-cleanup')
       await walks.close()
@@ -4072,7 +4091,7 @@ export function createGitProjectSync({
     const tracked = !configuredRoots.length && fs.existsSync(path.join(sourceDir, 'checks'))
       ? (await git(['ls-files', '--cached', '-z'])).stdout.split('\0').filter(Boolean)
       : []
-    const result = await walkDiskSourceMembersImpl({ sourceDir, configuredRoots, tracked })
+    const result = await walkDiskSourceMembersImpl({ sourceDir, configuredRoots, tracked, ownsBookPaths: await ownsBookPaths() })
     // Each distinct warning once: this walk reruns on every settle and watch refresh.
     for (const warning of result.warnings || []) {
       if (reportedMemberWarnings.has(warning)) continue

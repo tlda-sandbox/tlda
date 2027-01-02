@@ -1,4 +1,4 @@
-import { chatCardMarkdown } from '../fleet/chat-card-markdown.mjs'
+import { chatCardMarkdown } from '../../shared/chat-card-markdown.mjs'
 
 // Cards carry build-version hashes, while queue events carry source revisions.
 // Do not join those identities or present an older card as the queue's result.

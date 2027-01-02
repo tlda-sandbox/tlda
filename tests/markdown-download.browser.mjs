@@ -6,6 +6,9 @@ import { join } from 'node:path'
 import test from 'node:test'
 import express from 'express'
 import { chromium } from 'playwright'
+import { buildNoteNotebook } from '../packages/note-file/build-notebook.mjs'
+import { buildNoteFileParts } from '../packages/note-file/parts.mjs'
+import { readNoteFile } from '../packages/note-file/file.mjs'
 
 const { build } = createRequire(import.meta.resolve('tsx'))('esbuild')
 
@@ -56,6 +59,7 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
     res.set('Cache-Control', 'no-store').send(renderMarkdownColumnHtml({ ...column, sourceBytes,
       partId: column.metadata?.partId, projectName: project, isTaskDoc: false, mainFile: 'index.md' }))
   })
+  const made = (({ version, integrity }) => ({ version, integrity }))(await buildNoteNotebook())
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import React from 'react'
@@ -73,10 +77,14 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
         React.createElement(DocumentDownloadButton, { ...props, visibleFrame: () => document.querySelector('iframe') }),
         React.createElement('output', null, React.createElement(Notices))))
     ` }, bundle: true, format: 'esm', platform: 'browser', jsx: 'automatic', write: false,
+    plugins: [{ name: 'note-file-parts', setup(build) {
+      build.onResolve({ filter: /^virtual:note-file-parts$/ }, ({ path }) => ({ path, namespace: 'made' }))
+      build.onLoad({ filter: /.*/, namespace: 'made' }, async () => ({ contents: JSON.stringify({ ...await buildNoteFileParts(), notebook: made }), loader: 'json' }))
+    } }],
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' }, loader: { '.css': 'empty' },
   })
   app.get('/test.js', (_req, res) => res.type('text/javascript').send(bundle.outputFiles[0].text))
-  app.get('/test', (_req, res) => res.type('html').send('<iframe></iframe><div id="host"></div><script>const e={http:location.origin,ws:"ws://"+location.host};window.__TLDA_CONFIG__={name:"test",database:e,store:e,licenseKey:""}</script><script type="module" src="/test.js"></script>'))
+  app.get('/test', (_req, res) => res.type('html').send('<iframe></iframe><div id="host"></div><script>const e={http:location.origin,ws:"ws://"+location.host};window.__TLDA_CONFIG__={name:"test",database:e,store:e,licenseKey:"",noteNotebook:"https://notes.example.org/note/"}</script><script type="module" src="/test.js"></script>'))
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
   const base = 'http://127.0.0.1:' + server.address().port
@@ -127,15 +135,28 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
   await verify('/docs/notes/linked.html', { ...column, materializedFile: 'linked.html' }, '/api/projects/notes/source/linked.markdown', 'linked.markdown', files[1].content)
   await verify(url, filed, '/api/projects/notes/source/accepted.markdown', 'accepted.markdown', files[2].content)
 
-  // Standalone HTML export embeds KaTeX fonts inline and strips scripts.
-  await show(url, filed)
-  const [htmlDownload] = await Promise.all([page.waitForEvent('download'), clickDownloadOption('standalone-html')])
-  assert.equal(htmlDownload.suggestedFilename(), 'review.html')
-  const exportedHtml = await readFile(await htmlDownload.path(), 'utf8')
-  assert.match(exportedHtml, /data:font\/woff2;base64,/)
-  assert.doesNotMatch(exportedHtml, /<script\b/i)
-  assert.doesNotMatch(exportedHtml, /cdn\.jsdelivr\.net\/npm\/katex/i)
+  // As one file it is the note with its picture, and it comes back as that, whatever a browser named the second copy.
+  const plot = '<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#4e79a7"/></svg>'
+  const picture = await (await fetch(base + '/api/upload', { method: 'POST', headers: { Authorization: headers.Authorization, 'x-filename': 'Our%20plot.svg' }, body: plot })).json()
+  const inNote = `# Beds\n\n<!-- for us -->\n\nThe mean is $\\hat\\mu$, see [the list](/?project=notes).\n\n![Three bars](${picture.url})\n`
+  const sharedNote = await (await fetch(base + '/api/upload', { method: 'POST', headers: { Authorization: headers.Authorization, 'x-filename': 'beds.md' }, body: inNote })).json()
+  await show(sharedNote.url + '&render=markdown', null)
+  const [noteDownload] = await Promise.all([page.waitForEvent('download'), clickDownloadOption('note-file')])
+  assert.equal(noteDownload.suggestedFilename(), 'beds.md.html')
+  const noteFile = await readFile(await noteDownload.path(), 'utf8'), held = readNoteFile(noteFile)
+  assert.match(held.markdown, /^---\nnote: [\w-]{16}\n---\n\n# Beds\n\nThe mean is \$\\hat\\mu\$, see the list\.\n\n!\[Three bars\]\([\w-]+-our-plot\.svg\)\n$/)
+  assert.equal(Buffer.from([...held.pictures.values()][0].split(',')[1], 'base64').toString(), plot)
+  assert.doesNotMatch(noteFile.replace(/base64,[^)"]*/g, ''), new RegExp(`${root}|for us|project=|api/file|127\\.0\\.0\\.1`))
+  assert.ok(noteFile.includes(`<script src="https://notes.example.org/note/${made.version}/note.js" integrity="${made.integrity}" crossorigin="anonymous"`))
+  const form = new FormData()
+  form.append('file', new Blob([noteFile.replace('The mean is', 'The average is')], { type: 'text/html' }), 'beds.md (1).html')
+  const back = await (await fetch(base + '/api/upload', { method: 'POST', headers: { Authorization: headers.Authorization }, body: form })).json()
+  assert.match(back.name, /^\d+-beds\.md$/)
+  const returned = await (await fetch(base + back.url, { headers })).text()
+  assert.match(returned, /The average is \$\\hat\\mu\$/)
+  assert.equal(await (await fetch(base + /!\[Three bars\]\(([^)]+)\)/.exec(returned)[1], { headers })).text(), plot)
 
+  await show(url, filed)
   const decline = async message => {
     await clickDownloadOption('source')
     await page.locator('output').filter({ hasText: message }).waitFor()

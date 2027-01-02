@@ -600,7 +600,7 @@ export function agyStepEvents(step, isNoise, now = () => new Date().toISOString(
       }
       events.push(evt)
     }
-    if (text) events.push({ tool: '_text', arg: text, ts })
+    if (text) events.push({ tool: '_text', arg: text, ts, textPhase: agyStepCompletesTurn(step) ? 'close' : 'progress' })
     return events
   }
   if (step.step_type === AGY_STEP_NOTICE) {

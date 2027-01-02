@@ -40,7 +40,8 @@ function panelOrder() {
     const view = { sort: 'active', asc }
     const ids = compute({ agents }, view, orderKeys, [], () => [], sortableRef, bandStateRef,
       previousRenderedOrder, formatFleetAgentRelativeTime, sortableAgent, orderFleetAgentDirectory, fleetAgentCategory).map(a => a.id)
-    previousRenderedOrder.current = { ...view, ranks: new Map(ids.map((id, index) => [id, index])) }
+    previousRenderedOrder.current = { ...view, ranks: new Map(ids.map((id, index) => [id, index])),
+      times: new Map(agents.map(a => [a.id, Date.parse(a.last_active) || 0])) }
     return ids
   }
 }
@@ -68,10 +69,47 @@ test('heartbeat, tool, and unrelated updates preserve the rendered order within 
     assert.deepEqual(order([other, c, afterTool]), ['fleet:c', 'fleet:d', 'fleet:e'], 'both now rows entered 1m together')
     assert.deepEqual(order([c, afterTool], true), ['fleet:c', 'fleet:d'])
     assert.deepEqual(order([c, afterTool], false), ['fleet:d', 'fleet:c'], 'an explicit sort starts with raw timestamp order')
-    assert.deepEqual(order([{ ...c, last_active: iso(clock) }, afterTool]), ['fleet:c', 'fleet:d'], 'a changed visible bin can move a row')
+    const working = { ...c, last_active: iso(clock) }
+    assert.deepEqual(order([working, afterTool]), ['fleet:d', 'fleet:c'], 'two agents working within three minutes hold their places')
+    clock += 180_000
+    assert.deepEqual(order([{ ...c, last_active: iso(clock) }, afterTool]), ['fleet:c', 'fleet:d'], 'an agent returning from a pause can move')
   } finally {
     Date.now = realNow
   }
+})
+
+test('a minute boundary, a presence update and somebody else acting cannot reorder quiet rows', t => {
+  const start = Date.now()
+  const iso = seconds => new Date(start + seconds * 1000).toISOString()
+  const clock = t.mock.method(Date, 'now', () => start)
+  for (const asc of [false, true]) {
+    clock.mock.mockImplementation(() => start)
+    const order = panelOrder()
+    const check = (rows, ids) => assert.deepEqual(order(rows, asc), asc ? ids.reverse() : ids)
+    const a = { id: 'a', last_active: iso(-50) }
+    const b = { id: 'b', last_active: iso(-55) }
+    const c = { id: 'c', last_seen: iso(-200) }
+    const d = { id: 'd', last_active: iso(-300) }
+    check([d, c, b, a], ['a', 'b', 'c', 'd'])
+    b.last_active = iso(0)
+    check([a, { ...b }, c, d], ['a', 'b', 'c', 'd'])
+    clock.mock.mockImplementation(() => start + 15_000)
+    check([b, a, c, d], ['a', 'b', 'c', 'd'])
+    check([a, b, { ...c, last_seen: iso(14) }, d], ['a', 'b', 'c', 'd'])
+    check([a, b, c, { ...d, last_active: iso(14) }], ['a', 'b', 'd', 'c'])
+    check([a, { ...b, last_active: iso(15) }, c, { ...d, last_active: iso(14) }], ['a', 'b', 'd', 'c'])
+  }
+})
+
+test('a returning agent stops behind ongoing work, and a late log is not a return', () => {
+  const now = Date.now()
+  const row = (id, seconds) => ({ id, last_active: new Date(now - seconds * 1000).toISOString() })
+  const order = panelOrder()
+  const a = row('a', 130)
+  const b = row('b', 400)
+  assert.deepEqual(order([row('c', 800), b, a]), ['a', 'b', 'c'])
+  assert.deepEqual(order([a, b, row('c', 240)]), ['a', 'b', 'c'])
+  assert.deepEqual(order([b, row('c', 1), a]), ['a', 'c', 'b'])
 })
 
 test('a child in the same visible bin cannot move its family past another row', () => {

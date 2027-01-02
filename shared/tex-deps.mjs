@@ -296,10 +296,10 @@ export function lakeLibraryFiles(pkg, { exists, read, list }) {
 // Verification metadata that travels with attached companions: their Lake
 // package's config, pinned dependencies and toolchain, README files under checks/, and each
 // companion's Lean check record, whose status the paper shows.
-const lakeInputs = ['lean-toolchain', 'lake-manifest.json']
+export const LAKE_INPUTS = ['lean-toolchain', 'lake-manifest.json']
 export const isChecksReadme = file => file.startsWith('checks/') && /^readme(?:\.[^/]*)?$/i.test(path.posix.basename(file))
 export const isLeanReadingFile = file => file.endsWith('.lean') || file.endsWith('.lean-check.json') || isChecksReadme(file)
-  || [...LAKE_CONFIGS, ...lakeInputs].includes(path.posix.basename(file))
+  || [...LAKE_CONFIGS, ...LAKE_INPUTS].includes(path.posix.basename(file))
 // What a companion walk learns about one tree, so that every root walked over
 // the same tree resolves, reads and lists each file once. A scope is keyed by
 // the tree and the exclusions its answers depend on. Lifetime is the caller's:
@@ -336,6 +336,14 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
   const { associations, refusals } = symbolicCompanionReadings(reached, companions, { mainFile, siblings: siblings(), blocksOf })
   if (associations.length || refusals.length) onCompanions?.({ sources: reached, companions, associations, refusals })
   if (companionsOnly || !associations.length) return
+  for (const file of leanFilesOf(associations.map(item => item.path), { realRoot, scope, confined, excluded, read, readmes })) {
+    for (const member of confined(file) || []) assets.add(member)
+  }
+}
+
+// What attached companions bring: themselves, the project modules they import, their
+// Lake package's inputs, and the check records and READMEs.
+function leanFilesOf(attached, { realRoot, scope, confined, excluded, read, readmes }) {
   const isFile = rel => remember(scope.isFile, rel, () => {
     if (!confined(rel)) return false
     try { return fs.statSync(path.join(realRoot, rel)).isFile() } catch { return false }
@@ -349,8 +357,9 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
       .map(entry => ({ name: entry.name, directory: entry.isDirectory() }))
   }
   const io = { exists: isFile, read, list }
-  const admit = file => { for (const member of confined(file) || []) assets.add(member) }
-  const pending = associations.map(item => item.path)
+  const files = new Set()
+  const admit = file => files.add(file)
+  const pending = [...attached]
   // A companion's Lean check record is part of its reading: the status the
   // paper shows comes from it.
   for (const companion of new Set(pending)) {
@@ -379,7 +388,7 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     if (pkg && !packages.has(pkg.config)) {
       packages.add(pkg.config)
       admit(pkg.config)
-      for (const name of lakeInputs) {
+      for (const name of LAKE_INPUTS) {
         const input = path.posix.join(pkg.dir, name)
         if (isFile(input)) admit(input)
       }
@@ -393,6 +402,24 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     if (isFile(record)) admit(record)
   }
   for (const file of readmes) if (isFile(file)) admit(file)
+  return [...files]
+}
+
+// The same for a Quarto page, whose statements are named by its own ids:
+// `::: {#thm-bound}` in the text and `-- ---- \ref{thm-bound} ----` in the Lean.
+// `\ref{<page>/thm-bound}` names the page too, for an id that several pages have.
+export function leanFilesForIds(root, ids, { page, exclude = [] }) {
+  if (!ids.size || !fs.lstatSync(path.join(root, 'checks'), { throwIfNoEntry: false })?.isDirectory()) return []
+  let realRoot
+  try { realRoot = fs.realpathSync.native(root) } catch { return [] }
+  const excluded = readingPathFilter(exclude)
+  const scope = memoScope(createTexClosureMemo(), realRoot, exclude)
+  const confined = rel => remember(scope.confined, rel, () => diskMemberPaths(rel, realRoot, excluded))
+  const read = rel => remember(scope.read, rel, () => { try { return fs.readFileSync(path.join(realRoot, rel), 'utf8') } catch { return null } })
+  const { companions, readmes } = checksContents(realRoot, excluded, confined, read)
+  const named = label => ids.has(label) || (label.startsWith(`${page}/`) && ids.has(label.slice(page.length + 1)))
+  const attached = companions.filter(companion => parseSymbolicBlocks(companion.content).some(block => named(block.label))).map(companion => companion.file)
+  return attached.length ? leanFilesOf(attached, { realRoot, scope, confined, excluded, read, readmes }) : []
 }
 
 // The Lean companions and README files under checks/.

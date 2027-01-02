@@ -6784,18 +6784,32 @@ export async function runFleetSpawn(spawnArgs, {
       ...(explicitCenterArg !== undefined ? { claudeCenter: explicitCenterArg } : {}),
     }, { onEvent: printMintLifecycleEvent })
     if (!result?.ok) throw new Error(result?.error || result?.reason || `wake failed for ${name}`)
+    if (explicitPermissionArg && result?.alreadyAlive) {
+      throw new Error(
+        `wake did not apply permissions "${explicitPermissionArg}": ${name} is still running under its old process. `
+        + `Run: tlda agent permissions ${name} ${explicitPermissionArg}`,
+      )
+    }
     printLocalDaemonOutcome(result)
     const identity = result.agent_id || result.fleetId || result.mint_id || restored.identifier
-    console.log(`Woke ${result.tmux_session || result.tmuxSession || name} (${identity}) in ${restored.cwd}`)
     if (explicitPermissionArg) {
+      const runtimeGrant = result?.permission_grant ?? result?.processState?.permission_grant ?? null
+      if (runtimeGrant && permissionGrantProfileName(runtimeGrant) !== explicitPermissionArg) {
+        console.error(red(`wake did not take: ${identity} launched with ${describePermissionGrant(runtimeGrant)}, not "${explicitPermissionArg}"`))
+        process.exitCode = 1
+        return
+      }
       const verified = await readDurablePermissionGrant(identity, { configDir })
       if (permissionGrantProfileName(verified) !== explicitPermissionArg) {
         console.error(red(`wake did not take: ${identity} durable grant is ${describePermissionGrant(verified)}, not "${explicitPermissionArg}"`))
         process.exitCode = 1
         return
       }
+      console.log(`Woke ${result.tmux_session || result.tmuxSession || name} (${identity}) in ${restored.cwd}`)
       console.log(`  permissions: ${explicitPermissionArg} (verified in the daemon permission ledger)`)
+      return
     }
+    console.log(`Woke ${result.tmux_session || result.tmuxSession || name} (${identity}) in ${restored.cwd}`)
     return
   }
   const { spawn: defaultSpawn } = await import('../agent-launch/index.mjs')
@@ -7615,15 +7629,15 @@ function daemonProfileHelpBlock() {
 }
 
 function usageAgentPermissions() {
-  const out = `Usage: tlda agent permissions <agent> [profile] [--on-wake] [--dry-run]
+  const out = `Usage: tlda agent permissions <agent> [profile] [--on-wake | --ledger-only] [--dry-run]
 
 Profiles (from daemon.yaml):
 ${daemonProfileHelpBlock()}
 
 Default behavior:
-  With a profile, update the agent's next-wake permissions and wake it now.
-  --on-wake  update metadata only; the next wake applies it
-  --dry-run  print the change without mutating or waking`
+  With a profile, update the agent's permissions and hibernate + wake it now so the change takes effect immediately.
+  --on-wake, --ledger-only  update ledger/metadata only; the next wake applies it
+  --dry-run                 print the change without mutating or restarting`
   if (hasFlag('help')) console.log(out)
   else console.error(out)
 }
@@ -7691,7 +7705,7 @@ Usage:
   tlda agent hibernate <agent>
   tlda agent dismiss <agent>
   tlda agent mode <agent> [talk|look|write]   read or set the interaction mode
-  tlda agent permissions <agent> [profile] [--on-wake] [--dry-run]
+  tlda agent permissions <agent> [profile] [--on-wake | --ledger-only] [--dry-run]
 
 Permission profiles (from daemon.yaml):
 ${daemonProfileHelpBlock()}
@@ -7724,7 +7738,7 @@ message is BREAK-GLASS and does two things, one of which does not work yet:
 Set TLDA_DISABLE_PERMISSION_CLASSIFIER=1 only as a mint/wake-time emergency override to launch Claude with --dangerously-skip-permissions.
 move must be run on the agent's current daemon address; cross-box moves use SSH/rsync.
 set-mint-machine stores the caller's default mint machine in fleet prefs.
-The permissions command defaults to waking now; --on-wake stores only the next-wake profile.
+The permissions command hibernates and wakes the agent immediately by default; --on-wake / --ledger-only stores only the next-wake profile.
 list reads the local daemon ledger and tmux panes, with awake agents first.`)
 }
 
@@ -8191,20 +8205,38 @@ async function cmdAgentPermissions() {
     process.exit(1)
   }
   const description = profileArg
-  const wakeNow = !hasFlag('on-wake')
+  const wakeNow = !hasFlag('on-wake') && !hasFlag('ledger-only')
 
   if (hasFlag('dry-run')) {
     console.log(`[dry-run] would set ${agentQuery} permissions to ${description}`)
     console.log('  1. look up existing agent identity')
     console.log('  2. update the durable permission grant')
     console.log(wakeNow
-      ? `  3. run locally: ${agentWakeSuggestion([agentQuery, '--permissions', profileArg])}`
+      ? '  3. hibernate and wake the agent now so the new permissions take effect immediately'
       : '  3. leave the change for the next wake')
     return
   }
 
   const agent = await findAgentForPermission(agentQuery)
   const spawnName = spawnNameForAgent(agent, agentQuery)
+  let stored = null
+  if (wakeNow) {
+    const mintStore = new MintStore(resolve(CONFIG_DIR, 'daemon-mints.sqlite'), { defaultEnvName: localDaemonEnvName() })
+    try {
+      stored = mintStore.getByFleetId(agent.id) || mintStore.get(agent.id)
+    } finally {
+      mintStore.close()
+    }
+    if (!stored) {
+      const owner = agent.daemon_key
+        || (agent.machine_id ? `${agent.machine_id}${agent.env_name ? `:${agent.env_name}` : ''}` : null)
+      throw new Error(
+        `Agent ${spawnName} (${agent.id}) has no local mint on ${localMachineId()}:${localDaemonEnvName()}`
+        + `${owner ? ` (server reports ${owner})` : ''}; `
+        + 'run `tlda agent permissions` on the machine that owns it, or pass --on-wake / --ledger-only to write only the local ledger.',
+      )
+    }
+  }
   // The durable grant — what the agent's next launch actually runs under. This
   // command used to write only the server metadata below, which no launch path
   // reads, and then report success.
@@ -8231,8 +8263,58 @@ async function cmdAgentPermissions() {
     console.log(`Updated ${agent.id} permissions to ${description} (verified in the daemon permission ledger); applies on its next wake.`)
     return
   }
-  console.log(`Updated ${agent.id} permissions to ${description} (verified in the daemon permission ledger).`)
-  console.log(`It takes effect at the next launch. Wake locally with: ${agentWakeSuggestion([spawnName, '--permissions', profileArg])}`)
+
+  const targetEnv = stored.envName || localDaemonEnvName()
+  const expectedSession = stored.processState?.tmux_session || `fleet-${stored.friendlyName || spawnName}`
+  const res = await callLocalDaemonLifecycle('restart', {
+    mint_id: stored.mintId,
+    agent_id: agent.id,
+    tmux_session: expectedSession,
+    permissionGrant: profileArg,
+    wait_until_complete: true,
+  }, {
+    socketPath: fleetDaemonSocketForConfig(targetEnv),
+    timeoutMs: RESTART_MCP_CALL_TIMEOUT_MS,
+    onEvent: printMintLifecycleEvent,
+  })
+  if (res?.ok === false || res?.woke?.ok === false) {
+    const detail = res?.woke?.error || res?.error || 'the restart did not complete'
+    throw new Error(
+      `Updated ${agent.id} durable grant to ${description}, but restarting ${spawnName} failed: ${detail}`,
+    )
+  }
+  if (res?.woke?.alreadyAlive) {
+    throw new Error(
+      `Refusing to report success: ${spawnName} (${agent.id}) was not restarted (daemon reported alreadyAlive); `
+      + 'its running process still has its old permissions.',
+    )
+  }
+  const postLedger = await readDurablePermissionGrant(agent.id)
+  if (permissionGrantProfileName(postLedger) !== profileArg) {
+    console.error(red(`Refusing to report success: after restart, ${agent.id} durable grant reads back as ${describePermissionGrant(postLedger)}, not "${profileArg}".`))
+    process.exitCode = 1
+    return
+  }
+  const runtimeGrant = res?.woke?.permission_grant
+    ?? res?.woke?.processState?.permission_grant
+    ?? (() => {
+      const checkStore = new MintStore(resolve(CONFIG_DIR, 'daemon-mints.sqlite'), { defaultEnvName: targetEnv })
+      try { return checkStore.get(stored.mintId)?.processState?.permission_grant ?? null } finally { checkStore.close() }
+    })()
+  if (runtimeGrant != null && permissionGrantProfileName(runtimeGrant) !== profileArg) {
+    console.error(red(`Refusing to report success: ${spawnName} (${agent.id}) restarted with ${describePermissionGrant(runtimeGrant)}, not "${profileArg}".`))
+    process.exitCode = 1
+    return
+  }
+  if (runtimeGrant == null && !res?.woke?.resumed) {
+    console.error(red(`Refusing to report success: daemon did not confirm a resumed runtime with "${profileArg}" for ${spawnName} (${agent.id}).`))
+    process.exitCode = 1
+    return
+  }
+  const wasAbsent = Boolean(res?.killed?.already_unavailable || res?.killed?.already_absent)
+  console.log(wasAbsent
+    ? `Updated ${spawnName} (${agent.id}) permissions to ${description} and woke it (verified in the daemon permission ledger and restarted runtime).`
+    : `Updated ${spawnName} (${agent.id}) permissions to ${description} (hibernated and woken; verified in the daemon permission ledger and restarted runtime).`)
 }
 
 async function cmdAgentModels() {
@@ -8376,7 +8458,7 @@ async function restartMcpAgents(rest) {
             agent_id: stored.fleetId,
             // So the daemon can check tmux rather than believe kill-session, which
             // answers ok when it cannot place the agent at all.
-            tmux_session: `fleet-${stored.friendlyName || name}`,
+            tmux_session: stored.processState?.tmux_session || `fleet-${stored.friendlyName || name}`,
             wait_until_complete: true,
           }, {
             socketPath: fleetDaemonSocketForConfig(stored.envName || localDaemonEnvName()),

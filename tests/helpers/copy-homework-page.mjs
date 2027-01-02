@@ -2,7 +2,7 @@
 // ZIP students download, into a folder a private class server can publish from.
 //
 //   node tests/helpers/copy-homework-page.mjs <site> <homework name> <folder>
-//   node tests/helpers/copy-homework-page.mjs https://qtm285.github.io/test-site homework-conditioning /tmp/homework
+//   node tests/helpers/copy-homework-page.mjs https://skipstats.now/pic-test homework-conditioning /tmp/homework
 import fs from 'node:fs'
 import path from 'node:path'
 
@@ -28,4 +28,8 @@ await Promise.all([copy(`static/book/homework/handouts/${name}-handout.zip`, tru
     const at = beside(page, reference), text = await copy(at)
     if (text && at.endsWith('.css')) await Promise.all([...text.matchAll(/url\(["']?([^)"']+)/g)].map(match => match[1]).filter(local).map(inside => copy(beside(at, inside))))
   })])
+// R's packages, beside the script that runs it.
+const [, packages, details] = /"sharedImage":\{"dataFile":"([^"]+)","metadataFile":"([^"]+)"/.exec(html) || []
+const runtime = /src="([^"]+\/live-runtime\.js)"/.exec(html)?.[1]
+if (packages && runtime) await Promise.all([packages, details].map(file => copy(beside(beside(page, runtime), file), true)))
 console.log(`${got.size} files of ${name} in ${folder}`)

@@ -183,7 +183,19 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
       assert.ok(events.some(event => event.id === end))
       assert.deepEqual(events.filter(event => event.id > start && event.id < end).map(event => event.text.toLowerCase()), ['quinces'])
       assert.equal(await field.inputValue(), '')
-      assert.equal(await mic.getAttribute('aria-pressed'), 'true', 'Send keeps the input open during a mute')
+      // A mute turns the green mic off. Sending must still keep the same
+      // session so unmuting it brings the input back without a new tap.
+      await mic.and(page.getByRole('button', { name: 'Retry microphone' })).waitFor()
+      assert.equal(await mic.getAttribute('aria-pressed'), 'false')
+      assert.ok(speech.connected())
+      await act('unmute')
+      await act('running')
+      await mic.and(withInput).waitFor()
+      await waitForMuteEnd(6)
+      assert.equal(await act('requests'), 7)
+      assert.equal(await mic.getAttribute('aria-pressed'), 'true')
+      await speech.say(['radishes'])
+      await mic.and(page.getByRole('button', { name: 'Stop recording' })).waitFor()
       await press(page.locator('[data-checks-mic]').getByRole('button', { name: 'Cancel dictation' }))
       await mic.and(stopped).waitFor()
     }

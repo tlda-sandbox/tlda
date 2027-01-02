@@ -1,3 +1,4 @@
+import { leanProjectName } from './lean-build.mjs'
 import { parseDurationMs } from './inbox-attention.mjs'
 import { isAbsoluteRoot } from './runtime-root.mjs'
 import { validateHostedEventsConfig } from './hosted-events-config.mjs'
@@ -198,6 +199,9 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // Ships BEFORE any server.yaml names it: this list is closed, so a config
   // carrying the key is a hard startup failure on a tree that predates it.
   'cloudMachines',
+  // The bot that runs Lean checks: `{ agent: fleet:<id>, projects: [<name>] }`.
+  // Their `lean_build` requests go to its inbox instead of a linked checkout.
+  'leanBot',
   // The message broker (tlda#17): `{ url, maxBytes, maxAge, duplicateWindow,
   // ackWait }` required, `user` + `passwordEnv` and `clientWebsocketUrl`
   // optional. unified-server constructs the notification broker and daemon
@@ -522,6 +526,12 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
   if (config.historyClock !== undefined) validateHistoryClock(config.historyClock, label)
   validateHostedEventsConfig(config.hostedEvents)
   validateCloudMachinesConfig(config.cloudMachines, label)
+  if (config.leanBot !== undefined) {
+    const { agent, projects, ...extra } = isRecord(config.leanBot) ? config.leanBot : {}
+    if (Object.keys(extra).length || !/^fleet:[\w-]+$/.test(agent || '') || !Array.isArray(projects) || !projects.length || !projects.every(leanProjectName)) {
+      throw new Error(`${label}: leanBot must be { agent: "fleet:<id>", projects: [<project name>, ...] }`)
+    }
+  }
   if (config.classroomReaderUrls !== undefined) {
     if (!Array.isArray(config.classroomReaderUrls)) throw new Error(`${label}: classroomReaderUrls must be an array`)
     for (const raw of config.classroomReaderUrls) {
@@ -754,7 +764,7 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
   if (!isRecord(environments.values)) {
     throw new Error(`${label}.values must be an object of named environment entries`)
   }
-  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'frontend', 'fleetDaemon'])
+  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'noteNotebook', 'frontend', 'fleetDaemon'])
   for (const [name, raw] of Object.entries(environments.values)) {
     if (!isRecord(raw)) {
       throw new Error(`tlda environment "${name}" must be an object in ${label}.values`)
@@ -801,6 +811,13 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
       try { url = new URL(raw.publicationUrl) } catch { throw new Error(`tlda environment "${name}": publicationUrl must be an absolute publication base`) }
       if (typeof raw.publicationUrl !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
         throw new Error(`tlda environment "${name}": publicationUrl must be an HTTP(S) base ending in / without credentials, query or fragment`)
+      }
+    }
+    if (raw.noteNotebook !== undefined) {
+      let url
+      try { url = new URL(raw.noteNotebook) } catch { throw new Error(`tlda environment "${name}": noteNotebook must be the absolute address of the folder that note files load their notebook from`) }
+      if (typeof raw.noteNotebook !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
+        throw new Error(`tlda environment "${name}": noteNotebook must be an HTTP(S) base ending in / without credentials, query or fragment`)
       }
     }
   }

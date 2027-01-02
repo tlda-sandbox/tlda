@@ -119,7 +119,7 @@ import {
 import { createDaemonMintCore, launchNeedsIdentityDiscovery, recordedMintIdentity } from './mint-core.mjs'
 import { MintStore } from './mint-store.mjs'
 import { createDaemonWakeCore } from './wake-core.mjs'
-import { compileWakePermissionProfile } from './wake-permission-profile.mjs'
+import { assertWakePermissionChangeAllowed, compileWakePermissionProfile } from './wake-permission-profile.mjs'
 import { resolveWakeModelOverride, assertWakeModelGrant, validateWakeModelContinuation } from './wake-model.mjs'
 import { createLagProfiler } from '../server/lib/lag-profiler.mjs'
 import { createContinuousProfiler } from '../server/lib/continuous-profiler.mjs'
@@ -2069,6 +2069,7 @@ async function rpcWake(params = {}, { cause = 'unstated', local = false, notice 
   if (claudeCenter !== undefined && await mintProcessAlive(facts)) {
     throw new Error(`wake refused for "${facts.friendlyName}": the existing runtime is still alive; hibernate it before selecting an account`)
   }
+  await assertWakePermissionChangeAllowed({ facts, wakeParams: params, processAlive: mintProcessAlive })
   if (params.model && params.model !== facts?.launchRecipe?.model) {
     const cwd = facts?.launchRecipe?.cwd
     const config = withDaemonModelAliases(loadDaemonLaunchConfig(), readDaemonConfigForCwd(cwd))

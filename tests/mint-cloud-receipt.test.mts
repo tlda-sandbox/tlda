@@ -2,16 +2,18 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { createFleetOperationTransport } from '../shared/fleet-operation-transport.mjs'
-import { cloudReceipt, mintOutcome } from '../src/fleet/mint-outcome.ts'
+import { mintOutcome } from '../src/fleet/mint-outcome.ts'
 import { mintOptionSpecs } from '../src/fleet/mint-input.ts'
+import { everyModel, machinesWith } from '../src/fleet/model-machines.ts'
 
-test('a cloud launch says what happened even when the panel hides the new agent', () => {
-  const row = { machine: 'cloud', name: 'phone-zoom', agentId: 'fleet:a' }
-  assert.equal(cloudReceipt({ ...row, status: 'spawning' }, []), 'phone-zoom · Starting in the cloud')
-  assert.equal(cloudReceipt({ ...row, status: 'completed', assignedName: 'phone-zoom-2' }, []), 'phone-zoom-2 · Started')
-  assert.equal(cloudReceipt({ ...row, status: 'error', errorMessage: 'refused: no' }, []), 'phone-zoom · refused: no')
-  assert.equal(cloudReceipt({ ...row, status: 'completed' }, [{ id: 'fleet:a' }]), null)
-  assert.equal(cloudReceipt({ name: 'local', machine: 'air:testing', status: 'spawning' }, []), null)
+const row = (alias: string, more = {}) => ({ alias, kind: null, options: {}, ...more })
+test('a model offers only the machines that have it, and every model is listed once', () => {
+  const machines = ['air', 'mini', 'agy', 'google']
+  const by = new Map([['air', [row('opus'), row('neon', { level: 1 })]], ['mini', [row('neon', { level: 2 }), row('opus')]], ['agy', [row('neon')]], ['google', [row('neon'), row('carbon')]]])
+  assert.deepEqual(machinesWith('neon', machines, by), machines)
+  assert.deepEqual(machinesWith('opus', machines, by), ['air', 'mini'])
+  assert.deepEqual(machinesWith('carbon', machines, by), ['google'])
+  assert.deepEqual(everyModel(by, 'mini').map(model => [model.alias, model.level]), [['neon', 2], ['opus', undefined], ['carbon', undefined]], 'as the usual machine lists it')
 })
 
 test('an uncertain Gemini launch is never reported as started', () => {
@@ -36,7 +38,7 @@ test('the browser launches in the cloud once, on the current person\'s own socke
   const bind = new Function('browserFleetTransport', '_humanId', '_socketHumanId', '_ws', 'WS_REQUEST_IDLE_MS',
     writes.replaceAll('export ', '') + '\nreturn { launchCloudAgent }')
   const socket = { readyState: 1 }
-  const request = { name: 'marmalade', model: 'neon', effort: 'high', seat: 'author.two' }
+  const request = { machine: 'agy', name: 'marmalade', model: 'neon', effort: 'high', seat: 'author.two' }
   await assert.rejects(bind(transport, humanId, null, socket, 45000).launchCloudAgent(humanId, request))
   const { launchCloudAgent } = bind(transport, humanId, humanId, socket, 45000)
   await assert.rejects(launchCloudAgent('fleet:another', request))
@@ -47,6 +49,6 @@ test('the browser launches in the cloud once, on the current person\'s own socke
   await assert.rejects(launchCloudAgent(humanId, request), /lost reply/)
   assert.equal(calls.length, 1)
   assert.equal(calls[0][0], 'cloud-launch')
-  assert.deepEqual(calls[0][1], { machine: { name: 'cloud', account: 'author.two' }, name: 'marmalade', model: 'neon', effort: 'high' })
+  assert.deepEqual(calls[0][1], { machine: { name: 'agy', account: 'author.two' }, name: 'marmalade', model: 'neon', effort: 'high' })
   assert.equal(calls[0][2].mode, 'ephemeral')
 })

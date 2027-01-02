@@ -310,6 +310,16 @@ export function createChatMessagePolicy({ fleetStore, studentProject, ownAgents 
       return { messages: view === 'recent' ? page.reverse() : page, unreadCount: readable.length }
     },
 
+    /** What this chat has unread and may read: ids and times, oldest first. */
+    async readableUnread(binding) {
+      if (chatMessagesMode(binding) === 'none' || !await fleetStore.getInboxDeliveryCount(binding.recipientId)) return []
+      const readable = []
+      for (const row of await fleetStore.getInboxDeliveriesLimited(binding.recipientId, 200, 1_000_000, { view: 'recent' })) {
+        if (await this.mayReadEvent(binding, row)) readable.push({ id: Number(row.id), at: row.timestamp })
+      }
+      return readable
+    },
+
     /** Unread count safe to surface in login/tool notices. */
     async countReadableUnread(binding) {
       const m = chatMessagesMode(binding)

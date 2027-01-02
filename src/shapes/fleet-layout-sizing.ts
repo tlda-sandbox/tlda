@@ -1,4 +1,4 @@
-import { adjacentPanelNudge } from './fleet-nudge-grid'
+import { adjacentPanelNudge, fitPanelBeside } from './fleet-nudge-grid'
 
 export const FLEET_CHAT_VIEWPORT_INSET_PX = 8
 export const FLEET_HUD_DEFAULT_TOP_PAD_PX = 80
@@ -13,7 +13,7 @@ type PanelRect = Point & FleetLayoutViewportSize
 // Test the opening in screen pixels. The panel above or below supplies both
 // sides. A neighboring column can supply the top or bottom of the stack.
 export function fitPanelOpening(
-  pointer: Point, free: PanelRect, panels: readonly PanelRect[],
+  pointer: Point, free: PanelRect, panels: readonly (PanelRect & { matchSize?: boolean })[],
   gap: number, strength: number, top: number, bottom: number,
 ): PanelRect {
   if (!strength || panels.some(p => pointer.x >= p.x && pointer.x <= p.x + p.w &&
@@ -34,11 +34,18 @@ export function fitPanelOpening(
     if (across.some(p => p.y < end && p.y + p.h > y)) continue
     return { x: column.x, y, w: column.w, h: end - y }
   }
-  const edges = (r: PanelRect) => ({ left: r.x, right: r.x + r.w, top: r.y, bottom: r.y + r.h })
+  const edges = (r: PanelRect & { matchSize?: boolean }) => ({
+    left: r.x, right: r.x + r.w, top: r.y, bottom: r.y + r.h, matchSize: r.matchSize,
+  })
   const bounds = panels.map(edges)
-  const { dx, dy, side } = adjacentPanelNudge(edges(free), bounds, gap, strength)
+  const dragged = edges(free)
+  const { dx, dy, side } = adjacentPanelNudge(dragged, bounds, gap, strength)
   const placed = { ...free, x: free.x + dx, y: free.y + dy }
   if (!side) return placed
+  if (side.matchSize) {
+    const fit = fitPanelBeside(dragged, side, 'x', gap, bounds)
+    if (fit) return fit.rect
+  }
 
   // Follow the shared edge up and down through the contiguous stack. A
   // separate stack farther along the same line does not extend this one.

@@ -13,7 +13,10 @@ const run = promisify(execFile)
 async function project(t, baseFiles = {}, { accepted = false } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), 'tlda-disk-deps-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
-  const sourceDir = path.join(dir, 'source')
+  // A book's item: shared/, bin/ and _extensions/ belong to the course around it.
+  const sourceDir = path.join(dir, 'course', '_projects', 'lesson')
+  await mkdir(sourceDir, { recursive: true })
+  await writeFile(path.join(dir, 'course', '_quarto.yml'), 'project:\n  type: book\n')
   const remote = path.join(dir, 'remote.git')
   const git = async (...args) => (await run('git', args, { cwd: sourceDir, encoding: 'utf8' })).stdout.trim()
   await run('git', ['init', '--bare', remote])

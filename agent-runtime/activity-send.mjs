@@ -30,6 +30,7 @@ export function activityEventMessage(agentId, evt) {
     // edit diffs, read range. Small, and drawn on every card.
     ...(evt.result ? { result: evt.result && typeof evt.result === 'object' ? boundActivityPayload(evt.result, { arrayLimit: 20 }) : evt.result } : {}),
     ...(evt.origTool ? { origTool: evt.origTool } : {}),
+    ...(evt.textPhase ? { textPhase: evt.textPhase } : {}),
     ...(evt.status ? { status: evt.status } : {}),
     ...(evt.duration ? { duration: evt.duration } : {}),
     ...(Number.isFinite(evt.thinkingDurationMs) && evt.thinkingDurationMs > 0 ? { thinkingDurationMs: evt.thinkingDurationMs } : {}),

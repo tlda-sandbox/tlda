@@ -551,6 +551,13 @@ A companion's imports are found in its Lake package's source directories
 `lean-toolchain` and any README under `checks/` are versioned with the
 companions a document attaches.
 
+**A Quarto page** brings its Lean along in the same way, by Quarto's own ids: a
+statement `::: {#thm-bound}`, or `[a claim]{#clm-rate}` within a sentence, and
+`-- ---- \ref{thm-bound} ----` in the Lean file. The ids of the page and of what it
+includes count, and not those of pages it links. When several pages have an id, each
+of them brings that Lean file; write `\ref{<page>/thm-bound}`, with the page's file
+name without `.qmd`, for one of them.
+
 ### Editing part of a LaTeX display
 
 A LaTeX passage can be opened as an outline and edited one piece at a time:

@@ -197,6 +197,7 @@ import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
 import { createHostedWorkers, hostedWorkerOwner } from './lib/hosted-workers.mjs'
 import { createCloudMint } from './lib/cloud-mint.mjs'
+import { WEB_CHAT_PLACES, isMintPlace, isWebChatPlace } from '../shared/web-chat.mjs'
 import { createCloudTitle } from './lib/cloud-title.mjs'
 import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
 import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
@@ -223,7 +224,7 @@ import { arePrefChanges } from '../shared/pref-changes.mjs'
 import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
-import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
+import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, ownerActivityHiddenIdsFor, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
 import { FleetStoreClient } from './lib/fleet-store-client.mjs'
 import { FleetSearchClient } from './lib/fleet-search-client.mjs'
 import { appendSlowQueryLine } from './lib/slowquery-log.mjs'
@@ -246,8 +247,8 @@ import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs
 import { createMintProgressNotice, recordMintPressure } from './lib/mint-owner-notice.mjs'
 import { startupProblemText, whoStarted } from './lib/agent-startup-problem.mjs'
 import { createViewingPresence } from './lib/viewing-presence.mjs'
-import { createPresenceContext } from './lib/presence-context.mjs'
-import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
+import { createInboxPresence } from './lib/presence-context.mjs'
+import { createAgentHookHandler } from './lib/agent-hook.mjs'
 import { pendingNativeSubagentNotifications, sanitizeNativeSubagentNamePart } from './lib/native-subagent-notifications.mjs'
 import { resolveSpawnMachine, mintableProjects, machineProjectChoices, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
 import { admitNeverJoinedVerdict, notifyOwningDaemonOfFailure } from './lib/never-joined-admission.mjs'
@@ -1048,16 +1049,6 @@ const guestPeople = createGuestPeople({
     // They were here before there was a row to say so on.
     await fleetStore.recordRuntimeState(guest.id, { kind: RUNTIME_KIND.HUMAN, status: RUNTIME_STATUS.HERE })
   },
-})
-
-// The presence line handed to agents by their hooks (/api/fleet/hook-status).
-// Defined here, before broadcastEvent can run, because broadcastEvent feeds it.
-const presenceContext = createPresenceContext({
-  liveHumans: () => fleetStore.liveHumans(),
-  lookupHuman: (agentId, humanIds) => fleetStore.resolveMostRecentSpokenHuman(agentId, humanIds),
-  isHere: humanId => humanPresence.connectionCount(humanId) > 0,
-  presenceSince: humanId => runtimeStatusStore.evidenceFor(humanId)?.human_presence_at_ms ?? null,
-  viewingFor: humanId => viewingPresence.latestFor(humanId),
 })
 
 // Awake, projected from the agent ROW. It used to take an id and call back
@@ -1907,6 +1898,8 @@ setShadowMirrorHandler(mirrorShadowViaDaemon)
 //
 const readSubscriptionCatchUp = createCatchUpReader(fleetSearchStore)
 const filterSubscriptions = createFilterSubscriptions({
+  ownerId: SERVER_OWNER_ID,
+  ownerActivityHiddenIds: ownerActivityHiddenIdsFor(fleetStore),
   getAgentsByIds: async (agentIds) => {
     const ids = [...new Set((agentIds || []).filter(Boolean))]
     if (!ids.length) return []
@@ -2057,8 +2050,8 @@ function broadcastEvent(type, data, options = {}) {
       // Direct chat publishes here after delivery metadata is set, without
       // firing the store listener. It clears a refusal just like a tool call.
       rebroadcastOnUsageLimitChange(data)
-      if (isActualFleetActivity(data?.type, data?.metadata, data?.text)) noteAgentActivity(data?.from_id || data?.from)
-      presenceContext.observe(data).catch(error => console.error(`[presence] observe failed for event ${data?.id}: ${error?.message || error}`))
+      const sender = data?.from_id || data?.from
+      if (isActualFleetActivity(data?.type, data?.metadata, data?.text, sender)) noteAgentActivity(sender)
     }
     const directRecipients = new Set(data?.recipients || [])
     const immediateObservers = new Set((data?.metadata?.subscription_deliveries || [])
@@ -2789,9 +2782,9 @@ function deliverSpawnMailboxCompletion(entry, status, detail) {
 // on a loaded Mini kept retrying the mint instead.
 function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
-  const offer = cloudOffer()
-  if (!offer) return ''
-  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${[...offer.models, ...(offer.gemini?.models || []).map(model => model.alias)].join(', ')}).`
+  const places = Object.entries(mintPlaces())
+  if (!places.length) return ''
+  return `\n\nThese run off this box and outside its cap, with the same delegate and \`mint: { machine }\`: ${places.map(([place, { models }]) => `"${place}" (${models.map(model => model.alias).join(', ')})`).join(', ')}.`
 }
 
 const chatMintProgress = createMintProgressNotice({
@@ -3913,7 +3906,7 @@ function rebroadcastOnUsageLimitChange(event) {
   const from = event?.from_id || event?.from
   if (!from) return
   if (isUsageLimitRefusal(event.type, event.metadata, event.text)
-    || (isActualFleetActivity(event.type, event.metadata, event.text) && _lastAgentJson.get(from)?.includes('"usage_limit":{'))) {
+    || (isActualFleetActivity(event.type, event.metadata, event.text, from) && _lastAgentJson.get(from)?.includes('"usage_limit":{'))) {
     broadcastState(from)
   }
 }
@@ -4762,6 +4755,7 @@ const requestLeanBuild = createLeanBuildRequest({
   bindingsFor: sourceBindingsForProject,
   repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
+  bot: serverRuntimeConfig.leanBot || null, fleetStore, sendChat: payload => dispatchInternalChat(payload),
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral, (agentId, { workspaceId, conversationId }) => {
   // A resume may take minutes. Ignore receipts for a retired or rebound worker.
@@ -4834,14 +4828,21 @@ const watchCloudLaunch = createCloudLaunchWatch({
   notify: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata),
 })
 const cloudMint = createCloudMint({ machines: serverRuntimeConfig.cloudMachines || {}, launch: cloudLaunch, fleetStore, performDelegate,
-  mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch })
-// What the machine "cloud" offers a mint now, or null (delegate's help, the
-// start form, and a daemon's cap refusal).
-function cloudOffer() {
+  mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch, startWebChat: hostedEvents?.startWebChat })
+// Where an agent can run besides the connected machines, by the name a mint gives, and
+// the models each has now (delegate's help, the start form, and a daemon's cap refusal).
+// They have nothing to do with each other: Claude's cloud, Gemini in Antigravity, and a
+// chat on gemini.google.com.
+function mintPlaces() {
   const machines = serverRuntimeConfig.cloudMachines || {}
   const claude = cloudMintOffer(machines, process.env)
   const gemini = geminiCloudOffer(machines, daemonKey => daemonConnections.get(daemonKey)?.readyState === 1)
-  return claude || gemini ? { machine: null, models: [], defaultModel: null, ...claude, gemini } : null
+  return {
+    ...(claude ? { cloud: { kind: 'claude', models: claude.models.map(alias => ({ alias })), defaultModel: claude.defaultModel } } : {}),
+    ...(gemini ? { agy: { kind: 'agy', models: gemini.models.map(({ alias, efforts }) => ({ alias,
+      options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })), defaultModel: gemini.models[0].alias } } : {}),
+    ...Object.fromEntries((hostedEvents?.webChatPlaces() || []).map(place => [place, { kind: 'web', models: WEB_CHAT_PLACES[place].models.map(alias => ({ alias })), defaultModel: WEB_CHAT_PLACES[place].models[0] }])),
+  }
 }
 // A cloud session's bearer names its binding; the binding's account context
 // names the cloud machine; the machine names the daemon holding the surface.
@@ -5789,19 +5790,15 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
 })
 
 app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
-  if (req.query.machine === 'cloud') {
-    const offer = cloudOffer()
-    const google = agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections)
+  if (isMintPlace(req.query.machine)) {
+    const place = req.query.machine, offer = mintPlaces()[place]
+    const google = place === 'agy' ? agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections) : null
     res.json({ schema: 1, target: 'fresh-spawn-current', ...(offer
-      ? { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: { default: { alias: offer.defaultModel },
-        harnesses: {
-          claude: { kind: 'claude', available: offer.models.length > 0, models: offer.models.map(alias => ({ alias })) },
-          agy: { kind: 'agy', available: !!offer.gemini, defaultAccount: google.defaultAccount,
-            accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })),
-            models: (offer.gemini?.models || []).map(({ alias, efforts }) => ({ alias,
-            options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })) },
-        } } }
-      : { ok: false, error: 'No cloud machine can start an agent now' }) })
+      ? { ok: true, machine_id: place, daemon_key: place, capabilities: { default: { alias: offer.defaultModel }, harnesses: {
+        [offer.kind]: { kind: offer.kind, available: true, models: offer.models, ...(google ? { defaultAccount: google.defaultAccount,
+          accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })) } : {}) },
+      } } }
+      : { ok: false, error: `No agent can start on ${place} now` }) })
     return
   }
   const context = await resolveSpawnModelContext({ project: req.query.project, cwd: req.query.cwd })
@@ -6137,12 +6134,6 @@ async function emitSkillDismissCard(agentId, dismissed, reason) {
 // script exits 0 on any response, so the error surfaces here, not in the
 // agent's turn.
 //
-// The response also carries `presence`: the line describing the human this
-// agent works with (server/lib/presence-context.mjs), which the hook hands the
-// agent as context. Only an authenticated caller gets it. Turn start and
-// session start carry no activity edge, are not forwarded, and always get the
-// line; a tool call gets it only when it changed.
-
 // Every harness hook posts here with curl, straight from the hook command
 // (agent-launch/harness/agent-hook-command.mjs): the raw hook payload in, the
 // harness's stdout out (server/lib/agent-hook.mjs). The hook prints whatever
@@ -6155,7 +6146,6 @@ const handleAgentHook = createAgentHookHandler({
     if (!seat) throw new Error('agent has no daemon route')
     return sendDaemonEphemeral(seat.daemon_key, 'hook-evidence', evidence)
   },
-  presenceLineFor: (agentId, options) => presenceContext.lineFor(agentId, options),
   nativeNotificationsFor: async agentId => pendingNativeSubagentNotifications({
     fleetStore,
     sendDaemonEphemeral,
@@ -6173,7 +6163,6 @@ app.post('/api/fleet/agent-hook', async (req, res) => {
       agentId,
       event: req.body,
       presenceOnly: req.query.mode === 'presence-only',
-      authenticated: !!resolveIdentity(extractToken(req)),
     })
     if (out) res.type('application/json').send(out)
     else res.status(204).end()
@@ -6190,17 +6179,13 @@ app.post('/api/fleet/hook-status', async (req, res) => {
   const agent = await fleetStore.getAgent?.(agentId)
   const { seat, error: seatError } = await agentRouteOrError(agent)
   if (!seat) { res.status(404).json({ ok: false, error: seatError }); return }
-  const presence = PRESENCE_HOOK_EVENTS.has(req.body.hook_event_name) && resolveIdentity(extractToken(req))
-    ? presenceContext.lineFor(agentId, { force: PRESENCE_FORCED_HOOK_EVENTS.has(req.body.hook_event_name) })
-      .catch(error => { console.error(`hook-status presence failed: agent=${agentId} error=${error?.message || error}`); return null })
-    : Promise.resolve(null)
-  if (!req.body.activity) { res.json({ ok: true, presence: await presence }); return }
+  if (!req.body.activity) { res.json({ ok: true }); return }
   try {
     const receipt = await sendDaemonEphemeral(seat.daemon_key, 'hook-evidence', { ...req.body, agent_id: agentId })
-    res.json({ ok: true, admitted: receipt?.admitted ?? null, presence: await presence })
+    res.json({ ok: true, admitted: receipt?.admitted ?? null })
   } catch (error) {
     console.error(`hook-status forward failed: agent=${agentId} daemon=${seat.daemon_key} error=${error?.message || error}`)
-    res.status(502).json({ ok: false, error: 'owning daemon unreachable', presence: await presence })
+    res.status(502).json({ ok: false, error: 'owning daemon unreachable' })
   }
 })
 
@@ -6588,7 +6573,10 @@ app.post('/api/projects/:name/rename', requireOperatorWrite, express.json(), asy
 app.post('/api/projects/:name/lean-build', requireOperatorWrite, express.json(), async (req, res) => {
   if (await refuseOffloadedProject(req, res, req.params.name)) return
   try {
-    res.json(await requestLeanBuild({ ...req.body, project: req.params.name }, 'operator'))
+    // The Lean bot answers whoever asks; the linked machine's queue has only ever
+    // known them as the operator.
+    const { requester, ...body } = req.body || {}
+    res.json(await requestLeanBuild({ ...body, project: req.params.name }, serverRuntimeConfig.leanBot?.projects.includes(req.params.name) ? requester : 'operator'))
   } catch (error) {
     res.status(409).json({ error: error.message })
   }
@@ -8113,7 +8101,7 @@ app.locals.mintableProjectNames = async (userId, machine = null) => {
   const caller = userId && (await fleetStore.getAgent(userId) || guestPeople.find(userId))
   if (!caller) throw new Error('Mint project choices require a registered reader')
   // A cloud box holds no project files; there a project is only the agent's label.
-  if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
+  if (isMintPlace(machine)) return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
   const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
@@ -8134,7 +8122,7 @@ async function mintCheckout(caller, { machine = null, project, revision: selecte
     code: 'checkout-revision-changed',
   })
   if (apply && selected !== revision) throw moved(revision)
-  const route = machine === 'cloud' ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
+  const route = isMintPlace(machine) ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   if (!route) throw new Error('Cloud agents have no checkout.')
   const key = `${route.machine_id}:${route.env_name}`
   if (apply) {
@@ -8322,15 +8310,25 @@ function clearEphemeralState(agentId) {
   _contextState.delete(agentId)
 }
 const inboxEnv = getActiveEnvName()
-const addInboxGuidance = createInboxGuidanceHints({
+const addGuidanceHints = createInboxGuidanceHints({
   config: serverRuntimeConfig.inboxGuidanceHints, ownerId: SERVER_OWNER_ID, sendProjectSourceDaemon,
 })
+const addInboxPresence = createInboxPresence({
+  ownerId: SERVER_OWNER_ID,
+  ownerName: SERVER_OWNER_NAME,
+  isHere: humanId => humanPresence.connectionCount(humanId) > 0,
+  presenceSince: humanId => runtimeStatusStore.evidenceFor(humanId)?.human_presence_at_ms ?? null,
+  viewingFor: humanId => viewingPresence.latestFor(humanId),
+})
+async function addInboxGuidance(messages, agentId, peek) {
+  return addInboxPresence(await addGuidanceHints(messages, agentId, peek), agentId)
+}
 const fleetRouter = createFleetRouter({
   inboxEnv,
   addInboxGuidance,
   diskHealth: dataDiskHealth.snapshot,
   cloudChoices: () => ({
-    cloud: cloudOffer(),
+    places: mintPlaces(),
     cloudMachines: Object.entries(serverRuntimeConfig.cloudMachines || {})
       .filter(([, machine]) => machine.provider === 'agy' ? machine.launch : cloudLaunchRoutines(machine.launch).length).map(([name]) => name).sort(),
   }),
@@ -10139,12 +10137,13 @@ async function dispatchFleetWsMessage(ws, msg) {
     let launched
     try {
       const request = { machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId }
-      // A mint: "cloud", or a task to attach. cloud_launch names its machine.
+      // A mint: one of the places' names, or a task to attach. cloud_launch names its machine.
       const target = typeof msg.machine === 'string' ? msg.machine : msg.machine?.name
-      const minting = target === 'cloud' || !!msg.delegate
+      const minting = isMintPlace(target) || !!msg.delegate
       const machines = serverRuntimeConfig.cloudMachines || {}
-      const machine = resolveCloudMachine(machines, target, msg.model)
-      const mint = machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
+      const web = isWebChatPlace(target)
+      const machine = web ? null : resolveCloudMachine(machines, target, msg.model)
+      const mint = web || machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
       if (!mint && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude or Gemini cloud machine')
       launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => mint
         ? cloudMint({ ...request, machine: target, account: typeof msg.machine === 'string' ? undefined : msg.machine.account, effort: msg.effort, project: msg.project, delegate: msg.delegate })
@@ -11898,6 +11897,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       const daemonRoute = await fleetStore.getAgentDaemonRoute?.(to)
       const hostedConfigured = hostedEvents?.configured(to) || false
       const hostedRoute = hostedConfigured && await hostedEvents.hasRoute(to)
+      if (hostedConfigured) await hostedEvents.mailArrived(to)
       // Its notice is queued into a cloud session, like a hosted Claude one.
       // Any route on a cloud machine, including one that answers with a
       // `problem` it cannot start a turn for: this has to match the transport
@@ -12624,6 +12624,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     }
     const count = await fleetStore.getInboxDeliveryCount?.(agentId, since ? { since } : undefined) ?? 0
     reply({ agent: agentId, count, window_days: windowDays, since })
+    return
+  }
+
+  // What a bot needs to get a web chat started when it has mail. Names, ids and
+  // times, never text. For bots only.
+  if (type === 'web-chats') {
+    const asker = await fleetStore.getAgent?.(ws._tldaAgentId)
+    if (!asker || asker.dead || asker.human || !asker.labels?.includes('bot')) { error('web-chats is for a bot logged in on this connection'); return }
+    reply({ chats: hostedEvents ? await hostedEvents.webChats() : [] })
     return
   }
 

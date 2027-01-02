@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { eventBodyMarkdown } from '../src/fleet/thread-markdown.mjs'
+import { eventBodyMarkdown } from '../shared/thread-markdown.mjs'
 
 const event = metadata => ({ type: 'activity', metadata: { tool: 'Read', ...metadata } })
 
