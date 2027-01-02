@@ -1,6 +1,7 @@
 // The notebook: a rendered Quarto page whose pieces are edited where they
 // stand. A homework is this same page with everything but the answers locked.
 
+import { sayCorrected } from './corrected.mjs'
 import { matchRevisions, parseBlocks, walkBlocks, wordsOf } from '../core/blocks.mjs'
 import {
   canMergeCells, cellSource, createNotebookDocument, mergedCellSource, newChunk, splitCellSource,
@@ -1552,6 +1553,7 @@ export async function mountNotebook({
     if (doc.set(draft.document, { undoable: false })) reconcile(old, doc.blocks, body)
   }
   refresh()
+  sayCorrected({ corrected: draft.metadata?.corrected, body, bar, remember: adapter.cacheKey, show })
   const poll = Number(adapter.capabilities?.pollIntervalMs) || 0
   if (poll) {
     const look = async () => {

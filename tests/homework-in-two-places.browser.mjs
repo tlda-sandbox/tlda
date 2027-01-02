@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -345,6 +345,43 @@ test('where the browser can keep nothing, a homework whose student has gone is c
     assert.ok(await until(async () => await sheet.count() === 0), 'it is still covered')
     assert.match(await shown(page), /the only copy/)
   }))
+})
+
+test('somebody who had begun a homework is told which exercise was corrected, and their own copy stays as it was', { timeout: 60_000 }, async () => {
+  const before = student(), after = student(), context = await device(), page = await before.open(context)
+  await write(page, 'begun before the correction')
+  assert.ok(await until(async () => (await before.saved()).includes('begun before')))
+  const book = join(dir, 'pub/static/book/homework'), zip = join(book, 'handouts/hw-handout.zip'), posted = join(book, 'hw.html')
+  const said = page => on(page).locator('.nb-corrected')
+  const open = async page => { await page.reload(); await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 }); await sleep(500) }
+  await open(page)
+  assert.equal(await said(page).count(), 0)
+  try {
+    // Posted again with only its header changed, it has not been corrected.
+    writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(qmd.replace('title: Homework', 'title: Homework 0')) }))
+    await open(page)
+    assert.equal(await said(page).count(), 0)
+    const day = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+    const correct = (...changes) => { const now = text => changes.reduce((text, [from, to]) => text.replace(from, to), text); writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(now(qmd)) })); writeFileSync(posted, now(html)) }
+    correct(['Compute.', 'Compute the mean.'])
+    await open(page)
+    assert.deepEqual(await said(page).allInnerTexts(), [`Exercise 36.2 was corrected on ${day}, after you started. See it`, `Corrected on ${day}, after you started.`])
+    assert.match(await on(page).locator('#exr-two').innerText(), /Compute the mean\./, 'the corrected question is not on the page')
+    assert.ok((await before.saved()).includes('begun before') && !(await before.saved()).includes('Compute the mean.'), 'their own file was changed')
+    assert.equal(await said(await after.open(await device())).count(), 0, 'somebody who begins now is told of it too')
+    await said(page).first().getByRole('button').click()
+    await open(page)
+    assert.equal(await said(page).count(), 0, 'it is said again after they looked')
+    // Code they were given to start from is theirs, so the posted one is a page of its own.
+    correct(['Compute.', 'Compute the mean.'], ['double(mean(beds$size))', 'double(median(beds$size))'])
+    await open(page)
+    assert.match((await said(page).allInnerTexts())[1], /What you were given to start from changed, too\. See it as posted/)
+    const [corrected] = await Promise.all([context.waitForEvent('page'), said(page).first().getByRole('link').click()])
+    await corrected.waitForLoadState()
+    assert.equal(new URL(corrected.url()).hash, '#exr-two')
+    assert.match(await corrected.locator('#exr-two').innerText(), /Compute the mean\./)
+    assert.equal(await corrected.locator('.nb-bar, .cm-content').count(), 0, 'the posted page can be typed on')
+  } finally { writeFileSync(zip, zipSync(handout)); writeFileSync(posted, html) }
 })
 
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
