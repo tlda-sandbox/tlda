@@ -1,7 +1,7 @@
 // node bin/release-checks.mjs HEAD --try tests/release-checks/examples/roomy-move.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createProject, drawChats, saveSettings } from './app-copy.mjs'
+import { createProject, drawChats } from './app-copy.mjs'
 import { READER } from './people.mjs'
 import { placePanel, SCREENS } from './reader.mjs'
 
@@ -13,7 +13,6 @@ export default async function check({ page, copy, people, screen, url, shot }) {
     name: 'article', title: 'Article', files: [['paper.md', readFileSync(copy.appDir + '/paper/paper.md', 'utf8')]],
   })
   await drawChats(copy.origin, READER.id, 'roomy')
-  await saveSettings(copy.origin, READER.id, { 'conversational-tlda-trial': true })
   const contacts = []
   for (let i = 0; i < 24; ++i) {
     const agent = await people.addAgent('farmer-' + i)

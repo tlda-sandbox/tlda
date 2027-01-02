@@ -16,13 +16,6 @@ export interface RoomyPickerProps {
   onNewChat: () => Promise<boolean>
 }
 
-export interface ConversationalDetailItem {
-  key: string
-  label: string
-  text: string
-  time: string
-}
-
 /**
  * Roomy's button at a chat's top left: who you are talking to, with at most one
  * small still dot when somebody else has written to you. `New Chat` is in it.
@@ -248,88 +241,4 @@ function PaperMoveProjects({ move, finding }: { move: AgentProjectMoveState; fin
   if (!projects.length && error) return <span role="alert">{error}</span>
   const known: PickerProject[] = projects.filter(p => !p.archived).map(p => ({ name: p.name, title: p.title || p.name }))
   return <div className="conv-agent-list" style={{ order: 1 }}><AgentMoveProjects move={move} finding={finding} known={known} /></div>
-}
-
-/**
- * Understated inline disclosure for expandable activity details (#12623980):
- * plain text label + small understated inline chevron + comfortable invisible
- * tap area. Zero banner boxes, zero counts, zero animated pulse dots, zero
- * self-advertising copy about quietness.
- */
-export function ConversationalActivityBar({
-  statusLabel,
-  isBusy,
-  details,
-  detailsOpen,
-  onToggleDetails,
-  onStop,
-}: {
-  statusLabel: string | null
-  isBusy: boolean
-  details: readonly ConversationalDetailItem[]
-  detailsOpen: boolean
-  onToggleDetails: () => void
-  onStop: () => void
-}) {
-  if (!isBusy && details.length === 0) return null
-
-  return (
-    <div className="conv-activity-wrap">
-      {detailsOpen && details.length > 0 && (
-        <div className="conv-details-drawer" role="region" aria-label="Activity details">
-          <div className="conv-details-list">
-            {details.slice(-25).map(item => (
-              <div key={item.key} className="conv-detail-row">
-                <span className="conv-detail-label">{item.label}</span>
-                <span className="conv-detail-text">{item.text}</span>
-                {item.time && <span className="conv-detail-time">{item.time}</span>}
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      <div className="conv-activity-inline" role="status" aria-live="polite">
-        <div className="conv-activity-left">
-          {details.length > 0 && (
-            <button
-              type="button"
-              className={`conv-details-disclosure${detailsOpen ? ' is-open' : ''}`}
-              aria-expanded={detailsOpen}
-              onClick={onToggleDetails}
-            >
-              <span>Details</span>
-              <svg
-                className="conv-details-chevron"
-                width="12"
-                height="12"
-                viewBox="0 0 12 12"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M4.25 2.5L7.75 6L4.25 9.5" />
-              </svg>
-            </button>
-          )}
-          {isBusy && (
-            <span className="conv-activity-label">{statusLabel || 'Thinking…'}</span>
-          )}
-        </div>
-        {isBusy && (
-          <button
-            type="button"
-            className="conv-stop-link"
-            onClick={onStop}
-            aria-label="Stop response"
-          >
-            Stop
-          </button>
-        )}
-      </div>
-    </div>
-  )
 }

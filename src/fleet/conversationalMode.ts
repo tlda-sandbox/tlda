@@ -1,33 +1,12 @@
-/**
- * Conversational TLDA — pure state, opt-in gating, presentation persistence,
- * signal-vs-noise event classification, and deferred dictation.
- *
- * Strictly opt-in and reversible: production defaults stay 100% unchanged
- * unless explicitly enabled via `?conversational=1` (persisted per tab in
- * sessionStorage; `?conversational=0` exits immediately) or the opt-in
- * `conversational-tlda-trial` preference (default `false`).
- */
-
 import { isFocusSalience, type FocusSalience } from '../readabilityDefaults'
 import { isFullyMarked } from '../../shared/terminal-system-markers.mjs'
 import { roomyActivityLabel } from './activity-render.mjs'
 
-export type ChatPresentation = 'conversational' | 'working'
 export type ChatSurface = 'index' | 'canvas'
 
-const SESSION_TRIAL_KEY = 'tlda:conversational-trial:v1'
 const PRESENTATION_STORE_KEY = 'tlda:conversational-presentation:v1'
 
-const trialListeners = new Set<() => void>()
-const presentationListeners = new Set<() => void>()
-
-function safeSessionStorage(): Storage | null {
-  try {
-    return typeof window !== 'undefined' ? window.sessionStorage : null
-  } catch { /* private browsing or restricted storage */
-    return null
-  }
-}
+const focusListeners = new Set<() => void>()
 
 function safeLocalStorage(): Storage | null {
   try {
@@ -37,75 +16,14 @@ function safeLocalStorage(): Storage | null {
   }
 }
 
-export function isConversationalTrialEnabled(options?: {
-  search?: string
-  session?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
-  prefEnabled?: boolean
-}): boolean {
-  const search = options?.search ?? (typeof window !== 'undefined' ? window.location.search : '')
-  const session = options?.session !== undefined ? options.session : safeSessionStorage()
-  const params = new URLSearchParams(search)
-  const raw = params.get('conversational')
-  if (raw === '1' || raw === 'true') {
-    try { session?.setItem(SESSION_TRIAL_KEY, '1') } catch { /* storage quota or restricted context */ }
-    return true
-  }
-  if (raw === '0' || raw === 'false') {
-    try { session?.removeItem(SESSION_TRIAL_KEY) } catch { /* storage quota or restricted context */ }
-    return false
-  }
+// The existing storage key also held display overrides. The only choice
+// scoped to a panel or a conversation now is which work to show.
+function readRoomyFocus(storage: Pick<Storage, 'getItem'> | null): Record<string, FocusSalience> {
   try {
-    if (session?.getItem(SESSION_TRIAL_KEY) === '1') return true
-  } catch { /* storage unavailable in sandboxed iframe */ }
-  return options?.prefEnabled === true
-}
-
-export function setConversationalTrialSession(enabled: boolean): void {
-  const session = safeSessionStorage()
-  try {
-    if (enabled) session?.setItem(SESSION_TRIAL_KEY, '1')
-    else session?.removeItem(SESSION_TRIAL_KEY)
-  } catch { /* ignore unavailable session storage */ }
-  for (const listener of trialListeners) listener()
-}
-
-export function subscribeConversationalTrial(listener: () => void): () => void {
-  trialListeners.add(listener)
-  return () => { trialListeners.delete(listener) }
-}
-
-/** An agent's choice is kept apart for the front page (`byAgent`) and for
- *  papers (`byAgentOnCanvas`): one made in one place is not made in the other. */
-interface PresentationMap {
-  roomyFocus?: Record<string, FocusSalience>
-  byAgentOnCanvas: Record<string, ChatPresentation>
-  byAgent: Record<string, ChatPresentation>
-  byPanel: Record<string, ChatPresentation>
-}
-
-function readPresentationMap(storage: Pick<Storage, 'getItem'> | null = safeLocalStorage()): PresentationMap {
-  const empty = { byAgent: {}, byAgentOnCanvas: {}, byPanel: {} }
-  if (!storage) return empty
-  try {
-    const raw = storage.getItem(PRESENTATION_STORE_KEY)
-    if (!raw) return empty
-    const parsed = JSON.parse(raw)
-    return {
-      ...(parsed?.roomyFocus && typeof parsed.roomyFocus === 'object' ? { roomyFocus: parsed.roomyFocus } : {}),
-      byAgent: parsed?.byAgent && typeof parsed.byAgent === 'object' ? { ...parsed.byAgent } : {},
-      byAgentOnCanvas: parsed?.byAgentOnCanvas && typeof parsed.byAgentOnCanvas === 'object' ? { ...parsed.byAgentOnCanvas } : {},
-      byPanel: parsed?.byPanel && typeof parsed.byPanel === 'object' ? { ...parsed.byPanel } : {},
-    }
-  } catch { /* corrupted local preference falls back cleanly */
-    return empty
-  }
-}
-
-function writePresentationMap(map: PresentationMap, storage: Pick<Storage, 'setItem'> | null = safeLocalStorage()): void {
-  if (!storage) return
-  try {
-    storage.setItem(PRESENTATION_STORE_KEY, JSON.stringify(map))
-  } catch { /* storage quota exceeded or private mode */ }
+    const choices = JSON.parse(storage?.getItem(PRESENTATION_STORE_KEY) || '{}')?.roomyFocus
+    if (choices && typeof choices === 'object' && !Array.isArray(choices)) return choices
+  } catch { /* Restricted or invalid local preferences. */ }
+  return {}
 }
 
 // Earlier panels stored the menu choice by conversation and otherwise folded
@@ -115,161 +33,28 @@ export function getRoomyFocus(
   { panel, conversation, initial }: { panel?: string; conversation: string; initial?: unknown },
   storage: Pick<Storage, 'getItem'> | null = safeLocalStorage(),
 ): FocusSalience {
-  const choices = readPresentationMap(storage).roomyFocus
-  const chosen = panel && choices?.[panel]
+  const choices = readRoomyFocus(storage)
+  const chosen = panel && choices[panel]
   if (isFocusSalience(chosen)) return chosen
-  const saved = choices?.[conversation]
+  const saved = choices[conversation]
   if (isFocusSalience(saved)) return saved
   return isFocusSalience(initial) ? initial : 'discussion-thinking'
 }
 
 export function setRoomyFocus(key: string, value: FocusSalience | null, storage: Pick<Storage, 'getItem' | 'setItem'> | null = safeLocalStorage()) {
-  const map = readPresentationMap(storage)
-  if (value) map.roomyFocus = { ...map.roomyFocus, [key]: value }
-  else delete map.roomyFocus?.[key]
-  writePresentationMap(map, storage)
-  for (const listener of presentationListeners) listener()
-}
-
-function agentChoices(map: PresentationMap, surface: ChatSurface): Record<string, ChatPresentation> {
-  return surface === 'canvas' ? map.byAgentOnCanvas : map.byAgent
-}
-
-export function resolveChatPresentation(options: {
-  surface: ChatSurface
-  trialEnabled: boolean
-  agentId?: string | null
-  panelKey?: string | null
-  storage?: Pick<Storage, 'getItem'> | null
-}): ChatPresentation {
-  if (!options.trialEnabled) return 'working'
-  const map = readPresentationMap(options.storage)
-  const agentKey = String(options.agentId || '').trim()
-  const byAgent = agentChoices(map, options.surface)
-  if (agentKey && (byAgent[agentKey] === 'conversational' || byAgent[agentKey] === 'working')) {
-    return byAgent[agentKey]
-  }
-  const panelKey = String(options.panelKey || '').trim()
-  if (panelKey && (map.byPanel[panelKey] === 'conversational' || map.byPanel[panelKey] === 'working')) {
-    return map.byPanel[panelKey]
-  }
-  return options.surface === 'index' ? 'conversational' : 'working'
-}
-
-export function setChatPresentationOverride(options: {
-  surface: ChatSurface
-  presentation: ChatPresentation
-  agentId?: string | null
-  panelKey?: string | null
-  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
-}): void {
-  const storage = options.storage !== undefined ? options.storage : safeLocalStorage()
-  const map = readPresentationMap(storage)
-  const agentKey = String(options.agentId || '').trim()
-  const panelKey = String(options.panelKey || '').trim()
-  if (agentKey) agentChoices(map, options.surface)[agentKey] = options.presentation
-  if (panelKey) map.byPanel[panelKey] = options.presentation
-  writePresentationMap(map, storage)
-  for (const listener of presentationListeners) listener()
-}
-
-export function clearIndexWorkingOverrides(options?: {
-  agentId?: string | null
-  panelKey?: string | null
-  storage?: Pick<Storage, 'getItem' | 'setItem'> | null
-}): void {
-  const storage = options?.storage !== undefined ? options.storage : safeLocalStorage()
-  const map = readPresentationMap(storage)
-  let changed = false
-  const agentKey = String(options?.agentId || '').trim()
-  const panelKey = String(options?.panelKey || '').trim()
-  if (panelKey && map.byPanel[panelKey] === 'working') {
-    delete map.byPanel[panelKey]
-    changed = true
-  }
-  for (const key of Object.keys(map.byPanel)) {
-    if (key.startsWith('shape:standalone-chat:index') && map.byPanel[key] === 'working') {
-      delete map.byPanel[key]
-      changed = true
-    }
-  }
-  if (agentKey) {
-    if (map.byAgent[agentKey] === 'working') {
-      delete map.byAgent[agentKey]
-      changed = true
-    }
-  } else {
-    // When toggled from global Preferences (Chat & Activity) without an active
-    // agent id, drop stale 'working' overrides so index chats immediately enter
-    // Conversational mode.
-    for (const key of Object.keys(map.byAgent)) {
-      if (map.byAgent[key] === 'working') {
-        delete map.byAgent[key]
-        changed = true
-      }
-    }
-  }
-  if (changed) {
-    writePresentationMap(map, storage)
-    for (const listener of presentationListeners) listener()
-  }
-}
-
-/**
- * Bidirectional Settings toggle for Conversational index chat (`Working` ↔
- * `Conversational`). Keeps URL query overrides, per-tab session state, durable
- * preference storage, and stale per-agent/panel `'working'` overrides in sync
- * so enabling and disabling both work cleanly from either mode on clean and
- * existing sessions.
- */
-export function applyConversationalModeSetting(
-  enabled: boolean,
-  options?: {
-    agentId?: string | null
-    panelKey?: string | null
-    writePref?: (enabled: boolean) => void
-    locationHref?: string
-    replaceUrl?: (nextUrl: string) => void
-    session?: Pick<Storage, 'getItem' | 'setItem' | 'removeItem'> | null
-    storage?: Pick<Storage, 'getItem' | 'setItem'> | null
-  },
-): void {
-  const href = options?.locationHref ?? (typeof window !== 'undefined' ? window.location.href : '')
-  if (href) {
-    try {
-      const nextUrl = new URL(href)
-      if (nextUrl.searchParams.has('conversational')) {
-        nextUrl.searchParams.delete('conversational')
-        if (options?.replaceUrl) {
-          options.replaceUrl(nextUrl.toString())
-        } else if (typeof window !== 'undefined') {
-          window.history.replaceState(window.history.state, '', nextUrl.toString())
-        }
-      }
-    } catch { /* non-URL test context */ }
-  }
-  const session = options?.session !== undefined ? options.session : safeSessionStorage()
+  const roomyFocus = readRoomyFocus(storage)
+  if (value) roomyFocus[key] = value
+  else delete roomyFocus[key]
   try {
-    if (enabled) session?.setItem(SESSION_TRIAL_KEY, '1')
-    else session?.removeItem(SESSION_TRIAL_KEY)
-  } catch { /* ignore unavailable session storage */ }
-  options?.writePref?.(enabled)
-  if (enabled) {
-    clearIndexWorkingOverrides({
-      agentId: options?.agentId,
-      panelKey: options?.panelKey,
-      storage: options?.storage,
-    })
-  }
-  for (const listener of trialListeners) listener()
+    storage?.setItem(PRESENTATION_STORE_KEY, JSON.stringify({ roomyFocus }))
+  } catch { /* Private mode or quota exceeded. */ }
+  for (const listener of focusListeners) listener()
 }
 
-export function subscribeChatPresentation(listener: () => void): () => void {
-  presentationListeners.add(listener)
-  return () => { presentationListeners.delete(listener) }
+export function subscribeRoomyFocus(listener: () => void): () => void {
+  focusListeners.add(listener)
+  return () => { focusListeners.delete(listener) }
 }
-
-export type ConversationalEventBucket = 'primary' | 'detail' | 'unrelated'
 
 function parseEventMeta(event: any): Record<string, any> | null {
   const raw = event?.metadata
@@ -281,71 +66,11 @@ function parseEventMeta(event: any): Record<string, any> | null {
   return null
 }
 
-function eventIsFailure(event: any, meta: Record<string, any> | null): boolean {
-  if (!event) return false
-  if (event._failed || event._error || event.error) return true
-  const status = String(meta?.status || event._toolStatus || '').toLowerCase()
-  if (status === 'error' || status === 'failed') return true
-  if (meta?.result?.error || event._toolResult?.error || meta?.buildFailed) return true
-  const text = String(event.text || event.message || '').toLowerCase()
-  if (event.type === 'kill-session') return true
-  if (event._evType === 'system_notice' && /(failed|error|unreachable|crashed|dead|refused)/i.test(text)) return true
-  return false
-}
-
 function eventIsInputRequest(event: any, meta: Record<string, any> | null): boolean {
   const type = String(event?.type || event?.event_type || '')
   if (type === 'plan_approval' || type === 'terminal_attention') return true
   if (meta?.needsInput || meta?.requiresApproval || meta?.requestFeedback) return true
   return false
-}
-
-/**
- * Partition events in Conversational presentation:
- * - `'primary'`: human/agent chat turns, report/task_done completions, failures,
- *   and requests for user input — strictly belonging to the active conversation.
- * - `'detail'`: incidental progress, tool calls (`activity`), timers, interrupts,
- *   and terminal cards for this agent — hidden from the main transcript by default
- *   and inspectable on demand via the quiet `Details` disclosure.
- * - `'unrelated'`: traffic from other agents in a busy fleet not participating in
- *   this conversation.
- */
-export function classifyConversationalEvent(
-  event: any,
-  activeParticipantIds: ReadonlySet<string> | null,
-  humanId?: string | null,
-): ConversationalEventBucket {
-  if (!event) return 'detail'
-  const type = String(event.type || event.event_type || '')
-  const meta = parseEventMeta(event)
-  const from = String(event.from || event.from_id || '')
-  const to = String(event.to || event.to_id || '')
-  const recipients: string[] = Array.isArray(event.recipients) ? event.recipients.map(String) : []
-  const owner = String(event.agent || event.agent_id || '')
-
-  const isSystem = !from || from === 'system' || from === 'fleet:tlda'
-  if (activeParticipantIds && activeParticipantIds.size > 0 && !isSystem) {
-    const participants = [from, to, owner, ...recipients].filter(Boolean)
-    const touchesActiveAgent = participants.some(id => activeParticipantIds.has(id))
-    const touchesHumanOnly = humanId && participants.length > 0 && participants.every(id => id === humanId)
-    if (!touchesActiveAgent && !touchesHumanOnly) {
-      return 'unrelated'
-    }
-  }
-
-  if (eventIsInputRequest(event, meta)) return 'primary'
-  if (eventIsFailure(event, meta)) return 'primary'
-
-  if (type === 'chat' || type === 'report' || type === 'task_done' || type === 'delegate') {
-    if (event._evType === 'system_notice' && !eventIsFailure(event, meta)) return 'detail'
-    return 'primary'
-  }
-
-  if (type === 'activity' || type === 'timer' || type === 'interrupt' || type === 'terminal_card') {
-    return 'detail'
-  }
-
-  return 'detail'
 }
 
 type WorkLine = { start: string; label: string; until: number; recent: string[] }
@@ -478,23 +203,6 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     if (delayed) lines.push(...delayed)
   }
   return { lines, live, thinking, repliesWithoutWork, revisitAt }
-}
-
-export function partitionConversationalEvents<T>(
-  events: readonly T[],
-  activeParticipantIds: ReadonlySet<string> | null,
-  humanId?: string | null,
-): { primary: T[]; details: T[]; unrelatedCount: number } {
-  const primary: T[] = []
-  const details: T[] = []
-  let unrelatedCount = 0
-  for (const event of events) {
-    const bucket = classifyConversationalEvent(event, activeParticipantIds, humanId)
-    if (bucket === 'primary') primary.push(event)
-    else if (bucket === 'detail') details.push(event)
-    else unrelatedCount += 1
-  }
-  return { primary, details, unrelatedCount }
 }
 
 /**

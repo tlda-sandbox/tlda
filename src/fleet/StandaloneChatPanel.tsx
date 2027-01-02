@@ -228,11 +228,9 @@ type StandaloneChatProps = {
   senderDragCanvas?: FleetChatDragCanvas
   /** What this page does differently with a link in the chat. */
   links?: (editor: IndexEditor, chatId: string) => Partial<ChatLinkActions>
-  /** Optional index project list & callbacks for Conversational TLDA opt-in trial. */
   browseSidebarOpen?: boolean
   onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
-  onExitTrial?: () => void
   onSelectConversationalAgent?: (agent: { id: string; name: string }) => void
 }
 
@@ -272,7 +270,7 @@ function describeTarget(target: EventTarget | null): string | undefined {
   return (label || `${target.tagName.toLowerCase()}${typeof target.className === 'string' && target.className ? '.' + target.className.trim().split(/\s+/)[0] : ''}`).slice(0, 60)
 }
 
-export function IndexChatPanel(props: Pick<StandaloneChatProps, 'inbox' | 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'fillsScreen' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onExitTrial' | 'onSelectConversationalAgent'>) {
+export function IndexChatPanel(props: Pick<StandaloneChatProps, 'inbox' | 'filter' | 'trafficMode' | 'onFilterCommit' | 'homeMessage' | 'initialMaximized' | 'fillsScreen' | 'browseSidebarOpen' | 'onToggleBrowseSidebar' | 'onJumpToProjects' | 'onSelectConversationalAgent'>) {
   const initialMaximize = Boolean(props.initialMaximized ?? (props.homeMessage && isPhoneScreen()))
   const [wantsMaximized, setMaximized] = useState(initialMaximize)
   const maximized = wantsMaximized && !props.fillsScreen
@@ -382,7 +380,6 @@ export function IndexChatPanel(props: Pick<StandaloneChatProps, 'inbox' | 'filte
       browseSidebarOpen={props.browseSidebarOpen}
       onToggleBrowseSidebar={props.onToggleBrowseSidebar}
       onJumpToProjects={props.onJumpToProjects}
-      onExitTrial={props.onExitTrial}
       onSelectConversationalAgent={props.onSelectConversationalAgent}
     />
     {/* Inside the slot: a maximized chat hides everything on the index beside it. */}
@@ -406,7 +403,6 @@ export function StandaloneChatPanel({
   browseSidebarOpen,
   onToggleBrowseSidebar,
   onJumpToProjects,
-  onExitTrial,
   onSelectConversationalAgent,
 }: StandaloneChatProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -512,7 +508,6 @@ export function StandaloneChatPanel({
       browseSidebarOpen={browseSidebarOpen}
       onToggleBrowseSidebar={onToggleBrowseSidebar}
       onJumpToProjects={onJumpToProjects}
-      onExitTrial={onExitTrial}
       onSelectConversationalAgent={onSelectConversationalAgent}
     />
   )

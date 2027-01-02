@@ -1,7 +1,7 @@
 // node bin/release-checks.mjs HEAD --try tests/release-checks/examples/front-inbox.mjs
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createProject, drawChats, saveSettings } from './app-copy.mjs'
+import { createProject, drawChats } from './app-copy.mjs'
 import { HELPER, OTHER_HELPER, READER } from './people.mjs'
 import { dragToCanvas, judge, Reader } from './reader.mjs'
 
@@ -19,7 +19,6 @@ export default async function check({ page, context, browser, project, screen, c
     name: 'article', title: 'Article', files: [['paper.md', readFileSync(copy.appDir + '/paper/paper.md', 'utf8')]],
   })
   await drawChats(copy.origin, READER.id, 'roomy')
-  await saveSettings(copy.origin, READER.id, { 'conversational-tlda-trial': true })
   const href = origin + '/?pw=1&name=reader'
   const event = await people.helperSays('The orchard map is ready.')
   const task = await people.delegate('Review orchard map', [

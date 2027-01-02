@@ -78,16 +78,7 @@ import { DocumentPanel, PhoneOverlay } from './DocumentPanel'
 import { PrefsTab } from './panels/PrefsTab'
 import { JoinVoiceVideoToggle } from './panels/TocTab'
 import { WorkspaceIdentitySettings } from './workspace/WorkspaceIdentitySettings'
-import { getPref, setPref, subscribePref } from './preferences'
-import {
-  applyConversationalModeSetting,
-  isConversationalTrialEnabled,
-  resolveChatPresentation,
-  setChatPresentationOverride,
-  subscribeChatPresentation,
-  subscribeConversationalTrial,
-  type ChatPresentation,
-} from './fleet/conversationalMode'
+import { getPref, subscribePref } from './preferences'
 import { getChatLook, getReadabilityProfile } from './readabilityProfile'
 import { fleetChatTargetForMode, retargetChatMode, type FleetChatDefaultMode } from './shapes/fleet-agent-filter-choices'
 import { resolveInitialChatAgent } from './initialChatAgent'
@@ -330,10 +321,6 @@ function openInitialConversationalAgentWhenNamed(editor: Editor | null) {
   const chatAgent = (params.get('chatAgent') || '').trim()
   if (!chatAgent || initialConvAgentHandled === window.location.href) return
   initialConvAgentHandled = window.location.href
-  const rawPres = params.get('chatPresentation')
-  if (rawPres === 'conversational' || rawPres === 'working') {
-    setChatPresentationOverride({ surface: 'canvas', agentId: chatAgent, presentation: rawPres as ChatPresentation })
-  }
   void (async () => {
     const [{ getHudEditor }, { createHudPanel }, { panelPreview }, { FLEET_TOOL_DIMS }, { createMiniChat }, { clientPointToPage }, { fleetFilterForPillDrop }] = await Promise.all([
       import('./wm/editor-host-bridge'),
@@ -1310,19 +1297,10 @@ function DocumentPicker({
   const [search, setSearch] = useState('')
   const pickerRootRef = useRef<HTMLDivElement>(null)
   const belowFoldRef = useRef<HTMLElement>(null)
-  const conversationalTrial = useSyncExternalStore(
-    listener => {
-      const unsubPref = subscribePref(listener)
-      const unsubTrial = subscribeConversationalTrial(listener)
-      return () => { unsubPref(); unsubTrial() }
-    },
-    () => isConversationalTrialEnabled({ prefEnabled: getPref('conversational-tlda-trial') }),
-  )
   const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
-  const mayFillScreen = roomy || conversationalTrial
   const [convViewportHeight, setConvViewportHeight] = useState<number | null>(null)
   useEffect(() => {
-    if (!mayFillScreen) { setConvViewportHeight(null); return }
+    if (!roomy) { setConvViewportHeight(null); return }
     const vv = window.visualViewport
     const update = () => {
       const h = Math.round(vv?.height || window.innerHeight)
@@ -1335,7 +1313,7 @@ function DocumentPicker({
       window.removeEventListener('resize', update)
       vv?.removeEventListener('resize', update)
     }
-  }, [mayFillScreen])
+  }, [roomy])
   // Whether the page itself is zoomed: see src/index-viewport-scale.ts.
   useEffect(() => watchViewportScale(window.visualViewport, (msg, reading) => log.metric('index-viewport', msg, reading)), [])
   useEffect(() => pickerRootRef.current ? guardDoubleTapZoom(pickerRootRef.current) : undefined, [])
@@ -1815,7 +1793,7 @@ function DocumentPicker({
     setChromeChatOverride(mode === chatDefaultMode ? null : {
       agentId, filter: fleetChatTargetForMode(humanChatLabel, row.exactName, mode).filter,
     })
-    if (mayFillScreen) scrollBackToChat()
+    if (roomy) scrollBackToChat()
   }
   useEffect(() => {
     const controller = new AbortController()
@@ -2352,14 +2330,6 @@ function DocumentPicker({
     pickerRootRef.current?.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
-  const exitConversationalTrial = () => {
-    applyConversationalModeSetting(false, {
-      agentId: activeConvAgentId,
-      panelKey: indexChatPanelShapeId,
-      writePref: v => setPref('conversational-tlda-trial', v),
-    })
-  }
-
   const handleSelectConversationalAgent = (agent: { id: string; name: string }) => {
     const key = agent.name || agent.id
     setSelectedAgentId(key)
@@ -2367,31 +2337,7 @@ function DocumentPicker({
     setChromeChatOverride(current => current && { ...current, agentId: key })
   }
 
-  const indexChatPanelShapeId = initialMessageLink?.status === 'ready'
-    ? `shape:standalone-chat:index:message:${initialMessageLink.homeMessage}`
-    : 'shape:standalone-chat:index'
-  const activeConvAgentId = selectedAgent?.id || selectedAgentId || initialChatAgentId || null
-  const currentConvPresentation = useSyncExternalStore(
-    subscribeChatPresentation,
-    () => resolveChatPresentation({
-      surface: 'index',
-      trialEnabled: conversationalTrial,
-      agentId: activeConvAgentId,
-      panelKey: indexChatPanelShapeId,
-    }),
-  )
-  const conversationalActive = conversationalTrial && currentConvPresentation === 'conversational'
-  // Roomy gives the chat the whole first screen, with the projects below it.
-  const chatFillsScreen = roomy || conversationalActive
-  const switchIndexChatPresentation = (next: ChatPresentation) => {
-    applyConversationalModeSetting(next === 'conversational', {
-      agentId: activeConvAgentId,
-      panelKey: indexChatPanelShapeId,
-      writePref: v => setPref('conversational-tlda-trial', v),
-    })
-  }
-
-  const pickerStyle: CSSProperties = chatFillsScreen && convViewportHeight
+  const pickerStyle: CSSProperties = roomy && convViewportHeight
     ? { fontSize, ['--conv-vv-height' as string]: `${convViewportHeight}px` }
     : { fontSize }
 
@@ -2506,7 +2452,7 @@ function DocumentPicker({
   return (
     <div
       ref={pickerRootRef}
-      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${chatFillsScreen ? ' PickerScreen--conversational' : ''}`}
+      className={`PickerScreen${isDark ? ' tl-theme__dark' : ''}${roomy ? ' PickerScreen--conversational' : ''}`}
       style={pickerStyle}
     >
       {/* The paper's own panel and button, with Settings and no document. */}
@@ -2516,25 +2462,6 @@ function DocumentPicker({
         showEmergencyDump={false}
         first={<>
           {found(query, 'voice video call camera') && <div className={`toc-bottom-controls${compactControls ? ' toc-bottom-controls--compact' : ''}`}><JoinVoiceVideoToggle /></div>}
-          {found(query, 'index chat view working conversational') && <>
-          <div className="prefs-choice-row">
-            <span>Index chat</span>
-            <div className="prefs-segment-row" role="group" aria-label="Chat view">
-              {(['working', 'conversational'] as const).map(view => {
-                const active = conversationalActive === (view === 'conversational')
-                return <button
-                  key={view}
-                  type="button"
-                  className={`prefs-segment${active ? ' active' : ''}`}
-                  aria-pressed={active}
-                  onClick={() => switchIndexChatPresentation(view)}
-                >
-                  {view === 'working' ? 'Working' : 'Conversational'}
-                </button>
-              })}
-            </div>
-          </div>
-          </>}
         </>}
       />} />
       <PhoneOverlay opens="Settings" />
@@ -2552,10 +2479,9 @@ function DocumentPicker({
           links, renderChat, projects: baseEntries.map(([name, config]) => ({ name, title: config.name || name })),
         }} />}
         filter={chromeChatFilter}
-        trafficMode={(!roomy && conversationalActive) || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
+        trafficMode={messageLinkActive && !selectedAgentFilter ? 'normal' : defaultIndexTrafficMode}
         homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}
-        fillsScreen={chatFillsScreen}
-        onExitTrial={exitConversationalTrial}
+        fillsScreen={roomy}
         onSelectConversationalAgent={handleSelectConversationalAgent}
         // A filter the panel hands back that is the one we just handed IT is our
         // own write coming home, not something the user edited — the panel writes
@@ -2571,7 +2497,7 @@ function DocumentPicker({
             : { agentId: selectedAgentId, filter }
         ))}
       />
-      {chatFillsScreen
+      {roomy
         ? <section ref={belowFoldRef} className="conv-index-below-fold" aria-label="Projects">{indexProjectsContent}</section>
         : indexProjectsContent}
       <FleetAgentHoverHost />

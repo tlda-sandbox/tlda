@@ -1,7 +1,7 @@
 // node bin/release-checks.mjs HEAD --try tests/release-checks/examples/roomy-drops.mjs
 // Only the two agents registered by this private copy receive messages.
 import assert from 'node:assert/strict'
-import { createDocument, drawChats, saveSettings } from './app-copy.mjs'
+import { createDocument, drawChats } from './app-copy.mjs'
 import { HELPER, OTHER_HELPER, READER } from './people.mjs'
 import { dragToCanvas, placePanel, SCREENS } from './reader.mjs'
 
@@ -19,7 +19,6 @@ export default async function check({ page, copy, people, screen, origin, url, s
   }, new URL(origin).origin)
   await createDocument(copy.origin, 'orchard')
   await drawChats(copy.origin, READER.id, 'roomy')
-  await saveSettings(copy.origin, READER.id, { 'conversational-tlda-trial': true })
   await people.otherWorks({ said: 'The bees are quiet.', wrote: 'Checked the bees.', ran: 'ls' })
   for (const where of ['paper', 'index']) {
     const start = await people.helperSays('The beds are planted.')

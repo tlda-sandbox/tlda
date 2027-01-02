@@ -2,24 +2,17 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { fleetChatTargetForMode, retargetChatMode } from '../src/shapes/fleet-agent-filter-choices.ts'
 import {
-  applyConversationalModeSetting,
   applyDeferredDictationEdit,
   BROWSE_SIDEBAR_MIN_WIDTH,
   buildNewChatAgentName,
-  classifyConversationalEvent,
-  clearIndexWorkingOverrides,
   formatReadableAgentTitle,
   getRoomyFocus,
   roomyConversation,
   workLineAt,
   setRoomyFocus,
-  isConversationalTrialEnabled,
   isHostedNonDaemonSeat,
   dictationBetween,
-  partitionConversationalEvents,
-  resolveChatPresentation,
   resolveDefaultIndexLayout,
-  setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
 } from '../src/fleet/conversationalMode.ts'
 
@@ -49,13 +42,20 @@ test('earlier chats keep their Roomy choice or stay folded, and only new chats u
   setRoomyFocus(conversation, 'everything', storage)
   assert.equal(getRoomyFocus(old, storage), 'everything')
   setRoomyFocus('left', 'discussion', storage)
-  setChatPresentationOverride({ surface: 'index', agentId: 'garden', presentation: 'working', storage })
   assert.equal(getRoomyFocus(old, storage), 'discussion')
   assert.equal(getRoomyFocus({ panel: 'left', conversation: 'other' }, storage), 'discussion')
   assert.equal(getRoomyFocus({ panel: 'right', conversation }, storage), 'everything')
   setRoomyFocus('left', null, storage)
   assert.equal(getRoomyFocus({ panel: 'left', conversation: 'new', initial: 'everything' }, storage), 'everything')
-  assert.equal(resolveChatPresentation({ surface: 'index', agentId: 'garden', trialEnabled: true, storage }), 'working')
+})
+
+test('reading and updating the work filter preserves existing focus choices alone', () => {
+  const storage = memoryStorage()
+  const key = 'tlda:conversational-presentation:v1'
+  storage.setItem(key, JSON.stringify({ byAgent: { gardener: 'working' }, roomyFocus: { left: 'discussion' } }))
+  assert.equal(getRoomyFocus({ panel: 'left', conversation: 'garden' }, storage), 'discussion')
+  setRoomyFocus('right', 'everything', storage)
+  assert.deepEqual(JSON.parse(storage.getItem(key)!), { roomyFocus: { left: 'discussion', right: 'everything' } })
 })
 
 test('a fresh front page reads the saved choice for this person only', () => {
@@ -229,57 +229,6 @@ test('the next sentence appears after five seconds only if the same turn is stil
   assert.equal(roomyConversation([{ ...reply, from: 'helper' }], 'discussion-thinking', due).live.size, 0)
 })
 
-test('isConversationalTrialEnabled is off by default and strictly opt-in/reversible', () => {
-  const session = memoryStorage()
-  assert.equal(isConversationalTrialEnabled({ search: '', session, prefEnabled: false }), false)
-  assert.equal(isConversationalTrialEnabled({ search: '?conversational=1', session, prefEnabled: false }), true)
-  // Persists across navigation within the tab session
-  assert.equal(isConversationalTrialEnabled({ search: '?project=demo', session, prefEnabled: false }), true)
-  // Explicitly reversible back to production defaults
-  assert.equal(isConversationalTrialEnabled({ search: '?conversational=0', session, prefEnabled: false }), false)
-  assert.equal(isConversationalTrialEnabled({ search: '', session, prefEnabled: false }), false)
-  assert.equal(isConversationalTrialEnabled({ search: '', session, prefEnabled: true }), true)
-})
-
-test('resolveChatPresentation defaults index=conversational, canvas=working in trial, and preserves explicit overrides', () => {
-  const storage = memoryStorage()
-  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: false, storage }), 'working')
-  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: false, storage }), 'working')
-
-  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:a1', storage }), 'conversational')
-  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a1', storage }), 'working')
-
-  // Explicit override on canvas sticks to the agent
-  setChatPresentationOverride({ surface: 'canvas', presentation: 'conversational', agentId: 'fleet:a1', storage })
-  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a1', storage }), 'conversational')
-
-  // Switching to working on index sticks for that agent
-  setChatPresentationOverride({ surface: 'index', presentation: 'working', agentId: 'fleet:a2', storage })
-  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:a2', storage }), 'working')
-
-  // A choice made on the front page is not made in papers
-  setChatPresentationOverride({ surface: 'index', presentation: 'conversational', agentId: 'fleet:a4', storage })
-  assert.equal(resolveChatPresentation({ surface: 'canvas', trialEnabled: true, agentId: 'fleet:a4', storage }), 'working')
-})
-
-test('classifyConversationalEvent hides incidental progress, tool calls, and unrelated fleet traffic while surfacing failures and requests for input', () => {
-  const active = new Set(['fleet:agent1'])
-  const events = [
-    { id: 1, type: 'chat', from: 'fleet:human', to: 'fleet:agent1', text: 'Half a thought...' },
-    { id: 2, type: 'activity', from: 'fleet:agent1', text: 'Read file foo.tex' },
-    { id: 3, type: 'timer', from: 'fleet:agent1', text: 'Timer 30s' },
-    { id: 4, type: 'chat', from: 'fleet:other-busy-agent', to: 'fleet:human', text: 'Busy fleet update' },
-    { id: 5, type: 'plan_approval', from: 'fleet:agent1', to: 'fleet:human', text: 'Approve plan?' },
-    { id: 6, type: 'activity', from: 'fleet:agent1', metadata: { status: 'error', result: { error: 'Build failed' } } },
-    { id: 7, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Considered math reply' },
-  ]
-  const { primary, details, unrelatedCount } = partitionConversationalEvents(events, active, 'fleet:human')
-  assert.deepEqual(primary.map(e => e.id), [1, 5, 6, 7])
-  assert.deepEqual(details.map(e => e.id), [2, 3])
-  assert.equal(unrelatedCount, 1)
-  assert.equal(classifyConversationalEvent({ type: 'terminal_attention', from: 'fleet:agent1' }, active, 'fleet:human'), 'primary')
-})
-
 test('isHostedNonDaemonSeat and buildNewChatAgentName', () => {
   assert.equal(isHostedNonDaemonSeat({ id: 'fleet:chatgpt-708e9334', friendly_name: 'dot' }), true)
   assert.equal(isHostedNonDaemonSeat({ id: 'fleet:5ad7fe4b', friendly_name: 'chat-1', runtime_status: { kind: 'idle' } }), false)
@@ -341,85 +290,4 @@ test('shouldSuppressTransientMintImpossibleFilter hides only transient fresh-min
     knownAgents: [],
     now: 20_000,
   }), false)
-})
-
-test('applyConversationalModeSetting cleanly switches Working -> Conversational -> Working on clean and existing sessions', () => {
-  // 1. Clean session: starts off (Working), enables Conversational, disables back to Working, re-enables Conversational.
-  const cleanSession = memoryStorage()
-  const cleanStorage = memoryStorage()
-  let cleanPref = false
-  let currentUrl = 'https://example.test/'
-  assert.equal(isConversationalTrialEnabled({ search: '', session: cleanSession, prefEnabled: cleanPref }), false)
-
-  applyConversationalModeSetting(true, {
-    agentId: 'fleet:gardener',
-    panelKey: 'shape:standalone-chat:index',
-    writePref: v => { cleanPref = v },
-    locationHref: currentUrl,
-    replaceUrl: next => { currentUrl = next },
-    session: cleanSession,
-    storage: cleanStorage,
-  })
-  assert.equal(cleanPref, true)
-  assert.equal(isConversationalTrialEnabled({ search: new URL(currentUrl).search, session: cleanSession, prefEnabled: cleanPref }), true)
-  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: cleanStorage }), 'conversational')
-
-  applyConversationalModeSetting(false, {
-    agentId: 'fleet:gardener',
-    panelKey: 'shape:standalone-chat:index',
-    writePref: v => { cleanPref = v },
-    locationHref: currentUrl,
-    replaceUrl: next => { currentUrl = next },
-    session: cleanSession,
-    storage: cleanStorage,
-  })
-  assert.equal(cleanPref, false)
-  assert.equal(isConversationalTrialEnabled({ search: new URL(currentUrl).search, session: cleanSession, prefEnabled: cleanPref }), false)
-
-  applyConversationalModeSetting(true, {
-    agentId: 'fleet:gardener',
-    panelKey: 'shape:standalone-chat:index',
-    writePref: v => { cleanPref = v },
-    locationHref: currentUrl,
-    replaceUrl: next => { currentUrl = next },
-    session: cleanSession,
-    storage: cleanStorage,
-  })
-  assert.equal(cleanPref, true)
-  assert.equal(isConversationalTrialEnabled({ search: new URL(currentUrl).search, session: cleanSession, prefEnabled: cleanPref }), true)
-
-  // 2. Existing session with ?conversational=1 AND stale localStorage 'working' override:
-  // disabling strips ?conversational=1; re-enabling clears stale 'working' override so index enters Conversational.
-  const existingSession = memoryStorage()
-  const existingStorage = memoryStorage()
-  let existingPref = true
-  let existingUrl = 'https://example.test/?conversational=1&foo=bar'
-  setChatPresentationOverride({ surface: 'index', presentation: 'working', agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage })
-  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'working')
-
-  applyConversationalModeSetting(false, {
-    agentId: 'fleet:gardener',
-    panelKey: 'shape:standalone-chat:index',
-    writePref: v => { existingPref = v },
-    locationHref: existingUrl,
-    replaceUrl: next => { existingUrl = next },
-    session: existingSession,
-    storage: existingStorage,
-  })
-  assert.equal(existingPref, false)
-  assert.equal(existingUrl, 'https://example.test/?foo=bar')
-  assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), false)
-
-  // Re-enabling from Preferences (no agentId) clears stale 'working' overrides cleanly
-  clearIndexWorkingOverrides({ storage: existingStorage })
-  applyConversationalModeSetting(true, {
-    writePref: v => { existingPref = v },
-    locationHref: existingUrl,
-    replaceUrl: next => { existingUrl = next },
-    session: existingSession,
-    storage: existingStorage,
-  })
-  assert.equal(existingPref, true)
-  assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), true)
-  assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'conversational')
 })

@@ -2,8 +2,6 @@
 // must not reach iOS as a double tap, which zooms the page. The test browser
 // doesn't zoom, so check the canceled touchend on buttons. The exception is
 // tapping into Find, which needs its native tap and a 16px layout font.
-import { saveSettings } from './app-copy.mjs'
-import { READER } from './people.mjs'
 import { Reader } from './reader.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -55,10 +53,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     }
     await page.touchscreen.tap(...await page.locator('.phone-toc-btn').boundingBox().then(b => [b.x + b.width / 2, b.y + b.height / 2]))
     await sleep(900)
-    await expect('Settings, in Working', '.doc-panel-tab--gear')
-    await page.locator('.doc-panel .prefs-segment', { hasText: 'Conversational' }).click()
-    // The index view and the chat look are separate. The picker and Add
-    // controls below belong to Roomy, even when the index is Conversational.
+    await expect('Settings', '.doc-panel-tab--gear')
     const roomy = page.locator('[aria-label="Chats"] button', { hasText: 'Roomy' })
     if (!await roomy.isVisible()) await page.getByText('Appearance', { exact: true }).first().tap()
     await roomy.tap()
@@ -91,6 +86,4 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   if (!outcome.ok) await report.evidence(name, reader, null)
   report.step(outcome)
   await reader.close()
-  // It's saved to the reader's account, and the steps after this one are about Working.
-  await saveSettings(origin, READER.id, { 'conversational-tlda-trial': false })
 }

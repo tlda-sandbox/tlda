@@ -166,9 +166,6 @@ const DEFAULTS = {
   // Compact starts with tools visible. Roomy folds work until a mode is chosen.
   'fleet-chat-default-mode': 'dm' as 'dm-chat' | 'dm-quiet' | 'dm' | 'agent',
   'compare-context-lines': 10,
-  // Reversible opt-in Product design trial for Conversational TLDA (#12616411).
-  // Strictly false by default so production behavior stays completely untouched.
-  'conversational-tlda-trial': false as boolean,
   // Top-left unread-sender rail visibility in chat panels: 'single' shows only on
   // single-chat / phone layouts; 'all' shows on every owned chat with cross-panel
   // deduplicated unread senders; 'off' disables the rail and skips its server subscription.

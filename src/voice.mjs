@@ -6865,7 +6865,7 @@ export async function initVoice() {
   console.log(`voice: initialized v8 — ${backend} — BroadcastChannel: ${!!_micChannel}`)
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search)
-    if (params.get('pw') === '1' || params.get('conversational') === '1') {
+    if (params.get('pw') === '1') {
       window.__tldaVoiceTest = __test
     }
   }

@@ -121,7 +121,6 @@ export default async function check({ page, screen, copy, origin, people, shot }
     name: 'article', title: 'Article', files: [['paper.md', readFileSync(copy.appDir + '/paper/paper.md', 'utf8')]],
   })
   await drawChats(copy.origin, READER.id, 'roomy')
-  await saveSettings(copy.origin, READER.id, { 'conversational-tlda-trial': true })
   await people.otherWorks({ said: 'The bees are quiet.', wrote: 'I checked the frames.', ran: 'ls hives' })
   for (let i = 1; i <= 24; i++) {
     const contact = await people.addAgent('orchard-' + i)

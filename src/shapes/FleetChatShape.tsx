@@ -64,24 +64,16 @@ import {
   setRoomyFocus,
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
-  isConversationalTrialEnabled,
   insertDictation,
   mintConversationalChatAgent,
-  partitionConversationalEvents,
-  resolveChatPresentation,
-  setChatPresentationOverride,
   shouldSuppressTransientMintImpossibleFilter,
-  subscribeChatPresentation,
-  subscribeConversationalTrial,
-  type ChatPresentation,
+  subscribeRoomyFocus,
   type ChatSurface,
   type PendingFreshMint,
 } from '../fleet/conversationalMode'
 import {
-  ConversationalActivityBar,
   ConversationalHeader,
   type RoomyPickerProps,
-  type ConversationalDetailItem,
 } from './ConversationalChatChrome'
 import { FrontInboxContext } from './FrontInboxContext'
 // @ts-ignore — vanilla JS module
@@ -3713,7 +3705,6 @@ type FleetChatMountedProps = {
   browseSidebarOpen?: boolean
   onToggleBrowseSidebar?: () => void
   onJumpToProjects?: () => void
-  onExitTrial?: () => void
   onSelectConversationalAgent?: (agent: { id: string; name: string }) => void
 }
 
@@ -3820,19 +3811,6 @@ function FleetChatInner({
   sendTargetsRef.current = sendTargets
   const sendTargetsKey = sendTargets.join(' ')
 
-  // --- Conversational TLDA opt-in presentation & trial state (#12616411) ---
-  const prefTrialEnabled = useSyncExternalStore(
-    subscribePref,
-    () => Boolean(getPref('conversational-tlda-trial')),
-  )
-  const [convStoreTick, setConvStoreTick] = useState(0)
-  useEffect(() => {
-    const bump = () => setConvStoreTick(t => t + 1)
-    const unsubTrial = subscribeConversationalTrial(bump)
-    const unsubPres = subscribeChatPresentation(bump)
-    return () => { unsubTrial(); unsubPres() }
-  }, [])
-  const trialEnabled = isConversationalTrialEnabled({ prefEnabled: prefTrialEnabled })
   const primaryTargetRaw = sendTargets[0] || null
   const primaryAgent = useMemo(() => {
     if (!primaryTargetRaw) return null
@@ -3860,12 +3838,6 @@ function FleetChatInner({
     if (primaryAgentId) ids.add(primaryAgentId)
     return ids
   }, [agentById, agents, primaryAgentId, sendTargets])
-  const presentation: ChatPresentation = resolveChatPresentation({
-    surface,
-    trialEnabled,
-    agentId: primaryAgentId,
-    panelKey: String(shape.id),
-  })
   const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
   const visitKey = sendTargets.length === 1 ? primaryAgentId : filterKey
   const conversationKey = JSON.stringify([surface, visitKey])
@@ -3874,10 +3846,11 @@ function FleetChatInner({
   // On a fresh visit only the choice for that person survives.
   const [visitFocus, setVisitFocus] = useState<FocusSalience>()
   const initialFocus = standalone ? visitFocus ?? newChatRoomyFocus() : shape.meta?.roomyDefault
+  const [focusRevision, setFocusRevision] = useState(0)
+  useEffect(() => subscribeRoomyFocus(() => setFocusRevision(value => value + 1)), [])
   const roomyFocus = useMemo(() => roomy ? getRoomyFocus({
     panel: panelKey, conversation: conversationKey, initial: initialFocus,
-  }) : null, [roomy, panelKey, conversationKey, initialFocus, convStoreTick])
-  const isConversational = !roomy && surface === 'index' && trialEnabled && presentation === 'conversational'
+  }) : null, [roomy, panelKey, conversationKey, initialFocus, focusRevision])
   useEffect(() => {
     if (!roomy) return
     activeConversationalChatCount += 1
@@ -3889,7 +3862,6 @@ function FleetChatInner({
       }
     }
   }, [roomy])
-  const [convDetailsOpen, setConvDetailsOpen] = useState(false)
   const [convCreatingChat, setConvCreatingChat] = useState(false)
   const [convNewChatError, setConvNewChatError] = useState<string | null>(null)
   const [convPendingMint, setConvPendingMint] = useState<PendingFreshMint | null>(null)
@@ -4243,13 +4215,13 @@ function FleetChatInner({
     activityGroupCache.current.clear()
   }
 
-  const { chatMessages: messages, conversationalDetails, convHasRunningTool } = useMemo(() => {
+  const messages = useMemo(() => {
     const chatSortTimer = probe.start('chat', 'chat-sort')
     const visible = visibleChatEvents(events, viewerIsHuman)
       .filter((m: any) => {
         const t = m.type
-        if (!roomyFocus && !isConversational && quietDmTraffic && quietTrafficHidesEvent(m)) return false
-        if (!roomyFocus && !isConversational && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
+        if (!roomyFocus && quietDmTraffic && quietTrafficHidesEvent(m)) return false
+        if (!roomyFocus && chatOnlyDmTraffic && chatOnlyTrafficHidesEvent(m)) return false
         return t === 'chat' || t === 'delegate' || t === 'task_done' || t === 'report' || t === 'activity' || t === 'kill-session' || t === 'interrupt' || t === 'terminal_attention' || t === 'terminal_card' || t === 'plan_approval' || t === 'timer'
       })
       .filter((m: any) => !m._timer) // skip legacy timer-expired messages (fired→_timerFired and cancelled→_timerCancelled still render)
@@ -4269,45 +4241,11 @@ function FleetChatInner({
       filterKey,
       bufferKey: chatEventBufferKey,
     })
-    const reconciled = reconcileTaskAndReportCards(foldToolCompletions(projectViewResults(sorted)), {
+    return reconcileTaskAndReportCards(foldToolCompletions(projectViewResults(sorted)), {
       tasks: ctxTasks,
       agents: ctxAgents,
     })
-    if (!isConversational) {
-      return { chatMessages: reconciled, conversationalDetails: [] as ConversationalDetailItem[], convHasRunningTool: false }
-    }
-    const humanId = getHumanId()
-    const { primary, details } = partitionConversationalEvents(
-      reconciled,
-      activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null,
-      humanId,
-    )
-    let hasRunningTool = false
-    const mappedDetails: ConversationalDetailItem[] = details.map((ev: any, idx: number) => {
-      const meta = typeof ev?.metadata === 'string' ? (() => { try { return JSON.parse(ev.metadata) } catch { /* ignore malformed metadata */ return null } })() : ev?.metadata
-      const status = String(ev?._toolStatus || meta?.status || '').toLowerCase()
-      if (ev?.type === 'activity' && status === 'started') hasRunningTool = true
-      const label = String(ev?._toolName || ev?._tool || meta?.tool || (ev?._isText ? 'note' : ev?.type) || 'step')
-      const rawText = String(
-        ev?._text
-        || ev?._toolArg
-        || ev?._toolInput?.command
-        || ev?._toolInput?.file_path
-        || meta?.arg
-        || meta?.summary
-        || ev?.text
-        || label,
-      ).replace(/\s+/g, ' ').trim()
-      const ts = ev?.timestamp ? new Date(ev.timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''
-      return {
-        key: String(ev?._dbId || ev?._tempId || `${ev?.timestamp || idx}:${idx}`),
-        label,
-        text: rawText.slice(0, 140),
-        time: ts,
-      }
-    })
-    return { chatMessages: primary, conversationalDetails: mappedDetails, convHasRunningTool: hasRunningTool }
-  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, isConversational, activeConversationalParticipantIds, roomyFocus])
+  }, [events, quietDmTraffic, chatOnlyDmTraffic, viewerIsHuman, ctxTasks, ctxAgents, roomyFocus])
   // Keep a quiet reply on screen if work resumes. Only remember answers
   // still in this chat's window, and only for this visit.
   const visit = useMemo(() => ({
@@ -7790,7 +7728,7 @@ function FleetChatInner({
     }
   }, [])
 
-  // --- Conversational actions: New Chat, Switch Presentation ---
+  // Roomy chat actions
   // The placeholder follows Send, even when the reading filter names somebody else.
   const roomyRecipients = roomy ? sendTargets.map(target => {
     const agent = agentById.get(target)
@@ -7897,7 +7835,6 @@ function FleetChatInner({
       )
       if (!result.ok) throw new Error(result.error)
       setConvPendingMint({ id: result.id, name: result.name, mintedAt: Date.now() })
-      setChatPresentationOverride({ surface, presentation: 'conversational', agentId: result.id, panelKey: String(shape.id) })
       pendingFilterVoiceClaimRef.current = true
       if (panelKey) setRoomyFocus(panelKey, null)
       else setVisitFocus(undefined)
@@ -7915,19 +7852,7 @@ function FleetChatInner({
     } finally {
       setConvCreatingChat(false)
     }
-  }, [agents, convCreatingChat, editor, panelKey, onSelectConversationalAgent, shape.id, shape.type, surface])
-
-  const convBusyStatus = useMemo<{ isBusy: boolean; label: string | null }>(() => {
-    const relevantIds = activeConversationalParticipantIds.size > 0 ? activeConversationalParticipantIds : null
-    for (const [id] of thinkingAgents) {
-      if (!relevantIds || relevantIds.has(id)) return { isBusy: true, label: 'Thinking…' }
-    }
-    for (const [id] of compactingAgents) {
-      if (!relevantIds || relevantIds.has(id)) return { isBusy: true, label: 'Compacting context…' }
-    }
-    if (convHasRunningTool) return { isBusy: true, label: 'Working…' }
-    return { isBusy: false, label: null }
-  }, [thinkingAgents, compactingAgents, activeConversationalParticipantIds, convHasRunningTool])
+  }, [agents, convCreatingChat, editor, panelKey, onSelectConversationalAgent, shape.id, shape.type])
 
   const toggleComposerClear = () => {
     const ta = inputRef.current as HTMLTextAreaElement | null
@@ -9140,7 +9065,6 @@ function FleetChatInner({
         }}
         onContextMenu={allowNativeLinkContextMenu}
         className={`fleet-shape fleet-chat-shape${miniChatClassName(shape)}${highlighterActive ? ' fleet-highlight-mode' : ''}${roomy ? ` fleet-chat-shape--roomy${displayed.twoPeople ? ' fleet-chat-shape--two-people' : ''}` : ''}`}
-        data-chat-presentation={presentation}
         data-focus={roomyFocus ?? undefined}
         style={{
           ...fleetStyleVars,
@@ -9284,7 +9208,6 @@ function FleetChatInner({
                     </div>
                   </div>
                 ) : item?._empty ? (
-                  (isConversational && !isImpossibleFilter && !emptyAfterFailedRead && emptyState?.status !== 'loading' && emptyState?.status !== 'limit') ? null : (
                   <div
                     style={{
                       padding: '20px 8px',
@@ -9302,9 +9225,7 @@ function FleetChatInner({
                       : emptyAfterFailedRead ? 'Could not load messages'
                       : filter.length > 0 ? 'No messages' : 'No filter set'}
                   </div>
-                  )
                 ) : item?._status ? (
-                  isConversational ? null : (
                   <ThinkingStatus
                     usage={deadTargetAgent ? null : usage}
                     thinkingAgents={thinkingAgents}
@@ -9318,7 +9239,6 @@ function FleetChatInner({
                     suggestions={suggestionsPending}
                     voiceStatus={voiceStatus}
                   />
-                  )
                 ) : (
                   <ChatMessageRow
                     html={item.html || ''}
@@ -9356,17 +9276,6 @@ function FleetChatInner({
             </button>
           )}
         </div>
-
-        {isConversational && (
-          <ConversationalActivityBar
-            statusLabel={convBusyStatus.label}
-            isBusy={convBusyStatus.isBusy}
-            details={conversationalDetails}
-            detailsOpen={convDetailsOpen}
-            onToggleDetails={() => setConvDetailsOpen(v => !v)}
-            onStop={() => runInterruptTierRef.current(2, 'rail')}
-          />
-        )}
 
         {/* Input — outside scroll container, flex sibling with flexShrink:0 */}
         <div
@@ -9458,7 +9367,7 @@ function FleetChatInner({
               {reanimateStatus?.message && <span className="fleet-dead-reanimate-status">{reanimateStatus.message}</span>}
             </div>
           )}
-          {!deadTargetAgent && (isConversational || roomy) && usage?.notice}
+          {!deadTargetAgent && roomy && usage?.notice}
           <input
             ref={imageFileInputRef}
             type="file"
@@ -9996,7 +9905,6 @@ export function FleetChatMounted({
   browseSidebarOpen,
   onToggleBrowseSidebar,
   onJumpToProjects,
-  onExitTrial,
   onSelectConversationalAgent,
 }: FleetChatMountedProps) {
   const editor = useEditor()
@@ -10032,7 +9940,6 @@ export function FleetChatMounted({
       browseSidebarOpen={browseSidebarOpen}
       onToggleBrowseSidebar={onToggleBrowseSidebar}
       onJumpToProjects={onJumpToProjects}
-      onExitTrial={onExitTrial}
       onSelectConversationalAgent={onSelectConversationalAgent}
       showUnreadRail={showUnreadRail}
     />
