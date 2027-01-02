@@ -45,7 +45,7 @@ const SHIPPED_PATHS = [
   'server/lib', 'server/routes', 'server/unified-server.mjs',
   'server/classroom-server.mjs', 'server/classroom-app.mjs',
   'server/build-info.json',
-  'shared', 'packages/paper-export', 'scripts', 'config/deployments',
+  'shared', 'packages/paper-export', 'packages/tlda-notebook', 'scripts', 'config/deployments',
   'agent-launch', 'agent-runtime', 'daemon', 'migrations', 'cli/lib',
   'bin/build-worker.mjs', 'bin/reclaim-build-caches.mjs', 'dist',
   'mcp-server/lib/document-reader.mjs',
@@ -56,6 +56,7 @@ const SHIPPED_PATHS = [
   'mcp-server/lib/tool-output.mjs', 'mcp-server/lib/harness-adapters.mjs', 'mcp-server/format-annotation.mjs', 'mcp-server/viewing-hint.mjs',
   'src/fleet/thread-markdown.mjs', 'src/fleet/chat-card-markdown.mjs', 'src/fleet/build-failure-retention.mjs', 'src/fleet/identity-persistence.mjs',
   'extensions/tlda-classroom-positron/src/classroom-upload.js',
+  'extensions/tlda-classroom-positron/src/merge-answers.cjs',
 ]
 
 const BUILTINS = new Set([...builtinModules, ...builtinModules.map(name => `node:${name}`)])

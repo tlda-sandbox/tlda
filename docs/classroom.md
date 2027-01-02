@@ -40,7 +40,9 @@ string.
 
 ## Submissions and marking
 
-The student's plugin builds the markable page before submission. Pic receives the
+The student's plugin builds the markable page before submission. On the website
+the student's browser does: it puts the answers, with the results of code run
+there, into the homework page as posted. Pic receives the
 submitted files and metadata; server-side rendering is not part of that contract.
 That contract does not require assignment registration to store a submitted file.
 

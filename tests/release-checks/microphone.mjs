@@ -87,6 +87,10 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   const startup = 'the front page during a silent start'
   const twoParts = 'the front page over two recordings'
   if (touch) for (const place of [startup, slowStart, twoParts]) places.push([place, '/?name=reader', true])
+  const byButton = 'the front page for three messages with Send'
+  const byWord = 'the front page for three messages with the send word'
+  const acrossSend = 'the front page for three messages with words during Send'
+  for (const place of [byButton, byWord, acrossSend]) places.push([place, '/?name=reader', true])
   const reconnect = 'the front page after Fleet reconnects'
   if (touch) for (const roomy of [false, true]) places.push([reconnect, '/?name=reader', roomy])
   const switchChat = 'the front page while switching chats'
@@ -102,7 +106,11 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     await addMicrophone(context)
     const page = await context.newPage()
     page.setDefaultTimeout(15_000)
-    const speech = await addSpeechService(page)
+    // Speak the default word on the phone and a configured alternative elsewhere.
+    const sendWord = screen === 'iphone' ? 'send' : 'yarrows'
+    const speech = await addSpeechService(page, {
+      vocabulary: place === byWord ? VOCABULARY.map(word => word === 'yarrows' ? sendWord : word) : VOCABULARY,
+    })
     const press = async locator => { if (touch) await locator.tap(); else await locator.click() }
     try {
       if (place === reconnect) {
@@ -123,6 +131,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await people.otherWorks({ said: 'How are the bees?', wrote: 'Counting the hives', ran: 'ls hives' })
         await people.helperSays('Ready for a slow reply')
       }
+      if (place === byWord && sendWord !== 'send') await saveSettings(server, READER.id, { 'voice-submit-words': 'yarrows' })
+      if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
       await page.goto(`${origin}${address}`)
       await page.waitForFunction(() => document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
       await sleep(4000)
@@ -158,7 +168,59 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           return open.call(devices, options)
         }
       })
-      if (place === reconnect) {
+      if (place === byButton || place === byWord || place === acrossSend) {
+        const start = await people.helperSays('What goes into each bed?')
+        const send = page.locator(panel + ' .conv-send-btn')
+        const key = await field.getAttribute('data-composer-draft-key')
+        const messages = [['apples', 'baskets'], ['carrots', place === byWord ? 'baskets' : 'daisies'], ['ferns', 'grapes']]
+        const problems = []
+        await field.fill('')
+        await press(mic)
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(800)
+        for (const [i, words] of messages.entries()) {
+          if (place === acrossSend && i === 0) {
+            // Hold the recognizer's first reply over the tap. The next word
+            // is spoken while the button is busy, still on the same input.
+            const release = speech.holdReplies()
+            try {
+              await speech.say(words)
+              await press(send)
+              if (await send.getAttribute('aria-busy') !== 'true') throw new Error('missed the pending send')
+              await speech.say([messages[1][0]])
+              await sleep(550)
+            } finally {
+              release()
+            }
+          } else {
+            const rest = place === acrossSend && i === 1 ? words.slice(1) : words
+            // Put the repeated noun and its command inside the 1.5 s echo window.
+            const timing = place === byWord && i === 1 ? { wordMs: 120, gapMs: 50 } : undefined
+            await speech.say(place === byWord ? [...rest, sendWord] : rest, timing)
+            if (place !== byWord) await press(send)
+          }
+          if (!await until(async () => (await people.storedFromReader(words[0])).some(row => row.id > start), 5500)) {
+            problems.push(`no message for “${words.join(' ')}”`)
+            break
+          }
+          if (!speech.connected() || await mic.getAttribute('aria-pressed') !== 'true') {
+            problems.push(`recording stopped after “${words.join(' ')}”`)
+            break
+          }
+          if (await field.inputValue() || await field.getAttribute('data-composer-draft-key') !== key) {
+            problems.push('Send did not leave the same box empty')
+          }
+        }
+        const end = await people.helperSays('All beds checked')
+        const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
+        const sent = events.filter(e => e.id > start && e.id < end)
+        if (!events.some(e => e.id === end) || sent.length !== messages.length ||
+            sent.some((e, i) => e.from !== READER.id || e.recipients?.length !== 1 ||
+              e.recipients[0] !== HELPER.id || e.text.toLowerCase() !== messages[i].join(' '))) {
+          problems.push(`expected three messages to ${HELPER.name}, got ${JSON.stringify(sent.map(e => [e.from, e.recipients, e.text]))}`)
+        }
+        outcome.places.push({ where: 'three sends on one recording', problems, ok: !problems.length })
+      } else if (place === reconnect) {
         const errors = []
         const chat = page.locator(panel)
         const phrase = VOCABULARY.slice(0, 16)
@@ -309,6 +371,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           await check.waitFor()
           await press(chat.locator('.conv-send-btn'))
           await until(async () => (await people.storedFromReader(words[1])).length > 0)
+          await press(chat.getByRole('button', { name: 'Cancel dictation' }))
           const end = await people.helperSays('Both parts checked')
           const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
           const sent = events.filter(e => e.id > start && e.id < end)
@@ -340,9 +403,10 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         const chat = page.locator(panel)
         const checkRecipient = async who => {
           if (!roomy) return
-          const label = chat.locator('.conv-picker-trigger .conv-recipient-name')
-          const shown = await label.isVisible() ? (await label.innerText()).trim() : ''
-          if (shown !== who.name) errors.push(`Send to ${who.name} showed “${shown}”`)
+          const button = chat.locator('.conv-picker-trigger')
+          if (await button.textContent()) errors.push('A name appeared on the conversation button')
+          const placeholder = await field.getAttribute('placeholder')
+          if (placeholder !== 'Message ' + who.name) errors.push(`Send to ${who.name} had placeholder “${placeholder}”`)
         }
         await checkRecipient(HELPER)
         const send = chat.locator('.conv-send-btn, .fleet-chat-send-hint').first()
@@ -422,7 +486,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ...touch ? [] : [['Enter', () => page.keyboard.press('Enter')]]]
           for (const [i, [way, send]] of ways.entries()) {
             await field.fill(''); await sleep(400)
-            await press(mic); await sleep(900)
+            if (await mic.getAttribute('aria-pressed') !== 'true') await press(mic)
+            await sleep(900)
             await speech.say([word(10 + i)])
             if (way === 'Enter') await field.focus()
             await send()
@@ -438,6 +503,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       : null)
     report.step(outcome)
     await context.close()
+    if (place === byWord && sendWord !== 'send') await saveSettings(server, READER.id, { 'voice-submit-words': 'send, send it, sent' })
+    if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 1500 })
   }
   await drawChats(server, READER.id, null)
 }

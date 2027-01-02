@@ -336,7 +336,11 @@ if [ "$TLDA_SERVER_ENTRY" = "classroom" ]; then
     import { loadServerConfig } from "../shared/config.mjs";
     process.stdout.write(loadServerConfig().classroomPasskeyDeployment || "");
   ')" || exit 1
-  export TLDA_CLASSROOM_READER_URLS TLDA_CLASSROOM_PASSKEY_DEPLOYMENT
+  TLDA_CLASSROOM_PASSKEY_DOMAIN="$(node --input-type=module -e '
+    import { loadServerConfig } from "../shared/config.mjs";
+    process.stdout.write(loadServerConfig().classroomPasskeyDomain || "");
+  ')" || exit 1
+  export TLDA_CLASSROOM_READER_URLS TLDA_CLASSROOM_PASSKEY_DEPLOYMENT TLDA_CLASSROOM_PASSKEY_DOMAIN
   exec node --import tsx classroom-server.mjs --i-am-tlda-cli
 fi
 exec node --import tsx unified-server.mjs --i-am-tlda-cli

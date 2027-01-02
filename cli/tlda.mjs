@@ -162,7 +162,7 @@ const PROJECT_COMMANDS = [
   ['printed', 'Printed pages, section lengths and the PDF'],
   ['list', 'List projects'],
   ['rename', 'Rename a project, its display title, or its linked directory'],
-  ['share', 'Print a shareable read-only URL'],
+  ['share', 'Print a shareable URL. Whoever has it can edit'],
   ['delete', 'Delete a project'],
   ['strays', 'List projects agents made that nobody uses, and archive or remove them'],
   ['scratch', 'Publish a scratch .md'],
@@ -177,6 +177,11 @@ const CLASSROOM_COMMANDS = [
   ['setup', 'Create/update a course and assignment, then freeze the handout'],
   ['login', 'Print a fresh instructor login link for an existing course'],
   ['repair', 'Print a 7-day link that gets a locked-out student back in'],
+  ['open', 'Open a class for a new term and print its instructor\'s sign-in link'],
+  ['homework', 'Set a homework\'s title and due date in a class'],
+  ['try', 'Take a homework\'s ZIP through everything a student does with it, and say if it is ready'],
+  ['schedule', 'List a term\'s homeworks, so the graders\u2019 page says which have no place yet'],
+  ['end', 'Sign a finished class\'s students out for good, keeping their work'],
   ['assignments', 'List a course\'s assignments and whether each can be marked'],
   ['attach', 'Point an assignment at an already-built solutions project, so it can be marked'],
   ['new', 'Start a deck, chapter or homework as its own project, bound to the schedule'],
@@ -300,7 +305,7 @@ tlda project remote preflight <overleaf-remote> [--project <name>]
   watch:   'tlda daemon [start|restart|stop|status|log|run|install|uninstall]\n\n  Control the per-machine fleet-daemon (bin/fleet-daemon.mjs).\n  The daemon watches Claude Code session JSONLs and project source\n  dirs locally, pushing events to the tlda server over WebSocket.',
   'watch-all': 'tlda daemon [start|restart|stop|status|log|run|install|uninstall]\n\n  Alias for `tlda daemon start/restart/stop/status/log/run` — runs the\n  per-machine fleet-daemon (bin/fleet-daemon.mjs), which watches\n  every project source dir AND every Claude Code session JSONL\n  on this machine and pushes events to the tlda server over WebSocket.',
   open:    'tlda project open [name]\n\n  Open the viewer in the default browser (RW token = presenter permission).',
-  share:   'tlda project share [name|.]\n\n  Print a reachable viewer URL with the read-only token.\n    (no arg)  share the index page (root /)\n    .         share the project inferred from the current directory\n    <name>    share that specific project\n  Uses the configured remote server when active, otherwise Funnel/Tailscale/LAN.\n  Does not print localhost as a share URL for users on another machine.\n  Recipients can annotate but cannot present.',
+  share:   'tlda project share [name|.]\n\n  Print a reachable viewer URL that signs in whoever opens it.\n  Whoever has the link can edit, so give it only to people who may.\n    (no arg)  share the index page (root /)\n    .         share the project inferred from the current directory\n    <name>    share that specific project\n  Uses the configured remote server when active, otherwise Funnel/Tailscale/LAN.\n  Does not print localhost as a share URL for users on another machine.\n',
   status:  'tlda project status [name]\n\n  Show build status for a project.',
   printed: 'tlda project printed [name] [--file supplement.tex] [--revision <build>]\n\n  Report the printed pages, section lengths, and PDF address of a built revision. Defaults to the newest built revision.',
   errors:  'tlda project errors [name] [--wait] [--revision <sha>] [--timeout <seconds>]\n\n  Report the last build of the project (LaTeX, Quarto or Markdown): its revision,\n  status, errors and warnings.\n  With --wait (-w), blocks until the current build finishes.\n  With --revision <sha>, waits for a finished build of that source revision (or of a\n  later one that contains it, when the bound checkout can tell), so an edit you just\n  saved is not answered with the previous build. --timeout bounds the wait (default 900 s).',
@@ -351,7 +356,7 @@ const VALUE_FLAGS = new Set([
   'homework-root', 'homework', 'project-prefix', 'quarto-bin',
   'handout-generator', 'support-file', 'extension', 'work-dir',
   'to', 'subdir', 'url', 'accepted-revision', 'tree', 'onto', 'approval',
-  'evidence-dir', 'days', 'made-by',
+  'evidence-dir', 'days', 'made-by', 'file',
   // The preview destination's. A flag that is not here returns `true` rather
   // than its value, silently -- `--to-preview tlda-pic` gave `previewApp ===
   // true` and the first thing to actually USE the value threw
@@ -5324,6 +5329,61 @@ async function cmdClassroomRepair() {
   console.log(`  ${result.repairUrl}`)
 }
 
+// A term, on a Classroom server that holds no projects: the class and its
+// instructor, then each homework by name and due date, then its end.
+// `classroom setup` does the first two together with rendering the homework,
+// on a server that also builds.
+async function cmdClassroomOpen() {
+  const usage = 'Usage: tlda classroom open --course <id> --course-title "Title" --instructor-login <login> --instructor-preferred-name "Name" --instructor-token-out <new-private-path>'
+  if (hasFlag('help')) { console.log(usage); return }
+  const [courseId, title, login, preferredName, tokenOut] = ['course', 'course-title', 'instructor-login', 'instructor-preferred-name', 'instructor-token-out'].map(name => getFlag(name))
+  if (!courseId || !title || !login || !preferredName || !tokenOut) { console.error(usage); process.exit(1) }
+  const fd = openSync(resolve(tokenOut), 'wx', 0o600)
+  let token
+  try {
+    ({ token } = await api('POST', '/api/classroom/courses', { id: courseId, title, preferredName, instructorDisplayName: preferredName, instructorUniversityLogin: login }))
+    if (token) writeFileSync(fd, `${token}\n`)
+  } finally { closeSync(fd); if (!token) unlinkSync(resolve(tokenOut)) }
+  if (!token) throw new Error(`Class ${courseId} already has an instructor, so nobody new was made. To sign them in: tlda classroom login --course ${courseId}`)
+  const { handoffUrl, expiresAt } = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/instructor-handoff`, {}, { headers: { 'x-tlda-student-token': token } })
+  console.log(`Opened ${title} (${courseId}). Students can join it now.`)
+  console.log(`The instructor's credential is in ${resolve(tokenOut)}; 'tlda classroom homework' needs it.`)
+  console.log(`${preferredName} signs in here. Single use; expires ${expiresAt}.\n  ${handoffUrl}`)
+}
+
+async function cmdClassroomHomework() {
+  const usage = 'Usage: tlda classroom homework --course <id> --assignment <id> --assignment-title "Title" --due 2027-01-21T23:59:00-05:00 --instructor-token-file <path>'
+  if (hasFlag('help')) { console.log(usage); return }
+  const [courseId, id, title, dueAt, tokenFile] = ['course', 'assignment', 'assignment-title', 'due', 'instructor-token-file'].map(name => getFlag(name))
+  if (!courseId || !id || !title || !dueAt || !tokenFile) { console.error(usage); process.exit(1) }
+  const headers = { 'x-tlda-student-token': readFileSync(resolve(tokenFile), 'utf8').trim() }
+  const { assignments } = await api('GET', `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments`, undefined, { headers })
+  // Everything already recorded about it is kept: only its title and due date are set here.
+  const row = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments`, { ...assignments.find(item => item.id === id), id, title, dueAt }, { headers })
+  console.log(`${row.id}: ${row.title}, due ${new Date(row.dueAt).toLocaleString('en-US', { dateStyle: 'full', timeStyle: 'long' })}`)
+}
+
+async function cmdClassroomSchedule() {
+  const usage = 'Usage: tlda classroom schedule --course <id> --file <homeworks.json> --instructor-token-file <path>\n\n  The file lists every homework of the term, by the name its .qmd carries:\n  [{ "id": "spring27-conditioning", "title": "Homework 1", "outAt": "2027-01-14T10:00:00-05:00", "dueAt": "2027-01-21T23:59:00-05:00" }]\n  From a week before one goes out, the graders\u2019 page says if it still has no place on the class server.'
+  if (hasFlag('help')) { console.log(usage); return }
+  const [courseId, file, tokenFile] = ['course', 'file', 'instructor-token-file'].map(name => getFlag(name))
+  if (!courseId || !file || !tokenFile) { console.error(usage); process.exit(1) }
+  const homeworks = JSON.parse(readFileSync(resolve(file), 'utf8'))
+  const { withoutPlace } = await api('PUT', `/api/classroom/courses/${encodeURIComponent(courseId)}/schedule`, { homeworks }, { headers: { 'x-tlda-student-token': readFileSync(resolve(tokenFile), 'utf8').trim() } })
+  console.log(`${homeworks.length} homeworks on the schedule of ${courseId}.`)
+  for (const item of withoutPlace) console.log(`No place yet: ${item.id} (${item.title}), out ${new Date(item.outAt).toLocaleString()}`)
+}
+
+async function cmdClassroomEnd() {
+  const usage = 'Usage: tlda classroom end --course <id> --confirm\n\n  Signs every student of a finished class out for good and closes it to new ones.\n  Students, hand-ins and marks stay, and instructors stay signed in.'
+  if (hasFlag('help')) { console.log(usage); return }
+  const courseId = getFlag('course')
+  if (!courseId || !hasFlag('confirm')) { console.error(usage); process.exit(1) }
+  const done = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/end-student-sign-ins`, {})
+  console.log(`Ended ${courseId}: ${done.students} students signed out, ${done.passkeys} passkeys and ${done.devices} devices and links cancelled.`)
+  console.log(`Kept: every student, and all ${done.submissionsKept} hand-ins with their marks.`)
+}
+
 async function cmdClassroomAssignments() {
   if (hasFlag('help')) {
     console.log('Usage: tlda classroom assignments --course <id>')
@@ -5377,6 +5437,11 @@ ${formatCommandRows(CLASSROOM_COMMANDS)}`)
     case 'setup': await cmdClassroomSetup(); break
     case 'login': await cmdClassroomLogin(); break
     case 'repair': await cmdClassroomRepair(); break
+    case 'open': await cmdClassroomOpen(); break
+    case 'homework': await cmdClassroomHomework(); break
+    case 'schedule': await cmdClassroomSchedule(); break
+    case 'end': await cmdClassroomEnd(); break
+    case 'try': process.exitCode = await (await import('./lib/classroom-try.mjs')).runTry(args.slice(args.indexOf('try') + 1)); break
     case 'assignments': await cmdClassroomAssignments(); break
     case 'attach': await cmdClassroomAttach(); break
     case 'new': await cmdClassroomNew(); break

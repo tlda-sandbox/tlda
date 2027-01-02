@@ -3,6 +3,7 @@ import crypto from 'crypto'
 import os from 'os'
 import path from 'path'
 import fs from 'fs'
+import { solutionsOpenAt } from './classroom-solution-opening.mjs'
 
 const DEFAULT_DB = process.env.TLDA_CLASSROOM_DB
   || (process.env.TLDA_FLEET_DB ? path.join(path.dirname(process.env.TLDA_FLEET_DB), 'classroom.db') : null)
@@ -13,6 +14,14 @@ const STUDENT_LAYER_SCOPES = new Set(['student', 'common'])
 export function hashEnrollmentToken(token) {
   return crypto.createHash('sha256').update(String(token)).digest('hex')
 }
+
+// An instructor's passkeys are for one class; a student's are the person's, whichever class they were made in.
+const PASSKEYS_OF_ONE = `principal_type=@principalType AND (
+  (principal_id=@principalId AND course_id=@courseId)
+  OR (principal_type='student' AND principal_id IN (SELECT id FROM students WHERE COALESCE(person_id,id)=(SELECT COALESCE(person_id,id) FROM students WHERE id=@principalId))))`
+
+/** Handed in after the homework was due. A homework with no recorded deadline has nothing to be late for. */
+const isLate = (assignment, submittedAt) => Boolean(assignment.dueAt) && Date.parse(submittedAt) > Date.parse(assignment.dueAt)
 
 export class ClassroomStore {
   constructor(dbPath = DEFAULT_DB) {
@@ -220,9 +229,56 @@ export class ClassroomStore {
     if (!submissionColumns.has('title')) this.db.exec('ALTER TABLE submissions ADD COLUMN title TEXT')
     if (!submissionColumns.has('archive_file')) this.db.exec('ALTER TABLE submissions ADD COLUMN archive_file TEXT')
     this.#removeAssignmentRegistrationRequirement()
+    // Every hand-in, one row each, written once and never changed: the receipt.
+    // `submissions` holds the one being marked and is replaced by the next.
+    this.db.exec(`CREATE TABLE IF NOT EXISTS hand_ins (
+        archive_file TEXT PRIMARY KEY,
+        assignment_id TEXT NOT NULL,
+        student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        content_ref TEXT NOT NULL, submitted_at TEXT NOT NULL,
+        page_path TEXT, title TEXT, sha256 TEXT, build_failed INTEGER NOT NULL DEFAULT 0,
+        -- Taken although something about it was odd: what, in words, until an
+        -- instructor says where it belongs. 'sorted_into' is the row that made.
+        problem TEXT, sorted_at TEXT, sorted_into TEXT,
+        -- When the student pressed Submit, by their own computer's clock, if that was earlier.
+        pressed_at TEXT
+      );
+      -- Which press of the button made each one, or found it here already: a
+      -- press sent again after a lost answer gets the same answer. 'began_at' is
+      -- when it first began to arrive, which decides which work is the newest.
+      CREATE TABLE IF NOT EXISTS hand_in_presses (
+        press TEXT NOT NULL, student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+        archive_file TEXT NOT NULL, began_at TEXT NOT NULL, PRIMARY KEY (student_id, press)
+      );
+      CREATE INDEX IF NOT EXISTS idx_hand_ins_student ON hand_ins(assignment_id, student_id, submitted_at);
+      INSERT OR IGNORE INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title)
+        SELECT archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title FROM submissions WHERE archive_file IS NOT NULL`)
+    // Nothing here ever deletes a hand-in, so the database refuses to: not for a
+    // script or a person at a prompt either, and not by way of a student or a
+    // class. The table rebuild above drops whole tables, which this does not see.
+    for (const table of ['submissions', 'hand_ins']) {
+      this.db.exec(`CREATE TRIGGER IF NOT EXISTS keep_${table} BEFORE DELETE ON ${table}
+        BEGIN SELECT RAISE(ABORT, 'A hand-in is never deleted. Nothing was changed.'); END`)
+    }
+    const deviceColumns = new Set(this.db.pragma('table_info(student_device_credentials)').map(column => column.name))
+    if (!deviceColumns.has('challenge')) this.db.exec('ALTER TABLE student_device_credentials ADD COLUMN challenge TEXT')
     const studentColumns = new Set(this.db.pragma('table_info(students)').map(column => column.name))
     if (!studentColumns.has('preferred_name')) this.db.exec('ALTER TABLE students ADD COLUMN preferred_name TEXT')
     if (!studentColumns.has('pronouns')) this.db.exec('ALTER TABLE students ADD COLUMN pronouns TEXT')
+    // One person can be a student in several classes: the same value on each
+    // of their rows, and one passkey for all of them.
+    // Somebody made up to try a homework before a class gets it: never listed, counted or exported.
+    if (!studentColumns.has('made_up')) this.db.exec('ALTER TABLE students ADD COLUMN made_up INTEGER NOT NULL DEFAULT 0')
+    if (!studentColumns.has('person_id')) this.db.exec('ALTER TABLE students ADD COLUMN person_id TEXT')
+    if (!this.db.pragma('table_info(courses)').some(column => column.name === 'closed')) this.db.exec('ALTER TABLE courses ADD COLUMN closed INTEGER NOT NULL DEFAULT 0')
+    this.db.exec(`CREATE TABLE IF NOT EXISTS class_list (
+      course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      email TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY (course_id, email)
+    )`)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS class_schedule (
+      course_id TEXT NOT NULL REFERENCES courses(id) ON DELETE CASCADE,
+      id TEXT NOT NULL, title TEXT NOT NULL, out_at TEXT NOT NULL, due_at TEXT NOT NULL, PRIMARY KEY (course_id, id)
+    )`)
     // Student IDs include the university login. Give shared names a separate
     // address which can safely be passed to another member of the class.
     if (!studentColumns.has('profile_id')) this.db.exec('ALTER TABLE students ADD COLUMN profile_id TEXT')
@@ -387,12 +443,74 @@ export class ClassroomStore {
     return this.getStudent(id)
   }
 
-  registerStudent({ courseId, preferredName, pronouns = null, universityLogin, enrollmentToken }) {
+  registerStudent({ courseId, preferredName, pronouns = null, universityLogin, enrollmentToken, personId = crypto.randomUUID(), madeUp = false }) {
     const id = `${courseId}:${universityLogin}`
     const tokenHash = hashEnrollmentToken(enrollmentToken)
-    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login,profile_id)
-      VALUES (?,?,?,?,?,?,1,?,lower(hex(randomblob(16))))`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin)
+    this.db.prepare(`INSERT INTO students(id,course_id,display_name,preferred_name,pronouns,enrollment_token_hash,active,university_login,person_id,made_up,profile_id)
+      VALUES (?,?,?,?,?,?,1,?,?,?,lower(hex(randomblob(16))))`).run(id, courseId, preferredName, preferredName, pronouns || null, tokenHash, universityLogin, personId, madeUp ? 1 : 0)
     return this.getStudent(id)
+  }
+
+  /** The classes somebody can join now, for a page anybody may read: names only. */
+  openCourses() { return this.db.prepare('SELECT id, title FROM courses WHERE closed=0 ORDER BY title').all() }
+
+  /** Who a student is across classes: their person, email and names. */
+  personOf(studentId) {
+    return this.db.prepare(`SELECT COALESCE(person_id,id) AS personId, university_login AS universityLogin, COALESCE(preferred_name,display_name) AS preferredName, pronouns
+      FROM students WHERE id=?`).get(studentId) || null
+  }
+  studentOfPerson(personId, courseId) {
+    const row = this.db.prepare('SELECT id FROM students WHERE COALESCE(person_id,id)=? AND course_id=? AND active=1').get(personId, courseId)
+    return row ? this.getStudent(row.id) : null
+  }
+
+  /** Replace a class's list. People already in the class are not touched: the list only says who was expected. */
+  setClassList(courseId, people) {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM class_list WHERE course_id=?').run(courseId)
+      const add = this.db.prepare('INSERT OR REPLACE INTO class_list(course_id,email,name) VALUES (?,?,?)')
+      for (const { email, name } of people) add.run(courseId, email, name)
+    })()
+    return this.classList(courseId)
+  }
+  /**
+   * Replace the homeworks a class's schedule promises. It gives none of them a
+   * place here: it is what the places are checked against.
+   */
+  setSchedule(courseId, homeworks) {
+    this.db.transaction(() => {
+      this.db.prepare('DELETE FROM class_schedule WHERE course_id=?').run(courseId)
+      const add = this.db.prepare('INSERT INTO class_schedule(course_id,id,title,out_at,due_at) VALUES (?,?,?,?,?)')
+      for (const { id, title, outAt, dueAt } of homeworks) add.run(courseId, id, title, new Date(outAt).toISOString(), new Date(dueAt).toISOString())
+    })()
+    return this.withoutPlace(courseId)
+  }
+  /** Homeworks that are out, or go out within a week, and that this class has no place for. */
+  withoutPlace(courseId, now = Date.now()) {
+    return this.db.prepare(`SELECT id, title, out_at AS outAt, due_at AS dueAt FROM class_schedule s WHERE course_id=? AND out_at<=?
+      AND NOT EXISTS (SELECT 1 FROM assignments a WHERE a.id=s.id AND a.course_id=s.course_id) ORDER BY out_at`)
+      .all(courseId, new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString())
+  }
+
+  classList(courseId) { return this.db.prepare('SELECT email, name FROM class_list WHERE course_id=? ORDER BY name').all(courseId) }
+
+  /**
+   * End a class's student sign-ins, keeping every student, hand-in and mark:
+   * their browsers, editors, links and passkeys stop working, and nobody new
+   * can join. Instructors keep theirs.
+   */
+  endStudentSignIns(courseId, now = new Date().toISOString()) {
+    return this.db.transaction(() => {
+      const students = this.db.prepare('SELECT id FROM students WHERE course_id=?').all(courseId)
+      const lock = this.db.prepare('UPDATE students SET enrollment_token_hash=? WHERE id=?')
+      for (const { id } of students) lock.run(hashEnrollmentToken(crypto.randomBytes(32).toString('hex')), id)
+      const devices = this.db.prepare('DELETE FROM student_device_credentials WHERE student_id IN (SELECT id FROM students WHERE course_id=?)').run(courseId).changes
+      const passkeys = this.db.prepare(`UPDATE classroom_passkeys SET revoked_at=? WHERE principal_type='student' AND revoked_at IS NULL
+        AND principal_id IN (SELECT id FROM students WHERE course_id=?)`).run(now, courseId).changes
+      this.db.prepare('UPDATE courses SET closed=1 WHERE id=?').run(courseId)
+      const kept = this.db.prepare('SELECT COUNT(*) AS n FROM submissions WHERE student_id IN (SELECT id FROM students WHERE course_id=?)').get(courseId).n
+      return { students: students.length, devices, passkeys, submissionsKept: kept }
+    })()
   }
 
   getStudent(id) { return this.db.prepare('SELECT id, course_id AS courseId, COALESCE(preferred_name,display_name) AS displayName, preferred_name AS preferredName, pronouns, active, layer_scope AS layerScope FROM students WHERE id=?').get(id) || null }
@@ -406,7 +524,7 @@ export class ClassroomStore {
       FROM student_device_credentials dc JOIN students st ON st.id=dc.student_id
       WHERE dc.device_token_hash=? AND dc.redeemed_at IS NOT NULL AND st.active=1`).get(tokenHash) || null
   }
-  listStudents(courseId) { return this.db.prepare('SELECT id, course_id AS courseId, display_name AS displayName, university_login AS universityLogin, layer_scope AS layerScope FROM students WHERE course_id=? AND active=1 ORDER BY display_name').all(courseId) }
+  listStudents(courseId) { return this.db.prepare('SELECT id, course_id AS courseId, display_name AS displayName, university_login AS universityLogin, layer_scope AS layerScope FROM students WHERE course_id=? AND active=1 AND made_up=0 ORDER BY display_name').all(courseId) }
 
   /**
    * A redeemed browser's own credential, bound to its instructor.
@@ -497,11 +615,11 @@ export class ClassroomStore {
     return Boolean(row && row.active !== 0 && row.courseId === courseId)
   }
 
-  createDeviceTransfer({ id = crypto.randomUUID(), studentId, courseId, transferCode, createdAt = new Date().toISOString(), expiresAt }) {
+  createDeviceTransfer({ id = crypto.randomUUID(), studentId, courseId, transferCode, challenge = null, createdAt = new Date().toISOString(), expiresAt }) {
     const student = this.getStudent(studentId)
     if (!student || !student.active || student.courseId !== courseId) throw new Error('student not found in course')
-    this.db.prepare(`INSERT INTO student_device_credentials(id,student_id,transfer_code_hash,created_at,expires_at)
-      VALUES (?,?,?,?,?)`).run(id, studentId, hashEnrollmentToken(transferCode), createdAt, expiresAt)
+    this.db.prepare(`INSERT INTO student_device_credentials(id,student_id,transfer_code_hash,challenge,created_at,expires_at)
+      VALUES (?,?,?,?,?,?)`).run(id, studentId, hashEnrollmentToken(transferCode), challenge, createdAt, expiresAt)
     return { id, studentId, courseId, createdAt, expiresAt }
   }
 
@@ -563,13 +681,19 @@ export class ClassroomStore {
     })()
   }
 
-  redeemDeviceTransfer({ courseId, transferCode, enrollmentToken, now = new Date().toISOString() }) {
+  /**
+   * `courseId` null accepts the code for whichever class it was made in. A code
+   * an editor asked for carries that editor's challenge, and only the editor
+   * that holds the matching `verifier` can use it, whoever else sees the link.
+   */
+  redeemDeviceTransfer({ courseId = null, transferCode, verifier = null, enrollmentToken, now = new Date().toISOString() }) {
     return this.db.transaction(() => {
-      const row = this.db.prepare(`SELECT dc.id,dc.student_id AS studentId,dc.expires_at AS expiresAt,dc.redeemed_at AS redeemedAt,
+      const row = this.db.prepare(`SELECT dc.id,dc.student_id AS studentId,dc.expires_at AS expiresAt,dc.redeemed_at AS redeemedAt,dc.challenge,
         st.course_id AS courseId,st.active
         FROM student_device_credentials dc JOIN students st ON st.id=dc.student_id
         WHERE dc.transfer_code_hash=?`).get(hashEnrollmentToken(transferCode))
-      if (!row || row.courseId !== courseId || !row.active) return { status: 'invalid' }
+      if (!row || (courseId !== null && row.courseId !== courseId) || !row.active) return { status: 'invalid' }
+      if (row.challenge && row.challenge !== crypto.createHash('sha256').update(String(verifier)).digest('base64url')) return { status: 'invalid' }
       if (row.redeemedAt) return { status: 'used' }
       if (new Date(row.expiresAt).getTime() <= new Date(now).getTime()) return { status: 'expired' }
       const result = this.db.prepare(`UPDATE student_device_credentials
@@ -639,8 +763,8 @@ export class ClassroomStore {
       principal_id AS principalId, credential_id AS credentialId, rp_id AS rpId,
       transports_json AS transportsJson, label, created_at AS createdAt
       FROM classroom_passkeys
-      WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL
-      ORDER BY created_at DESC`).all(courseId, principalType, principalId).map((row) => ({
+      WHERE ${PASSKEYS_OF_ONE} AND revoked_at IS NULL
+      ORDER BY created_at DESC`).all({ courseId, principalType, principalId }).map((row) => ({
       id: row.id,
       courseId: row.courseId,
       principalType: row.principalType,
@@ -655,10 +779,7 @@ export class ClassroomStore {
 
   savePasskey({ id = crypto.randomUUID(), courseId, principalType, principalId, userHandle, credentialId, rpId, publicKeyJwk, alg, signCount = 0, transports = [], label = 'Passkey', createdAt = new Date().toISOString(), maxPerPrincipal = 20 }) {
     return this.db.transaction(() => {
-      const countRow = this.db.prepare(`SELECT COUNT(*) AS count FROM classroom_passkeys
-        WHERE course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL`)
-        .get(courseId, principalType, principalId)
-      if ((countRow?.count || 0) >= maxPerPrincipal) {
+      if (this.listPasskeys({ courseId, principalType, principalId }).length >= maxPerPrincipal) {
         const err = new Error(`Passkey limit reached (maximum ${maxPerPrincipal} active passkeys per account)`)
         err.code = 'PASSKEY_LIMIT_REACHED'
         throw err
@@ -701,8 +822,9 @@ export class ClassroomStore {
       rp_id AS rpId, public_key_jwk AS publicKeyJwk, alg, sign_count AS signCount,
       transports_json AS transportsJson, label, created_at AS createdAt
       FROM classroom_passkeys
-      WHERE course_id=? AND rp_id=? AND credential_id=? AND revoked_at IS NULL`)
-      .get(courseId, rpId, credentialId)
+      WHERE (course_id=@courseId OR principal_type='student') AND rp_id=@rpId AND credential_id=@credentialId AND revoked_at IS NULL
+      ORDER BY course_id=@courseId DESC`)
+      .get({ courseId, rpId, credentialId })
     if (!row) return null
     return {
       ...row,
@@ -718,8 +840,8 @@ export class ClassroomStore {
 
   revokePasskey({ id, courseId, principalType, principalId, revokedAt = new Date().toISOString() }) {
     const result = this.db.prepare(`UPDATE classroom_passkeys
-      SET revoked_at=? WHERE id=? AND course_id=? AND principal_type=? AND principal_id=? AND revoked_at IS NULL`)
-      .run(revokedAt, id, courseId, principalType, principalId)
+      SET revoked_at=@revokedAt WHERE id=@id AND ${PASSKEYS_OF_ONE} AND revoked_at IS NULL`)
+      .run({ revokedAt, id, courseId, principalType, principalId })
     return result.changes > 0
   }
 
@@ -734,6 +856,15 @@ export class ClassroomStore {
       book_page_file=COALESCE(excluded.book_page_file,assignments.book_page_file)`)
       .run(id, courseId, title, dueAt, solutionsDocKey, solutionsVersion, templateDocKey, templateVersion, sourceDocKey, handoutDocKey, handoutFilter, solutionFilter, bookPageFile)
     return this.getAssignment(id)
+  }
+  /** Move a homework's due date, and nothing else about it. */
+  setDueDate(courseId, id, dueAt) {
+    return this.db.prepare('UPDATE assignments SET due_at=? WHERE id=? AND course_id=?').run(dueAt, id, courseId).changes ? this.getAssignment(id) : null
+  }
+  /** Take away a homework nobody has handed in. Anything typed for it stays, and is there if it is added again. */
+  removeUnusedAssignment(courseId, id) {
+    return this.db.prepare(`DELETE FROM assignments WHERE id=? AND course_id=? AND NOT EXISTS (SELECT 1 FROM submissions WHERE assignment_id=assignments.id)
+      AND NOT EXISTS (SELECT 1 FROM hand_ins WHERE assignment_id=assignments.id)`).run(id, courseId).changes > 0
   }
   getAssignment(id) { return this.db.prepare(`SELECT id,course_id AS courseId,title,due_at AS dueAt,solutions_doc_key AS solutionsDocKey,
     solutions_version AS solutionsVersion,template_doc_key AS templateDocKey,template_version AS templateVersion,template_file AS templateFile,template_source_file AS templateSourceFile,
@@ -761,7 +892,7 @@ export class ClassroomStore {
   listWorkAssignments(courseId, { studentId = null } = {}) {
     const registered = this.listAssignments(courseId)
     const ids = this.db.prepare(`SELECT DISTINCT s.assignment_id AS id FROM submissions s
-      JOIN students st ON st.id=s.student_id WHERE st.course_id=? AND (? IS NULL OR s.student_id=?)
+      JOIN students st ON st.id=s.student_id WHERE st.course_id=? AND (? IS NULL OR s.student_id=?) AND st.made_up=0
       ORDER BY s.assignment_id`).all(courseId, studentId, studentId)
     const held = new Set(registered.map(item => item.id))
     return [...registered, ...ids.filter(item => !held.has(item.id)).map(item => this.workAssignment(item.id, courseId, { studentId }))]
@@ -820,8 +951,8 @@ export class ClassroomStore {
   /**
    * May this reader see the solutions for ONE assignment?
    *
-   * The whole rule, in one place: an instructor may; a student may once they
-   * have handed that assignment in; nobody else may. Anyone with no role at all
+   * The whole rule, in one place: an instructor may; a student of the course may
+   * once the homework is due, handed in or not; nobody else may. Anyone with no role at all
    * — which is what the static site and a logged-out reader look like here —
    * falls through the student branch and is refused, so the default is withheld
    * rather than shown.
@@ -836,12 +967,13 @@ export class ClassroomStore {
    * and folding it in here would tighten that endpoint as a side effect of a
    * serving change.
    */
-  maySeeSolutionsFor(assignment, principal) {
+  maySeeSolutionsFor(assignment, principal, now = Date.now()) {
     if (!assignment) return false
     if (this.isInstructorOf(principal, assignment.courseId)) return true
     if (principal?.role !== 'student') return false
     if (assignment.courseId !== principal.courseId) return false
-    return Boolean(this.getSubmission(assignment.id, principal.studentId))
+    const opens = solutionsOpenAt(assignment)
+    return opens !== null && now >= opens
   }
 
   solutionDocumentAccess(docKey, principal) {
@@ -938,8 +1070,23 @@ export class ClassroomStore {
     return this.getAssignment(assignmentId)
   }
 
-  submit({ assignmentId, studentId, contentRef, answerIds = null, pagePath = null, title = null, archiveFile = null, submittedAt = new Date().toISOString() }) {
+  submit({ assignmentId, studentId, contentRef, answerIds = null, pagePath = null, title = null, archiveFile = null, sha256 = null, buildFailed = false, pressedAt = null, press = null, submittedAt = new Date().toISOString() }) {
     return this.db.transaction(() => {
+      if (archiveFile) {
+        // The same press again is the same hand-in, sent by somebody whose first
+        // answer was lost: its receipt stands and nothing is reset, even when
+        // another has come in since. So are the same bytes as the current one.
+        const handIns = this.handIns(assignmentId, studentId)
+        const inPlace = this.db.prepare('SELECT archive_file AS archiveFile FROM submissions WHERE assignment_id=? AND student_id=?').get(assignmentId, studentId)?.archiveFile
+        const current = handIns.find(handIn => handIn.archiveFile === inPlace)
+        const again = handIns.find(handIn => handIn.sha256 === sha256 && handIn.presses.includes(press)) || (sha256 && current?.sha256 === sha256 && current)
+        this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile, submittedAt)
+        if (again) return { ...this.getSubmission(assignmentId, studentId), submittedAt: again.submittedAt, archiveFile: again.archiveFile, pagePath: again.pagePath, title: again.title }
+        this.#recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt })
+        // One that began to arrive before the current one was last handed in, but
+        // took longer, is kept and does not take its place.
+        if (current && this.#lastHandedIn(current) > submittedAt) return { ...this.getSubmission(assignmentId, studentId), submittedAt, archiveFile, pagePath, title }
+      }
       this.db.prepare(`INSERT INTO submissions(assignment_id,student_id,content_ref,submitted_at,grading_status,answer_ids,page_path,title,archive_file)
         VALUES (?,?,?,?, 'ungraded', ?, ?, ?, ?) ON CONFLICT(assignment_id,student_id) DO UPDATE SET
         content_ref=excluded.content_ref, submitted_at=excluded.submitted_at, grading_status='ungraded', graded_at=NULL, returned_at=NULL,
@@ -977,7 +1124,7 @@ export class ClassroomStore {
       s.content_ref AS contentRef, s.grading_status AS gradingStatus, s.answer_ids AS answerIds, s.page_path AS pagePath
       FROM students st LEFT JOIN submissions s
         ON s.student_id = st.id AND s.assignment_id = ?
-      WHERE st.course_id = ? AND st.active = 1
+      WHERE st.course_id = ? AND st.active = 1 AND st.made_up = 0
       ORDER BY st.display_name`).all(assignmentId, assignment.courseId)
 
     const parsed = rows.map(row => ({ ...row, answerIds: row.answerIds ? JSON.parse(row.answerIds) : [] }))
@@ -1043,7 +1190,82 @@ export class ClassroomStore {
     const marks = this.db.prepare(`SELECT id,title,text,attached,visibility,created_at AS createdAt,returned_at AS returnedAt
       FROM feedback_marks WHERE assignment_id=? AND student_id=? ${includeDrafts ? '' : "AND visibility='returned'"} ORDER BY created_at`)
       .all(assignmentId, studentId).map(mark => ({ ...mark, attached: !!mark.attached }))
-    return { ...row, received: !!row.received, answerIds: row.answerIds ? JSON.parse(row.answerIds) : [], feedback: marks }
+    return { ...row, received: !!row.received, answerIds: row.answerIds ? JSON.parse(row.answerIds) : [], feedback: marks, handIns: this.handIns(assignmentId, studentId) }
+  }
+
+  /** Every hand-in of one student's in one homework, newest first. */
+  handIns(assignmentId, studentId) {
+    return this.db.prepare(`SELECT archive_file AS archiveFile,submitted_at AS submittedAt,page_path AS pagePath,title,sha256,build_failed AS buildFailed,pressed_at AS pressedAt
+      FROM hand_ins WHERE problem IS NULL AND assignment_id=? AND student_id=? ORDER BY submitted_at DESC, rowid DESC`)
+      .all(assignmentId, studentId).map(row => ({ ...row, buildFailed: !!row.buildFailed, presses: this.#pressesOf(row.archiveFile) }))
+  }
+
+  /**
+   * Keep work that something was odd about, without touching what the student
+   * has in that homework already. Sent again, it keeps its first receipt.
+   */
+  keepOddHandIn({ archiveFile, assignmentId, studentId, contentRef, pagePath = null, title = null, sha256, problem, pressedAt = null, press = null, submittedAt = new Date().toISOString() }) {
+    return this.db.transaction(() => {
+      const again = this.db.prepare('SELECT archive_file AS archiveFile,submitted_at AS submittedAt FROM hand_ins WHERE student_id=? AND assignment_id=? AND sha256=? AND problem IS NOT NULL').get(studentId, assignmentId, sha256)
+      this.#rememberPress(press, studentId, again ? again.archiveFile : archiveFile, submittedAt)
+      if (again) return again
+      this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,problem,pressed_at)
+        VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, problem, pressedAt)
+      return { archiveFile, submittedAt }
+    })()
+  }
+
+  /** Work waiting to be put in its place: a class's own students', and anybody's for one of its homeworks. */
+  needsSorting(courseId, { studentId = null } = {}) {
+    return this.db.prepare(`SELECT h.archive_file AS archiveFile,h.assignment_id AS assignmentId,h.student_id AS studentId,h.content_ref AS contentRef,
+        h.submitted_at AS submittedAt,h.page_path AS pagePath,h.title,h.problem,h.pressed_at AS pressedAt,COALESCE(st.preferred_name,st.display_name) AS displayName,st.university_login AS universityLogin
+      FROM hand_ins h JOIN students st ON st.id=h.student_id LEFT JOIN assignments a ON a.id=h.assignment_id
+      WHERE h.problem IS NOT NULL AND h.sorted_at IS NULL AND st.made_up=0 AND (st.course_id=@courseId OR a.course_id=@courseId)
+        AND (@studentId IS NULL OR h.student_id=@studentId) ORDER BY h.submitted_at`).all({ courseId, studentId })
+      // Most likely the same person's own row in this class, by person or by email.
+      .map(row => ({ ...row, likelyStudentId: (this.getStudent(row.studentId).courseId === courseId ? row.studentId
+        : this.studentOfPerson(this.personOf(row.studentId).personId, courseId)?.id || this.getStudent(`${courseId}:${row.universityLogin}`)?.id) || null }))
+  }
+
+  /**
+   * Put work in its place: `copy` is the same file, already stored for the
+   * student and homework it belongs to. It arrives there at the time it was
+   * first handed in, and is the one to mark unless they handed in later.
+   */
+  placeHandIn(archiveFile, { assignmentId, studentId, contentRef, copy, pagePath, answerIds, title, buildFailed }) {
+    return this.db.transaction(() => {
+      const odd = this.db.prepare('SELECT submitted_at AS submittedAt,sha256,pressed_at AS pressedAt FROM hand_ins WHERE archive_file=? AND problem IS NOT NULL AND sorted_at IS NULL').get(archiveFile)
+      if (!odd) return null
+      this.db.prepare('UPDATE hand_ins SET sorted_at=?, sorted_into=? WHERE archive_file=?').run(new Date().toISOString(), copy, archiveFile)
+      const placed = { assignmentId, studentId, contentRef, answerIds, pagePath, title, archiveFile: copy, sha256: odd.sha256, buildFailed, submittedAt: odd.submittedAt, pressedAt: odd.pressedAt }
+      this.submit(placed)
+      return this.getSubmission(assignmentId, studentId)
+    })()
+  }
+
+  #recordHandIn({ archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed, pressedAt }) {
+    this.db.prepare(`INSERT INTO hand_ins(archive_file,assignment_id,student_id,content_ref,submitted_at,page_path,title,sha256,build_failed,pressed_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?)`).run(archiveFile, assignmentId, studentId, contentRef, submittedAt, pagePath, title, sha256, buildFailed ? 1 : 0, pressedAt)
+  }
+
+  #rememberPress(press, studentId, archiveFile, beganAt) {
+    if (press) this.db.prepare('INSERT OR IGNORE INTO hand_in_presses(press,student_id,archive_file,began_at) VALUES (?,?,?,?)').run(press, studentId, archiveFile, beganAt)
+  }
+
+  /** When a hand-in was last handed in on purpose: its own time, or that of a later press of the same work. */
+  #lastHandedIn({ archiveFile, submittedAt }) {
+    const { last } = this.db.prepare('SELECT MAX(began_at) AS last FROM hand_in_presses WHERE archive_file=?').get(archiveFile)
+    return last > submittedAt ? last : submittedAt
+  }
+
+  #pressesOf(archiveFile) {
+    return this.db.prepare('SELECT press FROM hand_in_presses WHERE archive_file=?').all(archiveFile).map(row => row.press)
+  }
+
+  /** Everything of one student's kept under a homework's name, odd or not, for somebody asking whether it arrived. */
+  receipts(assignmentId, studentIds) {
+    const find = this.db.prepare('SELECT archive_file AS archiveFile,sha256,submitted_at AS submittedAt,problem FROM hand_ins WHERE assignment_id=? AND student_id=? ORDER BY submitted_at DESC')
+    return studentIds.flatMap(id => find.all(assignmentId, id)).map(({ archiveFile, ...row }) => ({ ...row, presses: this.#pressesOf(archiveFile) }))
   }
 
   submissionArtifact(contentRef) {
@@ -1058,18 +1280,24 @@ export class ClassroomStore {
     const students = this.listStudents(courseId).filter(student => studentId === null || student.id === studentId)
     const assignments = this.listWorkAssignments(courseId, { studentId })
     const lookup = this.db.prepare(`SELECT assignment_id AS assignmentId,student_id AS studentId,content_ref AS contentRef,
-      submitted_at AS submittedAt,grading_status AS gradingStatus,page_path AS pagePath,archive_file IS NOT NULL AS received FROM submissions
+      submitted_at AS submittedAt,grading_status AS gradingStatus,page_path AS pagePath,archive_file IS NOT NULL AS received,
+      COALESCE((SELECT build_failed FROM hand_ins WHERE hand_ins.archive_file=submissions.archive_file),0) AS buildFailed,
+      (SELECT pressed_at FROM hand_ins WHERE hand_ins.archive_file=submissions.archive_file) AS pressedAt FROM submissions
       WHERE student_id IN (SELECT id FROM students WHERE course_id=?)`).all(courseId)
     const byKey = new Map(lookup.map(row => [`${row.assignmentId}\0${row.studentId}`, row]))
     const rows = students.map(student => ({
       ...student,
       assignments: assignments.map(assignment => {
         const submission = byKey.get(`${assignment.id}\0${student.id}`)
-        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received } : { assignmentId: assignment.id, state: 'not-submitted' }
+        return submission ? { assignmentId: assignment.id, state: submission.gradingStatus, ...submission, received: !!submission.received, buildFailed: !!submission.buildFailed, late: isLate(assignment, submission.submittedAt) } : { assignmentId: assignment.id, state: 'not-submitted' }
       }),
     }))
     const cells = rows.flatMap(row => row.assignments)
-    return { course: this.getCourse(courseId), assignments, rows, counts: {
+    const expected = studentId === null ? this.classList(courseId) : []
+    const names = student => (person => person === student.universityLogin || person.split('@')[0] === student.universityLogin)
+    if (expected.length) for (const row of rows) row.onClassList = expected.some(person => names(row)(person.email))
+    const notJoined = expected.filter(person => !students.some(student => names(student)(person.email)))
+    return { ...(expected.length ? { notJoined } : {}), ...(studentId === null ? { withoutPlace: this.withoutPlace(courseId) } : {}), needsSorting: this.needsSorting(courseId, { studentId }), course: this.getCourse(courseId), assignments, rows, counts: {
       missing: cells.filter(x => x.state === 'not-submitted').length,
       ungraded: cells.filter(x => x.state === 'ungraded').length,
       graded: cells.filter(x => x.state === 'graded').length,

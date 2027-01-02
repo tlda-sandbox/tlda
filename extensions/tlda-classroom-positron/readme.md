@@ -1,10 +1,16 @@
 # tlda Classroom
 
 Use tlda Classroom to prepare and hand in a Quarto homework assignment from
-Positron.
+Positron, VS Code or Cursor.
 
 **Submit** checks the open assignment, packages its complete folder, hands it in
 directly, and confirms when it was received.
+
+**Sync** brings the folder on your computer and the homework page on the class
+website to the same homework, so you can work in either one. If you changed
+different answers in the two places, you keep both changes. If you changed the
+same answer, both versions stay in it for you to choose from. Sync needs Git to
+be installed; you never have to use it yourself.
 
 **Check this submission** catches problems that a rendered preview can hide:
 an answer written below its answer box instead of inside it, or an image that is

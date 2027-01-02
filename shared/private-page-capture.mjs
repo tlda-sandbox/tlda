@@ -162,11 +162,12 @@ export async function serializePrivatePage(doc, signal, resourcesFactory, select
     sheet.replaceSync(declaration ? `a{${text}}` : text)
     const canonical = declaration ? sheet.cssRules[0]?.style.cssText || '' : [...sheet.cssRules].map(rule => rule.cssText).join('\n')
     let result = '', end = 0
-    for (const match of canonical.matchAll(/url\(\s*(['"]?)([^'")]+)\1\s*\)/gi)) {
-      result += canonical.slice(end, match.index)
-      const ref = match[2]
-      result += /^(data:|#)/i.test(ref) ? match[0] : `url("${await tools.dataUri(await loadBlob(new URL(ref, cssBase).href))}")`
-      end = match.index + match[0].length
+    // One token for each url(), so that a picture written into the stylesheet,
+    // which can hold a url() of its own, is left whole.
+    for (const token of tools.cssUrlTokens(canonical)) {
+      result += canonical.slice(end, token.start)
+      result += tools.localCssRef(token.ref) ? canonical.slice(token.start, token.end) : `url("${await tools.dataUri(await loadBlob(new URL(token.ref, cssBase).href))}")`
+      end = token.end
     }
     return result + canonical.slice(end)
   }

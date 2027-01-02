@@ -9,7 +9,7 @@ import { classroomApi, type Assignment, type CourseStatus, type ProblemsView, ty
 import { MarkingSticky } from './MarkingSticky'
 import type { ActiveMarkingPair } from './useSolutionChapterMarking'
 import type { MarkingNavigation } from './solutionMarking'
-import { enableMarkingSelection, showMarkingStudent, hasWrappedMarking } from './markingSelection'
+import { enableMarkingSelection, showMarkingStudent, wrappedMarking } from './markingSelection'
 import { saveSticky } from '../sticky/stickySession'
 import { exercisePageIdentity, prepareExercise, type PreparedExercise } from './prepareExercise'
 import type { ClassroomPage } from './ClassroomApp'
@@ -107,12 +107,18 @@ export function ClassroomMarking({ editor, pageShapeId, page, assignment, submis
   useEffect(() => {
     if (!submission || !problemId) return
     const exerciseId = problemId.replace(/^ans-/, '')
-    showMarkingStudent(problemId, submission.studentId)
+    const handIn = page.documentKey === submission.contentRef ? page.file : submission.pagePath ?? null
+    showMarkingStudent(problemId, submission.studentId, handIn)
     const url = new URL(window.location.href); url.searchParams.set('problem', problemId); history.replaceState(null, '', url)
     setPair(null); setError('')
-    if (hasWrappedMarking(problemId, submission.studentId)) {
+    const marked = wrappedMarking(problemId, submission.studentId)
+    if (marked) {
+      // Its own buttons are only there while it is on screen, so it is brought
+      // there, as an answer still to be marked is.
+      const at = marked.editor.getShapePageBounds(marked.shape.id)
+      if (at) editor.centerOnPoint({ x: at.center.x, y: at.y + editor.getViewportPageBounds().h * 0.35 }, { animation: { duration: 200 } })
       setPair({ exerciseId, studentId: submission.studentId, displayName: rows.find(row => row.id === submission.studentId)?.displayName || 'Student',
-        assignmentId: assignment.id, contentRef: submission.contentRef, solutionsDocKey: page.documentKey, answerMarkup: '', navigation })
+        assignmentId: assignment.id, contentRef: submission.contentRef, handIn, solutionsDocKey: page.documentKey, answerMarkup: '', navigation })
       return
     }
     if (!submission.pagePath) { setError('This hand-in has no recorded rendered page.'); return }
@@ -155,7 +161,7 @@ export function ClassroomMarking({ editor, pageShapeId, page, assignment, submis
         : [seed(answer, positioned.x, displayName)]
       // HtmlSnapshot stores the carried markup and bounds, not capture diagnostics.
       for (const shape of preparedSeed) { const props = shape.props as { linked?: unknown; answerIds?: unknown }; delete props.linked; delete props.answerIds }
-      if (!abort.signal.aborted) setPair({ exerciseId, studentId: submission.studentId, displayName, contentRef: submission.contentRef,
+      if (!abort.signal.aborted) setPair({ exerciseId, studentId: submission.studentId, displayName, contentRef: submission.contentRef, handIn,
         assignmentId: assignment.id, solutionsDocKey: page.documentKey, answerMarkup: '', navigation, preparedSeed })
     }
     void prepare().catch(failure => { if (!abort.signal.aborted) setError(failure.message) })

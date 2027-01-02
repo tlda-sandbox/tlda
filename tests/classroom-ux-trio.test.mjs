@@ -77,21 +77,19 @@ test('TocTab folds the current chapter when revealing earlier or later chapters'
 })
 
 test('Homework notebook keeps the bottom-right + insert panel and hosts it in ClassroomApp viewport overlay', async () => {
-  const core = readFileSync(new URL('../src/classroom/notebook/notebook-core.js', import.meta.url), 'utf8')
+  const core = readFileSync(new URL('../packages/tlda-notebook/src/runtime/notebook.mjs', import.meta.url), 'utf8')
   const app = readFileSync(new URL('../src/classroom/ClassroomApp.tsx', import.meta.url), 'utf8')
   const css = readFileSync(new URL('../src/classroom/ClassroomApp.css', import.meta.url), 'utf8')
-  const crop = readFileSync(new URL('../src/classroom/notebook/classroom-crop-modal.js', import.meta.url), 'utf8')
+  const crop = readFileSync(new URL('../packages/tlda-notebook/src/runtime/crop-modal.mjs', import.meta.url), 'utf8')
   // ClassroomApp provides the fixed viewport host and clears it on page navigation
   assert.match(app, /id="classroom-notebook-overlay-host"/)
   assert.match(app, /notebookOverlayHostRef\.current\?\.replaceChildren\(\)/)
-  assert.match(css, /\.classroom-notebook-overlay-host\s*\.classroom-nb-insert-panel/)
-  // notebook-core resolves the Classroom viewport host, keeps the single + panel (no inline per-answer buttons),
-  // mirrors bootstrap-icons into the host document, cleans up on pagehide, and hosts crop modals there too
+  assert.match(css, /\.classroom-notebook-overlay-host\{position:fixed/)
+  // The notebook draws over the Classroom viewport host, keeps the single + panel, and leaves with the page.
   assert.match(core, /getElementById\('classroom-notebook-overlay-host'\)/)
-  assert.match(core, /mirrorBootstrapIcons\(targetDoc\)/)
-  assert.match(core, /const insertMenu = mountClassroomInsertPanel\(hostEl\)/)
-  assert.match(core, /window\.addEventListener\('pagehide', cleanupOverlay, \{ once: true \}\)/)
-  assert.doesNotMatch(core, /inlineInsert/)
+  assert.match(core, /addStyles\(host\.ownerDocument\)/)
+  assert.match(core, /createLibrary\(\{\s*adapter, host,/)
+  assert.match(core, /addEventListener\('pagehide', \(\) => \{ library\.destroy\(\); notices\.destroy\(\) \}, \{ once: true \}\)/)
   assert.match(crop, /host = document\.body/)
 })
 

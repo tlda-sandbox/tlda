@@ -259,6 +259,8 @@ COPY server/classroom-server.mjs server/classroom-app.mjs ./server/
 COPY server/build-info.json ./server/build-info.json
 COPY shared/ ./shared/
 COPY packages/paper-export/ ./packages/paper-export/
+# The notebook's source, crop, and library rules are shared by server and page.
+COPY packages/tlda-notebook/ ./packages/tlda-notebook/
 # Hosted readers reuse these document and history modules at server boot, and
 # hosted messaging normalizes thread filters with thread-filter-normalize.
 COPY mcp-server/lib/whole-source.mjs ./mcp-server/lib/
@@ -266,6 +268,7 @@ COPY mcp-server/lib/document-reader.mjs mcp-server/lib/document-tools.mjs mcp-se
 COPY mcp-server/format-annotation.mjs mcp-server/viewing-hint.mjs ./mcp-server/
 COPY src/fleet/thread-markdown.mjs src/fleet/chat-card-markdown.mjs src/fleet/build-failure-retention.mjs src/fleet/identity-persistence.mjs ./src/fleet/
 COPY extensions/tlda-classroom-positron/src/classroom-upload.js ./extensions/tlda-classroom-positron/src/classroom-upload.js
+COPY extensions/tlda-classroom-positron/src/merge-answers.cjs ./extensions/tlda-classroom-positron/src/merge-answers.cjs
 # Build pipeline shells out to /app/scripts/*.mjs (extract-synctex-lookup,
 # compute-proof-pairing, patch-svg-images, …). Without these the synctex lookup
 # never generates → highlights don't resolve to source lines.

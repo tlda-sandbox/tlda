@@ -101,10 +101,10 @@ test('not submitted is an ordinary answer, not an error state', async t => {
   const { store, server, get } = await serve(); t.after(() => server.close())
   store.upsertCourse({ id: 'c', title: 'C', preferredName: 'Instructor' })
   store.upsertStudent({ id: 'cy', courseId: 'c', displayName: 'Cy', enrollmentToken: 'c' })
-  store.upsertAssignment({ id: 'hw', courseId: 'c', title: 'HW', dueAt: '2026-09-12', solutionsDocKey: 'hw-solutions' })
+  store.upsertAssignment({ id: 'hw', courseId: 'c', title: 'HW', dueAt: '2999-01-21', solutionsDocKey: 'hw-solutions' })
   principal = { role: 'student', studentId: 'cy', courseId: 'c' }
   assert.equal((await get('/assignments/hw/mine')).status, 404)
-  // And the solutions stay shut until they hand something in.
+  // And the solutions stay shut until it is due.
   assert.equal((await get('/assignments/hw')).body.solutionsDocKey, undefined)
 })
 

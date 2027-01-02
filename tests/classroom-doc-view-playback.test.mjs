@@ -40,7 +40,7 @@ test('classroom production route selects only the owned doc-view without mutatin
   assert.match(adapterSource, /const classroomControls = USES_DOCUMENT_ROUTE_CONTROLS \|\| !!studentWorkAssignment/)
   assert.match(adapterSource, /afterPills: state => classroomControls\s*\? <ClassroomDocumentOverlays \{\.\.\.state\} \/>\s*: <WorkspaceDocumentOverlays \{\.\.\.state\} \/>/)
   assert.match(adapterSource, /pills: state => classroomControls\s*\? <ClassroomDocumentPills/)
-  assert.match(workspaceSource, /editor && <><FleetHUD mainEditor=\{editor\} \/><FleetMaximizedPanel editor=\{editor\} \/><\/>/)
+  assert.match(workspaceSource, /editor && <><FleetHUD mainEditor=\{editor\} \/><FleetMaximizedPanel editor=\{editor\} \/>/)
   assert.match(workspaceSource, /editor && <FleetIconPill mainEditor=\{editor\} \/>/)
   assert.match(classroomSource, /editor && <ClassroomDocViewPlayback mainEditor=\{editor\} \/>/)
   assert.doesNotMatch(classroomSource, /FleetHUD|FleetIconPill/)

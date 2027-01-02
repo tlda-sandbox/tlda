@@ -1,14 +1,13 @@
 // Who may see an assignment's solutions.
 //
-// The solution is served to instructors and to students who have submitted. One
-// homework occupies one slot; what renders into it depends on who is asking.
+// The solution is served to instructors, and to students of the course once the
+// homework is due, whether or not they handed it in. One homework occupies one slot; what renders into it depends on who is asking.
 // The predicate below is what the serving path asks, so the refusals here are
 // the difference between a student seeing answers they have not earned and not.
 //
 // Each entitlement is paired with the refusal that sits next to it. A rule that
 // admits the instructor is not evidence of anything on its own — the failure
-// that matters is a classmate who has handed in nothing being handed the
-// answers, and the reader with no classroom identity at all, which is what both
+// that matters is a student being handed the answers before the homework is due, and the reader with no classroom identity at all, which is what both
 // the static site and the shared class read link look like from here.
 //
 // These are written against `maySeeSolutionsFor` rather than through HTTP
@@ -21,6 +20,7 @@ import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { solutionsOpenAt } from './classroom-solution-opening.mjs'
 import { ClassroomStore } from './classroom-store.mjs'
 
 const COURSE = 'qtm285'
@@ -59,17 +59,24 @@ test('an instructor of the course sees the solutions', () => {
   })
 })
 
-test('a student who has handed in sees the solutions, and their classmate who has not does not', () => {
+test('a student sees the solutions from the moment the homework is due, handed in or not, and not before', () => {
   withStore(store => {
-    const assignment = assignmentOf(store)
-    assert.equal(store.maySeeSolutionsFor(assignment, {
-      role: 'student', studentId: HANDED_IN, courseId: COURSE,
-    }), true)
-    // The one that matters. Same course, same assignment, nothing handed in.
-    assert.equal(store.maySeeSolutionsFor(assignment, {
-      role: 'student', studentId: NOT_HANDED_IN, courseId: COURSE,
-    }), false)
+    const due = Date.parse('2026-09-10T00:00:00.000Z')
+    for (const studentId of [HANDED_IN, NOT_HANDED_IN]) {
+      const at = now => store.maySeeSolutionsFor(assignmentOf(store), { role: 'student', studentId, courseId: COURSE }, now)
+      assert.deepEqual([at(due - 1), at(due)], [false, true], studentId)
+    }
   })
+})
+
+test('a due date that leaves something out never opens the solutions early', () => {
+  const opens = dueAt => { const at = solutionsOpenAt({ dueAt }); return at === null ? null : new Date(at).toISOString() }
+  assert.equal(opens('2027-01-21T23:59:00-05:00'), '2027-01-22T04:59:00.000Z')
+  assert.equal(opens('2027-01-22T04:59:00Z'), '2027-01-22T04:59:00.000Z')
+  // No zone: the last place on Earth. No time: the end of that day there.
+  assert.equal(opens('2027-01-21T23:59'), '2027-01-22T11:59:00.000Z')
+  assert.equal(opens('2027-01-21'), '2027-01-22T11:59:59.000Z')
+  for (const unreadable of [undefined, null, '', 'Thursday', '01/21/2027', '2027-13-45']) assert.equal(opens(unreadable), null, String(unreadable))
 })
 
 test('a reader with no classroom identity is refused, which is the static site and the class read link', () => {

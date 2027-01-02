@@ -74,13 +74,15 @@ test('mixed qmd book keeps operator chapter access and gates only assigned solut
     }
     for (const headers of [{}, operator, student]) assert.equal((await fetch(after + answer, { headers })).status, 403)
     assert.equal((await fetch(after + answer, { headers: instructor })).status, 200)
-    store.submit({ assignmentId: 'week1', studentId: 'student', contentRef: 'unrelated-submission' })
-    assert.equal((await fetch(after + answer, { headers: student })).status, 403)
+    // Handing in opens nothing, nor does another homework being due.
     store.submit({ assignmentId: 'week0', studentId: 'student', contentRef: 'matching-submission' })
+    const due = id => store.upsertAssignment({ ...store.getAssignment(id), dueAt: '2026-01-02T00:00:00Z' })
+    due('week1')
+    assert.equal((await fetch(after + answer, { headers: student })).status, 403)
+    due('week0')
     assert.equal((await fetch(after + answer, { headers: student })).status, 200)
-    // Missing output identity cannot grant a submitted student the whole book.
-    store.upsertAssignment({ id: 'unmapped', courseId: 'course', title: 'Missing output identity', dueAt: '2030-01-01', solutionsDocKey: 'book' })
-    store.submit({ assignmentId: 'unmapped', studentId: 'student', contentRef: 'unmapped-submission' })
+    // Missing output identity cannot grant a student the whole book.
+    store.upsertAssignment({ id: 'unmapped', courseId: 'course', title: 'Missing output identity', dueAt: '2026-01-02T00:00:00Z', solutionsDocKey: 'book' })
     assert.equal((await fetch(after + answer, { headers: student })).status, 403)
   } finally {
     await Promise.all(servers.map(server => new Promise(resolve => server.close(resolve))))

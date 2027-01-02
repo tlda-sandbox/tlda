@@ -15,13 +15,13 @@ import './ClassroomWorkspace.css'
 
 // What a student sees of their own work.
 //
-// A student who has submitted can see the solution side by side with their own
-// work. So this is the same compare surface the instructor marks on, from the
+// Once the homework is due, a student can see the solution side by side with
+// their own work. So this is the same compare surface the instructor marks on, from the
 // other side.
 //
 // The care here is about what must NOT appear. Feedback the instructor has not
 // returned is the instructor's working, not theirs — the server already
-// withholds it, and the solution stays locked until they have submitted. This
+// withholds it, and the solution stays locked until the homework is due. This
 // view asks for its data as the student and renders what comes back; it does
 // not receive drafts and filter them, because a filter is a thing that can be
 // got wrong once.
@@ -57,6 +57,12 @@ async function firstPage(docKey: string) {
   return { basePath, page: pages[0] }
 }
 
+function solutionOpens({ solutionsOpenAt }: Assignment): string {
+  return solutionsOpenAt
+    ? `The solution opens when this is due, ${new Date(solutionsOpenAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}.`
+    : 'The solution is not open yet.'
+}
+
 export function StudentWork() {
   // This standalone route does not mount DocumentApp's identity lookup.
   // Keep workshop subscriptions off until the classroom API identifies an instructor.
@@ -70,7 +76,7 @@ export function StudentWork() {
   const params = new URLSearchParams(window.location.search)
   const assignmentId = params.get('assignment') || ''
   const publicStudentId = params.get('student') || ''
-  const [assignment, setAssignment] = useState<Assignment & { solutionsLocked?: boolean } | null>(null)
+  const [assignment, setAssignment] = useState<Assignment  | null>(null)
   const [submission, setSubmission] = useState<Submission | null>(null)
   const [document, setDocument] = useState<SvgDocument | null>(null)
   const [error, setError] = useState('')
@@ -185,7 +191,7 @@ export function StudentWork() {
         accept=".zip,application/zip"
         onChange={event => void upload(event.target.files?.[0])}
       />
-      {(assignment?.solutionsLocked || assignment?.solutionsDocKey?.trim()) && <p>The official solution unlocks after your upload is recorded.</p>}
+      {assignment?.solutionsLocked && <p>{solutionOpens(assignment)}</p>}
       {error && <p className="classroomError">{error}</p>}
     </main>
   }
@@ -229,7 +235,7 @@ export function StudentWork() {
       {publicStudentId && <span>Public submission: {publicStudentId}</span>}
       <span>Submitted {new Date(submission.submittedAt).toLocaleString()}</span>
       <span className="statusChip">{submissionLabel(submission.gradingStatus)}</span>
-      {assignment?.solutionsLocked && <span>solutions unlock when you submit</span>}
+      {assignment?.solutionsLocked && <span>{solutionOpens(assignment)}</span>}
       {returned.length > 0 && <span>{returned.length} comment{returned.length === 1 ? '' : 's'}</span>}
       {!publicStudentId && <>
         {assignmentId && <a href={classroomDraftHref(assignmentId)}>Open draft editor</a>}

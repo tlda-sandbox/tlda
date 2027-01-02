@@ -5,6 +5,7 @@ import { WebSocketServer } from 'ws'
 import fs from 'node:fs/promises'
 import { join, dirname, relative, sep, isAbsolute } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { fileURLToPath } from 'node:url'
 import { ClassroomStore } from './lib/classroom-store.mjs'
 import { classroomProfiles } from './lib/classroom-profiles.mjs'
 import { initAuth } from './lib/auth.mjs'
@@ -12,6 +13,7 @@ import { classroomFiles } from './lib/classroom-files.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
 import { classroomPasskeyDeployment, classroomReaderCors, classroomReaderUrls, classroomSocketOriginAllowed, requestOrigin, approvedReaderOrigins } from './lib/classroom-reader-session.mjs'
 import { classroomPrincipal, createClassroomRouter, requireClassroomDocumentAccess, serveReceivedClassroomSubmission } from './routes/classroom-api.mjs'
+import { classroomReaderShell } from './lib/classroom-reader-shell.mjs'
 import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
 import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
 import { canonicalizeDocsRequest } from './lib/classroom-doc-assets.mjs'
@@ -34,8 +36,10 @@ import { retainedRecordingSvg } from './lib/classroom-recorded-svg.mjs'
 import { classroomCommonRoomCourse } from './lib/classroom-publication-course.mjs'
 import { paperFeedbackRouter } from './routes/paper-feedback.mjs'
 
+const distDir = join(dirname(fileURLToPath(import.meta.url)), '../dist')
+
 /** A Classroom-only process: explicit storage, existing persons and room schema. */
-export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, buildInfoPath, publicationManifestPath = null, papers }) {
+export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, passkeyDomain = null, buildInfoPath, publicationManifestPath = null, papers, licenseKey = '' }) {
   // Notebook deployments have their own accounts and no operator or course routes.
   if (papers !== undefined) {
     if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Notebook needs absolute database and filesRoot paths')
@@ -104,6 +108,7 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   app.locals.classroomStore = store
   app.locals.classroomReaderUrls = readers
   app.locals.classroomPasskeyDeployment = classroomPasskeyDeployment(passkeyDeployment, readers)
+  app.locals.classroomPasskeyDomain = passkeyDomain || null
   app.locals.classroomFrontendEntry = 'app.html'
   app.locals.classroomSubmissionFiles = createClassroomSubmissionFiles(files.projectDir)
   app.use(classroomReaderCors(app.locals.classroomReaderUrls))
@@ -132,6 +137,14 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
   // The same decision the sync upgrade below runs, as a lookup: capabilities
   // the client can gate its controls on without opening sockets to learn
   // them. Only the access string leaves; the refusal reason stays here.
+  // Whether a layer holds one shape yet: what a page that has just saved a
+  // marking waits to hear before it goes on.
+  app.get('/api/rooms/:roomId/shapes/:shapeId', async (req, res, next) => {
+    const { roomId, shapeId } = req.params
+    const decision = roomAccess(req, roomId)
+    if (decision.access === 'deny') return res.status(403).json({ error: decision.reason })
+    try { res.set('Cache-Control', 'no-store').json({ held: (await getRoomRecords(roomId, null)).some(record => record.id === shapeId) }) } catch (error) { next(error) }
+  })
   app.use('/api/rooms', createRoomCapabilitiesRouter({ accessFor: (req, roomId) => roomAccess(req, roomId) }))
   // Moving annotations between layers, under the same membership-checked
   // decision; a refused transfer touches neither room.
@@ -198,7 +211,11 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     store,
     draftManager: classroomDraftManager,
     resolvePrincipal: req => principalFor(req),
+    bundleFilePath: join(distDir, 'classroom-notebook.js'),
+    readerShell: () => classroomReaderShell(distDir, licenseKey),
   }))
+  // The only static files of this process: what the homework's canvas is made of.
+  app.use('/assets', express.static(join(distDir, 'assets'), { immutable: true, maxAge: '1y' }))
   app.use(createClassroomDraftGit({
     resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
   }))

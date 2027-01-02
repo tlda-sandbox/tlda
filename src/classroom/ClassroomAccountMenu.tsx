@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { saveSticky } from '../sticky/stickySession'
 import { classroomApi, type ClassroomIdentity } from './api'
-import { classroomCourseId, positronConnectUrl, readClassroomToken, rememberClassroomToken, rememberedClassroomAccounts,
+import { classroomCourseId, readClassroomToken, rememberClassroomToken, rememberedClassroomAccounts,
   signOutClassroomAccount } from './classroomToken'
 import { CLASSROOM_SESSION_READY } from './privateTransport'
 import { passkeysSupported, signInWithClassroomPasskey } from './classroomPasskeys'
 import { ClassroomPasskeysSection } from './ClassroomPasskeysSection'
+import { ConnectPositron } from './ClassroomConnectEditor'
 import { ClassroomProfile } from './ClassroomProfile'
 import './ClassroomWorkspace.css'
 
@@ -25,7 +26,7 @@ export async function activateClassroomCredential(courseId: string, token: strin
  * The ONE Classroom account menu: context-sensitive, in one place.
  *
  * Passkey-only browser UX: signed out it offers only Sign in with passkey
- * and Register for this class. Signed in it shows who is signed in, their
+ * and Join this class. Signed in it shows who is signed in, their
  * passkeys, the student Positron link, and Sign out. There is no credential
  * box, no device-transfer creation, and no account switcher — switching
  * accounts is Sign out followed by Sign in with passkey, picking the other
@@ -90,7 +91,7 @@ export function ClassroomAccountMenu({ identity: knownIdentity, registerHref, on
     return <div className="classroom-account">
       {passkeysSupported() && <button type="button" className="classroom-account-primary" disabled={busy}
         onClick={() => void signIn()}>Sign in with passkey</button>}
-      {registerHref && <a className="classroom-account-register" href={registerHref}>Register for this class</a>}
+      {registerHref && <a className="classroom-account-register" href={registerHref}>Join this class</a>}
       {error && <p role="alert" className="classroomError">{error}</p>}
     </div>
   }
@@ -106,7 +107,7 @@ export function ClassroomAccountMenu({ identity: knownIdentity, registerHref, on
       <ClassroomPasskeysSection courseId={courseId} activeId={signedInId} />
     </section>}
     {identity.role === 'student' && enrollmentToken
-      && <a className="classroom-account-positron" href={positronConnectUrl(enrollmentToken)}>Connect Positron</a>}
+      && <ConnectPositron courseId={courseId} className="classroom-account-positron" />}
     <button type="button" disabled={busy} onClick={() => {
       setBusy(true)
       setError('')

@@ -2,9 +2,8 @@
  * Which rendering of a homework page a reader gets.
  *
  * One homework occupies ONE slot, and what renders into it depends on who is
- * asking: the handout for a student who has not handed in and for the static
- * site, the solutions for an instructor and for a student after their own
- * hand-in. Same URL, substituted body. It is a substitute, not an additional
+ * asking: the handout for a student before the homework is due and for the
+ * static site, the solutions for an instructor and for a student once it is due. Same URL, substituted body. It is a substitute, not an additional
  * chapter.
  *
  * The decision lives here, apart from the file reading it drives, because it is

@@ -1,5 +1,6 @@
 'use strict'
 const vscode = require('vscode')
+const { randomUUID } = require('crypto')
 const path = require('path')
 const fs = require('fs')
 const { zipSync } = require('fflate')
@@ -8,10 +9,15 @@ const { attachPdf } = require('./attach-pdf')
 const { answerBaseline } = require('./answer-baseline')
 const images = require('./images')
 const visualModeCss = require('./visual-mode-css')
-const { ClassroomUploadError, classroomSubmissionMetadata, submitSubmissionArchive } = require('./classroom-upload')
-const { classroomTokenFromUri } = require('./classroom-token')
-const { renderSubmission, collectFolder } = require('./render-submission')
+const { classroomSubmissionMetadata, homeworkHeader } = require('./classroom-upload')
+const { installConnect, lastServer, savedSignIn } = require('./connect')
+const { homeworkFiles } = require('./homework-files')
+const { findQuarto, rEnvironment } = require('./find-tools')
+const { build, buildAsItIs, explainFailure } = require('./build-homework')
+const { offerWaiting, sendKept } = require('./submit-command')
+const { waitingHandIns, whichHomework } = require('./waiting-hand-in')
 const { returnToClassroom } = require('./return-to-classroom')
+const { syncHomework } = require('./sync-command')
 
 // Positron has no zip command of its own — the only one in the whole app is a
 // Copilot chat-log export. So "zip the folder" is Finder or Explorer, which is
@@ -25,7 +31,7 @@ const { returnToClassroom } = require('./return-to-classroom')
 // Saving first is not a convenience. Both commands read the document back off
 // disk, so an unsaved edit is silently absent from what the student hands in —
 // they see their answer on screen and submit the version without it.
-async function activeQmd() {
+async function activeQmd(saveFailed = 'Your .qmd could not be saved, so nothing was handed in.') {
   const editor = vscode.window.activeTextEditor
   const activeTabUri = vscode.window.tabGroups?.activeTabGroup?.activeTab?.input?.uri
   const document = editor?.document
@@ -38,7 +44,7 @@ async function activeQmd() {
     return null
   }
   if (document.isDirty && !(await document.save())) {
-    vscode.window.showErrorMessage('Your .qmd could not be saved, so nothing was handed in.')
+    vscode.window.showErrorMessage(saveFailed)
     return null
   }
   return file
@@ -78,9 +84,8 @@ async function checkSubmission() {
  * what will happen next, because the two commands do different things with the
  * result and "OK" would not tell the student which.
  */
-async function prepareArchive(anyway) {
-  const file = await activeQmd()
-  if (!file) return null
+async function prepareArchive(anyway, file) {
+  if (!file && !(file = await activeQmd())) return null
   const dir = path.dirname(file)
   const base = path.basename(file).replace(/\.qmd$/i, '')
   const source = fs.readFileSync(file, 'utf8')
@@ -95,12 +100,35 @@ async function prepareArchive(anyway) {
     if (go !== anyway) return null
   }
 
-  const rendered = await vscode.window.withProgress(
-    { location: vscode.ProgressLocation.Notification, title: `Building ${base} for submission…` },
-    () => renderSubmission({ file, files: collectFolder(dir),
-      quartoPath: vscode.workspace.getConfiguration('quarto').get('path') || 'quarto' }),
+  const { files, notSent } = homeworkFiles(file)
+  const quarto = findQuarto({ configured: vscode.workspace.getConfiguration('quarto').get('path'), appRoot: vscode.env.appRoot })
+  const homework = { file, files, quarto, env: rEnvironment() }
+  const watched = (title, work) => vscode.window.withProgress(
+    { location: vscode.ProgressLocation.Notification, title, cancellable: true },
+    (_progress, cancel) => {
+      const stop = new AbortController()
+      cancel?.onCancellationRequested(() => stop.abort())
+      return work(stop.signal)
+    },
   )
-  return { dir, base, source, ...rendered, bytes: Buffer.from(zipSync(rendered.files)) }
+  let rendered, stopped = false
+  try {
+    rendered = await watched(`Building ${base} for submission…`, signal => {
+      signal.addEventListener('abort', () => { stopped = true })
+      return build({ ...homework, signal })
+    })
+  } catch (error) {
+    // Work that does not build is still the student's work. They choose, once
+    // they know why, and the page they hand in says what happened.
+    const why = stopped ? 'The build was stopped before it finished.' : explainFailure(error)
+    const go = await vscode.window.showWarningMessage('Your homework didn’t build.', {
+      modal: true,
+      detail: `${why}\n\nYou can fix this and try again, or go on with it as it is. You and the grader will both see that it didn’t build.`,
+    }, anyway)
+    if (go !== anyway) return null
+    rendered = await watched(`Preparing ${base} as it is…`, signal => buildAsItIs({ ...homework, signal, stopped, why }))
+  }
+  return { file, dir, base, source, notSent, ...rendered, bytes: Buffer.from(zipSync(rendered.files)) }
 }
 
 async function zipForSubmission() {
@@ -119,64 +147,41 @@ async function zipForSubmission() {
   if (choice === 'Show it') vscode.commands.executeCommand('revealFileInOS', vscode.Uri.file(target))
 }
 
-function classroomTokenSecretKey(server) {
-  return `tldaClassroom.studentToken:${server}`
-}
-
-async function receiveClassroomToken(context, uri) {
-  if (uri.path !== '/classroom-token') return
-  const registration = classroomTokenFromUri(uri)
-  if (!registration) {
-    await vscode.window.showErrorMessage('That classroom registration link is not valid.')
-    return
-  }
-  await context.secrets.store(classroomTokenSecretKey(registration.server), registration.classroomToken)
-  await vscode.window.showInformationMessage('Positron is connected to the class. You can hand in homework from here.')
-}
-
 // Hand in without leaving the editor. The ZIP command stays: it is the way to
 // hand in when the network is the thing that is broken, and it is what a
 // student who has already been told "upload this" is looking for.
-async function submitHomework(context) {
-  let metadata = null
+//
+// One press at a time for each homework, as far as keeping what it made: a slow build
+// from an earlier press must never end up over the work of a later one.
+const presses = new Map()
+async function submitHomework(context, waiting) {
   try {
-    const prepared = await prepareArchive('Submit anyway')
-    if (!prepared) return
-
-    metadata = classroomSubmissionMetadata(prepared.source)
-    if (!metadata) {
-      await vscode.window.showErrorMessage('This .qmd does not say which classroom server and assignment it belongs to. Download the assignment again from the class book, and use "Zip for submission" if you need to hand in now.')
+    const file = await activeQmd()
+    if (!file) return
+    const pressedAt = new Date().toISOString()
+    const header = homeworkHeader(fs.readFileSync(file, 'utf8'))
+    // A header that is broken or missing is ours to sort out, not the student's:
+    // the class server takes the work and the instructor says where it belongs.
+    const server = header.server || lastServer(context) || vscode.workspace.getConfiguration('tldaClassroom').get('server')
+    if (!server) {
+      await vscode.window.showErrorMessage('Not handed in. This file doesn’t say which class it belongs to. Download the homework again from the class website, or use "Zip for submission" and send that to your instructor.')
       return
     }
-
-    const secretKey = classroomTokenSecretKey(metadata.server)
-    let classroomToken = await context.secrets.get(secretKey)
-    if (!classroomToken) {
-      classroomToken = (await vscode.window.showInputBox({
-        password: true,
-        ignoreFocusOut: true,
-        title: 'Homework: Submit',
-        prompt: 'Paste the classroom token you received when you registered.',
-      }) || '').trim()
-      if (!classroomToken) return
-      await context.secrets.store(secretKey, classroomToken)
-    }
-
-    const receipt = await vscode.window.withProgress(
-      { location: vscode.ProgressLocation.Notification, title: `Submitting ${metadata.assignmentId}…` },
-      () => submitSubmissionArchive({ ...metadata, classroomToken, archiveBytes: prepared.bytes, pagePath: prepared.pagePath }),
-    )
-    const at = receipt && receipt.submittedAt ? ` at ${new Date(receipt.submittedAt).toLocaleString()}` : ''
-    await vscode.window.showInformationMessage(`Handed in ${metadata.assignmentId}${at} — ${Object.keys(prepared.files).length} files.`)
+    const assignmentId = header.assignmentId || 'unnamed', homework = whichHomework({ server, assignmentId, file })
+    const before = presses.get(homework)
+    let kept
+    presses.set(homework, new Promise(resolve => { kept = resolve }))
+    await before
+    let work
+    try {
+      const prepared = await prepareArchive('Submit anyway', file)
+      if (!prepared) return
+      work = { server, assignmentId, file, pressedAt, press: randomUUID(), pagePath: prepared.pagePath, notSent: prepared.notSent, archiveBytes: prepared.bytes, source: prepared.source }
+      waiting.keep(work)
+    } finally { kept() }
+    await sendKept(work, waiting)
   } catch (error) {
-    // A token that the server refuses is a token worth forgetting, or the
-    // student is stuck retrying with the bad one and has no way to clear it.
-    if (error instanceof ClassroomUploadError && error.status === 401) {
-      if (metadata) await context.secrets.delete(classroomTokenSecretKey(metadata.server))
-      await vscode.window.showErrorMessage('That classroom token was not accepted. Run Homework: Submit again and paste the token from registration.')
-      return
-    }
-    await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error))
+    await vscode.window.showErrorMessage(`Not handed in. ${explainFailure(error)}`)
   }
 }
 
@@ -196,24 +201,27 @@ function activate(context) {
   }
   // Photos land beside the document, so they travel with the archive.
   images.register(context)
+  const waiting = waitingHandIns(path.join(context.globalStorageUri.fsPath, 'waiting'))
+  installConnect(context, () => offerWaiting(waiting))
+  void offerWaiting(waiting)
   context.subscriptions.push(
-    vscode.window.registerUriHandler({ handleUri: uri => receiveClassroomToken(context, uri) }),
     vscode.commands.registerCommand('tldaClassroom.checkSubmission', checkSubmission),
     vscode.commands.registerCommand('tldaClassroom.attachPdf', attachPdf),
     vscode.commands.registerCommand('tldaClassroom.zipForSubmission', zipForSubmission),
-    vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework(context)),
+    vscode.commands.registerCommand('tldaClassroom.sync', () => syncHomework(activeQmd)),
+    vscode.commands.registerCommand('tldaClassroom.submit', () => submitHomework(context, waiting)),
     vscode.commands.registerCommand('tldaClassroom.returnToClassroom', async () => {
       try {
         const file = await activeQmd()
         if (!file) return
         const metadata = classroomSubmissionMetadata(fs.readFileSync(file, 'utf8'))
         if (!metadata) throw new Error('This homework does not name its Classroom server and assignment.')
-        const classroomToken = await context.secrets.get(classroomTokenSecretKey(metadata.server))
-        if (!classroomToken) throw new Error('Positron has no existing credential for this Classroom server. Use your existing Classroom recovery link.')
+        const classroomToken = await savedSignIn(metadata.server)
+        if (!classroomToken) throw new Error('This editor isn’t connected to the class yet. Submit your homework once to connect it.')
         await returnToClassroom({ ...metadata, classroomToken, open: url => vscode.env.openExternal(vscode.Uri.parse(url)) })
       } catch (error) { await vscode.window.showErrorMessage(error instanceof Error ? error.message : String(error)) }
     }),
   )
 }
 
-module.exports = { activate, deactivate() {}, activeQmd, classroomTokenSecretKey, collectFolder, receiveClassroomToken }
+module.exports = { activate, deactivate() {}, activeQmd }

@@ -2,7 +2,7 @@
   "name": "tlda-classroom",
   "displayName": "tlda Classroom",
   "description": "Preview, check, and hand in homework from Positron.",
-  "version": "0.2.9",
+  "version": "0.3.0",
   "publisher": "tlda-labs",
   "license": "MIT",
   "engines": {
@@ -14,7 +14,8 @@
   "main": "./src/extension.js",
   "activationEvents": [
     "onLanguage:quarto",
-    "onUri"
+    "onUri",
+    "onStartupFinished"
   ],
   "scripts": {
     "test": "node --test test/*.test.js"
@@ -24,6 +25,11 @@
       {
         "command": "tldaClassroom.returnToClassroom",
         "title": "Return to Classroom",
+        "category": "Homework"
+      },
+      {
+        "command": "tldaClassroom.sync",
+        "title": "Sync",
         "category": "Homework"
       },
       {
@@ -50,6 +56,11 @@
     "menus": {
       "editor/title": [
         {
+          "command": "tldaClassroom.sync",
+          "when": "resourceExtname == .qmd",
+          "group": "navigation@0"
+        },
+        {
           "command": "tldaClassroom.submit",
           "when": "resourceExtname == .qmd",
           "group": "navigation@1"
@@ -65,6 +76,16 @@
           "group": "navigation@3"
         }
       ]
+    },
+    "configuration": {
+      "title": "tlda Classroom",
+      "properties": {
+        "tldaClassroom.server": {
+          "type": "string",
+          "default": "https://class.cormorant-matrix.ts.net",
+          "description": "The class server for a homework that doesn't name one."
+        }
+      }
     }
   },
   "dependencies": {

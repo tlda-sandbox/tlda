@@ -5,6 +5,7 @@ import { strToU8, unzipSync } from 'fflate'
 import { studentOverlayRoomOwner } from '../../shared/classroom-rooms.mjs'
 import { roomAccessFor } from './room-access.mjs'
 import { resolvePublishedAssetPath } from './site-lib-asset.mjs'
+import { readHandIn } from './classroom-submission.mjs'
 import { solutionsVariantFileFor } from './classroom-solution-variant.mjs'
 
 const RECORDING_ID = /^[A-Za-z0-9_-]{1,128}$/
@@ -15,8 +16,7 @@ export async function submittedPageIdentities({ store, principal, contentRef, pr
   const received = store.submissionArtifact(contentRef)
   if (received) {
     const entryPath = submissionFiles.entryPath(received.archiveFile, received.pagePath)
-    const archive = await submissionFiles.read(contentRef, received.archiveFile)
-    const bytes = unzipSync(new Uint8Array(archive), { filter: entry => entry.name === entryPath })[entryPath]
+    const bytes = await submissionFiles.entry(contentRef, received.archiveFile, entryPath)
     if (!bytes) throw new Error('The received entry page is absent from its stored ZIP.')
     return [{ documentKey: contentRef, file: received.pagePath, resolvedFile: received.pagePath,
       pageSha256: sha256(bytes), build: null, title: received.title || '' }]
@@ -62,6 +62,12 @@ async function sourceFiles(dir, base = dir) {
   return found
 }
 
+/** A received ZIP's files, or the ZIP itself when it can't be opened or would write outside its folder. */
+function handedInFiles(archive) {
+  if (readHandIn(archive).unreadable) return [{ path: 'as-handed-in.zip', bytes: archive }]
+  return Object.entries(unzipSync(archive)).filter(([name]) => !name.endsWith('/')).map(([path, bytes]) => ({ path, bytes }))
+}
+
 function recordedShapes(meta) {
   const shapes = []
   const snapshot = value => {
@@ -79,11 +85,21 @@ function identityOf(shape) {
   return shape.meta?.marks || shape.meta?.thread || shape.meta?.sendTo
 }
 
-/** The source export's files and accounting; no source, room or grade writes. */
-export async function buildClassroomExport({ store, principal, course, students, assignments, sourceDir, projectDir, submissionFiles, readRoomRecords, listFeedbackRooms, resolveSubmissionBuild }) {
+/**
+ * The source export's files and accounting; no source, room or grade writes.
+ * With `emit(name, bytes)`, each file goes there as it is read instead of being
+ * held, so a whole class's photos are never in memory together.
+ */
+export async function buildClassroomExport({ store, principal, course, students, assignments, sourceDir, projectDir, submissionFiles, readRoomRecords, listFeedbackRooms, resolveSubmissionBuild, emit = null }) {
   const instructor = store.isInstructorOf(principal, course.id)
   const isCourseInstructor = id => { const row = store.getInstructor(id); return Boolean(row && row.active !== 0 && row.courseId === course.id) }
-  const files = {}, submissions = [], recordingIndexes = new Map(), roomRecords = new Map()
+  const files = {}, names = new Set()
+  const put = async (name, bytes) => {
+    names.add(name)
+    if (emit) await emit(name, bytes)
+    else files[name] = bytes
+  }
+  const submissions = [], recordingIndexes = new Map(), roomRecords = new Map()
   const exportedAt = new Date().toISOString()
   const index = [`# ${course.title}`, '', `Exported ${exportedAt}.`, '',
     'Submitted source files remain in their assignment/student folders.',
@@ -113,18 +129,18 @@ export async function buildClassroomExport({ store, principal, course, students,
     for (const student of students) {
       const submission = store.getSubmission(assignment.id, student.id, { includeDrafts: instructor })
       if (!submission) { index.push(`- ${student.displayName} (${student.id}) — **not submitted**`); continue }
-      const root = `${assignment.id}/${student.id}`
+      // Windows cannot unpack a folder with a colon in its name.
+      const root = `${assignment.id}/${student.id.replace(/[:<>"|?*]/g, '_')}`
       const row = { assignmentId: assignment.id, studentId: student.id, contentRef: submission.contentRef, submittedAt: submission.submittedAt,
         gradingStatus: submission.gradingStatus, sourceFiles: [], feedback: [], stickyRoots: [], recordings: [], issues: [], pdf: 'not included by this source/recording archive' }
       submissions.push(row)
       try {
         const received = store.submissionArtifact(submission.contentRef)
         const submittedFiles = received
-          ? Object.entries(unzipSync(new Uint8Array(await submissionFiles.read(submission.contentRef, received.archiveFile)))).filter(([name]) => !name.endsWith('/'))
-            .map(([path, bytes]) => ({ path, bytes }))
+          ? handedInFiles(new Uint8Array(await submissionFiles.read(submission.contentRef, received.archiveFile)))
           : await sourceFiles(sourceDir(submission.contentRef))
         for (const file of submittedFiles) {
-          files[`${root}/${file.path}`] = file.bytes
+          await put(`${root}/${file.path}`, file.bytes)
           row.sourceFiles.push(file.path)
         }
         if (!row.sourceFiles.length) row.issues.push('The submission is recorded, but its source directory is empty.')
@@ -133,11 +149,16 @@ export async function buildClassroomExport({ store, principal, course, students,
       // An original may itself be called feedback.md (or use this directory).
       // Choose an unused auxiliary directory; never overwrite student bytes.
       let auxiliary = `${root}/_tlda-export`
-      while (Object.keys(files).some(path => path === auxiliary || path.startsWith(auxiliary + '/'))) auxiliary += '_'
+      while ([...names].some(path => path === auxiliary || path.startsWith(auxiliary + '/'))) auxiliary += '_'
       row.feedbackDirectory = auxiliary
+      // Work handed in before the one being marked, as it arrived.
+      for (const earlier of submission.handIns.filter(handIn => handIn.archiveFile !== submission.archiveFile)) {
+        try { await put(`${auxiliary}/earlier/${earlier.submittedAt.replace(/:/g, '-')}.zip`, new Uint8Array(await submissionFiles.read(submission.contentRef, earlier.archiveFile))) }
+        catch (error) { row.issues.push(`Work handed in at ${earlier.submittedAt} could not be read: ${error.message}`) }
+      }
       if (submission.feedback.length) {
         const notes = submission.feedback.map(mark => `## ${mark.title}\n\n_${mark.visibility === 'returned' ? 'Returned to the student' : 'Draft, not yet returned'}_\n\n${mark.text}\n`)
-        files[`${auxiliary}/feedback.md`] = strToU8(`# Feedback for ${student.displayName} — ${assignment.title}\n\n${notes.join('\n')}`)
+        await put(`${auxiliary}/feedback.md`, strToU8(`# Feedback for ${student.displayName} — ${assignment.title}\n\n${notes.join('\n')}`))
         row.feedback = submission.feedback.map(({ id, title, text, visibility }) => ({ id, title, text, visibility }))
       }
       try { if (!submission.received) Object.assign(row, await resolveSubmissionBuild(submission.contentRef)) }
@@ -222,12 +243,12 @@ export async function buildClassroomExport({ store, principal, course, students,
             try {
               const staged = { files: {}, ids: new Set() }
               await copy(rootShape.shape.props.recordingId, rootShape.room, staged, new Set())
-              Object.assign(files, staged.files)
+              for (const [name, bytes] of Object.entries(staged.files)) await put(name, bytes)
               for (const id of staged.ids) { copied.add(id); row.recordings.push(id) }
               // Keep every root, even several for one exercise. Recording ids
               // name a graph, not the number of returned feedback items.
               const shapePath = `${auxiliary}/stickies/${encodeURIComponent(rootShape.shape.id)}.json`
-              files[shapePath] = strToU8(JSON.stringify(rootShape.shape))
+              await put(shapePath, strToU8(JSON.stringify(rootShape.shape)))
               row.stickyRoots.push({ shapePath, shapeId: rootShape.shape.id, recordingId: rootShape.shape.props.recordingId,
                 documentKey: rootShape.shape.props.doc, problemId: identityOf(rootShape.shape).problemId, side: rootShape.side })
             } catch (error) { row.issues.push(error.message) }
@@ -242,7 +263,7 @@ export async function buildClassroomExport({ store, principal, course, students,
     index.push('')
   }
   const manifest = { courseId: course.id, exportedAt, scope: instructor ? 'instructor (includes draft feedback)' : 'own work and returned feedback', submissions }
-  files['export.json'] = strToU8(JSON.stringify(manifest, null, 2))
-  files['README.md'] = strToU8(index.join('\n'))
+  await put('export.json', strToU8(JSON.stringify(manifest, null, 2)))
+  await put('README.md', strToU8(index.join('\n')))
   return { files, manifest }
 }

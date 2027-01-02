@@ -248,6 +248,9 @@ tlda classroom repair --course econ101 --login student-id
   Classroom client, so drafts sync to the student's Git-backed draft repository
   on the server (with QR-code handoff for photographing handwritten work on a
   phone).
+- **Sync** in the editor plugin brings the folder on a student's computer and the
+  same draft together, and **Download .zip** on the page gives them an ordinary
+  folder that builds without tlda.
 - Students submit from the notebook or from Positron, and review returned
   feedback at `?workspace=classroom-work&assignment=<id>`.
 - Instructors check assignments, return to marking, or attach an existing

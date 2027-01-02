@@ -1,0 +1,285 @@
+name: Classroom hand-in on a fresh machine
+
+# A made-up student hands in a made-up homework from a freshly installed editor,
+# to a private Classroom server on the same machine.
+on:
+  workflow_dispatch:
+  push:
+    branches: ['claude/admiring-planck-4l24rz', 'claude/admiring-planck-c55fxm']
+    paths: ['extensions/tlda-classroom-positron/**', 'tests/classroom-fresh-machine/**', 'cli/lib/classroom-try*', '.github/workflows/classroom-fresh-machine.yml']
+
+permissions:
+  contents: read
+
+# Macs are scarce: a newer push takes the place of one still waiting.
+concurrency:
+  group: classroom-fresh-machine-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  hand-in:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+        # Not Cursor: its release refuses to start with the debugging port this drives an editor by.
+        editor: [positron, vscode]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      EDITOR_KIND: ${{ matrix.editor }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: What the machine already has
+        run: for tool in quarto R Rscript; do command -v $tool || echo "no $tool"; done
+      - name: Server and driver
+        # Only what the Classroom server imports: npm cannot prepare the whole
+        # app's dependencies on Windows.
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          node -e "
+            const locked = require('./package-lock.json').packages
+            const names = ['express', 'ws', 'better-sqlite3', 'yaml', 'fflate', 'parse5', 'image-size', 'markdown-it', 'qrcode-terminal', 'tsx',
+              '@tldraw/tlschema', '@tldraw/utils', '@tldraw/validate', '@tldraw/store', '@tldraw/sync-core']
+            const dependencies = Object.fromEntries(names.map(name => [name, locked['node_modules/' + name].version]))
+            require('fs').writeFileSync(process.argv[1], JSON.stringify({ private: true, dependencies: { ...dependencies, playwright: '1.62.0' } }))
+          " "$RUNNER_TEMP/packages/package.json"
+          (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
+          mv "$RUNNER_TEMP/packages/node_modules" node_modules
+      - name: Package the plugin from this commit
+        run: |
+          cd extensions/tlda-classroom-positron
+          npm install --omit=dev
+          npx -y @vscode/vsce package -o "$RUNNER_TEMP/plugin.vsix"
+      - name: Install the editor and the plugin
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = macOS ]; then
+            if [ $EDITOR_KIND = positron ]; then
+              curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+              hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
+              cp -R dmg/Positron.app /Applications/
+              APP=/Applications/Positron.app; ls "$APP/Contents/Resources/app/bin"; CLI=$(find "$APP/Contents/Resources/app/bin" -type f ! -name "*tunnel*" | head -1)
+            else
+              curl -fsSLo app.zip 'https://update.code.visualstudio.com/latest/darwin-arm64/stable'
+              ditto -xk app.zip /Applications
+              APP="/Applications/Visual Studio Code.app"; CLI="$APP/Contents/Resources/app/bin/code"
+            fi
+          else
+            if [ $EDITOR_KIND = positron ]; then
+              curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
+              DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
+            else
+              curl -fsSLo setup.exe 'https://update.code.visualstudio.com/latest/win32-x64-user/stable'
+              DIR="$LOCALAPPDATA/Programs/Microsoft VS Code"; APP="$DIR/Code.exe"; CLI="$DIR/bin/code.cmd"
+            fi
+            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+          fi
+          "$CLI" --install-extension plugin.vsix
+          "$CLI" --list-extensions --show-versions | grep tlda-classroom
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - name: Start the private server
+        run: |
+          D="$RUNNER_TEMP/server"; mkdir -p "$D/files"
+          if [ "$RUNNER_OS" = Windows ]; then D=$(cygpath -w "$D"); fi
+          export TLDA_TOKEN_RW=made-up-operator TLDA_CLASSROOM_DB="$D/classroom.db" TLDA_CLASSROOM_FILES_DIR="$D/files" TLDA_CLASSROOM_ROOMS_DIR="$D/files"
+          mkdir -p "$RUNNER_TEMP/server/publication"; echo '{}' > "$RUNNER_TEMP/server/publication/manifest.json"
+          export TLDA_CLASSROOM_PUBLICATION_MANIFEST="$D/publication/manifest.json"
+          export TLDA_CLASSROOM_CLIENT_LOG="$D/client.log" TLDA_CLASSROOM_PASSKEY_DEPLOYMENT=rehearsal PORT=7001 HOST=127.0.0.1
+          nohup node --import tsx server/classroom-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 40); do curl -fs http://127.0.0.1:7001/api/health && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Editor only, homework without R, synced with the website and handed in
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-plain/homework-plain.qmd "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/server/publication"
+      - uses: quarto-dev/quarto-actions/setup@v2
+        if: ${{ !cancelled() }}
+      - uses: r-lib/actions/setup-r@v2
+        if: ${{ !cancelled() }}
+      - name: R packages
+        if: ${{ !cancelled() }}
+        run: Rscript -e 'install.packages(c("knitr", "rmarkdown", "rstudioapi"), repos = "https://cloud.r-project.org")'
+      - name: Editor, Quarto and R, homework with R
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/hand-in.mjs "$APP" tests/classroom-fresh-machine/homework-with-r/homework-with-r.qmd "$RUNNER_TEMP/evidence"
+      - name: Try a homework's ZIP as a student meets it
+        if: ${{ !cancelled() }}
+        run: node tests/classroom-fresh-machine/try-a-homework.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.os }}-${{ matrix.editor }}
+          path: ${{ runner.temp }}/evidence
+
+  # The website's notebook, built where the whole app's dependencies can be.
+  notebook:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: |
+          _PACOTE_NO_PREPARE_="$(node -p 'require("./package-lock.json").packages["node_modules/@tldraw/editor"].resolved')" npm ci --ignore-scripts
+          node -e "import('./packages/tlda-notebook/build.mjs').then(({ buildNotebook }) => buildNotebook({ outDir: 'dist', target: 'classroom' }))"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: notebook
+          path: dist/classroom-notebook.js
+
+  # Homework 1 as the class site posts it, begun on the website, brought to
+  # Positron on a machine with R and none of its packages, synced and handed in.
+  real-homework:
+    needs: notebook
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: notebook
+          path: dist
+      - name: Server and driver
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          node -e "
+            const locked = require('./package-lock.json').packages
+            const names = ['express', 'ws', 'better-sqlite3', 'yaml', 'fflate', 'parse5', 'image-size', 'markdown-it', 'qrcode-terminal', 'tsx',
+              '@tldraw/tlschema', '@tldraw/utils', '@tldraw/validate', '@tldraw/store', '@tldraw/sync-core']
+            const dependencies = Object.fromEntries(names.map(name => [name, locked['node_modules/' + name].version]))
+            require('fs').writeFileSync(process.argv[1], JSON.stringify({ private: true, dependencies: { ...dependencies, playwright: '1.62.0' } }))
+          " "$RUNNER_TEMP/packages/package.json"
+          (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
+          mv "$RUNNER_TEMP/packages/node_modules" node_modules
+          cd extensions/tlda-classroom-positron
+          npm install --omit=dev
+          npx -y @vscode/vsce package -o "$RUNNER_TEMP/plugin.vsix"
+      - name: Positron and the plugin
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = macOS ]; then
+            curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+            hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
+            cp -R dmg/Positron.app /Applications/
+            APP=/Applications/Positron.app; CLI=$(find "$APP/Contents/Resources/app/bin" -type f ! -name "*tunnel*" | head -1)
+          else
+            curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
+            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+            DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
+          fi
+          "$CLI" --install-extension plugin.vsix
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+      - name: Start the private server
+        run: |
+          D="$RUNNER_TEMP/server"; mkdir -p "$D/files" "$D/publication"; echo '{}' > "$D/publication/manifest.json"
+          if [ "$RUNNER_OS" = Windows ]; then D=$(cygpath -w "$D"); fi
+          export TLDA_TOKEN_RW=made-up-operator TLDA_CLASSROOM_DB="$D/classroom.db" TLDA_CLASSROOM_FILES_DIR="$D/files" TLDA_CLASSROOM_ROOMS_DIR="$D/files"
+          export TLDA_CLASSROOM_PUBLICATION_MANIFEST="$D/publication/manifest.json"
+          export TLDA_CLASSROOM_CLIENT_LOG="$D/client.log" TLDA_CLASSROOM_PASSKEY_DEPLOYMENT=rehearsal PORT=7001 HOST=127.0.0.1
+          nohup node --import tsx server/classroom-server.mjs > "$RUNNER_TEMP/server.log" 2>&1 &
+          for i in $(seq 40); do curl -fs http://127.0.0.1:7001/api/health && exit 0; sleep 1; done
+          cat "$RUNNER_TEMP/server.log"; exit 1
+      - name: Homework 1 from the website to Positron and back
+        run: |
+          SITE=https://qtm285.github.io/test-site/static/book/homework
+          curl -fsSLo hw.zip "$SITE/handouts/homework-conditioning-handout.zip"
+          curl -fsSLo hw.html "$SITE/homework-conditioning.html"
+          Rscript -e 'for (p in c("rstudioapi", "tidyverse", "knitr", "rmarkdown")) cat(p, requireNamespace(p, quietly = TRUE), "\n")'
+          node tests/classroom-fresh-machine/real-homework.mjs "$APP" hw.html hw.zip "$RUNNER_TEMP/evidence" "$RUNNER_TEMP/server/publication"
+      - name: What the server said
+        if: failure()
+        run: tail -40 "$RUNNER_TEMP/server.log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: real-homework-${{ matrix.os }}
+          path: ${{ runner.temp }}/evidence
+
+  # The real first homeworks, as the class site posts them, with no class server
+  # to reach, in a fresh R with no packages: once with no internet, and then
+  # letting the homework install what it needs by itself.
+  by-itself:
+    strategy:
+      fail-fast: false
+      matrix:
+        # GitHub runs out of Macs with Apple chips, and has Intel ones.
+        os: [macos-26-intel, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Driver
+        run: |
+          mkdir "$RUNNER_TEMP/packages"
+          node -p "JSON.stringify({ private: true, dependencies: { fflate: require('./package-lock.json').packages['node_modules/fflate'].version, playwright: '1.62.0' } })" > "$RUNNER_TEMP/packages/package.json"
+          (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
+          mv "$RUNNER_TEMP/packages/node_modules" node_modules
+          cd extensions/tlda-classroom-positron
+          npm install --omit=dev
+          npx -y @vscode/vsce package -o "$RUNNER_TEMP/plugin.vsix"
+      - name: Positron and the plugin
+        run: |
+          cd "$RUNNER_TEMP"
+          if [ "$RUNNER_OS" = macOS ]; then
+            A=$(uname -m | sed s/x86_64/x64/); curl -fsSLo app.dmg "https://cdn.posit.co/positron/releases/mac/$A/Positron-2026.10.0-297-$A.dmg"
+            hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
+            cp -R dmg/Positron.app /Applications/
+            APP=/Applications/Positron.app; CLI=$(find "$APP/Contents/Resources/app/bin" -type f ! -name "*tunnel*" | head -1)
+          else
+            curl -fsSLo setup.exe https://cdn.posit.co/positron/releases/win/x86_64/Positron-2026.10.0-297-UserSetup-x64.exe
+            MSYS2_ARG_CONV_EXCL='*' ./setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP- /CURRENTUSER '/MERGETASKS=!runcode'
+            DIR="$LOCALAPPDATA/Programs/Positron"; APP="$DIR/Positron.exe"; CLI="$DIR/bin/positron.cmd"
+          fi
+          "$CLI" --install-extension plugin.vsix
+          echo "APP=$APP" >> "$GITHUB_ENV"
+      - uses: r-lib/actions/setup-r@v2
+      - name: The homeworks, as posted
+        run: |
+          SITE=https://qtm285.github.io/test-site/static/book/homework/handouts
+          for homework in conditioning covariate-shift; do curl -fsSLo "$homework.zip" "$SITE/homework-$homework-handout.zip"; done
+          mkdir previous && (cd previous && if [ "$RUNNER_OS" = macOS ]; then ditto -xk ../covariate-shift.zip .; else powershell -NoProfile -Command "Expand-Archive ../covariate-shift.zip ."; fi)
+          Rscript -e 'for (p in c("rstudioapi", "tidyverse")) cat(p, requireNamespace(p, quietly = TRUE), "\n")'
+      - name: Homework 1 with no internet
+        if: ${{ !cancelled() }}
+        env: { NO_INTERNET: 1 }
+        run: EDITOR_PROFILE="$RUNNER_TEMP/profile-1" EDITOR_ARGS="--user-data-dir $RUNNER_TEMP/profile-1" node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence/no-internet"
+      - name: Homework 1, with only its file open
+        if: ${{ !cancelled() }}
+        env: { EVERY_CHUNK: 1 }
+        run: EDITOR_PROFILE="$RUNNER_TEMP/profile-2" EDITOR_ARGS="--user-data-dir $RUNNER_TEMP/profile-2" node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence"
+      - name: Homework 1, with another homework's folder still open
+        if: ${{ !cancelled() }}
+        run: EDITOR_PROFILE="$RUNNER_TEMP/profile-3" EDITOR_ARGS="--user-data-dir $RUNNER_TEMP/profile-3" node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" conditioning.zip "$RUNNER_TEMP/evidence" previous/homework-covariate-shift
+      - name: Homework 2, with only its file open
+        if: ${{ !cancelled() }}
+        env: { EVERY_CHUNK: 1 }
+        run: EDITOR_PROFILE="$RUNNER_TEMP/profile-4" EDITOR_ARGS="--user-data-dir $RUNNER_TEMP/profile-4" node tests/classroom-fresh-machine/homework-by-itself.mjs "$APP" covariate-shift.zip "$RUNNER_TEMP/evidence"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: by-itself-${{ matrix.os }}
+          path: ${{ runner.temp }}/evidence

@@ -16,7 +16,7 @@
 import type { Editor, TLShape } from 'tldraw'
 
 let enabled = false
-const shown = new Map<string, string>()
+const shown = new Map<string, { studentId: string; handIn: string | null }>()
 const listeners = new Set<() => void>()
 let version = 0
 let markingLayer: Editor | null = null
@@ -63,15 +63,28 @@ export function setMarkingLayerEditor(editor: Editor | null): void {
   markingLayer = editor
 }
 
-export function showMarkingStudent(problemId: string, studentId: string | null): void {
-  if ((shown.get(problemId) ?? null) === studentId) return
-  if (studentId) shown.set(problemId, studentId)
+/**
+ * `handIn` is the page of the hand-in being marked. A student who hands in
+ * again is marked afresh: what was marked before stays with the work it is
+ * about, and shows when that earlier hand-in is opened.
+ */
+export function showMarkingStudent(problemId: string, studentId: string | null, handIn: string | null = null): void {
+  const now = shown.get(problemId)
+  if ((now?.studentId ?? null) === studentId && (now?.handIn ?? null) === handIn) return
+  if (studentId) shown.set(problemId, { studentId, handIn })
   else shown.delete(problemId)
   notify()
 }
 
-export function shownMarkingStudent(problemId: string): string | null {
-  return shown.get(problemId) ?? null
+/** Whether a marking is the one on screen, going by the student and hand-in it was made for. */
+export function isMarkingShown({ problemId, studentId, handIn }: { problemId: string; studentId: string; handIn?: string | null }): boolean {
+  return shown.get(problemId)?.studentId === studentId && isOfHandIn(problemId, handIn)
+}
+
+/** Markings from before hand-ins were recorded on them belong to all of a student's. */
+function isOfHandIn(problemId: string, handIn?: string | null): boolean {
+  const now = shown.get(problemId)?.handIn
+  return !now || !handIn || now === handIn
 }
 
 /** Whether a wrapped sticky marking this student's answer is on the layer. */
@@ -90,6 +103,6 @@ function isWrappedMarkingOf(shape: TLShape, problemId: string, studentId: string
   if ((shape as { type: string }).type !== 'av-sticky') return false
   // An instructor's reply uses the same Return endpoint but is not the
   // saved marking the grader reopens when choosing a student's answer.
-  const marks = (shape.meta as { marks?: { problemId?: string; studentId?: string; reply?: boolean } }).marks
-  return !marks?.reply && marks?.problemId === problemId && marks?.studentId === studentId
+  const marks = (shape.meta as { marks?: { problemId?: string; studentId?: string; handIn?: string | null; reply?: boolean } }).marks
+  return !marks?.reply && marks?.problemId === problemId && marks?.studentId === studentId && isOfHandIn(problemId, marks.handIn)
 }

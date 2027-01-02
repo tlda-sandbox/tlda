@@ -71,9 +71,9 @@ async function expandQuartoIncludes(filePath, sourceRoot, seen = new Set()) {
   return result
 }
 
-function transformChunkForWebR(code) {
+export function transformChunkForWebR(code, document = 'deck.qmd') {
   let out = code
-  out = out.replace(/knitr::current_input\([^)]*\)/g, '"deck.qmd"')
+  out = out.replace(/knitr::current_input\([^)]*\)/g, JSON.stringify(document))
   out = out.replace(/\blibrary\(\s*['"]?(?:tidyverse|kableExtra|gt)['"]?\s*\)/g, 'invisible(NULL)')
   out = out.replace(
     /\blibrary\(\s*['"]?([A-Za-z][A-Za-z0-9.]*)['"]?\s*\)/g,
@@ -82,13 +82,13 @@ function transformChunkForWebR(code) {
   return out
 }
 
-function isSetupOrBindingChunk(code) {
+export function isSetupOrBindingChunk(code) {
   return /(^|\n)[a-zA-Z0-9._]+\s*(<-|=)\s*[^=]|(^|\n)\s*(library|set\.seed|options|theme_|source|load)\(/m.test(
     code,
   )
 }
 
-async function findSharedImageInDir(dir) {
+export async function findSharedImageInDir(dir) {
   try {
     const entries = await readdir(dir)
     const dataFile = entries.find(name => name.endsWith('.data.gz'))

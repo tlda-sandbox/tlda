@@ -1,6 +1,22 @@
 // Match the sections written by appendDelegationMessage and appendTaskMessage,
 // including the optional operation marker. A heading in prose isn't a transfer.
-const section = /(^|\n\n---\n\n)### (Handed off to|Delegated to|Appended by) .+\n(?:<!-- tlda-append-operation: .* -->\n)?\n(?:From: .+\n)?(?:Reports to: .+\n)?At: (.+)\n\n/g
+const section = /(^|\n\n---\n\n)### (Handed off to|Delegated to|Appended by) (.+)\n(?:<!-- tlda-append-operation: .* -->\n)?\n(?:From: .+\n)?(?:Reports to: .+\n)?At: (.+)\n\n/g
+
+// Follow-ups are stored in the brief. Transfer instructions, unlike follow-ups,
+// include routing information that belongs in the text.
+export function taskMessages(message, author, at) {
+  const parts = []
+  let start = 0
+  for (const match of message.matchAll(section)) {
+    if (match[2] !== 'Appended by') continue
+    if (match.index > start) parts.push({ author, at, text: message.slice(start, match.index) })
+    author = match[3]
+    at = match[4]
+    start = match.index + match[0].length
+  }
+  parts.push({ author, at, text: message.slice(start) })
+  return parts
+}
 
 export function latestTaskHandoff(task, env) {
   const message = task.message || ''
@@ -11,7 +27,7 @@ export function latestTaskHandoff(task, env) {
     const start = match.index + match[1].length
     if (!sections && start) sections++ // The initial assignment has no heading.
     if (match[2] === 'Handed off to') {
-      latest = { start, at: match[3], sections, handovers }
+      latest = { start, at: match[4], sections, handovers }
       handovers++
     }
     sections++

@@ -56,6 +56,31 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     return line.mark
   }
 
+  // The arrow floats where it was, and text scrolls behind it.
+  await step('the down arrow floats over the chat without taking a row', async () => {
+    const arrow = chat.locator('.conv-to-bottom')
+    const narrow = await page.evaluate(() => matchMedia('(max-width: 520px)').matches)
+    assert.equal(await arrow.count(), 0)
+    if (narrow) {
+      const box = await log.boundingBox()
+      const field = await chat.locator('.conv-composer-capsule').boundingBox()
+      assert.ok(Math.abs(field.y - box.y - box.height) <= 1, 'The log clips above the message box')
+      await reader.scroll(-28)
+      await reader.settle(600)
+      assert.equal(await log.getAttribute('data-chat-tail-pinned'), null, 'Still following after scrolling up')
+      assert.equal(await arrow.count(), 0, 'The space below the last message brought up the arrow')
+    }
+    await reader.scroll(-140)
+    await wait(arrow)
+    const rect = await arrow.boundingBox()
+    const box = await log.boundingBox()
+    assert.ok(Math.abs(rect.y + rect.height - box.y - box.height) <= 1, 'The arrow moved away from the bottom edge')
+    await press(arrow)
+    await reader.settle()
+    assert.equal(await arrow.count(), 0)
+    assert.ok(await log.evaluate(el => el.hasAttribute('data-chat-tail-pinned')))
+  })
+
   await step('words arrive inside one work line, then the terminal answer becomes ordinary talk', async () => {
     const question = await begin()
     await reader.settle()
@@ -198,6 +223,26 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     const moved = Math.max(...frames.map(frame => frame.top == null ? Infinity : Math.abs(frame.top - initial)))
     assert.ok(moved <= 1 && frames.every(frame => frame.following === !distance),
       `Reading ${mark} at ${initial}, moved ${moved}px or changed follow state`)
+    if (!distance && screen === 'iphone') {
+      // One more line goes beyond the space reserved on Send. Follow it
+      // in the same frame, with no second movement as the list settles.
+      const extra = people.passage().mark
+      const growth = await reader.record(first, async () => {
+        await people.helperSays(extra + ' Ready.')
+        await reader.waitToArrive(extra)
+        await wait(talk(extra))
+        await reader.settle(600)
+      })
+      const end = growth.at(-1)
+      assert.ok(end?.top != null && end.top < initial - 1 && end.underLastLine != null &&
+        Math.abs(end.underLastLine - reader.restingGap) <= 2, 'The next line did not reach the resting position')
+      let advanced = false
+      for (const frame of growth) {
+        if (frame.top != null && Math.abs(frame.top - end.top) <= 1) advanced = true
+        assert.ok(frame.following && frame.top != null && Math.abs(frame.top - (advanced ? end.top : initial)) <= 1,
+          `The answer moved in more than one step from ${initial} to ${end.top}, via ${frame.top}`)
+      }
+    }
     if (distance) await reader.toNewest()
     for (const reload of [false, true]) {
       if (reload) await reader.load()

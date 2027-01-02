@@ -1,4 +1,4 @@
-import { cropSvgMarkup } from '../../server/lib/classroom-crop.mjs'
+import { cropSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
 import { paperItemName } from '../../shared/paper-item-link.mjs'
 import { appendToken } from '../authToken'
 import { fetchDocConfig } from '../pageSource'

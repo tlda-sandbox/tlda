@@ -174,6 +174,7 @@ import { attachProjectInfoObservation } from './lib/http-project-info-observatio
 import { markdownResponseTiming } from './lib/markdown-response-timing.mjs'
 import { classroomPrincipal, createClassroomRouter, logClassroomRefusal, requireClassroomDocumentAccess, requireClassroomDocumentReader, serveReceivedClassroomSubmission } from './routes/classroom.mjs'
 import { createClassroomSubmissionFiles } from './lib/classroom-submission-files.mjs'
+import { classroomReaderShell } from './lib/classroom-reader-shell.mjs'
 import { createClassroomDraftManager, createClassroomDraftPageRouter } from './lib/classroom-notebook-route.mjs'
 import { createClassroomDraftGit } from './lib/classroom-draft-git.mjs'
 import { resolveHandoutDerivative } from './lib/handout-archive.mjs'
@@ -6895,7 +6896,7 @@ async function runSolutionPageAccessCheck(req, res, name, filePath, options = {}
   const { refused, principal } = await solutionPageAccessDecision(req, name, filePath, options)
   if (!refused) return null
   logClassroomRefusal(req, principal, `${name}/${filePath}`)
-  res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+  res.status(403).json({ error: 'This solution opens to students in the class once the homework is due' })
   return 'sent'
 }
 
@@ -7530,7 +7531,7 @@ app.use('/docs', async (req, res, next) => {
             if (!(await solutionPageAccessDecision(req, name, ch.file)).refused) chapters.push(ch)
           }
           if (chapters.length === 0) {
-            return res.status(403).json({ error: 'Classroom solution access requires instructor access or a submitted assignment' })
+            return res.status(403).json({ error: 'This solution opens to students in the class once the homework is due' })
           }
           // Use head from first chapter
           const firstHtml = await fs.promises.readFile(join(outputDir, chapters[0].file), 'utf8')
@@ -8294,6 +8295,7 @@ app.use('/classroom', createClassroomDraftPageRouter({
   store: classroomStore,
   draftManager: classroomDraftManager,
   resolvePrincipal: classroomPrincipal,
+  readerShell: () => classroomReaderShell(join(__dirname, '..', 'dist'), resolveConfig().licenseKey),
 }))
 app.use(createClassroomDraftGit({
   resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),

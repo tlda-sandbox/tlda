@@ -36,6 +36,8 @@ export interface ActiveMarkingPair {
    *  person by their login is a debug list; this is the name he uses for them. */
   displayName: string
   contentRef: string
+  /** The page of the hand-in being marked: one student can have several. */
+  handIn?: string | null
   assignmentId: string
   solutionsDocKey: string
   wrapper?: HTMLElement

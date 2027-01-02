@@ -17,9 +17,9 @@ import {
 } from '../../extensions/hw-notebook/_extensions/hw-notebook/strip-solutions.mjs'
 import { renderStudentHomework } from '../../extensions/hw-notebook/_extensions/hw-notebook/render-handout.mjs'
 import { handoutDocumentReferences } from './classroom-handout-references.mjs'
-import { buildStandaloneZipBytes, readStandaloneHandout } from './classroom-standalone-notebook.mjs'
-import { createLocalStandaloneAdapter } from '../../src/classroom/notebook/local-standalone-adapter.js'
-import { prepareClassroomQmdDraft } from './classroom-qmd-chunks.mjs'
+import { buildStandaloneZipBytes, readStandaloneHandout } from '../../packages/tlda-notebook/src/core/standalone-notebook.mjs'
+import { createLocalStandaloneAdapter } from '../../packages/tlda-notebook/src/runtime/local-standalone-adapter.mjs'
+import { prepareClassroomQmdDraft } from '../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
 import {
   extractStandInMetadata,
   parseBookMembersFromConfig,
@@ -169,6 +169,7 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   const deniedStatuses = []
   let downloadedBlob = null
   const deniedAdapter = createLocalStandaloneAdapter({
+    editableScope: 'answers-only',
     notebookId: 'storage-denied-hw',
     indexedDbFactory: null,
     localStorageImpl: throwingStorage,
@@ -223,6 +224,7 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   }
   const firstStatuses = []
   const firstAdapter = createLocalStandaloneAdapter({
+    editableScope: 'answers-only',
     notebookId: 'storage-ok-hw',
     indexedDbFactory: null,
     localStorageImpl: workingStorage,
@@ -241,6 +243,7 @@ test('localStandaloneAdapter reports honest tab-only status when storage is deni
   const reloadStatuses = []
   const setup = ['```{r}', '#| setup: true', 'n <- 8', '```', ''].join('\n')
   const secondAdapter = createLocalStandaloneAdapter({
+    editableScope: 'answers-only',
     notebookId: 'storage-ok-hw',
     indexedDbFactory: null,
     localStorageImpl: workingStorage,
@@ -713,6 +716,7 @@ test('hw-notebook Signals empty-folder ZIP acceptance: staged setup/knitr includ
     //    and exporting a standalone ZIP backed by the staged solution-free assets!
     const pngDataUrl = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a8VQAAAAASUVORK5CYII='
     const adapter = createLocalStandaloneAdapter({
+    editableScope: 'answers-only',
       notebookId: 'homework-signals',
       indexedDbFactory: null,
       localStorageImpl: { getItem: () => null, setItem: () => {} },

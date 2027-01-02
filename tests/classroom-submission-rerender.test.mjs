@@ -13,7 +13,9 @@ import { createClassroomRouter } from '../server/routes/classroom.mjs'
 // daemon binding for `rebuildLinkedProject`. The only workaround was editing the
 // student's file, which is not one.
 
-let principal = { role: 'instructor' }
+// An instructor is one of a course's, never of every course.
+const INSTRUCTOR = { role: 'instructor', instructorId: 'c:i', courseId: 'c' }
+let principal = INSTRUCTOR
 
 async function serve(rerunFailedBuild) {
   const store = new ClassroomStore(':memory:')
@@ -32,6 +34,7 @@ async function serve(rerunFailedBuild) {
 
 function enrol(store) {
   store.upsertCourse({ id: 'c', title: 'C', preferredName: 'Instructor' })
+  store.registerInstructor({ courseId: 'c', displayName: 'Instructor', universityLogin: 'i', token: 'made-up' })
   store.upsertStudent({ id: 'ada', courseId: 'c', displayName: 'Ada', enrollmentToken: 'tok' })
   store.upsertAssignment({ id: 'hw', courseId: 'c', title: 'HW', dueAt: '2026-09-12' })
 }
@@ -40,7 +43,7 @@ test('a student who never handed in has no build to re-run', async t => {
   const { store, server, base } = await serve(async () => { throw new Error('must not be called') })
   t.after(() => server.close())
   enrol(store)
-  principal = { role: 'instructor' }
+  principal = INSTRUCTOR
 
   const response = await fetch(`${base}/assignments/hw/submissions/ada/rerender`, { method: 'POST' })
   assert.equal(response.status, 404)
@@ -68,7 +71,7 @@ test('a build that did not fail is refused, and the refusal says what state it i
   t.after(() => server.close())
   enrol(store)
   store.submit({ assignmentId: 'hw', studentId: 'ada', contentRef: 'submission-hw-ada' })
-  principal = { role: 'instructor' }
+  principal = INSTRUCTOR
 
   const response = await fetch(`${base}/assignments/hw/submissions/ada/rerender`, { method: 'POST' })
   assert.equal(response.status, 409)
@@ -88,7 +91,7 @@ test('a failed build is re-admitted, and the response says what it was and now i
   t.after(() => server.close())
   enrol(store)
   store.submit({ assignmentId: 'hw', studentId: 'ada', contentRef: 'submission-hw-ada' })
-  principal = { role: 'instructor' }
+  principal = INSTRUCTOR
 
   const response = await fetch(`${base}/assignments/hw/submissions/ada/rerender`, { method: 'POST' })
   assert.equal(response.status, 200)
@@ -115,7 +118,7 @@ test('a project named by the caller is ignored, not honoured', async t => {
   t.after(() => server.close())
   enrol(store)
   store.submit({ assignmentId: 'hw', studentId: 'ada', contentRef: 'submission-hw-ada' })
-  principal = { role: 'instructor' }
+  principal = INSTRUCTOR
 
   const response = await fetch(`${base}/assignments/hw/submissions/ada/rerender`, {
     method: 'POST',

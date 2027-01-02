@@ -239,12 +239,13 @@ test('retained project-backed common-layer work keeps gradebook, return, and exp
     assert.ok(!Object.keys(refusedFiles).some(name => name.includes('/recordings/')))
 
     store.upsertAssignment({ id: 'hw2', courseId: 'qtm285', title: 'Homework 2', dueAt: '2026-09-08T20:00:00Z' })
-    const failedRender = await request('/assignments/hw2/mine/upload', 'ada', {
+    const withoutPage = await request('/assignments/hw2/mine/upload', 'ada', {
       method: 'POST',
       headers: { 'content-type': 'application/zip' },
       body: archive,
     })
-    assert.equal(failedRender.status, 422, await failedRender.text())
+    assert.equal(withoutPage.status, 200, 'work without a built page is taken as it is')
+    assert.equal(store.getSubmission('hw2', 'ada').handIns[0].buildFailed, true)
     assert.equal(await readProject('submission-hw2-ada'), null)
   } finally {
     await new Promise(resolve => server.close(resolve))

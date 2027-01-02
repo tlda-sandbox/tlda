@@ -42,6 +42,11 @@ export function pageRoomId(bookRoomId, file) {
   return `${bookRoomId}${PAGE_ROOM_MARKER}${safe}`
 }
 
+/** A homework notebook as a page of its own, which names the layer a student draws on over it. */
+export function homeworkNotebookPage(assignmentId) {
+  return { documentKey: 'homework-notebook', file: `${assignmentId}.html` }
+}
+
 /** The book a room belongs to: its name without any page part. */
 export function bookRoomOf(roomId) {
   const room = String(roomId)

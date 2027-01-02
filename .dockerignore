@@ -26,6 +26,7 @@ coverage
 docs
 extensions
 !extensions/tlda-classroom-positron/src/classroom-upload.js
+!extensions/tlda-classroom-positron/src/merge-answers.cjs
 homebrew
 mcp-server
 public

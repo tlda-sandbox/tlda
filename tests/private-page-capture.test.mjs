@@ -300,7 +300,7 @@ test('capture retains inert mathematical layout and prepares the complete unmark
   const window = new JSDOM('<html class="tlda-dark" style="background:transparent"><body style="background:transparent"><p id="ans-exr" jax="CHTML">Exact answer</p><mjx-container jax="CHTML" display="true" onclick="credential-control" data-transport="credential-control" unknown-transport="opaque-control"><mjx-mfrac bevelled="true"><mjx-c size="s" space="2">x</mjx-c></mjx-mfrac></mjx-container><math xmlns="http://www.w3.org/1998/Math/MathML" display="block" definitionURL="https://private.example/opaque-control"><mi mathvariant="bold" href="https://private.example/credential-control">x</mi><mo stretchy="false" separator="true">,</mo></math><pre>unaltered long code line</pre></body></html>', { url: 'https://private.example/docs/control/homework.html?classroomToken=credential-control' }).window
   await tick()
   let measured
-  const factory = () => ({
+  const factory = (host, load) => ({ ...snapshotResources(host, load),
     measuredHeight: async (_doc, html) => { measured = html; return 200 },
   })
   try {
@@ -324,6 +324,20 @@ test('capture retains inert mathematical layout and prepares the complete unmark
     assert.equal(parsed.querySelector('pre').textContent, 'unaltered long code line')
     assert.equal(window.document.documentElement.style.background, 'transparent')
     assert.equal(window.document.querySelector('mjx-container').getAttribute('data-transport'), 'credential-control')
+  } finally { window.close() }
+})
+
+test('a picture written into a stylesheet, with a url() of its own, is left whole and nothing is fetched for it', async () => {
+  const cursor = `url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'><g filter='url(%23shadow)'/></svg>")`
+  const window = new JSDOM(`<html><head><style>.pen{cursor:${cursor}, auto}</style></head><body><p>Six beds.</p></body></html>`, { url: 'https://private.example/docs/x/hw.html', pretendToBeVisual: true }).window
+  const fetched = []
+  window.fetch = async url => { fetched.push(url); return { ok: false, status: 404 } }
+  window.CSSStyleSheet = class { replaceSync(text) { this.cssRules = [{ cssText: text }] } }
+  Object.defineProperty(window.document.documentElement, 'clientWidth', { value: 800 })
+  try {
+    const captured = await serializePrivatePage(window.document, new window.AbortController().signal, (host, load) => ({ ...snapshotResources(host, load), measuredHeight: async () => 200 }))
+    assert.ok(captured.html.includes("filter='url(%23shadow)'"))
+    assert.deepEqual(fetched, [])
   } finally { window.close() }
 })
 

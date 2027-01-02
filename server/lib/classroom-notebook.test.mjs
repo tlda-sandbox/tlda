@@ -25,10 +25,10 @@ import {
   readClassroomQmdAnswerIds,
   replaceClassroomQmdAnswer,
   stripClassroomAnswerPlaceholders,
-} from './classroom-qmd-chunks.mjs'
-import { classroomAttachmentLinked, classroomLinkedPaths } from './classroom-library-links.mjs'
-import { classroomImageAttributes, classroomImageCssWidth } from './classroom-image-width.mjs'
-import { classroomTableMarkdown } from './classroom-result-table.mjs'
+} from '../../packages/tlda-notebook/src/core/qmd-chunks.mjs'
+import { classroomAttachmentLinked, classroomLinkedPaths } from '../../packages/tlda-notebook/src/core/library-links.mjs'
+import { classroomImageAttributes, classroomImageCssWidth } from '../../packages/tlda-notebook/src/core/image-width.mjs'
+import { classroomTableMarkdown } from '../../packages/tlda-notebook/src/core/result-table.mjs'
 import {
   chooseCropOutputMime,
   clampCropRect,
@@ -39,7 +39,7 @@ import {
   rotateCropRectCW,
   validateCropMeta,
   validateSafeSvgMarkup,
-} from './classroom-crop.mjs'
+} from '../../packages/tlda-notebook/src/core/crop.mjs'
 import {
   bytesToHex,
   computeWorkerLimit,
@@ -50,12 +50,12 @@ import {
   needsFutureParallel,
   TLDA_WEBR_FUTURE_BACKEND_R,
   TLDA_WEBR_WORKER_INIT_R,
-} from './classroom-webr-parallel.mjs'
+} from '../../packages/tlda-notebook/src/core/webr-parallel.mjs'
 import {
   buildStandaloneZipBytes,
   createStandaloneLibraryState,
   synthesizeStandaloneQmd,
-} from './classroom-standalone-notebook.mjs'
+} from '../../packages/tlda-notebook/src/core/standalone-notebook.mjs'
 import {
   initClassroomDraftRepo,
   listClassroomDraftFiles,
@@ -359,6 +359,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       store,
       draftManager,
       resolvePrincipal: classroomPrincipal,
+      readerShell: () => 'the reader',
     }))
     app.use(createClassroomDraftGit({
       resolveDraft: (token, assignmentId) => draftManager.resolveGitDraftForToken(token, assignmentId),
@@ -374,8 +375,26 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       const unauth = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`)
       assert.equal(unauth.status, 401)
 
+      // Opening the page from outside its class, or from an earlier one, leads to joining it.
+      store.upsertCourse({ id: 'fall', title: 'Fall', preferredName: 'Skip' })
+      store.upsertStudent({ id: 'fall:cy', courseId: 'fall', displayName: 'Cy', enrollmentToken: 'cy-secret-token-123456' })
+      app.locals.classroomReaderUrls = ['https://class.example/']
+      const visit = (path, token) => fetch(`${base}/classroom/assignments/hw-boot/draft${path}`, { redirect: 'manual', headers: token ? { 'x-tlda-student-token': token } : {} })
+      const joining = 'https://class.example/app.html?workspace=classroom-register&course=qtm285&location=static%2Fbook%2Fhomework%2Fhomework-bootstrap.html'
+      for (const token of [null, 'cy-secret-token-123456']) for (const path of ['', '/page/homework/homework-bootstrap.html']) {
+        const answer = await visit(path, token)
+        assert.deepEqual([answer.status, answer.headers.get('location')], [302, joining], `${token} ${path}`)
+      }
+      assert.equal((await visit('/page/homework/style.css', 'cy-secret-token-123456')).status, 403)
+      assert.equal((await visit('/page/homework/style.css')).status, 401)
+      // Its own student gets the reader, which puts the page on its canvas.
+      assert.equal((await visit('?phone=1', aliceToken)).headers.get('location'), '/classroom/assignments/hw-boot/draft?phone=1&course=qtm285')
+      const opened = await visit('?course=qtm285', aliceToken)
+      assert.deepEqual([opened.status, await opened.text(), opened.headers.get('cross-origin-opener-policy')], [200, 'the reader', 'same-origin'])
+      assert.equal((await visit('/page?phone=1', aliceToken)).headers.get('location'), '/classroom/assignments/hw-boot/draft/page/homework/homework-bootstrap.html?phone=1')
+
       // Solution-leaking page is refused by assertCleanStudentPage
-      const leakedRes = await fetch(`${base}/classroom/assignments/hw-leaked/draft`, {
+      const leakedRes = await fetch(`${base}/classroom/assignments/hw-leaked/draft?course=qtm285`, {
         headers: { 'x-tlda-student-token': aliceToken },
         redirect: 'manual',
       })
@@ -390,7 +409,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(bootSrc.defaultFence, '{r}')
       assert.deepEqual(bootSrc.questions, ['exr-boot-1'])
       assert.deepEqual(bootSrc.resources, ['data.csv'])
-      assert.deepEqual(bootSrc.setupChunks, ['x <- 1:5'])
+      assert.deepEqual(bootSrc.runContext, { chunks: [{ before: 'exr-boot-1', source: 'x <- 1:5' }] })
 
       const editedBoot = replaceClassroomQmdAnswer(bootSrc.document, 'exr-boot-1', 'My unrun edit.\n\n```{r}\n#| label: cell-unrun\nsum(x) + 99\n```')
       const save1 = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
@@ -402,13 +421,30 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       const saved1 = await save1.json()
       assert.notEqual(saved1.revision, bootSrc.revision)
 
-      // Stale revision rejected with 409
-      const stale = await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
+      // The homework's data comes from the student's own draft; its text and anything hidden do not.
+      const file = path => fetch(`${base}/api/classroom/assignments/hw-boot/draft/files/${path}`, { headers: { 'x-tlda-student-token': aliceToken } })
+      assert.equal(await (await file('data.csv')).text(), 'a,b\n1,2\n')
+      for (const path of ['nothing.csv', 'homework-bootstrap.qmd', '..%2Fmeta.json', '.git/config.txt']) assert.equal((await file(path)).status, 404, path)
+      assert.equal((await fetch(`${base}/api/classroom/assignments/hw-boot/draft/files/data.csv`)).status, 401)
+
+      // An open page asks whether anything changed since the version it has.
+      const since = revision => fetch(`${base}/api/classroom/assignments/hw-boot/draft/source?since=${revision}`, { headers: { 'x-tlda-student-token': aliceToken } })
+      assert.equal((await since(saved1.revision)).status, 204)
+      assert.equal((await since(bootSrc.revision)).status, 200)
+
+      // Written from an older version of this draft: merged. From a version it never had: refused.
+      const save = body => fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
         method: 'PUT',
         headers: { 'x-tlda-student-token': aliceToken, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ document: editedBoot + '\nmore', revision: bootSrc.revision, changeId: crypto.randomUUID() }),
+        body: JSON.stringify({ changeId: crypto.randomUUID(), ...body }),
       })
-      assert.equal(stale.status, 409)
+      const stale = await save({ document: `${bootSrc.document}\nmore`, revision: bootSrc.revision })
+      assert.equal(stale.status, 200)
+      const merged = await stale.json()
+      assert.match(merged.document, /sum\(x\) \+ 99[^]*\nmore/)
+      assert.deepEqual(merged.keptBoth, [])
+      const unknown = await save({ document: 'text', revision: 'f'.repeat(40) })
+      assert.equal(unknown.status, 409)
 
       // Reopen returns the saved unrun edit
       const reopened = await (await fetch(`${base}/api/classroom/assignments/hw-boot/draft/source`, {
@@ -653,7 +689,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       assert.equal(replay.status, 409)
 
       // Draft page redirect + script injection works with redeemed cookie
-      const pageRedirect = await fetch(`${base}/classroom/assignments/hw-boot/draft?phone=1`, {
+      const pageRedirect = await fetch(`${base}/classroom/assignments/hw-boot/draft/page?phone=1`, {
         headers: { cookie: cookie.split(';')[0] },
         redirect: 'manual',
       })

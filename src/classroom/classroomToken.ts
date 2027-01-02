@@ -121,17 +121,15 @@ export function forgetClassroomToken(courseId: string): void {
 }
 
 /**
- * The other place a student's enrolment token has to live: Positron's secret
- * store, which the extension's `classroom-token` URI handler writes.
- *
- * It is here rather than on the registration screen because registration is no
- * longer the only page that has a token in hand and a student who needs Positron
- * connected. A repaired student has both and never saw that screen.
+ * The link that opens an editor and hands it a one-use code. The extension's
+ * `classroom-code` handler trades the code for a sign-in of its own, so the
+ * link itself is worth nothing afterwards, wherever the browser keeps it.
  */
-export function positronConnectUrl(enrollmentToken: string): string {
-  const next = new URL('positron://tlda-labs.tlda-classroom/classroom-token')
+export function editorConnectUrl(scheme: string, code: string, state = ''): string {
+  const next = new URL(`${scheme}://tlda-labs.tlda-classroom/classroom-code`)
   next.searchParams.set('server', new URL(DATABASE_HTTP, window.location.href).origin)
-  next.searchParams.set('token', enrollmentToken)
+  next.searchParams.set('code', code)
+  if (state) next.searchParams.set('state', state)
   return next.toString()
 }
 

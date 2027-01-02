@@ -1,4 +1,4 @@
-import { build as viteBuild, defineConfig, type Plugin } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { execSync } from 'child_process'
 import { createReadStream, existsSync, readFileSync, readdirSync, statSync } from 'fs'
@@ -9,6 +9,8 @@ import { resolveConfig } from './shared/config.mjs'
 import { resolveLocalImage } from './shared/local-image.mjs'
 // @ts-ignore — vanilla JS module
 import { buildSwSource } from './src/tailscale/buildSwSource.mjs'
+// @ts-expect-error — vanilla JS module
+import { buildNotebook } from './packages/tlda-notebook/build.mjs'
 
 const tlsDir = join(homedir(), '.config/tlda')
 const tlsCert = join(tlsDir, 'localhost+2.pem')
@@ -174,29 +176,7 @@ function createClassroomNotebookBundle(): Plugin {
       outDir = resolve(resolved.root, resolved.build.outDir)
     },
     async closeBundle() {
-      await viteBuild({
-        configFile: false,
-        publicDir: false,
-        logLevel: 'warn',
-        define: { 'process.env.NODE_ENV': JSON.stringify('production') },
-        build: {
-          emptyOutDir: false,
-          outDir,
-          sourcemap: true,
-          assetsInlineLimit: 100_000,
-          lib: {
-            entry: resolve(__dirname, 'src/classroom/notebook/classroom-notebook-client.js'),
-            name: 'TldaClassroomNotebook',
-            formats: ['iife'],
-            fileName: () => 'classroom-notebook.js',
-          },
-          rollupOptions: {
-            output: {
-              inlineDynamicImports: true,
-            },
-          },
-        },
-      })
+      await buildNotebook({ outDir, target: 'classroom', sourcemap: true })
     },
   }
 }

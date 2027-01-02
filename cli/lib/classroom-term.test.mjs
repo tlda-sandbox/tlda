@@ -7,6 +7,7 @@ import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import pty from 'node-pty'
 import { runTermCommand } from './classroom-term.mjs'
+import { DatabaseSync } from 'node:sqlite'
 import { ClassroomStore } from '../../server/lib/classroom-store.mjs'
 import { createClassroomSubmissionFiles } from '../../server/lib/classroom-submission-files.mjs'
 
@@ -68,9 +69,12 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   for (const id of ['mock', 'second']) store.upsertCourse({ id, title: 'Example', preferredName: 'Example' })
   store.upsertStudent({ id: 'a', courseId: 'mock', displayName: 'InventedPerson', enrollmentToken: 'mock-token' })
   store.savePasskey({ ...person, userHandle: 'u', credentialId: 'id', rpId: 'example.org', publicKeyJwk: {}, alg: -7 })
-  const archive = await createClassroomSubmissionFiles(key => join(root, 'files', key)).save('doc', Buffer.from('hand-in'))
+  const received = createClassroomSubmissionFiles(key => join(root, 'files', key))
+  const archive = await received.save('doc', Buffer.from('hand-in'))
   const work = { assignmentId: 'example', studentId: 'a' }
   store.submit({ ...work, contentRef: 'doc', archiveFile: archive })
+  // One that still needs sorting is kept, copied and cleared like any other.
+  store.keepOddHandIn({ ...work, assignmentId: 'unknown', contentRef: 'odd', archiveFile: await received.save('odd', Buffer.from('odd')), sha256: 'x', problem: 'No homework has this name.' })
   store.addFeedback({ ...work, title: 'Mark', text: 'Received' })
   refused(/closed|Open by PID/, 'purge', root, '--dry-run')
   refused(/Unexpected backup entry/, 'backup', root)
@@ -83,7 +87,7 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   const night = join(root, 'backups', day)
   assert.equal(fs.readdirSync(night, { recursive: true }).some(name => name.endsWith('.DS_Store')), false)
   fs.writeFileSync(join(night, '.DS_Store'), 'Finder')
-  assert.equal(JSON.parse(fs.readFileSync(join(night, 'checksums.json'))).counts.handIns, 1)
+  assert.equal(JSON.parse(fs.readFileSync(join(night, 'checksums.json'))).counts.handIns, 2)
   assert.equal(fs.statSync(root).mode & 0o777, 0o700)
   assert.equal(fs.existsSync(join(night, 'logs')), false)
   file('rooms/overlay/sync-snapshot.json', 'changed')
@@ -125,19 +129,17 @@ test('one local term, verified nightly copies, a restore and a terminal-only pur
   fs.symlinkSync(destination, link)
   refused(/Link.*restored/, 'purge', root, '--dry-run')
   fs.unlinkSync(link)
-  const again = new ClassroomStore(db)
-  again.db.exec("UPDATE submissions SET archive_file='../elsewhere'")
-  again.close()
+  const change = (sql, ...values) => { const raw = new DatabaseSync(db); raw.prepare(sql).run(...values); raw.close() }
+  change("UPDATE submissions SET archive_file='../elsewhere'")
   refused(/submissions.archive_file.*elsewhere/, 'purge', root, '--dry-run')
-  const repair = new ClassroomStore(db)
-  repair.db.prepare('UPDATE submissions SET archive_file=?').run(archive)
-  repair.close()
+  change('UPDATE submissions SET archive_file=?', archive)
   const before = fs.readdirSync(root, { recursive: true })
   const output = run('purge', root, '--dry-run')
-  for (const category of ['students', 'marks', 'handIns', 'drafts', 'passkeys', 'inkSnapshots', 'histories', 'recordings', 'logFiles']) {
+  for (const category of ['students', 'marks', 'drafts', 'passkeys', 'inkSnapshots', 'histories', 'recordings', 'logFiles']) {
     assert.ok(output.includes(category + ': 1'), output)
   }
   assert.match(output, /courses: 2/)
+  assert.match(output, /handIns: 2/)
   assert.match(output, /backups: 32/)
   refused(/terminal/, 'purge', root)
   const wrong = await confirm(root, 'other')

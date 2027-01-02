@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import { isMarkedLine, NOTIFICATION_MARKER } from '../../shared/terminal-system-markers.mjs'
-import { inboxTaskBriefs } from '../../shared/task-brief.mjs'
+import { inboxTaskBriefs, taskMessages } from '../../shared/task-brief.mjs'
 import { appendDelegationMessage, appendTaskLifecycle, appendTaskMessage, canAppendTask, canReportTask, completeTaskLifecycle, transferTaskLifecycle } from './task-lifecycle.mjs'
 
 const task = (id, agent, delegatedBy, delegatedAt) => ({
@@ -67,6 +67,21 @@ test('appends existing-task delegation text without replacing the original brief
   assert.match(message, /From: worker/)
   assert.match(message, /Continue with the remaining verification\./)
   assert.ok(message.indexOf('Original assignment text.') < message.indexOf('Continue with the remaining verification.'))
+})
+
+test('the inbox reads each appended message with its own author and time and keeps handoff text intact', () => {
+  const row = { id: 'task', message: 'Read this.\n\n### Appended by someone\n\nA heading in prose.' }
+  row.message = appendDelegationMessage(row, { toAgentId: 'next', message: 'Transfer', handoff: true })
+  const first = row.message
+  const at = '2026-07-25T12:00:00.000Z'
+  const later = '2026-07-25T12:05:00.000Z'
+  row.message = appendTaskMessage(row, { fromAgentId: 'next', message: '**An update**', appendedAt: at, operationId: 'one' })
+  row.message = appendTaskMessage(row, { fromAgentId: 'author', message: 'Last line.', appendedAt: later })
+  assert.deepEqual(taskMessages(row.message, 'author', 'when'), [
+    { author: 'author', at: 'when', text: first },
+    { author: 'next', at, text: '**An update**' },
+    { author: 'author', at: later, text: 'Last line.' },
+  ])
 })
 
 test('the first handoff hides the original assignment, ordinary transfer and marked follow-up', () => {

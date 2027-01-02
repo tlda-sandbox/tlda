@@ -134,24 +134,27 @@ test('Classroom serves the handout and checks the course instructor for solution
     assert.equal(f.files.knownDocument(assignment.sourceDocKey), false)
     assert.equal(f.files.knownDocument(assignment.handoutDocKey), true)
     assert.equal(f.files.knownDocument(assignment.solutionsDocKey), true)
+    const before = Date.parse(assignment.dueAt) - 1
     assert.equal(f.store.maySeeSolutionsFor(assignment, null), false)
-    assert.equal(f.store.maySeeSolutionsFor(assignment, student), false)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, student, before), false)
     assert.equal(f.store.maySeeSolutionsFor(assignment, { role: 'instructor' }), false)
-    assert.equal(f.store.maySeeSolutionsFor(assignment, instructor), true)
+    assert.equal(f.store.maySeeSolutionsFor(assignment, instructor, before), true)
   } finally { f.close() }
 })
 
-test('handing in opens that student’s rendered solution while the master stays outside Classroom', () => {
+test('a solution opens for the whole class when the homework is due, handed in or not, while the master stays outside Classroom', () => {
   const f = fixture()
   try {
     const assignment = f.store.getAssignment('hw1')
     const student = { role: 'student', courseId: 'qtm285', studentId: 'ada' }
     const peer = { ...student, studentId: 'grace' }
-    assert.equal(f.store.maySeeSolutionsFor(assignment, student), false)
+    const due = Date.parse(assignment.dueAt)
+    const open = now => [student, peer].map(who => f.store.maySeeSolutionsFor(assignment, who, now))
+    assert.deepEqual(open(due - 1), [false, false])
     assert.equal(f.files.knownDocument(assignment.sourceDocKey), false)
     f.store.submit({ assignmentId: 'hw1', studentId: 'ada', contentRef: 'hw1-ada' })
-    assert.equal(f.store.maySeeSolutionsFor(assignment, student), true)
-    assert.equal(f.store.maySeeSolutionsFor(assignment, peer), false)
+    assert.deepEqual(open(due - 1), [false, false])
+    assert.deepEqual(open(due), [true, true])
     assert.equal(f.files.knownDocument(assignment.sourceDocKey), false)
     assert.equal(f.store.documentAccess('hw1-ada', peer).allowed, false)
     assert.equal(f.store.documentAccess('hw1-ada', student).allowed, true)

@@ -270,11 +270,11 @@ function useClassroomPage(page: ReaderPage): PageHost {
       const origin = new URL(element.src).origin
       if (pendingAnchor.current) element.contentWindow?.postMessage({ type: 'tlda-activate-pane', anchor: pendingAnchor.current }, origin)
       element.contentWindow?.postMessage({ type: 'tlda-request-figures' }, origin)
-      return () => {}
+      return (at?.addressShape === shapeId && at?.attachFrame?.(element)) || (() => {})
     },
     // A Classroom page has no source to open.
     attachDocument: () => () => {},
-  }), [editor, page, record, moveTo, showFooter, writeSize, fitChapter])
+  }), [editor, shapeId, page, record, moveTo, showFooter, writeSize, fitChapter])
 
   return useMemo<PageHost>(() => ({
     ...events,

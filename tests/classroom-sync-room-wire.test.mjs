@@ -2,10 +2,8 @@ import '../server/lib/test-support/wire-env.mjs'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
-import { createServer } from 'node:net'
-import { connect as tlsConnect } from 'node:tls'
-import { writeFileSync, mkdirSync, copyFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { connect, createServer } from 'node:net'
+import { writeFileSync, mkdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -62,10 +60,8 @@ async function waitForServer(child) {
  */
 function upgrade(port, room, query) {
   return new Promise((resolve, reject) => {
-    // TLS, because the server serves HTTPS. A plain socket here is closed with
-    // no response, which is indistinguishable from the refusal being tested —
-    // the first run of this file failed exactly that way and read as a pass.
-    const socket = tlsConnect({ host: '127.0.0.1', port, rejectUnauthorized: false }, () => {
+    // Plain, because this server's home has no certificate, so it serves HTTP.
+    const socket = connect({ host: '127.0.0.1', port }, () => {
       socket.write(
         `GET /sync/${room}?${query} HTTP/1.1\r\n` +
         `Host: 127.0.0.1:${port}\r\n` +
@@ -107,17 +103,17 @@ test('the sync socket asks who you are before letting you into a room', async t 
   const configDir = join(dir, 'config')
   mkdirSync(configDir, { recursive: true })
   writeFileSync(join(configDir, 'server.yaml'), 'tokenGating: true\ntokensFromEnvironmentOnly: true\n')
-  // The rest of the server's config is not what is under test; borrow the
-  // machine's, read-only, so this dir differs from the real one only in gating.
-  for (const file of ['daemon.yaml', 'localhost+2.pem', 'localhost+2-key.pem']) {
-    copyFileSync(join(homedir(), '.config', 'tlda', file), join(configDir, file))
-  }
+  // The rest is the least a server starts with, and none of it this machine's.
+  writeFileSync(join(configDir, 'daemon.yaml'), 'environments:\n  default: testing\n  values:\n    testing:\n      database: http://127.0.0.1:9\n      store: http://127.0.0.1:9\n      licenseKey: ""\n')
 
   const port = await unusedPort()
   const child = spawn(process.execPath, ['server/unified-server.mjs', '--i-am-tlda-cli'], {
     cwd: join(import.meta.dirname, '..'),
     env: {
       ...process.env,
+      HOME: dir,
+      TLDA_TLS_CERT: '',
+      TLDA_TLS_KEY: '',
       HOST: '127.0.0.1',
       PORT: String(port),
       PROJECTS_DIR: join(dir, 'projects'),

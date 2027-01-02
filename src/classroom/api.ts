@@ -6,18 +6,24 @@ import type { LayerTransferRequest, LayerTransferResult } from './moveBetweenLay
 export type GradingStatus = 'ungraded' | 'graded' | 'returned'
 export interface Assignment {
   solutionsLocked?: boolean
+  /** When the solution opens to the class; null when the homework has no due date. */
+  solutionsOpenAt?: string | null
  id: string; courseId: string; title: string; dueAt: string | null; solutionsDocKey?: string; solutionsVersion?: string; templateDocKey?: string; templateVersion?: string; sourceDocKey?: string; handoutDocKey?: string; bookPageFile?: string; submission?: Submission | null }
-export interface StatusCell { assignmentId: string; state: 'not-submitted' | GradingStatus; studentId?: string; contentRef?: string; submittedAt?: string; gradingStatus?: GradingStatus; buildStatus?: string; buildAt?: string | null; pagePath?: string | null; received?: boolean }
+export interface StatusCell { assignmentId: string; state: 'not-submitted' | GradingStatus; studentId?: string; contentRef?: string; submittedAt?: string; gradingStatus?: GradingStatus; buildStatus?: string; buildAt?: string | null; pagePath?: string | null; received?: boolean; buildFailed?: boolean; late?: boolean; pressedAt?: string | null }
+/** Work that was taken although something about it was odd, until an instructor says where it belongs. */
+export interface WaitingHandIn { archiveFile: string; assignmentId: string; studentId: string; displayName: string; universityLogin?: string; submittedAt: string; pressedAt?: string | null; problem: string; likelyStudentId: string | null }
 export type StudentLayerScope = 'student' | 'common'
-export interface StatusRow { id: string; displayName: string; universityLogin?: string; layerScope: StudentLayerScope; assignments: StatusCell[] }
+export interface StatusRow { id: string; displayName: string; universityLogin?: string; layerScope: StudentLayerScope; assignments: StatusCell[]; onClassList?: boolean }
 // One shape for both sides of the asymmetry: an instructor's `rows` are the
 // whole class, a student's are their own single row. The server narrows it —
 // the page does not filter, and there is nothing here it could filter with.
-export interface CourseStatus { course: { id: string; title: string }; assignments: Assignment[]; rows: StatusRow[]; counts: Record<string, number>; viewer?: { role: 'instructor' | 'student' } }
+export interface CourseStatus { course: { id: string; title: string }; assignments: Assignment[]; rows: StatusRow[]; counts: Record<string, number>; notJoined?: { name: string; email: string }[]; withoutPlace?: { id: string; title: string; outAt: string; dueAt: string }[]; needsSorting?: WaitingHandIn[]; viewer?: { role: 'instructor' | 'student' } }
 export interface FeedbackMark { id: string; title: string; text: string; attached: boolean; visibility: 'instructor-draft' | 'returned' }
 export interface ProblemAnswer { studentId: string; displayName: string; layerScope: StudentLayerScope; contentRef: string; gradingStatus: GradingStatus; anchor: string | null; pagePath: string | null }
 export interface ProblemsView { assignment: Assignment; problems: { problemId: string; answers: ProblemAnswer[] }[] }
-export interface Submission { assignmentId: string; studentId: string; contentRef: string; submittedAt: string; gradingStatus: GradingStatus; feedback: FeedbackMark[]; answerIds?: string[]; pagePath: string | null }
+export interface Submission { assignmentId: string; studentId: string; contentRef: string; submittedAt: string; gradingStatus: GradingStatus; feedback: FeedbackMark[]; answerIds?: string[]; pagePath: string | null; archiveFile?: string | null; handIns?: HandIn[] }
+/** One hand-in, kept as it was: every one a student has made for a homework, newest first. */
+export interface HandIn { archiveFile: string; submittedAt: string; pagePath: string | null; buildFailed: boolean }
 export interface RegisteredStudent { student: { id: string; courseId: string; displayName: string; preferredName?: string; pronouns?: string | null; layerScope: StudentLayerScope }; enrollmentToken: string }
 export interface DeviceTransfer { transferUrl: string; qrSvg: string; expiresAt: string }
 export interface InstructorHandoff { handoffUrl: string; expiresAt: string }
@@ -121,6 +127,24 @@ export function classroomProfiles(courseId: string) {
   }
 }
 
+/** Wait until the server holds this shape in this room, for up to `ms`. */
+export async function shapeArrived(roomId: string, shapeId: string, ms = 20_000): Promise<void> {
+  const url = `${DATABASE_HTTP}/api/rooms/${encodeURIComponent(roomId)}/shapes/${encodeURIComponent(shapeId)}`
+  let problem = 'it has not arrived'
+  for (const end = Date.now() + ms; ;) {
+    try {
+      if ((await requestAt<{ held: boolean }>(url)).held) return
+      problem = 'it has not arrived'
+    } catch (error) {
+      // A class server from before it could be asked.
+      if ((error as { status?: number }).status === 404) return
+      problem = (error as Error).message
+    }
+    if (Date.now() > end) throw new Error(`the class server doesn’t have it yet (${problem}). Keep this page open and save again.`)
+    await new Promise(resolve => setTimeout(resolve, 300))
+  }
+}
+
 export type ClassroomIdentity =
   // `displayName` is the name the student registered under. Optional because a
   // principal resolver is free not to carry one, and a badge with no name says
@@ -177,7 +201,7 @@ export const classroomApi = {
     request<PasskeyAuthenticateOptions>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/options`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
     }),
-  passkeyAuthenticateVerify: (courseId: string, body: { challenge: string; credential: unknown }) =>
+  passkeyAuthenticateVerify: (courseId: string, body: { challenge: string; credential: unknown; join?: boolean }) =>
     request<PasskeyAuthResult>(`/courses/${encodeURIComponent(courseId)}/passkeys/authenticate/verify`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
     }),
@@ -188,11 +212,15 @@ export const classroomApi = {
     const course = new URLSearchParams(window.location.search).get('course')
     return request<ClassroomIdentity>(`/me${course ? `?course=${encodeURIComponent(course)}` : ''}`)
   },
+  openCourses: () => request<{ courses: { id: string; title: string }[] }>('/courses/open'),
   register: (courseId: string, body: { preferredName: string; pronouns?: string; universityLogin: string }) => request<RegisteredStudent>(`/courses/${encodeURIComponent(courseId)}/register`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   }),
   createDeviceTransfer: (courseId: string, returnPath: string) => request<DeviceTransfer>(`/courses/${encodeURIComponent(courseId)}/device-transfer`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ returnPath }),
+  }),
+  createEditorCode: (courseId: string, challenge?: string) => request<{ transferCode: string; expiresAt: string }>(`/courses/${encodeURIComponent(courseId)}/device-transfer`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ editor: true, ...(challenge ? { challenge } : {}) }),
   }),
   redeemDeviceTransfer: (courseId: string, transferCode: string) => request<RegisteredStudent>(`/courses/${encodeURIComponent(courseId)}/device-transfer/redeem`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ transferCode }),
@@ -211,6 +239,20 @@ export const classroomApi = {
   createRepairLink: (courseId: string, studentId: string, project?: string, assignmentId?: string) => request<RepairLink>(`/courses/${encodeURIComponent(courseId)}/students/${encodeURIComponent(studentId)}/repair-link`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ project, assignmentId }),
   }),
+  placeHandIn: (courseId: string, archiveFile: string, where: { assignmentId: string; studentId: string }) => request<Submission>(`/courses/${encodeURIComponent(courseId)}/hand-ins/${archiveFile}/place`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(where),
+  }),
+  classList: (courseId: string) => request<{ people: { name: string; email: string }[] }>(`/courses/${encodeURIComponent(courseId)}/class-list`),
+  saveClassList: (courseId: string, text: string) => request<{ people: { name: string; email: string }[]; unread: string[] }>(`/courses/${encodeURIComponent(courseId)}/class-list`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
+  }),
+  addHomework: (courseId: string, homework: { id: string; title: string; dueAt: string }) => request<Assignment>(`/courses/${encodeURIComponent(courseId)}/assignments`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...homework, isNew: true }),
+  }),
+  setDueDate: (courseId: string, id: string, dueAt: string) => request<Assignment>(`/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(id)}/due`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dueAt }),
+  }),
+  removeUnusedHomework: (courseId: string, id: string) => request<{ removed: boolean }>(`/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   status: (courseId: string) => request<CourseStatus>(`/courses/${encodeURIComponent(courseId)}/status`),
   // The course's assignments, which both a student and an instructor may read.
   // It is the only place that says which documents of a course are homework, so

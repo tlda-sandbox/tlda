@@ -6,7 +6,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
-import { isMarkingSelectionEnabled, markingControlsHost, markingSelectionVersion, shownMarkingStudent, subscribeMarkingSelection } from '../classroom/markingSelection'
+import { isMarkingSelectionEnabled, isMarkingShown, markingControlsHost, markingSelectionVersion, subscribeMarkingSelection } from '../classroom/markingSelection'
 import { Box, HTMLContainer, Tldraw, atom, createShapeId, createTLCurrentUser, stopEventPropagation, useEditor, useValue, type Editor, type TLAnyShapeUtilConstructor, type TLShape, type TLShapeId, type TLShapePartial, type TLUserPreferences } from 'tldraw'
 import { classroomApi } from '../classroom/api'
 import { getStickySession, setStickySession, startSticky, subscribeStickySession, type StickyMarks, type StickyThread } from '../sticky/stickySession'
@@ -193,14 +193,14 @@ function UnwrapSticky({ shape, recording, atMs }: { shape: AvStickyShape; record
       return { ...rest, meta: {}, isLocked: copy } as TLShapePartial
     })
     if (!seed.length) return
-    const { assignmentId, studentId, problemId, studentName } = marks
+    const { assignmentId, studentId, problemId, studentName, handIn } = marks
     // Continue writing first; optional Record keeps the same ink and prelude.
     await startSticky(shape.props.doc, {
       record: false,
       seed,
       seedFrom: editor,
       inMine: true,
-      marks: { assignmentId, studentId, problemId, studentName },
+      marks: { assignmentId, studentId, problemId, studentName, handIn },
       prelude: recording.duration_ms > 0 ? { recordingId: shape.props.recordingId, untilMs } : null,
       replaces: shape.id,
     })
@@ -259,7 +259,7 @@ export function AvStickyShapeBody({ shape }: { shape: AvStickyShape }) {
   const inPlayer = useContext(InPlayer)
   useSyncExternalStore(subscribeMarkingSelection, markingSelectionVersion)
   const marks = (shape.meta as StickyMeta).marks
-  const hidden = !inPlayer && !!marks && !marks.reply && isMarkingSelectionEnabled() && shownMarkingStudent(marks.problemId) !== marks.studentId
+  const hidden = !inPlayer && !!marks && !marks.reply && isMarkingSelectionEnabled() && !isMarkingShown(marks)
   // Being continued: out of the way until Wrap replaces it.
   const continued = useSyncExternalStore(subscribeStickySession, getStickySession).replaces === shape.id
   if (!exporting && (hidden || continued)) return null

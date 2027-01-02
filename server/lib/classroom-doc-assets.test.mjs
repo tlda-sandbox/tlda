@@ -97,12 +97,16 @@ test('solution assets are entitled, public chapter figures and framework assets 
       assert.equal(image.cache, 'private, no-store')
       assert.equal((await request(`/docs/${project}/downloads/unknown.zip`, 'instructor-token')).status, 200)
     }
+    // Handing in opens nothing; the due date passing does.
     store.submit({ assignmentId: 'first', studentId: 'student', contentRef: 'disposable-submission' })
+    assert.equal((await request('/docs/book/homework/first_files/figure.png', 'student-token')).status, 403)
+    const due = id => store.upsertAssignment({ ...store.getAssignment(id), dueAt: '2026-01-02T00:00:00Z' })
+    due('first')
     assert.equal((await request('/docs/book/assignments/master_files/answer.png', 'instructor-token')).status, 200)
     assert.equal((await request('/docs/book/assignments/master_files/answer.png', 'student-token')).status, 403)
-    store.submit({ assignmentId: 'unmarked', studentId: 'student', contentRef: 'disposable-unmarked-submission' })
+    due('unmarked')
     assert.equal((await request('/docs/book/assignments/master_files/answer.png', 'student-token')).status, 200)
-    store.submit({ assignmentId: 'unknown', studentId: 'student', contentRef: 'disposable-unknown-submission' })
+    due('unknown')
     assert.equal((await request('/docs/unknown-source/ordinary_files/answer.png', 'student-token')).status, 403)
     assert.equal((await request('/docs/unknown-source/ordinary_files/answer.png', 'instructor-token')).status, 200)
     for (const project of ['book', 'solutions']) {

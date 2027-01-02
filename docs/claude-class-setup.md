@@ -236,6 +236,7 @@ COPY patches/ ./patches/
 RUN pnpm install --frozen-lockfile --ignore-scripts && pnpm rebuild
 COPY server ./server
 COPY shared ./shared
+COPY packages/tlda-notebook ./packages/tlda-notebook
 COPY migrations ./migrations
 COPY dist/classroom-notebook.js ./dist/classroom-notebook.js
 COPY dist/assets/pdfjs ./dist/assets/pdfjs

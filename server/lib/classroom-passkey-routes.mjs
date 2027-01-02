@@ -40,6 +40,15 @@ function extractChallengeFromBody(body) {
   return challenge
 }
 
+export const ALREADY_JOINED = 'Somebody has already joined this class with that email. If it was you, sign in with your passkey. If you’ve lost it, or it wasn’t you, ask your instructor for a link.'
+
+/** Why nobody can join a class now, or null when they can. */
+export function joinRefusal(store, courseId) {
+  const course = store.getCourse(courseId)
+  if (!course) return { status: 404, error: 'Course not found' }
+  return course.closed ? { status: 410, error: `${course.title} has ended, so nobody new can join it.` } : null
+}
+
 function handleWebAuthnError(res, error) {
   if (error instanceof WebAuthnValidationError) {
     return res.status(error.status || 400).json({ error: error.message })
@@ -53,6 +62,11 @@ function handleWebAuthnError(res, error) {
   throw error
 }
 
+/** What a device files a passkey under: a new one for the same handle replaces the old, so a person has one, not one per class. */
+const handleFor = (who, courseId) => who.personId && who.personId !== who.principalId
+  ? { courseId: '', principalType: 'person', principalId: who.personId }
+  : { courseId, principalType: who.principalType, principalId: who.principalId }
+
 export function installClassroomPasskeyRoutes(router, {
   store,
   resolvePrincipal,
@@ -62,7 +76,11 @@ export function installClassroomPasskeyRoutes(router, {
 }) {
   const rpForRequest = (req) => {
     const allowedOrigins = [...new Set([requestOrigin(req), ...approvedReaderOrigins(req)])]
-    const rpOverride = configuredRpId ?? req.app?.locals?.classroomWebAuthnRpId ?? null
+    // One passkey for the class site and the class server when both are under
+    // the configured name; any other approved site keeps passkeys of its own.
+    const shared = req.app?.locals?.classroomPasskeyDomain
+    const host = (() => { try { return new URL(req.headers.origin).hostname } catch { return '' } })()
+    const rpOverride = configuredRpId ?? (shared && (host === shared || host.endsWith(`.${shared}`)) ? shared : null)
     return resolveWebAuthnRp({ origin: req.headers.origin, allowedOrigins, configuredRpId: rpOverride })
   }
 
@@ -75,8 +93,9 @@ export function installClassroomPasskeyRoutes(router, {
       return {
         principalType: 'student',
         principalId: student.id,
+        personId: store.personOf(student.id).personId,
         displayName: student.displayName,
-        userName: student.universityLogin || student.displayName,
+        userName: store.personOf(student.id).universityLogin || student.displayName,
       }
     }
     if (principal.role === 'instructor' && principal.instructorId && store.isInstructorOf(principal, courseId)) {
@@ -166,7 +185,24 @@ export function installClassroomPasskeyRoutes(router, {
       })
 
       if (storedPasskey.principalType === 'student') {
-        const student = store.getStudent(storedPasskey.principalId)
+        let student = store.getStudent(storedPasskey.principalId)
+        if (student?.active && student.courseId !== courseId) {
+          // The same person's passkey, made in another class.
+          const person = store.personOf(student.id)
+          student = store.studentOfPerson(person.personId, courseId)
+          if (!student && req.body?.join !== true) {
+            return res.status(403).json({ reason: 'not-joined', error: `You haven’t joined ${store.getCourse(courseId).title} yet.` })
+          }
+          if (!student) {
+            const refused = joinRefusal(store, courseId)
+            if (refused) return res.status(refused.status).json({ error: refused.error })
+            try { student = store.registerStudent({ courseId, ...person, enrollmentToken: crypto.randomBytes(32).toString('hex') }) }
+            catch (error) {
+              if (!String(error?.code || '').startsWith('SQLITE_CONSTRAINT')) throw error
+              return res.status(409).json({ error: ALREADY_JOINED })
+            }
+          }
+        }
         if (!student || !student.active || student.courseId !== courseId) {
           return res.status(401).json({ error: 'This Classroom account is no longer active for this course.' })
         }
@@ -236,9 +272,7 @@ export function installClassroomPasskeyRoutes(router, {
       const challenge = generateWebAuthnChallenge()
       const userHandle = deterministicUserHandle({
         deployment: req.app?.locals?.classroomPasskeyDeployment,
-        courseId,
-        principalType: who.principalType,
-        principalId: who.principalId,
+        ...handleFor(who, courseId),
       })
       const createdAt = new Date().toISOString()
       const expiresAt = new Date(Date.parse(createdAt) + WEBAUTHN_CHALLENGE_TTL_MS).toISOString()
@@ -310,9 +344,7 @@ export function installClassroomPasskeyRoutes(router, {
       })
       const userHandle = deterministicUserHandle({
         deployment: req.app?.locals?.classroomPasskeyDeployment,
-        courseId,
-        principalType: who.principalType,
-        principalId: who.principalId,
+        ...handleFor(who, courseId),
       })
       const saved = store.savePasskey({
         courseId,

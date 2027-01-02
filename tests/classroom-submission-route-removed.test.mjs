@@ -20,10 +20,16 @@ import test from 'node:test'
 // not the styling, and without this the import fails before any assertion runs.
 registerHooks({
   load(url, context, nextLoad) {
-    if (url.endsWith('.css')) return { format: 'module', shortCircuit: true, source: 'export default {}' }
+    if (/\.css(?:\?|$)/.test(url)) return { format: 'module', shortCircuit: true, source: 'export default {}' }
+    // Built by Vite's own `import.meta.glob`, which Node does not have either.
+    if (/\/bundledKatexCss\.ts(?:\?|$)/.test(url)) return { format: 'module', shortCircuit: true, source: 'export const bundledKatex = () => {};' }
     return nextLoad(url, context)
   },
 })
+
+// Something the page imports leaves a message port open, which would keep this
+// process running after its last test. `exit` still reports a failed one.
+test.after(() => { setTimeout(() => process.exit(), 200) })
 
 const { isSubmissionRef } = await import('../src/classroom/submissionRoute.ts')
 
@@ -114,6 +120,8 @@ async function renderGradebook() {
   const dom = new JSDOM('<div id="root"></div>', {
     url: `https://example.invalid/?workspace=classroom-gradebook&course=${COURSE}`,
   })
+  const here = { http: 'https://example.invalid', ws: 'wss://example.invalid' }
+  dom.window.__TLDA_CONFIG__ = { name: 'test', database: here, store: here, licenseKey: '', pages: 'store', basePath: '/' }
   Object.assign(globalThis, {
     window: dom.window,
     document: dom.window.document,
@@ -166,7 +174,7 @@ test('every gradebook submission entry opens the solution chapter, never the sub
     const fallbackRow = [...document.querySelectorAll('tr')].find(row => row.textContent.includes('Fallback homework'))
     assert.ok(fallbackRow, 'the fallback assignment is listed')
     assert.equal(fallbackRow.querySelector('a[href]'), null, 'an assignment with no homework page linked somewhere')
-    assert.ok(fallbackRow.querySelector('[title*="no homework page"]'), 'the cell does not say why there is no link')
+    assert.match(fallbackRow.textContent, /has no homework page to mark on/, 'the cell does not say why there is no link')
   } finally {
     cleanup()
   }

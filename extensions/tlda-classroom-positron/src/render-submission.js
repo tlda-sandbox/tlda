@@ -2,35 +2,34 @@
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { execFile } = require('node:child_process')
-const { promisify } = require('node:util')
+const { execFile, spawn } = require('node:child_process')
 
-const run = promisify(execFile)
+/** Run a command to its end, or, when `signal` stops it, end it and the programs it started. */
+function run(command, args, { signal, ...options }) {
+  return new Promise((resolve, reject) => {
+    const unix = process.platform !== 'win32'
+    const child = execFile(command, args, { ...options, detached: unix }, (error, stdout, stderr) => {
+      signal?.removeEventListener('abort', stop)
+      if (error) reject(Object.assign(error, { stdout, stderr }))
+      else resolve()
+    })
+    const stop = () => {
+      if (!child.pid) return
+      if (unix) { try { process.kill(-child.pid, 'SIGKILL') } catch { /* already over */ } }
+      else spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+    }
+    if (signal?.aborted) stop()
+    else signal?.addEventListener('abort', stop, { once: true })
+  })
+}
 
-/**
- * Everything in the assignment folder, which is what the student was handed.
- *
- * This used to assemble the archive from the document's own references — the
- * .qmd plus its markdown images. That is a guess at a dependency closure, and
- * it was wrong twice over for a real handout: it missed `shared-code.qmd`,
- * pulled in by a Quarto include shortcode, and the `<stem>.qmd.support/`
- * directory that the handout's front matter names for its filter and baseline.
- * The upload refused the result, so the first assignment of the semester could
- * not be handed in by anyone who followed the instructions.
- *
- * The handout arrives as a folder and is meant to travel as one. Sending what
- * they actually have needs no closure analysis and cannot fall behind a change
- * to how handouts are built.
- *
- * Skipped: our own previous output, and the OS junk the server discards anyway.
- */
+/** Every file under `root`, which is the private folder a homework was built in. */
 function collectFolder(root) {
   const files = {}
   const walk = (dir, prefix) => {
     for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
       const name = entry.name
-      if (name === '.DS_Store' || name === '__MACOSX' || name === 'Thumbs.db') continue
-      if (/-submission\.zip$/i.test(name)) continue
+      if (name === '.DS_Store' || name === '__MACOSX' || name === 'Thumbs.db' || name === '.quarto') continue
       const full = path.join(dir, name)
       const rel = prefix ? `${prefix}/${name}` : name
       if (entry.isDirectory()) walk(full, rel)
@@ -43,7 +42,7 @@ function collectFolder(root) {
 
 // Render a private working copy: the student's source folder is not rewritten
 // and an HTML file from an earlier preview can never stand in for this build.
-async function renderSubmission({ file, files, quartoPath = 'quarto' }) {
+async function renderSubmission({ file, files, quartoPath = 'quarto', args = [], env = {}, signal }) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-submission-'))
   const qmd = path.basename(file)
   const pagePath = qmd.replace(/\.qmd$/i, '.html')
@@ -55,8 +54,10 @@ async function renderSubmission({ file, files, quartoPath = 'quarto' }) {
     }
     fs.rmSync(path.join(directory, pagePath), { force: true })
     try {
-      await run(quartoPath, ['render', qmd, '--to', 'html', '--output', pagePath, '--output-dir', '.'], {
+      await run(quartoPath, ['render', qmd, '--to', 'html', '--output', pagePath, '--output-dir', '.', ...args], {
         cwd: directory,
+        env: { ...process.env, ...env },
+        signal,
         maxBuffer: 16 * 1024 * 1024,
         windowsHide: true,
       })

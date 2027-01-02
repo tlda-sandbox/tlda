@@ -6,6 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { ClassroomStore } from '../server/lib/classroom-store.mjs'
 import { classroomPrincipal, createClassroomRouter } from '../server/routes/classroom.mjs'
+import { createClassroomSubmissionFiles } from '../server/lib/classroom-submission-files.mjs'
 
 async function serverFixture({ readIssuedTemplate, resolveSubmissionBuild = async contentRef => ({ buildStatus: contentRef === 'hw1-ada' ? 'success' : 'missing', buildAt: '2026-09-02T03:41:51Z' }) } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-classroom-api-'))
@@ -18,7 +19,7 @@ async function serverFixture({ readIssuedTemplate, resolveSubmissionBuild = asyn
   store.submit({ assignmentId: 'hw1', studentId: 'ada', contentRef: 'hw1-ada' })
   store.addFeedback({ id: 'draft', assignmentId: 'hw1', studentId: 'ada', title: 'Draft', text: 'Private.' })
   const app = express(); app.use(express.json())
-  app.use('/api/classroom', createClassroomRouter({ store, readIssuedTemplate, resolveRegistrationAccess: req => req.headers.authorization === 'Bearer read-access', resolveManifestAccess: req => req.query.token === 'read-access', resolveLinkAccessToken: () => 'read-access', resolveSubmissionBuild, resolveTemplateVersion(docKey) {
+  app.use('/api/classroom', createClassroomRouter({ store, submissionFiles: createClassroomSubmissionFiles(name => path.join(dir, name)), readIssuedTemplate, resolveRegistrationAccess: req => req.headers.authorization === 'Bearer read-access', resolveManifestAccess: req => req.query.token === 'read-access', resolveLinkAccessToken: () => 'read-access', resolveSubmissionBuild, resolveTemplateVersion(docKey) {
     if (docKey !== 'hw1-handout') throw new Error('template document not found')
     return 'build-abc'
   }, resolvePrincipal(req, classroomStore) {
@@ -426,8 +427,9 @@ test('issued freeze verifies legacy metadata, while file intake does not read it
     const upload = await f.request('/assignments/hw1/submissions/grace/upload', 'grace', {
       method: 'POST', headers: { 'content-type': 'application/zip' }, body: Buffer.from('uninspected upload'),
     })
-    assert.equal(upload.status, 422)
-    assert.match((await upload.json()).problems[0], /ZIP could not be read/)
+    assert.equal(upload.status, 200, 'taken, and kept for the instructor to sort')
+    assert.equal((await upload.json()).waiting, true)
+    assert.match(f.store.needsSorting('qtm285')[0].problem, /isn’t a ZIP that opens/)
     assert.equal(reads, readsBeforeUpload)
     assert.equal(f.store.getSubmission('hw1', 'grace'), null)
   } finally { f.close() }

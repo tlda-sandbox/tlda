@@ -32,7 +32,7 @@ import MarkdownIt from 'markdown-it'
 // @ts-ignore — vanilla JS module
 import { esc } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
-import { highlightSyntax, langFromFilePath, renderMarkdown } from '../fleet/utils.mjs'
+import { copySourceTemplate, decodeMarkdownInput, highlightSyntax, langFromFilePath, renderMarkdown } from '../fleet/utils.mjs'
 import { buildFleetSearchFilters, groupFleetSearchResults, parseSearchQuery, rankSearchResults } from '../fleet/search-query'
 import {
   SEARCH_AUTOCOMPLETE_INITIAL_VIEW_STATE,
@@ -71,10 +71,6 @@ type SearchAutocompleteAnchor = {
   width: number
 }
 
-function copySourceTemplate(text: string): string {
-  return `<template class="code-block-copy-source">${esc(text)}</template>`
-}
-
 // --- Markdown renderer (shared with FleetChatShape) ---
 const md = new MarkdownIt({ html: true, breaks: true, linkify: true })
 md.renderer.rules.fence = (tokens: any[], idx: number) => {
@@ -87,8 +83,7 @@ md.renderer.rules.fence = (tokens: any[], idx: number) => {
 }
 
 function searchRenderMarkdown(escapedHtml: string): string {
-  let text = escapedHtml
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+  let text: string = decodeMarkdownInput(escapedHtml)
   text = text.replace(/<(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)[^>]*>[\s\S]*?<\/(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)>/g, '')
   const macros = getActiveMacros()
   // throwOnError: true → catch fires on bad LaTeX, fall back to raw text

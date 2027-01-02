@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Sync the built notebook-core + localStandaloneAdapter runtime bundle and
+// Sync the built notebook (packages/tlda-notebook) and
 // matching pdfjs-dist worker/cmaps from `dist/` into the standalone
 // `extensions/hw-notebook/_extensions/hw-notebook/assets/` directory so the
-// Quarto extension always stays in sync with `src/classroom/notebook/` without
+// Quarto extension always stays in sync with `packages/tlda-notebook/` without
 // maintaining duplicate hand-edited JS forks.
 
 import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'

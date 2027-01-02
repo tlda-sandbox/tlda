@@ -23,9 +23,6 @@ export function chatAgentRowSignature(a: any): string {
     // through labelsForAgent, which reads these.
     a.runtime_status?.kind,
     a.runtime_status?.status,
-    a.metadata?.inPlanMode,
-    a.metadata?.permission_mode,
-    a.metadata?.planModeType,
     a.metadata?.model,
     a.metadata?.modelOptions,
     a.metadata?.effort,
