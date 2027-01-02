@@ -35,7 +35,7 @@ import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProf
 import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
 
 // @ts-ignore — vanilla JS module
-import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
+import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, renderChatText, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
 import { addCompareContext } from '../fleet/compareContext'
@@ -1320,14 +1320,9 @@ initVoice()
 
 // --- Markdown renderer using markdown-it + KaTeX ---
 
-// Thin wrapper: delegate to the canonical renderMarkdown in utils.mjs.
-// Input may be esc()'d (from chat-render) or raw (from delegation cards).
-// renderMarkdown expects esc()'d input and un-escapes internally.
-function tldaRenderMarkdown(input: string, macros?: Record<string, string>, proposals = false): string {
-  // If input looks raw (not escaped), escape it first so renderMarkdown
-  // can un-escape and process normally.
-  const looksEscaped = input.includes('&amp;') || input.includes('&lt;') || input.includes('&gt;')
-  const escapedInput = looksEscaped ? input : esc(input)
+// Chat and delegation cards pass esc()'d Markdown. The shared renderer
+// decodes it once, including in the source used by Copy.
+export function tldaRenderMarkdown(escapedInput: string, macros?: Record<string, string>, proposals = false): string {
   // Extract «...» chip tokens before KaTeX rendering — math inside tokens
   // (e.g. «highlight:text $x^2$#shape:ID») would otherwise be converted to
   // HTML spans, breaking the postProcess regex.
@@ -1342,6 +1337,188 @@ function tldaRenderMarkdown(input: string, macros?: Record<string, string>, prop
     rendered = rendered.replace(`CHIP${i}`, chipSlots[i])
   }
   return rendered
+}
+
+// Both a task and a chat open the same files and copy from the authored source.
+export function useChatMessageLinks(
+  shapeId: TLShapeId,
+  shapeContainerRef: { current: HTMLElement | null },
+  links?: Partial<ChatLinkActions>,
+) {
+  const editor = useEditor()
+  const doc = useContext(ProjectContext)
+  const { addToast } = useToasts()
+  const openMarkdownColumn = useCallback((title: string, sourceEl: HTMLElement, source?: { path?: string; section?: string; url?: string }) => {
+    return openChatMarkdownColumn({
+      editor,
+      sourceShapeId: shapeId,
+      title,
+      sourceEl,
+      placementEl: shapeContainerRef.current,
+      sourcePath: source?.path,
+      sourceUrl: source?.url,
+      logPrefix: 'fleet-chat',
+      showError: (message) => addToast({ title: message, severity: 'error' }),
+      projectName: doc?.projectName ?? null,
+    })
+  }, [addToast, editor, shapeId, doc?.projectName])
+
+  const openMarkdownChipFromTarget = useCallback((target: HTMLElement, stopPropagation: () => void): boolean => {
+    return openMarkdownChipFromTargetElement({
+      target,
+      stopPropagation,
+      openMarkdownColumn,
+      showError: (message) => addToast({ title: message, severity: 'error' }),
+    })
+  }, [addToast, openMarkdownColumn])
+
+  const openTask = useCallback((taskId: string, element: HTMLElement) => {
+    const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
+    const beside = (shapeContainerRef.current || element).getBoundingClientRect()
+    const at = element.getBoundingClientRect()
+    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId, 'press', { shapeId: String(shapeId), rect: beside })
+      .catch(error => addToast({ title: `Could not open ${taskId}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
+  }, [addToast, editor, shapeId])
+
+  // What a click on anything in chat opens. A click asks this, and so does a
+  // press on something draggable that never became a drag. The page hosting the
+  // chat supplies `links` for whatever it does differently.
+  const followChatLink = useCallback((pressed: HTMLElement) => {
+    const showError = (message: string) => { addToast({ title: message, severity: 'error' }) }
+    const beside = shapeContainerRef.current
+    const actions: Partial<ChatLinkActions> = {
+      openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
+      // A link to a page of the project being read moves this reader there.
+      goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
+      openVersion: reference => openVersionReference(reference, doc?.projectName),
+      // An outline link opens its outline here, over the chat it was sent in.
+      openOutline: openOutlineLink,
+      openFile: target => openSourceLineChip(target)
+        || openMarkdownChipFromTarget(target, () => {})
+        || openSourcePlaceChip(editor, target, beside, showError)
+        || openChatFileCard(editor, target, beside),
+      openTask,
+      openAgent: agentId => {
+        const agent = findReferencedAgent(agentId, getAgents())
+        if (agent) focusExistingAgentChat(editor, fleetAgentExactName(agent))
+      },
+      ...links,
+    }
+    return followLink(pressed, actions)
+  }, [addToast, doc, editor, links, openMarkdownChipFromTarget, openTask, shapeContainerRef])
+
+  const handleDocLinkClick = useCallback((e: MouseEvent) => {
+    if (e.button !== 0) return
+    if ((e.target as HTMLElement).closest('a[href]') && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return
+    const followed = followChatLink(e.target as HTMLElement)
+    if (followed) {
+      if (followed === 'opened') e.preventDefault()
+      e.stopPropagation()
+      return
+    }
+
+    // Copy button on code blocks and unified Bash tool headers
+    const copyBtn = (e.target as HTMLElement).closest('.code-block-copy') as HTMLElement | null
+    if (copyBtn) {
+      const toolLine = copyBtn.closest('.tool-line') as HTMLElement | null
+      const nextWrap = toolLine?.nextElementSibling?.classList.contains('code-block-wrap')
+        ? toolLine.nextElementSibling
+        : null
+      const wrap = copyBtn.closest('.code-block-wrap') ?? nextWrap
+      const source = wrap?.querySelector('template.code-block-copy-source') as HTMLTemplateElement | null
+      const fallback = wrap?.querySelector('pre, .fold-body, .diff-tex') as HTMLElement | null
+      const text = source?.content.textContent ?? toolLine?.dataset.cmd ?? fallback?.innerText ?? fallback?.textContent
+      if (text != null) {
+        navigator.clipboard.writeText(text).then(() => {
+          copyBtn.textContent = '✓'
+          copyBtn.classList.add('code-block-copy-success')
+          setTimeout(() => { copyBtn.textContent = '⎘'; copyBtn.classList.remove('code-block-copy-success') }, 1500)
+        })
+      }
+      return
+    }
+  }, [followChatLink])
+  return { followChatLink, handleDocLinkClick }
+}
+
+export function useChatMessagePresses(chatLogEl: HTMLDivElement | null, handleDocLinkClick: (e: MouseEvent) => void) {
+  const suppressNativeChipClickUntilRef = useRef(0)
+  // A press has already followed the link under it, so the click the browser
+  // sends afterwards must not open the address again.
+  const pressFollowedLinkRef = useRef(false)
+  // Attach click/tap handlers to the chat scroll container.
+  // Listener-based (not JSX prop) because the handlers need delegated access to
+  // HTML rows rendered from message markup.
+  useEffect(() => {
+    const el = chatLogEl
+    if (!el) return
+    // Touch: a tap on a text chip never synthesizes a `click`, so the
+    // click-delegated chip/link handlers below are dead on iPad. Drive them
+    // from a movement-guarded pointerup for touch instead. The movement guard
+    // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
+    // the timestamp dedupe stops a mouse `click` from double-firing.
+    let downX = 0, downY = 0, lastTouchHandled = 0
+    // Keep the writer's selection. WebKit sends a compatibility mousedown
+    // to the newly opened panel, so cancel that sequence on the link's
+    // touchend once its pointerup has actually handled the tap.
+    const keepWriterFocus = (e: MouseEvent | TouchEvent) => {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
+      if ('button' in e ? e.button !== 0 : !pressFollowedLinkRef.current || e.touches.length) return
+      if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) return
+      const link = (e.target as Element).closest<HTMLAnchorElement>('a.chat-link[href]')
+      if (link && outlineLinkTarget(link.href, window.location.href)) e.preventDefault()
+    }
+    const onPointerDown = (e: PointerEvent) => {
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      pressFollowedLinkRef.current = false
+      downX = e.clientX; downY = e.clientY
+    }
+    const onPointerUp = (e: PointerEvent) => {
+      // Finger AND stylus: a tap on a markdown/file chip never synthesizes a
+      // `click`, so the mouse-only open handler was dead on iPad/pen. 16px guard
+      // so a drag-to-scroll that lifts off on a chip does NOT open it (a thumb
+      // drifts >10px on a real tap).
+      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
+      if (Math.abs(e.clientX - downX) > 16 || Math.abs(e.clientY - downY) > 16) return
+      lastTouchHandled = e.timeStamp
+      handleDocLinkClick(e)
+      pressFollowedLinkRef.current = e.defaultPrevented
+    }
+    const onClick = (e: Event) => {
+      // A reference is a real link now (chat-render.mjs referenceTag), so a
+      // plain left-click must not also navigate: it keeps the open it always
+      // did. A modified click (new tab, download) is the browser's.
+      const mouse = e as MouseEvent
+      if ((e.target as Element | null)?.closest?.('a.ref-chip')) {
+        if (mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey || mouse.button !== 0) return
+        e.preventDefault()
+      }
+      if ((e.target as Element | null)?.closest?.(CHAT_DOC_LINK_SELECTOR)) {
+        if (mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey || mouse.button !== 0) return
+        e.preventDefault()
+      }
+      if (Date.now() < suppressNativeChipClickUntilRef.current || e.timeStamp - lastTouchHandled < 700) {
+        // Left alone, the browser would open a followed link's address a
+        // second time, in a new tab.
+        if (pressFollowedLinkRef.current && (e.target as Element | null)?.closest?.('.chat-link')) e.preventDefault()
+        return
+      }
+      handleDocLinkClick(mouse)
+    }
+    el.addEventListener('pointerdown', onPointerDown)
+    el.addEventListener('pointerup', onPointerUp)
+    el.addEventListener('mousedown', keepWriterFocus, true)
+    el.addEventListener('touchend', keepWriterFocus, { capture: true, passive: false })
+    el.addEventListener('click', onClick)
+    return () => {
+      el.removeEventListener('pointerdown', onPointerDown)
+      el.removeEventListener('pointerup', onPointerUp)
+      el.removeEventListener('mousedown', keepWriterFocus, true)
+      el.removeEventListener('touchend', keepWriterFocus, true)
+      el.removeEventListener('click', onClick)
+    }
+  }, [chatLogEl, handleDocLinkClick])
+  return { pressFollowedLinkRef, suppressNativeChipClickUntilRef }
 }
 
 // --- Viewer context helper ---
@@ -2363,7 +2540,9 @@ function TaskBriefView({ taskId, sentHtml, sentLength, renderCtx, expandedRows }
   }, [taskId, open])
   const html = useMemo(() => {
     if (!brief || (sentLength && brief.length <= sentLength)) return ''
-    const md = renderCtx?.renderMarkdown ? renderCtx.renderMarkdown(esc(brief)) : esc(brief)
+    const md = renderCtx?.renderMarkdown ? autoDereferenceChatHtml(renderChatText(brief, renderCtx.renderMarkdown), {
+      agents: getAgents(), getNickClass: renderCtx.getNickClass,
+    }) : esc(brief)
     return sentLength ? md : `<div class="tool-pretty-result tool-pretty-markdown code-block-wrap">`
       + `<div class="code-block-header"><span class="code-block-lang">brief · ${esc(taskId)}</span></div>`
       + `<div class="pretty-msg-body fold-body">${md}</div>`
@@ -3861,7 +4040,6 @@ function FleetChatInner({
     chatLogRef.current = el
     setChatLogEl(el)
   }, [])
-  const suppressNativeChipClickUntilRef = useRef(0)
   const inputRef = useRef<HTMLTextAreaElement>(null)
 
   // Reactive map of image asset ID → src URL (populated from tldraw store).
@@ -3972,21 +4150,6 @@ function FleetChatInner({
   const semanticOperationPageSize = Math.max(5, Number(getPref('semantic-operation-page-size')) || 40)
 
   const shapeContainerRef = useRef<HTMLDivElement | null>(null)
-
-  const openMarkdownColumn = useCallback((title: string, sourceEl: HTMLElement, source?: { path?: string; section?: string; url?: string }) => {
-    return openChatMarkdownColumn({
-      editor,
-      sourceShapeId: shape.id,
-      title,
-      sourceEl,
-      placementEl: shapeContainerRef.current,
-      sourcePath: source?.path,
-      sourceUrl: source?.url,
-      logPrefix: 'fleet-chat',
-      showError: (message) => addToast({ title: message, severity: 'error' }),
-      projectName: doc?.projectName ?? null,
-    })
-  }, [addToast, editor, shape.id, doc?.projectName])
 
   // Incremental render cache: non-activity messages are independent and can be
   // cached by (msgKey, ctxVersion). When ctx changes (agent rename, task done),
@@ -4869,15 +5032,6 @@ function FleetChatInner({
     })
   }, [shape.id])
 
-  const openMarkdownChipFromTarget = useCallback((target: HTMLElement, stopPropagation: () => void): boolean => {
-    return openMarkdownChipFromTargetElement({
-      target,
-      stopPropagation,
-      openMarkdownColumn,
-      showError: (message) => addToast({ title: message, severity: 'error' }),
-    })
-  }, [addToast, openMarkdownColumn])
-
   // The interaction-mode glyph on an agent's chat name is that agent's mode
   // control: a tap opens a picker of the three glyphs, and a choice posts the
   // agent's new mode. The rest of the name can focus an existing chat.
@@ -4901,14 +5055,6 @@ function FleetChatInner({
       error: null,
     })
   }, [])
-
-  const openTask = useCallback((taskId: string, element: HTMLElement) => {
-    const mainEditor = (window as Window & { __tldraw_editor__?: Editor }).__tldraw_editor__ || editor
-    const beside = (shapeContainerRef.current || element).getBoundingClientRect()
-    const at = element.getBoundingClientRect()
-    void openChatRecordReference(mainEditor, { x: beside.right + 16, y: at.top }, taskId, 'press', { shapeId: String(shape.id), rect: beside })
-      .catch(error => addToast({ title: `Could not open ${taskId}: ${error instanceof Error ? error.message : String(error)}`, severity: 'error' }))
-  }, [addToast, editor, shape.id])
 
   // A theorem, page or label recognized in the text of a message.
   const followRecognizedReference = useCallback((target: HTMLElement): boolean => {
@@ -4950,73 +5096,16 @@ function FleetChatInner({
     return true
   }, [doc, refResolver, labelRegions, editor])
 
-  // What a click on anything in chat opens. A click asks this, and so does a
-  // press on something draggable that never became a drag. The page hosting the
-  // chat supplies `links` for whatever it does differently.
-  const followChatLink = useCallback((pressed: HTMLElement) => {
-    const showError = (message: string) => { addToast({ title: message, severity: 'error' }) }
-    const beside = shapeContainerRef.current
-    const actions: ChatLinkActions = {
-      openPage: link => { openChatPlaceLink(editor, link.element, beside, showError) },
-      // A link to a page of the project being read moves this reader there.
-      goToProjectPlace: link => openProjectPageLink(editor, link, doc, showError),
-      openVersion: reference => openVersionReference(reference, doc?.projectName),
-      // An outline link opens its outline here, over the chat it was sent in.
-      openOutline: openOutlineLink,
-      showAnnotation: chip => showAnnotationChip(chip, true),
-      openFile: target => openSourceLineChip(target)
-        || openMarkdownChipFromTarget(target, () => {})
-        || openSourcePlaceChip(editor, target, beside, showError)
-        || openChatFileCard(editor, target, beside),
-      openTask,
-      openAgent: agentId => {
-        const agent = findReferencedAgent(agentId, getAgents())
-        if (agent) focusExistingAgentChat(editor, fleetAgentExactName(agent))
-      },
-      openAgentMode,
-      showReference: followRecognizedReference,
-      ...links,
-    }
-    return followLink(pressed, actions)
-  }, [addToast, doc, editor, followRecognizedReference, links, openAgentMode, openMarkdownChipFromTarget, openTask, showAnnotationChip])
+  const messageLinks = useMemo(() => ({
+    showAnnotation: (chip: HTMLElement) => showAnnotationChip(chip, true),
+    openAgentMode,
+    showReference: followRecognizedReference,
+    ...links,
+  }), [links, openAgentMode, followRecognizedReference, showAnnotationChip])
+  const { followChatLink, handleDocLinkClick } = useChatMessageLinks(shape.id, shapeContainerRef, messageLinks)
   // The drag handlers stay attached while a document loads or changes.
   const followChatLinkRef = useRef(followChatLink)
   followChatLinkRef.current = followChatLink
-  // A press has already followed the link under it, so the click the browser
-  // sends afterwards must not open the address again.
-  const pressFollowedLinkRef = useRef(false)
-
-  const handleDocLinkClick = useCallback((e: React.MouseEvent) => {
-    if (e.button !== 0) return
-    if ((e.target as HTMLElement).closest('a[href]') && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) return
-    const followed = followChatLink(e.target as HTMLElement)
-    if (followed) {
-      if (followed === 'opened') e.preventDefault()
-      e.stopPropagation()
-      return
-    }
-
-    // Copy button on code blocks and unified Bash tool headers
-    const copyBtn = (e.target as HTMLElement).closest('.code-block-copy') as HTMLElement | null
-    if (copyBtn) {
-      const toolLine = copyBtn.closest('.tool-line') as HTMLElement | null
-      const nextWrap = toolLine?.nextElementSibling?.classList.contains('code-block-wrap')
-        ? toolLine.nextElementSibling
-        : null
-      const wrap = copyBtn.closest('.code-block-wrap') ?? nextWrap
-      const source = wrap?.querySelector('template.code-block-copy-source') as HTMLTemplateElement | null
-      const fallback = wrap?.querySelector('pre, .fold-body, .diff-tex') as HTMLElement | null
-      const text = source?.content.textContent ?? toolLine?.dataset.cmd ?? fallback?.innerText ?? fallback?.textContent
-      if (text != null) {
-        navigator.clipboard.writeText(text).then(() => {
-          copyBtn.textContent = '✓'
-          copyBtn.classList.add('code-block-copy-success')
-          setTimeout(() => { copyBtn.textContent = '⎘'; copyBtn.classList.remove('code-block-copy-success') }, 1500)
-        })
-      }
-      return
-    }
-  }, [followChatLink])
 
   const inputAreaRef = useRef<HTMLDivElement>(null)
   const terminalTopRef = useRef<HTMLDivElement>(null)
@@ -7891,78 +7980,7 @@ function FleetChatInner({
       : canKeepRows && rawItems.length ? { ...rows, waiting: false } : null
   })
 
-  // Attach click/tap handlers to the chat scroll container.
-  // Listener-based (not JSX prop) because the handlers need delegated access to
-  // HTML rows rendered from message markup.
-  useEffect(() => {
-    const el = chatLogEl
-    if (!el) return
-    // Touch: a tap on a text chip never synthesizes a `click`, so the
-    // click-delegated chip/link handlers below are dead on iPad. Drive them
-    // from a movement-guarded pointerup for touch instead. The movement guard
-    // means a drag-to-scroll that lifts off on a chip does NOT fire an open;
-    // the timestamp dedupe stops a mouse `click` from double-firing.
-    let downX = 0, downY = 0, lastTouchHandled = 0
-    // Keep the writer's selection. WebKit sends a compatibility mousedown
-    // to the newly opened panel, so cancel that sequence on the link's
-    // touchend once its pointerup has actually handled the tap.
-    const keepWriterFocus = (e: MouseEvent | TouchEvent) => {
-      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return
-      if ('button' in e ? e.button !== 0 : !pressFollowedLinkRef.current || e.touches.length) return
-      if (!document.activeElement?.closest('.fleet-source-editor .cm-editor')) return
-      const link = (e.target as Element).closest<HTMLAnchorElement>('a.chat-link[href]')
-      if (link && outlineLinkTarget(link.href, window.location.href)) e.preventDefault()
-    }
-    const onPointerDown = (e: PointerEvent) => {
-      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
-      pressFollowedLinkRef.current = false
-      downX = e.clientX; downY = e.clientY
-    }
-    const onPointerUp = (e: PointerEvent) => {
-      // Finger AND stylus: a tap on a markdown/file chip never synthesizes a
-      // `click`, so the mouse-only open handler was dead on iPad/pen. 16px guard
-      // so a drag-to-scroll that lifts off on a chip does NOT open it (a thumb
-      // drifts >10px on a real tap).
-      if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
-      if (Math.abs(e.clientX - downX) > 16 || Math.abs(e.clientY - downY) > 16) return
-      lastTouchHandled = e.timeStamp
-      handleDocLinkClick(e as any)
-      pressFollowedLinkRef.current = e.defaultPrevented
-    }
-    const onClick = (e: Event) => {
-      // A reference is a real link now (chat-render.mjs referenceTag), so a
-      // plain left-click must not also navigate: it keeps the open it always
-      // did. A modified click (new tab, download) is the browser's.
-      const mouse = e as MouseEvent
-      if ((e.target as Element | null)?.closest?.('a.ref-chip')) {
-        if (mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey || mouse.button !== 0) return
-        e.preventDefault()
-      }
-      if ((e.target as Element | null)?.closest?.(CHAT_DOC_LINK_SELECTOR)) {
-        if (mouse.metaKey || mouse.ctrlKey || mouse.shiftKey || mouse.altKey || mouse.button !== 0) return
-        e.preventDefault()
-      }
-      if (Date.now() < suppressNativeChipClickUntilRef.current || e.timeStamp - lastTouchHandled < 700) {
-        // Left alone, the browser would open a followed link's address a
-        // second time, in a new tab.
-        if (pressFollowedLinkRef.current && (e.target as Element | null)?.closest?.('.chat-link')) e.preventDefault()
-        return
-      }
-      handleDocLinkClick(e as any)
-    }
-    el.addEventListener('pointerdown', onPointerDown)
-    el.addEventListener('pointerup', onPointerUp)
-    el.addEventListener('mousedown', keepWriterFocus, true)
-    el.addEventListener('touchend', keepWriterFocus, { capture: true, passive: false })
-    el.addEventListener('click', onClick)
-    return () => {
-      el.removeEventListener('pointerdown', onPointerDown)
-      el.removeEventListener('pointerup', onPointerUp)
-      el.removeEventListener('mousedown', keepWriterFocus, true)
-      el.removeEventListener('touchend', keepWriterFocus, true)
-      el.removeEventListener('click', onClick)
-    }
-  }, [chatLogEl, handleDocLinkClick])
+  const { pressFollowedLinkRef, suppressNativeChipClickUntilRef } = useChatMessagePresses(chatLogEl, handleDocLinkClick)
 
   // --- Chat log drag → ghost pill ---
   // Uses native capture-phase listeners because tldraw intercepts React events
