@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // A paper's claims have IDs, `[words]{#clm-peak}`, for what is beside them to
-// hang on. Changes each one's paragraph in a real browser, on a page rendered
-// by plain `quarto render`. Needs Quarto and Playwright.
+// hang on, and its figures and equations have numbers. Changes each one's
+// paragraph, and words in tabs and under figures, in a real browser, on a page
+// rendered by plain `quarto render`. Needs Quarto and Playwright.
 //   node packages/tlda-notebook/test/claims.browser.mjs [chapter.qmd]
 // With a chapter of your own, its claims are tried and not the ones below.
 import assert from 'node:assert/strict'
@@ -43,6 +44,56 @@ then $y\le r$]{#clm-radius}, and [it is small]{#clm-small .small}. Done.
 
 Because.
 `
+const parts = String.raw`---
+title: Parts
+format: tlda-notebook-html
+---
+
+See @fig-one, @fig-left, @eq-sum and @eq-in.
+
+::: {.panel-tabset}
+
+## First
+
+Words in the first tab.
+
+More in the first.
+
+## Second
+
+Words in the second tab.
+
+:::
+
+::: {#fig-pair layout-ncol=2}
+
+![The left one](a.svg){#fig-left}
+
+![The right one](b.svg){#fig-right}
+
+Both of them
+:::
+
+::: {layout-ncol=2}
+
+![Plain left](a.svg)
+
+![Plain right](b.svg)
+
+:::
+
+![A figure by itself](a.svg){#fig-one width=50%}
+
+$$
+x = 1
+$$ {#eq-sum}
+
+Before it
+$$
+z = 3
+$$ {#eq-in}
+and after it.
+`
 let browser, server
 
 try {
@@ -52,6 +103,11 @@ try {
   const source = process.argv[2] ? readFileSync(process.argv[2], 'utf8') : claims
   writeFileSync(join(work, 'claims.qmd'), source)
   execFileSync('quarto', ['render', 'claims.qmd', '--no-execute'], { cwd: work, stdio: 'pipe' })
+  if (!process.argv[2]) {
+    for (const name of ['a.svg', 'b.svg']) writeFileSync(join(work, name), '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="200" height="100" fill="#888"/></svg>')
+    writeFileSync(join(work, 'parts.qmd'), parts)
+    execFileSync('quarto', ['render', 'parts.qmd'], { cwd: work, stdio: 'pipe' })
+  }
   server = createServer((request, response) => {
     try {
       const file = join(work, normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname)))
@@ -101,6 +157,37 @@ try {
   assert.doesNotMatch(await page.evaluate(() => { const copy = document.querySelector('main').cloneNode(true); copy.querySelectorAll('.math, .nb-cell, .quarto-embedded-source-code, script').forEach(node => node.remove()); return copy.textContent }), /\{#|\]\{|\$\$/)
   assert.equal(await page.locator('.nb-tex-error').count(), 0)
   console.log(`ok  ${ids.length} claims keep their ID, link and math when their paragraph is changed, and show no brackets`)
+
+  if (!process.argv[2]) {
+    await page.goto(`http://127.0.0.1:${server.address().port}/parts.html`)
+    await page.waitForFunction(() => document.documentElement.dataset.tldaNotebook === 'ready')
+    await page.waitForTimeout(600)
+    const change = async (place, from, to) => {
+      await place.click({ position: { x: 6, y: 10 } })
+      await page.waitForFunction(() => window.tldaNotebook.active)
+      const text = await page.evaluate(() => window.tldaNotebook.active.editor.text)
+      assert.ok(text.includes(from), `${from}: what opened was ${text}`)
+      await page.keyboard.press('Control+a'); await page.keyboard.insertText(text.replace(from, to)); await page.keyboard.press('Escape')
+      await page.waitForFunction(() => !window.tldaNotebook.active)
+    }
+    const said = (...places) => page.evaluate(places => places.map(place => [...document.querySelectorAll(place)].map(node => node.textContent.replace(/\s+/g, ' ').trim())), places)
+    await change(page.locator('main p', { hasText: 'See' }), 'See', 'Look at')
+    assert.deepEqual(await said('main p a.quarto-xref'), [['Figure 2', 'Figure 1 (a)', 'Equation 1', 'Equation 2']])
+    await change(page.locator('.tab-pane p').first(), 'Words', 'New words')
+    assert.deepEqual(await said('.tab-pane:nth-child(1) > p', '.tab-pane:nth-child(2) > p'), [['New words in the first tab.', 'More in the first.'], ['Words in the second tab.']])
+    await change(page.locator('figcaption', { hasText: 'Plain left' }), 'left', 'port')
+    await change(page.locator('#fig-left figcaption'), 'left', 'port')
+    await change(page.locator('#fig-pair figcaption', { hasText: 'Both' }), 'Both', 'The two')
+    await change(page.locator('#fig-one figcaption'), 'by itself', 'alone')
+    assert.deepEqual(await said('.quarto-layout-cell', '#fig-left figcaption', '#fig-pair > figure > figcaption', '#fig-one figcaption'),
+      [['(a) The port one', '(b) The right one', 'Plain port', 'Plain right'], ['(a) The port one'], ['Figure 1: The two of them'], ['Figure 2: A figure alone']])
+    assert.equal(await page.locator('main img').count(), 5)
+    await change(page.locator('[id="eq-sum"]'), 'x = 1', 'y = 2')
+    await change(page.locator('[id="eq-in"]'), 'z = 3', 'z = 4')
+    await change(page.locator('main p', { hasText: 'and after it' }), 'after', 'behind')
+    assert.deepEqual(await page.evaluate(() => ['eq-sum', 'eq-in'].map(id => [...document.querySelectorAll(`[id="${id}"] annotation`)].map(node => node.textContent.replace(/\s+/g, ' ')))), [['y = 2 \\tag{1}'], ['z = 4 \\tag{2}']])
+    console.log('ok  words in tabs and under figures are changed where they stand, and figures and equations keep their number and ID')
+  }
 } finally {
   await browser?.close()
   server?.close()

@@ -54,6 +54,12 @@ main.content h3 { font-size: 23px; }
 .quarto-title-meta, .quarto-title-meta-heading, .figure-caption, figcaption, caption, #TOC a, .sidebar nav[role="doc-toc"] ul > li > a { color: var(--text-muted); }
 .sidebar nav[role="doc-toc"] ul > li > a.active { color: var(--accent); border-left-color: var(--accent); }
 main.content table, main.content .table { color: inherit; --bs-table-bg: transparent; --bs-table-color: inherit; --bs-table-striped-bg: transparent; --bs-table-striped-color: inherit; border-color: color-mix(in srgb, currentColor 14%, transparent); }
+/* A saved result takes the same room as the one that replaces it. */
+.cell-output-stdout pre { margin: 0; padding: 0; font: .845em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cell-output-stdout pre code { display: block; padding: 0; font: inherit; }
+.cell-output-display :is(figure, p, img) { margin: 0 !important; }
+.cell-output-display img { display: block; }
+.nav-tabs { --bs-nav-tabs-link-active-bg: transparent; --bs-nav-tabs-link-active-color: currentColor; }
 .callout.callout-style-simple { border-color: color-mix(in srgb, currentColor 14%, transparent); border-left-width: 4px; background: transparent; }
 .callout.callout-style-simple > .callout-header, .callout > .callout-body { background: transparent; color: inherit; }
 main.content pre, main.content div.sourceCode { background: transparent; border: 0; }

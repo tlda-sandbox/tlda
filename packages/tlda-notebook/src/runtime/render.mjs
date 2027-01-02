@@ -252,6 +252,43 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
     }).join('')
   }
 
+  /** What Quarto numbered keeps its number, its ID and its frame: only what was changed in it is drawn again. */
+  function asNumbered(block, node, previous) {
+    const { id } = parseAttributes(/\{[^{}]*\}\s*$/.exec(block.raw)?.[0] || '')
+    if (block.kind === 'math') {
+      if (!id || ![...previous.querySelectorAll('[id]')].some(own => own.id === id)) return node
+      const words = new DOMParser().parseFromString(state.pageReferences.references.get(id) || '', 'text/html').body.textContent
+      const number = /\\tag\{([^{}]+)\}/.exec(previous.textContent)?.[1] || /(\S+)$/.exec(words)?.[1]
+      const tex = block.raw.trim().replace(/^\$\$/, '').replace(/\$\$\s*\{#[^{}]*\}$/, '').trimEnd()
+      const own = previous.ownerDocument.createElement('span')
+      own.id = id
+      own.innerHTML = md.renderInline(`$$${tex}${number ? `\n\\tag{${number}}` : ''}\n$$`)
+      node.replaceChildren(own)
+      return node
+    }
+    // "Figure 2:" and "(a)" are Quarto's, and the rest of a caption is the source's.
+    const caption = (own, html) => {
+      const label = /^\s*(?:\p{L}+\u00a0[\w.]+(?::|(?=\s*$))|\(\w+\)(?=\s|$))/u.exec(own.textContent)?.[0].trim() || ''
+      own.innerHTML = `${md.utils.escapeHtml(label)}${label && html ? ' ' : ''}${html}`
+    }
+    const copy = previous.cloneNode(true)
+    copy.querySelectorAll('.nb-ui').forEach(extra => extra.replaceWith())
+    copy.querySelectorAll('.nb-image').forEach(frame => frame.replaceWith(...frame.childNodes))
+    if (previous.tagName === 'FIGCAPTION' && block.kind === 'paragraph') {
+      caption(copy, md.renderInline(block.raw.trim()))
+      return copy
+    }
+    if (!previous.matches('.quarto-float, .quarto-figure') || (id || '') !== previous.id) return node
+    const [was, now] = [copy, node].map(place => place.matches('img, table') ? place : place.querySelector('img, table'))
+    if (!was || !now || was.tagName !== now.tagName) return node
+    const text = copy.querySelector('figcaption')
+    if (text) caption(text, (now.tagName === 'IMG' ? node.querySelector('figcaption') : now.querySelector('caption'))?.innerHTML || '')
+    now.querySelector('caption')?.replaceWith()
+    if (now.tagName === 'IMG') now.classList.add(...was.classList)
+    was.replaceWith(now)
+    return copy
+  }
+
   return {
     state,
     inline: text => md.renderInline(text),
@@ -264,6 +301,7 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
       if (holder.children.length === 1) node = holder.children[0]
       else holder.className = 'nb-group'
       if (previous) {
+        node = asNumbered(block, node, previous)
         const kept = previous.querySelector(':scope > .theorem-title')
         if (kept) (node.matches('p, div') ? node : node.querySelector('p') || node).prepend(kept.cloneNode(true), ' ')
         const number = previous.querySelector(':scope > .header-section-number, :scope > .chapter-number')

@@ -304,6 +304,8 @@ function similarity(block, item) {
   if (block.kind === 'div') {
     if (item.kind !== 'container') return 0
     if (block.id || item.id) return block.id && block.id === item.id ? 6 : 0
+    // Figures side by side: the source says how many, and the page what came of it.
+    if (item.classes.includes('quarto-layout-panel') && Object.keys(block.attributes).some(name => name.startsWith('layout'))) return 4
     return block.classes.some(name => item.classes.includes(name)) ? 4 : 0
   }
   if (!KINDS[block.kind]?.includes(item.kind)) return 0

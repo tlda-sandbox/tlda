@@ -4,106 +4,15 @@
 // it in Safari's engine, and KEEP=<folder> leaves pictures of it.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import net from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, relative, resolve } from 'node:path'
 import * as playwright from 'playwright'
 import { buildNotebook } from '../packages/tlda-notebook/build.mjs'
+import { makeProject, startServer } from './helpers/app-with-projects.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..'), KEEP = process.env.KEEP, EXTENSION = join(ROOT, 'extensions/tlda-notebook/_extensions/tlda-notebook')
-async function freePort() {
-  const s = net.createServer()
-  await new Promise(r => s.listen(0, '127.0.0.1', r))
-  const { port } = s.address()
-  await new Promise(r => s.close(r))
-  return port
-}
-
-async function startServer(dir, cleanups) {
-  const port = await freePort()
-  const config = join(dir, 'config')
-  mkdirSync(config, { recursive: true })
-  writeFileSync(join(config, 'server.yaml'), '{}\n')
-  writeFileSync(join(config, 'daemon.yaml'), [
-    'environments:',
-    '  default: local',
-    '  values:',
-    '    local:',
-    `      database: http://127.0.0.1:${port}`,
-    `      store: http://127.0.0.1:${port}`,
-    '      licenseKey: ""',
-    '',
-  ].join('\n'))
-  const serverEnv = {
-    ...process.env,
-    HOST: '127.0.0.1',
-    PORT: String(port),
-    TLDA_TLS_CERT: join(dir, 'no-tls', 'cert.pem'),
-    TLDA_TLS_KEY: join(dir, 'no-tls', 'key.pem'),
-    PROJECTS_DIR: join(dir, 'projects'),
-    TLDA_FLEET_DB: join(dir, 'fleet.db'),
-    TLDA_SOURCE_BINDING_REGISTRY_PATH: join(dir, 'bindings.json'),
-    TLDA_DEV_SERVER: '1',
-    TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1',
-    TLDA_CONFIG_DIR: config,
-    TLDA_ENV: 'local',
-    TLDA_FLEET_SERVER: `http://127.0.0.1:${port}`,
-    TLDA_SELF_BASE_URL: `http://127.0.0.1:${port}`,
-  }
-  // This is a server process, not a fleet agent: don't inherit the caller's
-  // FLEET_ID into the server's build worker.
-  delete serverEnv.FLEET_ID
-  const child = spawn(process.execPath, ['server/unified-server.mjs', '--i-am-tlda-cli'], {
-    cwd: ROOT,
-    env: serverEnv,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-  let output = ''
-  child.stdout.on('data', chunk => { output += chunk })
-  child.stderr.on('data', chunk => { output += chunk })
-  cleanups.push(() => new Promise(resolve => {
-    if (child.exitCode != null) return resolve()
-    child.once('exit', resolve)
-    child.kill('SIGTERM')
-  }))
-  for (const deadline = Date.now() + 90_000; !output.includes('Unified server running');) {
-    if (child.exitCode != null || Date.now() > deadline) {
-      throw new Error(`server did not start: ${output.slice(-3000)}`)
-    }
-    await new Promise(r => setTimeout(r, 50))
-  }
-  return { base: `http://127.0.0.1:${port}`, output: () => output }
-}
-
-async function apiJson(base, method, path, body) {
-  const resp = await fetch(base + path, {
-    method,
-    headers: body ? { 'content-type': 'application/json' } : undefined,
-    body: body ? JSON.stringify(body) : undefined,
-  })
-  const text = await resp.text()
-  let json = null
-  try { json = JSON.parse(text) } catch { /* non-JSON response body; caller inspects text */ }
-  return { status: resp.status, text, json }
-}
-
-async function waitForBuild(base, name, prevBuiltAt, output) {
-  for (const deadline = Date.now() + 180_000; Date.now() < deadline; await new Promise(r => setTimeout(r, 350))) {
-    const info = (await apiJson(base, 'GET', `/api/projects/${encodeURIComponent(name)}`)).json
-    if (!info) continue
-    if (info.buildStatus === 'failed' || info.buildStatus === 'error') {
-      throw new Error(`${name} build ${info.buildStatus}: ${output().slice(-3000)}`)
-    }
-    const stamp = info.lastBuild || info.sourceRevision || ''
-    if (info.buildStatus === 'success' && stamp && stamp !== prevBuiltAt) {
-      return { stamp, sourceRevision: info.sourceRevision }
-    }
-  }
-  throw new Error(`${name} did not finish building in time: ${output().slice(-3000)}`)
-}
-
 
 const chapter = `---
 title: "Beds of tomatoes"
@@ -153,13 +62,9 @@ test('a notebook on tlda’s canvas looks as it does by itself, runs, and keeps 
   const dir = mkdtempSync(join(tmpdir(), 'notebook-in-project-')), cleanups = []
   t.after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(dir, { recursive: true, force: true }) })
   await buildNotebook()
-  const { base, output } = await startServer(dir, cleanups)
+  const app = await startServer(dir, cleanups), { base } = app
   const files = new Map([['beds.qmd', chapter], ['beds.csv', 'light,tomatoes\nSun,3\nHalf shade,5\nShade,2\n'], ...walk(EXTENSION).map(path => [join('_extensions/tlda-notebook', relative(EXTENSION, path)), readFileSync(path)])])
-  assert.equal((await apiJson(base, 'POST', '/api/projects', { name: 'beds', title: 'Beds', documentRoots: [{ path: 'beds.qmd', format: 'qmd' }] })).status, 201)
-  const sent = await apiJson(base, 'POST', '/api/projects/beds/source-room/files', { sourceManifest: [...files.keys()], expectedRevision: null, editedBy: 'notebook-test',
-    files: [...files].map(([path, bytes]) => ({ path, encoding: 'base64', content: Buffer.from(bytes).toString('base64') })) })
-  assert.equal(sent.status, 202, sent.text)
-  await waitForBuild(base, 'beds', '', output)
+  await makeProject(app, 'beds', files, { title: 'Beds', format: 'qmd' })
 
   const engine = process.env.TLDA_TEST_BROWSER || 'chromium', proxy = process.env.HTTPS_PROXY && { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1' }
   const browser = await playwright[engine].launch()
@@ -233,6 +138,7 @@ test('a notebook on tlda’s canvas looks as it does by itself, runs, and keeps 
   }
   await t.test('the text is only read, and a chunk can be changed, which it says beside it, and runs', async () => {
     const were = await places(), tall = await height()
+    const plot = () => cell.locator('.nb-output img').evaluate(image => { const { left, top, width, height } = image.getBoundingClientRect(); return [left, top, width, height].map(Math.round) }), saved = await plot()
     await show(frame.locator('main p').first())
     await frame.locator('main p').first().click({ position: { x: 20, y: 10 } })
     await page.waitForTimeout(500)
@@ -257,7 +163,7 @@ test('a notebook on tlda’s canvas looks as it does by itself, runs, and keeps 
     await cell.getByRole('button', { name: 'Run', exact: true }).click()
     await frame.waitForFunction(() => !document.querySelector('[data-running], [data-queued]') && document.querySelector('.nb-output .nb-text'), null, { timeout: 90_000 })
     const said = await cell.locator('.nb-output').innerText()
-    if (/mean: 4/.test(said)) await cell.locator('.nb-output img').waitFor()
+    if (/mean: 4/.test(said)) { await cell.locator('.nb-output img').waitFor(); await page.waitForTimeout(300); assert.deepEqual(await plot(), saved, 'the new plot isn’t where the saved one was') }
     else t.diagnostic(`R’s server can’t be reached from here, so the result wasn’t tried: ${said}`)
     if (KEEP) await page.screenshot({ path: join(KEEP, `${engine}-ran.png`) })
     assert.deepEqual(await places(), were, 'a result moved the page')
