@@ -123,7 +123,7 @@ try {
       await other.getByRole('button', { name: 'Join with my passkey' }).click()
       await opened(other)
     } else {
-      const token = await page.evaluate(() => JSON.parse(localStorage.getItem('tlda-classroom-token:garden')).activeToken)
+      const token = await page.evaluate(() => JSON.parse(localStorage.getItem('tlda-classroom-token:garden')).accounts[0].token)
       await other.goto(`${origin}/app.html?course=garden&classroomToken=${token}`)
       await other.locator('.classroom-gradebook').waitFor()
     }
