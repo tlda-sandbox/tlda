@@ -186,7 +186,8 @@ undo() {
     launchctl bootout "system/com.tlda.class.$l" >/dev/null 2>&1; rm -f "/Library/LaunchDaemons/com.tlda.class.$l.plist"
   done
   sleep 2
-  if have_volume; then diskutil apfs deleteVolume "$VOLUME_NAME" >/dev/null || stop "could not delete the class disk"; fi
+  # A job that was busy can take a moment to let go of the disk.
+  n=0; while have_volume; do diskutil apfs deleteVolume "$VOLUME_NAME" >/dev/null 2>&1 && break; n=$((n+1)); [ $n -lt 12 ] || stop "could not delete the class disk; run --undo again"; pkill -U "$CLASS_USER" 2>/dev/null; sleep 5; done
   security delete-generic-password -a "$VOLUME_NAME" -s tlda-class-volume /Library/Keychains/System.keychain >/dev/null 2>&1
   if have_user; then sysadminctl -deleteUser "$CLASS_USER" >/dev/null 2>&1; have_user && stop "could not delete the account"; fi
   rm -rf "$LIB" "$STATUS"

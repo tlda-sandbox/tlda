@@ -16,6 +16,7 @@ setup --check && ok "check" || no "check"
 id $CLASS_USER >/dev/null 2>&1 && no "--check made an account" || ok "--check changed nothing"
 setup && ok "first run" || { no "first run"; logs; exit 1; }
 wait_up && ok "server answers" || { no "server does not answer"; logs; }
+n=0; until grep -q ' ok: ' $STATUS/update.txt 2>/dev/null || [ $n -ge 60 ]; do sleep 5; n=$((n+1)); done
 grep -q ' ok: ' $STATUS/update.txt && ok "the signed release was installed" || { no "signed release"; cat $STATUS/update.txt; }
 n=0; until grep -q ' ok: ' $STATUS/pages.txt 2>/dev/null || [ $n -ge 120 ]; do sleep 5; n=$((n+1)); done
 grep -q ' ok: ' $STATUS/pages.txt && wait_up && sudo test -f $CLASS_ROOT/pages/current/manifest.json && ok "the course pages were fetched" || { no "course pages"; logs; }
@@ -23,9 +24,10 @@ sudo ps -U $CLASS_USER -wwE -o command= | grep -q 'TLDA_CLASSROOM_PUBLICATION_MA
 sudo cp $LIB/class.conf /tmp/lib.conf.keep; sudo sed -i '' 's|^PAGES_REPO=.*|PAGES_REPO=qtm285/no-such-site|' $LIB/class.conf
 (cd / && sudo -u $CLASS_USER sh $LIB/pages.sh); grep -q 'old pages kept' $STATUS/pages.txt && sudo test -f $CLASS_ROOT/pages/current/manifest.json && ok "a failed fetch keeps the old pages" || { no "a failed fetch"; cat $STATUS/pages.txt; }
 sudo cp /tmp/lib.conf.keep $LIB/class.conf
+sudo launchctl bootout system/com.tlda.class.update; sleep 5
 run_pages() { (cd / && sudo -u $CLASS_USER sh $LIB/pages.sh); }
 mkdir -p /tmp/hand && echo '{"documents":{"zz":{}}}' > /tmp/hand/manifest.json && tar -czf $DROP/pages.tar.gz -C /tmp/hand manifest.json && openssl dgst -sha256 -sign /tmp/k.pem -out $DROP/pages.sig $DROP/pages.tar.gz
-run_pages; grep -q ' ok: hand-' $STATUS/pages.txt && ok "a signed hand copy is served" || { no "hand copy"; cat $STATUS/pages.txt; }
+run_pages; grep -q ' ok: hand copy hand-' $STATUS/pages.txt && ok "a signed hand copy is served" || { no "hand copy"; cat $STATUS/pages.txt; }
 printf x >> $DROP/pages.tar.gz; run_pages; grep -q 'signature on the hand copy' $STATUS/pages.txt && ok "a changed hand copy is refused" || { no "a changed hand copy"; cat $STATUS/pages.txt; }
 mv $DROP/pages.sig /tmp/pages.sig.aside; run_pages; grep -q 'half a hand copy' $STATUS/pages.txt && ok "half a hand copy keeps the pages and says so" || { no "half a hand copy"; cat $STATUS/pages.txt; }
 rm -f $DROP/pages.tar.gz $DROP/pages.sig; run_pages; grep -Eq ' ok: [0-9a-f]{40}' $STATUS/pages.txt && ok "without it, back to the public site" || { no "back to the site"; cat $STATUS/pages.txt; }
@@ -40,6 +42,7 @@ setup && ok "second run" || no "second run"
 sudo -u nobody ls $CLASS_ROOT >/dev/null 2>&1 && no "another account can read the class folder" || ok "class folder closed to others"
 ls $CLASS_ROOT >/dev/null 2>&1 && no "the login account can read the class folder" || ok "class folder closed to the login account"
 cat $STATUS/update.txt $STATUS/backup.txt
+sudo launchctl bootstrap system /Library/LaunchDaemons/com.tlda.class.update.plist
 sudo pkill -U $CLASS_USER -f classroom-server.mjs; sleep 5; wait_up && ok "server came back after being killed" || no "server did not come back"
 # Starting with the machine cannot be shown here; reload the jobs as a boot would.
 for l in server tailscale; do sudo launchctl bootout system/com.tlda.class.$l; done; sleep 3
