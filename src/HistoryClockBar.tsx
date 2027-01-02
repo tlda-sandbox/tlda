@@ -4,6 +4,7 @@ import {
   getShowsCorrections,
   hasCorrections,
   historyConfig,
+  opensReplay,
   seekHistoryClock,
   setHistoryClockPlaying,
   setShowsCorrections,
@@ -72,12 +73,17 @@ function WordingButton() {
   )
 }
 
-/** The clock of a history copy, with its scrubber. Draws nothing anywhere else. */
+const replays = !!historyConfig && opensReplay(historyConfig.papers ?? [], window.location.search)
+
+/**
+ * The clock of a history copy, with its scrubber. Draws nothing anywhere else,
+ * nor in a tab that a link opened on another paper: the cards are not about it.
+ */
 export function HistoryClockBar() {
   const clock = useSyncExternalStore(subscribeHistoryClock, getHistoryClock)
   const [tour, setTour] = useState<Tour | null>(null)
   useEffect(() => {
-    if (!historyConfig?.tour?.length) return
+    if (!replays || !historyConfig?.tour?.length) return
     let stop: (() => void) | undefined
     let gone = false
     void import('./historyTour').then(module => {
@@ -87,7 +93,7 @@ export function HistoryClockBar() {
     })
     return () => { gone = true; stop?.() }
   }, [])
-  if (!clock) return null
+  if (!clock || !replays) return null
   const now = new Date(clock.time)
   const place = clock.total ? clock.position / clock.total : 0
   return (

@@ -2,7 +2,7 @@
 import test from 'node:test'
 // @ts-expect-error node types are not in the app's tsconfig
 import assert from 'node:assert/strict'
-import { isHeldBack, paperAt, positionOf, recordedWork, recordTimeAt, timeline, withText } from './historyClock.ts'
+import { isHeldBack, opensReplay, paperAt, positionOf, recordedWork, recordTimeAt, timeline, withText } from './historyClock.ts'
 
 const at = (time: string) => `2026-01-02T03:${time}Z`
 const ms = (time: string) => Date.parse(at(time))
@@ -59,4 +59,12 @@ test('the paper is the last one opened by the time, and the first before that', 
   assert.equal(paperAt(papers, ms('02:59'))?.version, '1111111')
   assert.equal(paperAt(papers, ms('03:00'))?.version, '2222222')
   assert.equal(paperAt([], ms('03:00')), null)
+})
+
+test('a tab that a link opened on another paper is not the replay', () => {
+  const papers = [{ from: at('01:00'), project: 'a' }, { from: at('02:00'), project: 'b' }]
+  assert.equal(opensReplay(papers, '?project=b'), true)
+  assert.equal(opensReplay(papers, ''), true)
+  assert.equal(opensReplay([], '?project=c'), true)
+  assert.equal(opensReplay(papers, '?project=c&item=thm:x'), false)
 })
