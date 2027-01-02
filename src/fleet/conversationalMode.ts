@@ -411,7 +411,7 @@ export function roomyWaitingQuestions(
       if (id && id === prior?.id && !waiting.has(from)) continue
       latest.set(from, { at, id })
       waiting.delete(from)
-      if (event?._promptResponse || metadata?.approvedAt || metadata?.rejectedAt) continue
+      if (event?._promptResponse || event?._waitResumedAt || metadata?.approvedAt || metadata?.rejectedAt || metadata?.resumedAt) continue
       const reason = String(event?._reason || metadata?.reason || event?.text || 'needs attention')
       if (reason === 'waiting at its start screen') {
         const cleared = startupWaitClearedAtByAgent?.get(from)

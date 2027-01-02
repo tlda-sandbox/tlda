@@ -183,6 +183,17 @@ export function createAgentRuntimeStatusStore({
     }, { notify: previous?.human_presence !== status })
   }
 
+  function markStartupWaitCleared(agentId, detail = {}) {
+    const atMs = Number.isFinite(detail.atMs) ? detail.atMs : now()
+    const previous = evidenceFor(agentId)
+    if (Number.isFinite(previous?.startup_wait_cleared_at_ms) && atMs <= previous.startup_wait_cleared_at_ms) return previous
+    const iso = new Date(atMs).toISOString()
+    return update(agentId, {
+      startup_wait_cleared_at_ms: atMs,
+      startup_wait_cleared_at: iso,
+    }, { notify: previous?.startup_wait_cleared_at !== iso })
+  }
+
   function clear(agentId) {
     if (!agentId) return
     if (evidenceByAgent.delete(agentId)) { scheduleExpiry(); onChange(agentId) }
@@ -218,6 +229,7 @@ export function createAgentRuntimeStatusStore({
     markNotAlive,
     markUnknown,
     markHumanPresence,
+    markStartupWaitCleared,
     updateActivity,
     clear,
     reportHostedTurn,
@@ -247,6 +259,7 @@ export function projectAgentRuntimeStatus(agent, evidence = null, {
     human_presence: evidence?.human_presence || null,
     human_presence_source: evidence?.human_presence_source || null,
     human_presence_at: evidence?.human_presence_at || null,
+    startup_wait_cleared_at: evidence?.startup_wait_cleared_at || metadata.startup_wait_cleared_at || null,
   }
 
   if (!agent) {

@@ -14296,7 +14296,14 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
         preambleRef ? { ...resolvedMessage, preambleRef } : resolvedMessage,
         { serverReceivedAtMs, serverBroadcastQueuedAtMs },
       )
-      await measureHotOp('daemon-ws activity event insert', `agent=${agent_id} tool=${tool || ''}`, () => fleetStore.share(activity))
+      const stored = await measureHotOp('daemon-ws activity event insert', `agent=${agent_id} tool=${tool || ''}`, () => fleetStore.share(activity))
+      if (!historical && !globalThis._noOpenWaitingPromptAgents?.has(agent_id)) {
+        const resumedAt = stored?.timestamp || new Date(serverReceivedAtMs).toISOString()
+        const clearedIds = await fleetStore.clearWaitingPrompts(agent_id, resumedAt)
+        for (const id of clearedIds) broadcastEvent('event-update', { id, metadata_patch: { resumedAt } })
+        if (!globalThis._noOpenWaitingPromptAgents) globalThis._noOpenWaitingPromptAgents = new Set()
+        globalThis._noOpenWaitingPromptAgents.add(agent_id)
+      }
       if (attachmentError) await reportDaemonEventFailure(msg, 'activity-file-upload', attachmentError)
     } catch (e) {
       await reportDaemonEventFailure(msg, 'activity-write', e)
@@ -14650,9 +14657,20 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   if (type === 'agent-startup-problem') {
     if (!fleetStore) return
     const agent = await fleetStore.getAgent(msg.agent_id)
-    if (!agent || agent.dead || agent.human || typeof msg.text !== 'string') return
+    if (!agent || agent.dead || agent.human) return
     const daemonKey = (await processRoute(agent.id))?.daemon_key || agent.metadata?.spawn_daemon_key
     if (daemonKey !== ws._daemonKey) return
+    if (msg.resolved === true) {
+      const atMs = Date.parse(msg.ts || '') || Date.now()
+      const clearedAt = new Date(atMs).toISOString()
+      const prevMs = Date.parse(agent.metadata?.startup_wait_cleared_at || '') || 0
+      if (atMs > prevMs) {
+        await fleetStore.upsertAgent({ id: agent.id, metadata: { ...(agent.metadata || {}), startup_wait_cleared_at: clearedAt } })
+      }
+      runtimeStatusStore.markStartupWaitCleared(agent.id, { atMs })
+      return
+    }
+    if (typeof msg.text !== 'string') return
     const problem = { stopped: msg.stopped === true, text: msg.text }
     const to = await whoStarted(agent, { getAgent: id => fleetStore.getAgent(id), fallback: SERVER_OWNER_ID })
     if (problem.stopped) await failServerMintShell(agent.id, 'startup-refused', { cause: msg.text })
@@ -14687,6 +14705,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       text: text || `${label}: needs attention`,
       metadata: { agentId: agent_id, agentLabel: label, reason: reason || null, snippet: snippet || null },
     })
+    globalThis._noOpenWaitingPromptAgents?.delete(agent_id)
     return
   }
 

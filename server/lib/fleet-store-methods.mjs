@@ -21,6 +21,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'getChatCounterpartIdsForCandidates',
   'getAgentActivityPage',
   'ownerActivityHiddenIds',
+  'clearWaitingPrompts',
   'getLatestContactsTo',
   'getRoomyInbox',
   'resolveHostedOwnerLabel',

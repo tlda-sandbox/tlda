@@ -15,6 +15,7 @@ export function eventUpdateFields(data) {
     }
     if (Object.hasOwn(data.metadata_patch, 'approvedAt')) fields._promptResponse = 'approved'
     if (Object.hasOwn(data.metadata_patch, 'rejectedAt')) fields._promptResponse = 'rejected'
+    if (Object.hasOwn(data.metadata_patch, 'resumedAt')) fields._waitResumedAt = data.metadata_patch.resumedAt
   }
   return fields
 }

@@ -96,6 +96,7 @@ export function roomyInbox(db, reader, hasFromTypeIndex) {
     FROM addressedPrompts p CROSS JOIN events q ON q.id = p.id
     WHERE p.pos = 1 AND json_extract(q.metadata, '$.approvedAt') IS NULL
       AND json_extract(q.metadata, '$.rejectedAt') IS NULL
+      AND json_extract(q.metadata, '$.resumedAt') IS NULL
       AND NOT EXISTS (
         SELECT 1 FROM events later INDEXED BY ${index}
         WHERE later.from_id = q.from_id AND later.timestamp >= q.timestamp

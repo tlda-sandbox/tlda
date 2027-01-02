@@ -1116,6 +1116,7 @@ export async function dismissDevchannels(session, {
   let noDialogOkAt = now() + noDialogGraceMs
   let answered = false
   let waitingSince = null
+  let reportedWaiting = false
   while (now() < deadline) {
     try {
       const pane = await read()
@@ -1131,9 +1132,9 @@ export async function dismissDevchannels(session, {
       if (!action && dialogAwaitingKeypress(pane)) {
         if (conversationShown(pane)) return false
         waitingSince ??= now()
-        if (now() - waitingSince >= UNKNOWN_QUESTION_MS) {
+        if (!reportedWaiting && now() - waitingSince >= UNKNOWN_QUESTION_MS) {
+          reportedWaiting = true
           onStartupProblem?.({ stopped: false, text: pane.trim() })
-          return false
         }
         await sleep(500)
         continue
@@ -1164,7 +1165,10 @@ export async function dismissDevchannels(session, {
         continue
       }
       const promptReady = pane.split('\n').slice(-3).some(line => line.includes('❯'))
-      if (now() > noDialogOkAt && promptReady) return answered
+      if (promptReady && (reportedWaiting || now() > noDialogOkAt)) {
+        if (reportedWaiting) onStartupProblem?.({ resolved: true, ts: new Date(now()).toISOString() })
+        return answered
+      }
     } catch (error) {
       if (error.code === 'claude-workspace-mismatch') throw error
       // Anything else (a busy input lock, a failed tmux read) is tried again.

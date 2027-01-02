@@ -76,3 +76,34 @@ test('the Codex phase survives extraction, daemon transport and storage', () => 
     assert.equal(buildDaemonActivityRecord(activityEventMessage('fleet:worker', activity)).metadata.textPhase, expected)
   }
 })
+
+test('clearWaitingPrompts marks open terminal_attention resumed while unprompted owner prose stays hidden', async t => {
+  const owner = 'fleet:reader'
+  const agent = 'fleet:worker'
+  const store = new FleetStore(':memory:', { taskDoc: false })
+  t.after(() => store.close())
+  for (const id of [owner, agent]) store.upsertAgent({ id, friendly_name: id.slice(6), human: id === owner })
+  await store.share({ type: 'chat', from: owner, to: agent, text: 'Check the build.', timestamp: '2027-01-02T09:00:00.000Z' })
+  await store.share({ type: 'chat', from: agent, to: owner, text: 'Done.', timestamp: '2027-01-02T09:01:00.000Z' })
+  const ask = await store.share({
+    type: 'terminal_attention', from: agent, to: owner, text: 'permission prompt: Bash(pwd)',
+    metadata: { agentId: agent, reason: 'permission prompt: Bash(pwd)', snippet: 'Bash(pwd)' },
+    timestamp: '2027-01-02T09:02:00.000Z',
+  })
+  const reviewed = await store.share({
+    type: 'terminal_attention', from: agent, to: owner, text: 'Reviewed action',
+    metadata: { agentId: agent },
+    timestamp: '2027-01-02T09:02:10.000Z',
+  })
+  store.db.prepare("UPDATE events SET metadata = json_set(metadata, '$.reviewedAction', json(?)) WHERE id = ?").run(JSON.stringify({ state: 'pending' }), reviewed.id)
+  const prose = await store.share({
+    type: 'activity', from: agent, to: agent, text: 'Unprompted terminal text',
+    metadata: { tool: '_text', arg: 'Unprompted terminal text' },
+    timestamp: '2027-01-02T09:02:30.000Z',
+  })
+  assert.deepEqual(ownerActivityHiddenIdsFor(store)([store.getEventById(prose.id)], owner), [prose.id])
+  assert.deepEqual(store.clearWaitingPrompts(agent, '2027-01-02T09:02:30.000Z'), [ask.id])
+  assert.equal(store.getEventById(ask.id).metadata.resumedAt, '2027-01-02T09:02:30.000Z')
+  assert.equal(store.getEventById(reviewed.id).metadata.resumedAt, undefined)
+  assert.deepEqual(store.clearWaitingPrompts(agent, '2027-01-02T09:03:00.000Z'), [])
+})

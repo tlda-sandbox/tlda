@@ -65,6 +65,7 @@ export function convertChatEvent(e) {
     msg._agentLabel = e.metadata?.agentLabel || ''
     msg._snippet = e.metadata?.snippet || ''
     msg._promptResponse = e.metadata?.approvedAt ? 'approved' : e.metadata?.rejectedAt ? 'rejected' : ''
+    if (e.metadata?.resumedAt) msg._waitResumedAt = e.metadata.resumedAt
   } else if (type === 'terminal_card') {
     msg._evType = 'terminal_card'
     msg._reason = e.metadata?.reason || ''

@@ -7718,6 +7718,30 @@ export class FleetStore {
     this._updateEventMetadata.run(JSON.stringify(patch), eventId);
   }
 
+  // Mark open terminal_attention prompts for this agent resumed once the agent
+  // produces later work, so readers whose stream hides unprompted terminal
+  // prose (ownerActivityHiddenIds) still clear the waiting indicator live and
+  // across reloads without exposing hidden prose.
+  clearWaitingPrompts(agentId, resumedAt = new Date().toISOString()) {
+    if (!agentId) return [];
+    const index = this._hasIndex('idx_events_from_type_ts') ? 'INDEXED BY idx_events_from_type_ts' : '';
+    const open = this.db.prepare(`
+      SELECT id FROM events ${index}
+      WHERE from_id = ? AND type = 'terminal_attention'
+        AND timestamp <= ?
+        AND json_extract(metadata, '$.reviewedAction') IS NULL
+        AND json_extract(metadata, '$.approvedAt') IS NULL
+        AND json_extract(metadata, '$.rejectedAt') IS NULL
+        AND json_extract(metadata, '$.resumedAt') IS NULL
+    `).all(agentId, resumedAt);
+    if (!open.length) return [];
+    const patch = JSON.stringify({ resumedAt });
+    this.db.transaction(() => {
+      for (const row of open) this._updateEventMetadata.run(patch, row.id);
+    })();
+    return open.map(row => row.id);
+  }
+
   // Who last touched this source file, and when. One row, index-served.
   //
   // The activity events this reads are the same ones the daemon's JSONL

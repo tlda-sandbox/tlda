@@ -512,6 +512,12 @@ test('a waiting question shows until its own agent moves again, and Roomy keeps 
     timestamp: t(1), read: true, readers: [reader],
     metadata: { reason: 'permission prompt: Write(lasso-size.md)', approvedAt: t(2) },
   }]), [])
+  assert.deepEqual(roomyWaitingQuestions([{
+    event_type: 'terminal_attention', from_id: 'gardener', id: 79,
+    timestamp: t(1), read: true, readers: [reader],
+    metadata: { reason: 'permission prompt: Bash(pwd)', resumedAt: t(2) },
+  }]), [])
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1, { _waitResumedAt: t(2) })]), [])
   // A reviewed action rides the same event type but is its own workflow: it is
   // not a waiting question, and Roomy keeps its transcript row.
   const reviewed = ask('gardener', 1, { _reviewedAction: { state: 'pending' } })
