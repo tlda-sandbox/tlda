@@ -19,7 +19,7 @@ import {
 } from '../models.mjs'
 import { HOOK_TIMEOUT_SECONDS, PROMPT_HOOK_TIMEOUT_SECONDS, loginPrompt } from './claude.mjs'
 import { agentHookCommand, writeHookAuthHeader } from './agent-hook-command.mjs'
-import { agentModeHookCommand, laneHasPostToolHooks, laneHookBridgeCommand, nativeSpawnHookCommand } from './lane-hooks.mjs'
+import { agentModeHookCommand, codexNeedsPreToolBridge, laneHasPostToolHooks, laneHookBridgeCommand, nativeSpawnHookCommand } from './lane-hooks.mjs'
 import { dnsAliasPreloadPath } from './dns-alias-preload.mjs'
 import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
@@ -289,7 +289,7 @@ export function buildCmd({
     const spawnGate = tomlBasicString(nativeSpawnHookCommand())
     preToolEntries.push(`{matcher="^((functions|collaboration)[./])?spawn_agent$",hooks=[{type="command",command=${spawnGate},timeout=15}]}`)
   }
-  if (agentConfigDir) {
+  if (agentConfigDir && codexNeedsPreToolBridge(agentConfigDir)) {
     const lanePre = tomlBasicString(laneHookBridgeCommand({ event: 'PreToolUse', harness: 'codex', agentConfigDir, codexComplementOnly: true }))
     preToolEntries.push(`{hooks=[{type="command",command=${lanePre},timeout=15}]}`)
   }
