@@ -40,7 +40,8 @@ import { tldaRenderMarkdown, useChatMessageLinks, useChatMessagePresses } from '
 import { autoDereferenceChatHtml } from '../fleet/reference-preview.mjs'
 import { chatRecordReference } from '../tlda-ui/chatLinks'
 import { taskMessages } from '../../shared/task-brief.mjs'
-import { StandaloneChatPanel } from '../fleet/StandaloneChatPanel'
+import { StandaloneChatPanel, resolveMessageDeepLink, type MessageDeepLinkState } from '../fleet/StandaloneChatPanel'
+import { STORE_HTTP } from '../activeConfig'
 // @ts-ignore — vanilla JS module
 import { buildFleetDmFilter } from '../../shared/filter-semantics.mjs'
 import type { VoiceTargetHandle } from './ChatComposer'
@@ -75,6 +76,8 @@ import './fleet-inbox.css'
 
 const DEFAULT_W = 360
 const DEFAULT_H = 560
+
+type LinkedMessage = Extract<MessageDeepLinkState, { status: 'ready' }>
 
 // --- Markdown renderer (same shape as FleetSearchShape's) ---
 const md = new MarkdownIt({ html: true, breaks: true, linkify: true })
@@ -377,8 +380,10 @@ function FleetInboxInner({ shape }: { shape: any }) {
     return typeof value === 'string' && value ? value : null
   }, [conversationScope])
   const [selection, setSelection] = useState<{ scope: string; partnerId: string | null } | null>(null)
-  const [taskPartner, setTaskPartner] = useState<string | null>(null)
-  const openPartner = taskPartner ?? (selection && selection.scope === conversationScope ? selection.partnerId : storedPartner)
+  const [taskChat, setTaskChat] = useState<string | LinkedMessage | null>(null)
+  const linkedMessage = typeof taskChat === 'string' ? null : taskChat
+  const openPartner = typeof taskChat === 'string' ? taskChat
+    : selection && selection.scope === conversationScope ? selection.partnerId : storedPartner
   const setOpenPartner = useCallback((partnerId: string | null) => {
     if (!conversationScope) return
     setSelection({ scope: conversationScope, partnerId })
@@ -611,11 +616,12 @@ function FleetInboxInner({ shape }: { shape: any }) {
 
   useEffect(() => {
     if (openItemKey && !activeItem) {
-      setTaskPartner(null)
+      setTaskChat(null)
       setOpenItemKey(null)
     }
   }, [openItemKey, activeItem])
 
+  const activeChat = linkedMessage ?? activeThread
   const activeTitle = activeThread
     ? activeThread.partnerName
     : activeItem?.kind === 'fleet-task'
@@ -677,11 +683,11 @@ function FleetInboxInner({ shape }: { shape: any }) {
           {activeThread || activeItem ? (
             <button className="fleet-inbox-back" onPointerUp={(e) => {
               stopEventPropagation(e)
-              if (taskPartner) { setTaskPartner(null); return }
+              if (taskChat) { setTaskChat(null); return }
               setOpenPartner(null)
               setOpenItemKey(null)
             }}>
-              {taskPartner ? '← task' : '← inbox'}
+              {taskChat ? '← task' : '← inbox'}
             </button>
           ) : (
             <>
@@ -696,7 +702,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
                 onPointerDown={(e) => { e.stopPropagation(); startDrag(e, 'agent', activeThread.friendly, activeThread.partnerName, activeThread.color) }}
               >{activeThread.partnerName}</span>
             ) : (
-              <span className="fleet-inbox-detail-title">{activeTitle}</span>
+              <span className="fleet-inbox-detail-title">{linkedMessage?.ref ?? activeTitle}</span>
             )
           ) : (
             <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
@@ -748,13 +754,13 @@ function FleetInboxInner({ shape }: { shape: any }) {
 
         {/* Keep the exact scroll position and open folds while reading a chat. */}
         {activeItem?.kind === 'fleet-task' && (
-          <div style={{ display: activeThread ? 'none' : 'contents' }}>
+          <div style={{ display: taskChat ? 'none' : 'contents' }}>
             <FleetTaskDetail key={activeItem.task.id} task={activeItem.task} myId={myId} onAssign={assignTask}
-              inboxId={shape.id} onOpenAgent={setTaskPartner} />
+              inboxId={shape.id} onOpenChat={setTaskChat} />
           </div>
         )}
-        {activeThread ? (
-          <ConversationView thread={activeThread} myName={myName} />
+        {activeChat ? (
+          <ConversationView thread={activeChat} myName={myName} />
         ) : activeItem?.kind === 'fleet-task' ? null : activeItem ? (
           <div className="fleet-inbox-modal-pop-wrap">
             <ItemDetail item={activeItem} inboxId={shape.id} labels={proofInfo?.labelRegions} />
@@ -1050,22 +1056,27 @@ function ItemDetail({ item, inboxId, labels }: InboxNoteContext & { item: PaperD
  * The filter is the DM filter the chat panel's own DM mode uses, so a thread
  * here and the same conversation in a chat panel are the same query.
  */
-function ConversationView({ thread, myName }: { thread: Correspondent; myName: string }) {
+function ConversationView({ thread, myName }: { thread: Correspondent | LinkedMessage; myName: string }) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
-  // Inbox threads are always direct. Roomy still starts with the chosen detail.
-  const [initialMode] = useState(() => fleetChatTargetForMode(myName, thread.dmLabel, getPref('fleet-chat-default-mode')).trafficMode)
+  // A message link uses the same conversation and starting row as ?message=.
+  // An ordinary Inbox thread keeps its direct-message filter and detail.
+  const homeMessage = 'homeMessage' in thread ? thread.homeMessage : undefined
+  const key = 'partnerId' in thread ? thread.partnerId : 'message:' + thread.homeMessage
+  const [initialMode] = useState(() => 'dmLabel' in thread
+    ? fleetChatTargetForMode(myName, thread.dmLabel, getPref('fleet-chat-default-mode')).trafficMode : 'normal')
   const filter = useMemo(
-    () => buildFleetDmFilter(myName, thread.dmLabel) as [string, string][][],
-    [myName, thread.dmLabel],
+    () => 'filter' in thread ? thread.filter : buildFleetDmFilter(myName, thread.dmLabel) as [string, string][][],
+    [myName, thread],
   )
   return (
     <StandaloneChatPanel
-      key={thread.partnerId}
+      key={key}
       className="fleet-inbox-conv-panel"
       filter={filter}
+      homeMessage={homeMessage}
       trafficMode={getChatLook() === 'roomy' ? initialMode : 'normal'}
-      panelKey={`inbox:${thread.partnerId}`}
+      panelKey={`inbox:${key}`}
       surface="canvas"
       senderDragCanvas={{ editor, frame }}
     />
@@ -1109,12 +1120,12 @@ function TaskMessage({ text, author, at, agents, macros, children }: {
 }
 
 // A task can stay mounted when a name opens a conversation over it.
-export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenAgent }: {
+export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat }: {
   task: OwnedFleetTask
   myId: string | null
   onAssign: (task: OwnedFleetTask, agent: string) => void
   inboxId: TLShapeId
-  onOpenAgent: (agent: string) => void
+  onOpenChat: (chat: string | LinkedMessage) => void
 }) {
   const [events, setEvents] = useState<TaskLedgerEvent[]>([])
   const [error, setError] = useState('')
@@ -1127,14 +1138,31 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenAgent }: 
   const doc = useContext(ProjectContext)
   const macros = useProjectPreambleMacros(doc?.projectName)
   const { startDrag, grabbing } = usePillDrag()
+  const pendingMessage = useRef<AbortController | null>(null)
+  useEffect(() => () => pendingMessage.current?.abort(), [])
+  const onOpenAgent = useCallback((agent: string) => {
+    pendingMessage.current?.abort()
+    onOpenChat(agent)
+  }, [onOpenChat])
   const links = useMemo(() => ({ openAgent: onOpenAgent }), [onOpenAgent])
   const { handleDocLinkClick } = useChatMessageLinks(inboxId, targetRef, links)
   const parts = useMemo(() => taskMessages(task.message || task.description, task.delegatedBy, task.delegatedAt),
     [task.message, task.description, task.delegatedBy, task.delegatedAt])
   useWheelScroll(targetRef, 'pre, .katex-display')
-  const openMessage = useCallback((reference: string) => {
-    window.open('/?message=' + encodeURIComponent(reference), '_blank', 'noopener')
-  }, [])
+  const { addToast } = useToasts()
+  const openMessage = useCallback(async (reference: string) => {
+    pendingMessage.current?.abort()
+    const request = new AbortController()
+    pendingMessage.current = request
+    try {
+      const result = await resolveMessageDeepLink(reference, STORE_HTTP, agents, myId, fetch, request.signal)
+      if (request.signal.aborted) return
+      if (result.status === 'ready') onOpenChat(result)
+      else addToast({ title: `Could not open ${reference}: ${result.error}`, severity: 'error' })
+    } catch (error) {
+      if (!request.signal.aborted) addToast({ title: `Could not open ${reference}: ${String(error)}`, severity: 'error' })
+    }
+  }, [addToast, agents, myId, onOpenChat])
   const press = (e: React.PointerEvent) => {
     const target = e.target as HTMLElement
     e.stopPropagation()

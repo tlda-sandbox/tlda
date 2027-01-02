@@ -215,16 +215,33 @@ export default async function check({ page, context, copy, people, origin, url, 
     const beforeTap = await chats()
     await ledger.evaluate(el => { el.scrollTop = 28 })
     const taskPosition = await top()
-    const linked = context.waitForEvent('page', { timeout: 15_000 })
+    const line = () => reference.evaluate(el => el.getBoundingClientRect().top)
+    const taskLine = await line()
+    const pages = context.pages().length
+    assert.ok(taskPosition > 0)
     await press(reference)
-    const conversation = await linked
+    const conversation = inbox.locator('.fleet-inbox-conv-panel')
     const addressed = conversation.locator('[data-msg-id="' + event + '"]').filter({ hasText: 'The map is ready.' }).first()
     await addressed.waitFor({ timeout: 45_000 })
+    await page.waitForFunction(id => {
+      const panel = document.querySelector('[data-shape-id="shape:checks-inbox"] .fleet-inbox-conv-panel')
+      const row = panel?.querySelector('[data-msg-id="' + id + '"]')
+      if (!row) return false
+      const box = row.getBoundingClientRect()
+      const bounds = panel.getBoundingClientRect()
+      return box.height > 0 && box.top >= Math.max(0, bounds.top) && box.bottom <= Math.min(innerHeight, bounds.bottom)
+    }, event)
     results.addressed = await addressed.innerText()
-    await conversation.close()
-    await page.bringToFront()
+    await shot('message')
+    assert.equal(context.pages().length, pages)
+    assert.equal(await ledger.isVisible(), false)
     assert.deepEqual(await chats(), beforeTap)
+    await press(inbox.locator('.fleet-inbox-back:visible').first())
+    await ledger.waitFor()
+    assert.equal(await inbox.locator('.fleet-inbox-detail-title').innerText(), results.title)
     assert.equal(await top(), taskPosition)
+    results.messageReturnShift = await line() - taskLine
+    assert.ok(Math.abs(results.messageReturnShift) < 1)
     await shot('message-back')
     const target = screen === 'iphone' ? [200, 740] : [790, 380]
     const mode = screen === 'laptop' ? 'mouse'
