@@ -1466,6 +1466,13 @@ export async function mountNotebook({
     if (added) last = pieces.get(added)
   }
 
+  /** Another picture in place of `path`, everywhere it is shown: one step to undo. */
+  function replaceMarkdown(path, next) {
+    close()
+    const text = currentText().replaceAll(`](${path})`, `](${next})`)
+    return text !== currentText() && apply(text)
+  }
+
   // A photo goes in after what was being written, as a picture and a step of its own to undo.
   function addToAnswer(scope, text, name) {
     const there = Boolean(active || (last && pieces.get(last.block) === last)) && insertScope() === scope
@@ -1663,7 +1670,7 @@ export async function mountNotebook({
 
   library = createLibrary({
     adapter, host, renderer, notices, pdfjsBase, camera: phone || coarse,
-    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown, addToAnswer,
+    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown, replaceMarkdown, addToAnswer,
     onChange: redrawImages,
     onOpen(open) {
       body.querySelector('.nb-insert-here')?.classList.remove('nb-insert-here')

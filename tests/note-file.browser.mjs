@@ -67,10 +67,14 @@ const keepPicture = async (page, name) => { if (keep) await page.screenshot({ pa
 
 const places = page => page.locator('#page :is(h1, h2, table, .footnotes)').evaluateAll(nodes => nodes.filter(node => node.offsetHeight).map(node => Math.round(node.getBoundingClientRect().top + scrollY)))
 const words = page => page.locator('.cm-content').first()
-const state = page => page.locator('.note-state').innerText()
-async function saves(page, name) {
+/** What it says at the top about the file, all of which can be read. */
+const state = page => page.locator('.note-state').evaluate(node => {
+  if (node.scrollWidth > node.clientWidth) throw new Error(`“${node.textContent}” is cut off: it needs ${node.scrollWidth} pixels and has ${node.clientWidth}`)
+  return node.innerText
+})
+async function saves(page, name, from = 'beds.md.html') {
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save', exact: true }).click()])
-  assert.equal(download.suggestedFilename(), 'beds.md.html')
+  assert.equal(download.suggestedFilename(), from)
   await download.saveAs(join(dir, name))
   return join(dir, name)
 }
@@ -122,11 +126,11 @@ for (const [who, options] of [['phone', phone], ['laptop', {}]]) {
       const { left, top, right, bottom } = node.getBoundingClientRect()
       return top > 60 && bottom < innerHeight && [0.02, 0.5, 0.98].some(x => [4, (bottom - top) / 2, bottom - top - 4].some(y => { const at = document.elementFromPoint(left + (right - left) * x, top + y); return at?.closest('.nb-plus, .nb-tex-preview, .nb-bar') }))
     }).map(node => node.textContent.slice(0, 40))), [])
-    assert.match(await state(page), who === 'phone' ? /^Not in the file yet$/ : /^Your changes aren’t in the file yet$/)
+    assert.match(await state(page), who === 'phone' ? /^Not saved yet$/ : /^Your changes aren’t in the file yet$/)
     await tap(page.locator('#page h1'))
     await page.locator('#page strong', { hasText: 'care' }).waitFor()
     const first = await saves(page, `saved-${who}.md.html`), text = readFileSync(first, 'utf8'), read = readNoteFile(text)
-    assert.equal(await state(page), who === 'phone' ? 'Check your downloads' : 'Saved as a new file: check your downloads')
+    assert.equal(await state(page), who === 'phone' ? 'Saved. See Downloads' : 'Saved as a new file: check your downloads')
     assert.match(read.markdown, /With \*\*care\*\* and \$\\sigma\^2\$, the standard error is\n/)
     assert.equal(read.markdown.replace(/With \*\*care[^\n]*/, ''), readNoteFile(file).markdown.replace(/With \$[^\n]*/, ''), 'something else was changed')
     assert.deepEqual(read.which, readNoteFile(file).which)
@@ -240,7 +244,7 @@ test('closed without saving, what was written is there when the same file is ope
   await page.close()
   const again = await ready(await context.newPage())
   await again.locator('#page p', { hasText: 'Written and not saved.' }).waitFor()
-  assert.equal(await state(again), 'Not in the file yet')
+  assert.equal(await state(again), 'Not saved yet')
   const saved = await saves(again, 'later.md.html')
   assert.match(readNoteFile(readFileSync(saved, 'utf8')).markdown, /Written and not saved\./)
   // The file it was written in is as it was, and another one is its own.
@@ -294,12 +298,16 @@ test('only what the page shows is in the saved file: no photo that was taken out
     await page.mouse.move(all.x + all.width * to, y + height / 2, { steps: 4 })
     await page.mouse.up()
   }
-  await page.getByRole('button', { name: 'Save & insert' }).click()
-  await page.waitForFunction(() => (window.noteNotebook.currentText().match(/photos\//g) || []).length > 1)
-  await page.evaluate(whole => window.noteNotebook.replace(window.noteNotebook.currentText().replace(whole, '')), whole[0])
-  await page.getByRole('button', { name: 'Insert', exact: true }).first().evaluate(node => node.click())
-  await page.getByRole('button', { name: /^Remove Photo 1 / }).first().evaluate(node => node.click())
-  await page.locator('.nb-tile', { hasText: 'Photo 1' }).first().waitFor({ state: 'detached' }).catch(() => {})
+  assert.equal(await page.getByRole('button', { name: /^(Prev|Next|Previous|Save crop)/ }).filter({ visible: true }).count(), 0)
+  const before = await text()
+  await page.getByRole('button', { name: 'Crop', exact: true }).click()
+  // It takes the photo's place, and one Undo brings that back.
+  await page.waitForFunction(was => window.noteNotebook.currentText() !== was, before)
+  const after = await text()
+  assert.equal(after.replace(/photos\/[^)]+/, 'x'), before.replace(/photos\/[^)]+/, 'x'))
+  await page.getByRole('button', { name: 'Undo', exact: true }).first().evaluate(node => node.click())
+  assert.equal(await text(), before)
+  await page.evaluate(after => window.noteNotebook.replace(after), after)
   const at = await saves(page, 'with-crop.md.html'), saved = readFileSync(at, 'utf8'), cut = /(photos\/[^)]+)\)/.exec(readNoteFile(saved).markdown)[1]
   assert.notEqual(cut, whole[1])
   assert.deepEqual(shownNames(saved).sort(), ['beds-by-light.svg', 'corner.png', cut].sort())
@@ -433,10 +441,17 @@ test('code in a note stands where it stood, runs, says so right away, and its re
     assert.ok(asked.every(address => address.includes(made.version)), asked.join(' '))
     assert.equal(await page.getByRole('button', { name: /Vim/ }).count(), 0)
     // R is somebody else's server, and asked only now. Without it there is a word about it.
-    await page.getByRole('button', { name: 'Run all chunks' }).click()
+    if (who === 'phone') {
+      await page.locator('.nb-code').first().tap()
+      await page.locator('.cell').first().getByRole('button', { name: 'Run', exact: true }).tap()
+    } else await page.getByRole('button', { name: 'Run all chunks' }).click()
     await page.locator('.nb-output', { hasText: /\S/ }).first().waitFor({ timeout: 4000 })
     assert.equal(await page.locator('.nb-output').first().innerText(), 'R didn’t load. Running code needs a connection.')
     await keepPicture(page, `code-no-r-${who}`)
+    // That it went wrong is no result, and not in the file.
+    assert.equal(await state(page), '')
+    assert.doesNotMatch(readFileSync(await saves(page, `no-r-${who}.md.html`, 'code.md.html'), 'utf8'), /R didn’t load/)
+    assert.match(await state(page), who === 'phone' ? /^Saved\. See Downloads$/ : /check your downloads/)
   }
   const proxy = process.env.HTTPS_PROXY && { server: process.env.HTTPS_PROXY }
   const context = await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: true, ...(proxy ? { proxy: { ...proxy, bypass: '127.0.0.1' } } : {}) }), page = await context.newPage()
@@ -453,6 +468,7 @@ test('code in a note stands where it stood, runs, says so right away, and its re
     throw new Error(`The plot isn’t there. On the page: ${JSON.stringify(there)}. In the console: ${JSON.stringify(said)}`, { cause: error })
   })
   await keepPicture(page, 'code-ran')
+  assert.equal(await state(page), 'These results aren’t in the file yet')
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save', exact: true }).click()])
   await download.saveAs(join(dir, 'ran.md.html'))
   for (const options of [{ javaScriptEnabled: false }, {}]) {
@@ -488,5 +504,7 @@ test('a portrait from a phone stands upright in the saved file, without where it
   assert.deepEqual(await seen(page, `data:image/jpeg;base64,${portrait.toString('base64')}`), [200, 400, '100', '001'])
   assert.deepEqual(await seen(page, data), [200, 400, '100', '001'])
   const { page: offline } = await open(at, { online: false })
-  assert.deepEqual(await offline.locator('#page img[data-name^="photos/"]').evaluate(image => [image.naturalWidth, image.naturalHeight]), [200, 400])
+  const size = image => [image.naturalWidth, image.naturalHeight, image.offsetWidth]
+  assert.deepEqual(await offline.locator('#page img[data-name^="photos/"]').evaluate(size), [200, 400, 200])
+  assert.deepEqual(await page.locator('#page img[alt^="Photo"]').evaluate(size), [200, 400, 200])
 })

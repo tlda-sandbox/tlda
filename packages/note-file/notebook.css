@@ -4,6 +4,8 @@
 .note .note-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #57606a; }
 .note .nb-bar [role=button] { -webkit-user-select: none; user-select: none; }
 .note .note-save { opacity: 1; border: 1px solid #d0d7de; border-radius: 999px; padding: 0 14px; margin-left: 6px; }
+/* On a phone what the file's state is comes first; a chunk has its own Run. */
+@media (max-width: 600px) { .note .note-save { padding: 0 10px; } .note .nb-bar-tools > :is([aria-label="Run all chunks"], [aria-label="Show hidden code"]) { display: none; } }
 /* What R is doing stands where the file's state does, for as long as it does it. */
 .note .nb-working { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .note .note-state:has(~ .nb-working:not([hidden])) { display: none; }
@@ -15,8 +17,11 @@
 .note .nb-tex-preview { position: relative; z-index: 5; flex: 0 1 auto; padding: .3rem .8rem; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
 .note .nb-tex-preview.nb-blank { display: none; }
 /* On a phone the + is at the top beside Save while something is open, where it covers no words; what is for the whole note waits until it is closed. */
-.note .nb-foot-phone > .nb-plus { position: fixed; z-index: 11; top: .35rem; right: calc(1.25rem + 118px); width: 34px; height: 34px; border: 0; background: transparent; }
+.note .nb-foot-phone > .nb-plus { position: fixed; z-index: 11; top: .35rem; right: calc(1.25rem + 110px); width: 34px; height: 34px; border: 0; background: transparent; }
 @media (max-width: 600px) { .note:has(.nb-editing) .nb-bar .note-whole { display: none; } }
+/* A picture is as large here as on the page that is in the file, and only a PDF has pages to go through. */
+.note .nb-image:not([style*="width"]) > img { max-height: none; }
+.note .nb-image > .nb-grip, .note .nb-figure > figcaption, .classroom-nb-crop-pdf-nav[hidden] { display: none; }
 /* Only a note with code has buttons for code. */
 .note:not(.note-code) :is(.nb-bar-tools > [aria-label="Run all chunks"], .nb-bar-tools > [aria-label="Show hidden code"]) { display: none; }
 .note-changes { font: 16px/1.5 system-ui, sans-serif; width: min(44rem, 92vw); max-height: 80vh; border: 1px solid #d0d7de; border-radius: 8px; padding: 1rem; box-sizing: border-box; color: #1f2328; background: #fff; }

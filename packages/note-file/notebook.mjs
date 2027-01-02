@@ -8,6 +8,7 @@ import { baseMacros } from '../../shared/katex-base-macros.mjs'
 import { macrosIn } from '../../shared/markdown-math.mjs'
 import { lineOf, readNoteFile } from './file.mjs'
 import { hasFonts, withMath } from './fonts.mjs'
+import { rFromDisk } from './r-from-disk.mjs'
 import { idIn } from './outgoing.mjs'
 import { bare, pictureIn } from './pictures.mjs'
 import { renderNote } from './render.mjs'
@@ -56,15 +57,17 @@ async function start() {
     takenPath: path => pictures.has(path), onLibraryStored: ({ persisted }) => { unstored.pictures = persisted === 'memory'; tell() } })
   // What this browser couldn't keep, and only this tab has.
   const unstored = { text: false, pictures: false }
-  let draft, saved = began
+  let draft, saved = began, savedOnce = false
   const say = text => { status.textContent = text }
   const status = make('output', { className: 'note-state' })
   const small = matchMedia('(max-width: 600px)')
+  const resultsNow = () => [...page.querySelectorAll('.nb-cell')].flatMap(resultsOf).map(({ outerHTML }) => outerHTML).join('\n')
+  let results = ''
   // Whether a file the browser was given was kept, it doesn't say.
-  const tell = () => draft && say(draft.document === saved ? (saved === began ? '' : small.matches ? 'Check your downloads' : 'Saved as a new file: check your downloads')
-    : unstored.text || unstored.pictures ? (small.matches ? 'Only in this tab: Save' : 'Your changes are only in this tab until you save them')
-    : small.matches ? 'Not in the file yet' : 'Your changes aren’t in the file yet')
-  const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, capabilities: { ...local.capabilities, pdfs: false }, pictureUrl: path => pictures.get(path),
+  const tell = () => draft && say(draft.document === saved && resultsNow() === results ? (saved === began && !savedOnce ? '' : small.matches ? 'Saved. See Downloads' : 'Saved as a new file: check your downloads')
+    : unstored.text || unstored.pictures ? (small.matches ? 'Only in this tab' : 'Your changes are only in this tab until you save them')
+    : small.matches ? 'Not saved yet' : draft.document === saved ? 'These results aren’t in the file yet' : 'Your changes aren’t in the file yet')
+  const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, capabilities: { ...local.capabilities, pdfs: false, cropsInPlace: true }, pictureUrl: path => pictures.get(path),
     async openDraft(_status, options) {
       // It keeps in this browser what was typed, for somebody who closes the page; the file has it once it is saved.
       draft = await local.openDraft((said, failed) => { if (failed) { console.warn(said); unstored.text = true } else if (said === 'Saved in this browser') unstored.text = false; queueMicrotask(tell) }, options)
@@ -75,6 +78,7 @@ async function start() {
   // The embedded source is asked for by this name.
   block.before(make('script', { type: 'application/x-quarto-qmd', textContent: began }))
   block.previousSibling.setAttribute('data-tlda-notebook-source', '')
+  rFromDisk()
   const notebook = await mountNotebook({ adapter, loadEditor, body: page })
   block.previousSibling.remove()
 
@@ -92,17 +96,19 @@ async function start() {
     }, 400)
   }
 
-  /** What the code on the page printed and drew goes along, unless the code has changed since. */
+  /** What a chunk on the page printed and drew, unless its code has changed since or it went wrong. */
+  const resultsOf = live => live.matches('.nb-stale') ? [] : [...live.querySelectorAll('.nb-output :is(pre, table, img)')]
+    .filter(result => !(result.matches('pre') && result.querySelector('.nb-stderr') && [...result.childNodes].every(node => node.nodeType === 3 ? !node.data.trim() : node.matches('.nb-stderr'))))
+    .map(result => {
+      if (result.matches('img')) return make('img', { src: result.src, alt: result.alt })
+      return result.matches('pre') ? make('pre', { textContent: result.textContent }) : make('table', { innerHTML: result.innerHTML })
+    })
   function withResults(into) {
     const ran = [...page.querySelectorAll('.nb-cell')]
     for (const cell of into.querySelectorAll('.cell')) {
       const code = cell.textContent.trimEnd(), at = ran.findIndex(live => [...live.querySelectorAll('.nb-code .nb-line-code')].map(line => line.textContent).join('\n').trimEnd() === code)
       if (at < 0) continue
-      const [live] = ran.splice(0, at + 1).slice(-1)
-      const results = live.matches('.nb-stale') ? [] : [...live.querySelectorAll('.nb-output :is(pre, table, img)')].map(result => {
-        if (result.matches('img')) return make('img', { src: result.src, alt: result.alt })
-        return result.matches('pre') ? make('pre', { textContent: result.textContent }) : make('table', { innerHTML: result.innerHTML })
-      })
+      const [live] = ran.splice(0, at + 1).slice(-1), results = resultsOf(live)
       if (results.length) cell.append(make('div', { className: 'cell-output' }, ...results))
     }
   }
@@ -132,6 +138,8 @@ async function start() {
     link.remove()
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
     saved = text
+    savedOnce = true
+    results = resultsNow()
     tell()
   }
 
@@ -140,6 +148,8 @@ async function start() {
   notebook.bar.querySelector('output')?.replaceWith(status)
   notebook.tools.append(copy, paste, keep)
   tools.replaceChildren(notebook.bar)
+  results = resultsNow()
+  new MutationObserver(changes => { if (changes.some(({ target }) => target.matches?.('.nb-output'))) tell() }).observe(page, { childList: true, subtree: true })
   tell()
   addEventListener('beforeunload', event => { const text = notebook.currentText(); if (text !== saved || (text !== began && (unstored.text || unstored.pictures))) event.preventDefault() })
   window.noteNotebook = notebook
