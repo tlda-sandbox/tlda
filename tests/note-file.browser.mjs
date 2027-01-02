@@ -116,6 +116,12 @@ for (const [where, options] of [['a laptop', {}], ['a phone', (({ defaultBrowser
     const area = page.getByRole('textbox', { name: 'The note in Markdown' })
     assert.equal(await area.inputValue(), readNoteFile(file).markdown, 'it shows something else than is in the file')
     await keepPicture(page, `edit-${where.slice(2)}`)
+    // Nothing of the page lies over the text, as its formulas would.
+    assert.deepEqual(await area.evaluate(area => {
+      const { left, top, width, height } = area.getBoundingClientRect(), over = new Set()
+      for (let x = 5; x < width; x += 20) for (let y = 5; y < height; y += 10) { const at = document.elementFromPoint(left + x, top + y); if (at !== area) over.add(at.className || at.tagName) }
+      return [...over]
+    }), [])
     await area.fill((await area.inputValue()).replace('which nobody expected.', 'which **Bo** expected.').replace(/!\[Bars[^\n]*\n/, ''))
     await page.locator('#page strong', { hasText: 'Bo' }).waitFor({ state: 'attached' })
     const first = await saves(page, `saved-${where.slice(2)}.md.html`)
