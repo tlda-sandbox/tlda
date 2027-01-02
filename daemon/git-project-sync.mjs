@@ -426,6 +426,24 @@ export function createGitProjectSync({
     try { return (await git(['rev-parse', '--verify', `${ref}^{commit}`])).stdout.trim() } catch { return null }
   }
 
+  function normalizeSha(value) {
+    return typeof value === 'string' && /^[0-9a-f]{40}$/i.test(value.trim()) ? value.trim().toLowerCase() : null
+  }
+
+  async function readRefs(names, { withSubject = false } = {}) {
+    const format = withSubject ? '%(refname)%00%(objectname)%00%(subject)' : '%(refname)%00%(objectname)'
+    const wanted = new Set(names)
+    const { stdout } = await git(['for-each-ref', `--format=${format}`, ...names])
+    const found = new Map()
+    for (const line of stdout.split('\n')) {
+      if (!line) continue
+      const [name, sha, ...rest] = line.split('\0')
+      if (!wanted.has(name) || !sha) continue
+      found.set(name, withSubject ? { sha, subject: rest.join('\0').trim() } : sha)
+    }
+    return found
+  }
+
   // The act, stamped on the commit that carries it. `resolveActor` answers
   // from what the owning process already observed — the daemon's edit records
   // — and the commit is the only channel that reaches the server with the
@@ -517,9 +535,9 @@ export function createGitProjectSync({
   // 510 of 581 failed builds). DIVERGENT refs are left alone too and said so:
   // the chain is the record of what was submitted, and the branch's commits
   // stay reachable through the branch.
-  async function adoptionTarget(branchTip, chainTip) {
+  async function adoptionTarget(branchTip, chainTip, knownSubject = null) {
     if (!branchTip || branchTip === chainTip) return null
-    const tipSubject = (await git(['log', '-1', '--format=%s', branchTip])).stdout.trim()
+    const tipSubject = knownSubject ?? (await git(['log', '-1', '--format=%s', branchTip])).stdout.trim()
     if (!chainTip) return tipSubject === REVISION_COMMIT_SUBJECT ? branchTip : null
     if (await isAncestorStrict(chainTip, branchTip)) return branchTip
     if (await isAncestorStrict(branchTip, chainTip)) return null
@@ -568,18 +586,20 @@ export function createGitProjectSync({
     if (bookOwner) return { ok: true }
     workBranchAdoption ||= (async () => {
       try {
-        if (await rev('refs/heads/tlda')) {
-          log.warn?.(`${project}: this checkout has a branch named "tlda", which blocks the branch tlda/${projectPart}. Syncing continues; rename that branch to get your work branch.`)
-          return { ok: false, reason: 'blocked-by-tlda-branch' }
-        }
         // One decision per read of the two refs, retried once when the chain
         // ref moved between the read and the write (the expected-old value on
         // `update-ref` refuses that). These refs live in a common `.git` that
         // every item worktree of a course shares, so a concurrent writer is real.
         for (let attempt = 1; ; attempt += 1) {
-          const branchTip = await rev(workBranchRef)
-          const chainTip = await rev(revisionRef)
-          const target = await adoptionTarget(branchTip, chainTip)
+          const refs = await readRefs(['refs/heads/tlda', workBranchRef, revisionRef], { withSubject: true })
+          if (refs.has('refs/heads/tlda')) {
+            log.warn?.(`${project}: this checkout has a branch named "tlda", which blocks the branch tlda/${projectPart}. Syncing continues; rename that branch to get your work branch.`)
+            return { ok: false, reason: 'blocked-by-tlda-branch' }
+          }
+          const branchEntry = refs.get(workBranchRef)
+          const branchTip = branchEntry?.sha || null
+          const chainTip = refs.get(revisionRef)?.sha || null
+          const target = await adoptionTarget(branchTip, chainTip, branchEntry?.subject ?? null)
           if (!target) return { ok: true }
           try {
             await git(['update-ref', revisionRef, target, chainTip || ''])
@@ -970,10 +990,14 @@ export function createGitProjectSync({
   // Whether `_quarto.yml`, `bin/`, `shared/` and `_extensions/` are this project's
   // own. In a course they are the book's. A source room stands on a revision and not
   // in the checkout, so it cannot tell, and keeps what was accepted.
-  async function ownsBookPaths() {
-    if (preserveAcceptedBuildTree || belongsToCourse(sourceDir)) return false
-    const listing = (await git(['worktree', 'list', '--porcelain'])).stdout
-    return !belongsToCourse(sourceDir, listing.match(/^worktree (.+)$/m)?.[1] ?? null)
+  let ownsBookPathsPromise = null
+  function ownsBookPaths() {
+    if (preserveAcceptedBuildTree || belongsToCourse(sourceDir)) return Promise.resolve(false)
+    ownsBookPathsPromise ||= (async () => {
+      const listing = (await git(['worktree', 'list', '--porcelain'])).stdout
+      return !belongsToCourse(sourceDir, listing.match(/^worktree (.+)$/m)?.[1] ?? null)
+    })().catch(error => { ownsBookPathsPromise = null; throw error })
+    return ownsBookPathsPromise
   }
 
   async function filteredProjectCommit(workingCommit, { acceptedParent = null, namesBuildTree = false, extraTrailers = null, buildTreeCommit = null, baseTreeCommit = null, sourceOperation = null, acceptedOverlayPaths = null, revisionActor = null, fallbackActor = null, requireSourceCommit = false, markPhase } = {}) {
@@ -3289,6 +3313,8 @@ export function createGitProjectSync({
   }
 
   async function fetchHead(expected = null, fetchTarget = null) {
+    const expectedSha = !fetchTarget ? normalizeSha(expected) : null
+    if (expectedSha && await rev(fetchedRef) === expectedSha) return expectedSha
     try {
       await git(['fetch', '--no-tags', fetchTarget || remote, `+${sharedRef}:${fetchedRef}`])
     } catch (error) {
@@ -3580,7 +3606,18 @@ export function createGitProjectSync({
     return true
   }
 
+  async function isHeadCurrent(revision) {
+    const normalized = normalizeSha(revision)
+    if (!normalized) return false
+    const refs = await readRefs([fetchedRef, localRef])
+    return refs.get(fetchedRef) === normalized && refs.get(localRef) === normalized
+  }
+
   async function headChanged(revision = null) {
+    const normalized = normalizeSha(revision)
+    if (normalized && await isHeadCurrent(normalized)) {
+      return { ok: true, status: 'observed', revision: normalized }
+    }
     const fetched = await fetchHead(revision)
     if (!fetched) return { ok: true, status: 'no-shared-head', revision: null }
     if (await fastForwardToAcceptedHead(fetched)) {
@@ -3723,7 +3760,7 @@ export function createGitProjectSync({
     return await effectiveBuildTree(local) === await effectiveBuildTree(fetched)
   }
 
-  async function recover({ explicitOperation = 'unknown' } = {}) {
+  async function recover({ explicitOperation = 'unknown', knownServerHead = null } = {}) {
     await adoptWorkBranch()
     const conflicts = await unresolved()
     if (conflicts.length) return { ok: false, status: 'conflicted', conflicted: conflicts }
@@ -3733,11 +3770,20 @@ export function createGitProjectSync({
     // every restart, and the startup settle after this one pushed it again
     // too: each re-proposal of an accepted head queued a rebuild of an idle
     // project, whose failures reached people who had not touched it.
-    await fetchHead()
-    const fetched = await rev(fetchedRef)
-    const local = await rev(localRef)
-    if (local && (!fetched || !(await isAncestor(local, fetched)))) {
-      if (fetched && await settledWithoutProposing(local, fetched)) return { ok: true, status: 'current', revision: local }
+    // When the server just announced this project's head on reconnect and
+    // fetchedRef already equals that exact SHA, no fetch is needed.
+    const expectedHead = normalizeSha(knownServerHead)
+    const refs = await readRefs([fetchedRef, localRef])
+    let fetched = refs.get(fetchedRef) || null
+    const local = refs.get(localRef) || null
+    let fetchedChanged = false
+    if (!expectedHead || fetched !== expectedHead) {
+      const nextFetched = await fetchHead(expectedHead)
+      fetchedChanged = nextFetched !== fetched
+      fetched = nextFetched
+    }
+    if (local && (!fetched || (local !== fetched && !(await isAncestor(local, fetched))))) {
+      if (fetched && await settledWithoutProposing(local, fetched)) return { ok: true, status: 'current', revision: local, fetchedChanged }
       // An unpublished proposal is sent again as the operation that made it,
       // when its commit records one. A caller that names an operation keeps
       // it; a commit that records none still goes as the caller's, which the
@@ -3748,14 +3794,14 @@ export function createGitProjectSync({
       // With no operation to send it as, the server refuses it by design, so it
       // is not sent: the settle that follows carries the checkout's content as
       // the edit it is. Re-sending it cost a certain refusal per restart.
-      if (!SOURCE_OPERATIONS.has(operation)) return { ok: true, status: 'unclassified', revision: local }
+      if (!SOURCE_OPERATIONS.has(operation)) return { ok: true, status: 'unclassified', revision: local, fetchedChanged }
       return pushRevision(local, { explicitOperation: operation })
     }
     // Not `applied || fetched || local`. Every write to refs/tlda/applied/<binding>
     // was inside the accept path, so it never advances again — reporting it as the
     // current revision would report a fossil. Existing values are left alone on
     // disk: stopped writing, did not remove.
-    return { ok: true, status: 'current', revision: local || fetched }
+    return { ok: true, status: 'current', revision: local || fetched, fetchedChanged }
   }
 
   // Nothing for a settle to find: the checkout stands on its work branch with
@@ -3766,6 +3812,12 @@ export function createGitProjectSync({
   async function settledAtLastProposal() {
     const state = await syncState({ forStartup: true })
     return state.onWorkBranch && !state.unproposed
+  }
+
+  async function startupSettleCheck({ captureFiles = null } = {}) {
+    const state = await syncState({ forStartup: true, precomputedCaptureFiles: captureFiles })
+    if (!state.onWorkBranch) return { status: 'not-on-work-branch', state }
+    return { status: state.unproposed ? 'needs-settle' : 'settled', state }
   }
 
   // A Git index lock blocking this checkout, as the person needs it, read at
@@ -3812,7 +3864,7 @@ export function createGitProjectSync({
   // the tracked edits (measured on the Mini, 2026-11-11, at about 170 ms a
   // process under load). No index refresh: a reader must not take the index
   // lock from the person's own git command or a settle.
-  async function syncState({ forStartup = false } = {}) {
+  async function syncState({ forStartup = false, precomputedCaptureFiles = null } = {}) {
     const status = (await git(['--no-optional-locks', 'status', '--porcelain=v2', '--branch', '-z', '--untracked-files=no'])).stdout.split('\0').filter(Boolean)
     const branch = status.find(line => line.startsWith('# branch.head '))?.slice('# branch.head '.length)
     const head = branch && branch !== '(detached)' ? `refs/heads/${branch}` : null
@@ -3837,8 +3889,17 @@ export function createGitProjectSync({
     if (!sourceCommit && !buildTree) return unproposed()
     let aligned = false
     let disk
-    if (sourceCommit && await commitExists(sourceCommit)) {
-      const [headTree, srcTree] = (await git(['rev-parse', 'HEAD^{tree}', `${sourceCommit}^{tree}`])).stdout.trim().split('\n')
+    let headTree = null
+    let srcTree = null
+    if (normalizeSha(sourceCommit)) {
+      try {
+        [headTree, srcTree] = (await git(['rev-parse', '--verify', 'HEAD^{tree}', `${sourceCommit}^{tree}`])).stdout.trim().split('\n')
+      } catch {
+        headTree = null
+        srcTree = null
+      }
+    }
+    if (headTree && srcTree) {
       aligned = headTree === srcTree
       // A settle reuses its parent when only files outside the project
       // changed. Its source trailer then trails HEAD indefinitely. Startup
@@ -3864,13 +3925,15 @@ export function createGitProjectSync({
         if (await isClosureBuildTree(buildTree)) {
           aligned = await headMatchesClosureBuildTree('HEAD', buildTree)
         } else {
-          const [headTree, builtTree] = (await git(['rev-parse', 'HEAD^{tree}', `${buildTree}^{tree}`])).stdout.trim().split('\n')
-          aligned = headTree === builtTree
+          const [currentHeadTree, builtTree] = (await git(['rev-parse', 'HEAD^{tree}', `${buildTree}^{tree}`])).stdout.trim().split('\n')
+          aligned = currentHeadTree === builtTree
         }
       }
     }
     if (!aligned) return unproposed()
-    const captured = (disk || await diskSourceMembers()).captureFiles
+    const captured = Array.isArray(precomputedCaptureFiles)
+      ? precomputedCaptureFiles
+      : (disk || await diskSourceMembers()).captureFiles
     if (captured.length && (await git(['--literal-pathspecs', 'ls-files', '--others', '--exclude-standard', '-z', '--', ...captured])).stdout) return unproposed()
     // An equal-tree edit was never sent. Ask the server about the fetched
     // revision it matches, subject to the same undo guard as recovery.
@@ -4078,7 +4141,8 @@ export function createGitProjectSync({
 
   async function members() {
     await adoptWorkBranch()
-    const revision = await rev(localRef) || await rev(appliedRef) || await rev(fetchedRef)
+    const refs = await readRefs([localRef, appliedRef, fetchedRef])
+    const revision = refs.get(localRef) || refs.get(appliedRef) || refs.get(fetchedRef)
     if (!revision) return []
     return (await git(['ls-tree', '-r', '--name-only', revision])).stdout.split('\n').filter(Boolean)
   }
@@ -4101,8 +4165,16 @@ export function createGitProjectSync({
     return result
   }
 
+  async function watchedMembersWithCapture() {
+    const [revisionMembers, disk] = await Promise.all([members(), diskSourceMembers()])
+    return {
+      watchFiles: [...new Set([...revisionMembers, ...disk.watchFiles])],
+      captureFiles: disk.captureFiles,
+    }
+  }
+
   async function watchedMembers() {
-    return [...new Set([...(await members()), ...(await diskSourceMembers()).watchFiles])]
+    return (await watchedMembersWithCapture()).watchFiles
   }
 
   async function discoverSourceMembers(changed) {
@@ -4186,13 +4258,16 @@ export function createGitProjectSync({
         }
       })
     },
+    isHeadCurrent: revision => serialized(() => isHeadCurrent(revision)),
     headChanged: revision => serialized(() => headChanged(revision)),
     reline: options => serialized(() => reline(options)),
     recover: options => serialized(() => recover(options)),
     settledAtLastProposal: () => serialized(settledAtLastProposal),
+    startupSettleCheck: options => serialized(() => startupSettleCheck(options)),
     syncState: () => serialized(syncState),
     members: () => serialized(members),
     watchedMembers: () => serialized(watchedMembers),
+    watchedMembersWithCapture: () => serialized(watchedMembersWithCapture),
     discoverSourceMembers: changed => serialized(() => discoverSourceMembers(changed)),
     dirtyTrackedMembers: () => serialized(dirtyTrackedMembers),
     setDocumentRoots,
