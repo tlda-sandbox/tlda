@@ -20,9 +20,6 @@ for (const [type, write] of [
   ['delivery-channel', 'updateAgentMeta'],
   ['rename', 'renameAgentFriendlyName'],
   ['label', 'mutateAgentLabels'],
-  ['plan-mode-respond', 'updateAgentMeta'],
-  ['plan-mode-toggle', 'updateAgentMeta'],
-  ['plan-mode-prompt', 'updateAgentMeta'],
 ]) {
   test(`the ${type} handler broadcasts the agent it changed`, () => {
     const block = handlerBlock(type)

@@ -1,6 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { timeShort } from '../src/fleet/chat-render.mjs'
+import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
+
+test('old plan approvals retain their text as ordinary chat rows', () => {
+  const prior = convertChatEvent({
+    type: 'plan_approval',
+    id: 8,
+    from: 'fleet:agent',
+    recipients: ['fleet:reader'],
+    text: 'Check chapter two before editing.',
+    metadata: { approvedAt: '2026-07-25T16:05:00.000Z', mode: 'supervised' },
+  })
+  assert.equal(prior.type, 'chat')
+  assert.equal(prior.text, 'Check chapter two before editing.')
+  assert.equal(prior._dbId, 8)
+  assert.deepEqual(prior.recipients, ['fleet:reader'])
+  assert.equal(prior._evType, undefined)
+  assert.equal(convertChatEvent({ type: 'plan_approval', metadata: { planText: 'Earlier plan' } }).text, 'Earlier plan')
+})
 
 // The rule: show the least that still identifies the moment unambiguously.
 const NOW = new Date('2026-07-25T18:00:00.000Z')

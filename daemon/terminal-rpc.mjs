@@ -108,9 +108,6 @@ export function createTerminalRpc({
   onArmBySession,
   onSessionInventoryChanged,
   onSessionKilled = null,
-  onPlanModeSeen,
-  onPlanModeGone,
-  hasPlanMode,
   resolveAgentRoute,
   validateTmuxOwner,
   resolveTerminalAgent,
@@ -953,11 +950,6 @@ export function createTerminalRpc({
       sendMsg({ type: 'terminal_attention', agent_id: agentId, text: result.reason, reason: result.reason, snippet: result.snippet || null })
     } else {
       state.lastPromptSurfaced = ''
-    }
-    if (state.recentOutput.includes("Here is Claude's plan") && state.recentOutput.includes('Would you like to')) {
-      if (!hasPlanMode(agentId)) onPlanModeSeen(agentId)
-    } else {
-      onPlanModeGone(agentId)
     }
   }
 
