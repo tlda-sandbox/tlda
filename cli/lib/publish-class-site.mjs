@@ -225,7 +225,12 @@ export async function publishFilePreview({ fileBaseUrl, project, fetchImpl = fet
  * to notice you were on the wrong repository. One command has none, so the
  * noticing has to be here.
  */
-const CLASS_SITE_REPOSITORIES = [/qtm285\.github\.io/i]
+const CLASS_SITE_PREVIEWS = new Set(['pic-test', 'mlt-test'])
+
+// The CLI may print this address, including when the configured target differs.
+function publicationAddress(remote) {
+  return remote.replace(/(:\/\/)[^/]*@/, '$1').split(/[?#]/, 1)[0]
+}
 
 /**
  * The repository the course says it publishes to.
@@ -338,18 +343,26 @@ export function remoteIsConfiguredTarget(remoteUrl, repository) {
 
 export function classSiteRefusal(remoteUrl) {
   if (!remoteUrl) return null
-  return CLASS_SITE_REPOSITORIES.some(pattern => pattern.test(remoteUrl))
-    ? `${remoteUrl} is the site his students read. Publishing there requires Skip's explicit authorization; --yes-the-class-site records that authorization for this invocation.`
+  const address = publicationAddress(remoteUrl)
+  const path = address.toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '')
+  const site = path.match(/(?:^|[:/])skipstats\/([^/]+)$/)
+  return path.includes('qtm285.github.io') || (site && !CLASS_SITE_PREVIEWS.has(site[1]))
+    ? `${address} is a site his students read. Publishing there requires Skip's explicit authorization. --yes-the-class-site records that authorization for this invocation.`
     : null
 }
 
 export async function checkoutRemoteUrl(checkout, remote = 'origin') {
+  let urls
   try {
-    const { stdout } = await execFileAsync('git', ['-C', checkout, 'remote', 'get-url', remote], { encoding: 'utf8' })
-    return stdout.trim()
-  } catch {
-    return null
+    const { stdout } = await execFileAsync('git', ['-C', checkout, 'remote', 'get-url', '--push', '--all', remote], { encoding: 'utf8' })
+    urls = stdout.trim().split(/\r?\n/)
+  } catch (error) {
+    if (error.code === 2) return null // no such remote
+    throw new Error('Git could not resolve the publication push address. Nothing published.')
   }
+  // A named remote pushes to every pushurl. Only one destination was reviewed.
+  if (urls.length > 1) throw new Error('The publication remote has multiple push addresses. Nothing published.')
+  return publicationAddress(urls[0])
 }
 
 async function filesUnder(root, prefix = '', topEntries = null) {
