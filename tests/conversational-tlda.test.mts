@@ -11,6 +11,7 @@ import {
   formatReadableAgentTitle,
   getRoomyFocus,
   roomyConversation,
+  roomyWaitingQuestions,
   workLineAt,
   setRoomyFocus,
   isConversationalTrialEnabled,
@@ -422,4 +423,78 @@ test('applyConversationalModeSetting cleanly switches Working -> Conversational 
   assert.equal(existingPref, true)
   assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), true)
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'conversational')
+})
+
+test('a waiting question shows until its own agent moves again, and Roomy keeps it out of the transcript lines', () => {
+  const t = (minute: number) => `2026-12-09T20:${String(minute).padStart(2, '0')}:00Z`
+  const ask = (from: string, minute: number, extra: Record<string, unknown> = {}) => ({
+    type: 'terminal_attention', _evType: 'terminal_attention', from, recipients: [reader],
+    timestamp: t(minute), _dbId: minute, _reason: 'permission prompt: Write(lasso-size.md)',
+    _snippet: 'Write(lasso-size.md)', _promptResponse: '', ...extra,
+  })
+  const worked = (from: string, minute: number) => ({ type: 'activity', _activity: true, _toolName: 'Bash', from, timestamp: t(minute), _dbId: 100 + minute })
+
+  // A lone unanswered question is waiting, with the ask in the agent's words.
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1)]), [{
+    agentId: 'gardener', reason: 'permission prompt: Write(lasso-size.md)',
+    snippet: 'Write(lasso-size.md)', timestamp: t(1), key: '1',
+  }])
+  // The agent moving again (answered in its terminal) clears it.
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1), worked('gardener', 2)]), [])
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1), { ...reply, timestamp: t(2) }]), [])
+  // Work before the question does not clear it; neither do the reader's words
+  // to the agent nor another agent's work.
+  assert.equal(roomyWaitingQuestions([worked('gardener', 0), ask('gardener', 1)]).length, 1)
+  assert.equal(roomyWaitingQuestions([ask('gardener', 1), { from: reader, type: 'chat', recipients: ['gardener'], timestamp: t(2) }]).length, 1)
+  assert.equal(roomyWaitingQuestions([ask('gardener', 1), worked('beekeeper', 2)]).length, 1)
+  // A response recorded on the event itself clears it.
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1, { _promptResponse: 'approved' })]), [])
+  // The latest question per agent wins, and two agents can wait at once.
+  const second = ask('gardener', 3, { _reason: 'permission prompt: Bash(rm old.txt)' })
+  const both = roomyWaitingQuestions([ask('beekeeper', 1), ask('gardener', 2), second])
+  assert.deepEqual(both.map(q => [q.agentId, q.reason]), [
+    ['beekeeper', 'permission prompt: Write(lasso-size.md)'],
+    ['gardener', 'permission prompt: Bash(rm old.txt)'],
+  ])
+  // A start-screen wait has its own explicit clear mark, because reaching the
+  // composer may still leave the agent idle. Only that stable reason uses it,
+  // and the boundary is at-or-after the question's own timestamp.
+  const startAsk = (from: string, minute: number) => ask(from, minute, {
+    _reason: 'waiting at its start screen',
+    _snippet: 'Quick safety check: Is this a project you trust?',
+  })
+  const cleared = (minute: number, from = 'gardener') => ({
+    startupWaitClearedAtByAgent: new Map([[from, t(minute)]]),
+  })
+  assert.deepEqual(roomyWaitingQuestions([startAsk('gardener', 1)], cleared(1)), [])
+  assert.equal(roomyWaitingQuestions([startAsk('gardener', 1)], cleared(0)).length, 1)
+  assert.equal(roomyWaitingQuestions([startAsk('gardener', 1)], cleared(2, 'beekeeper')).length, 1)
+  assert.equal(roomyWaitingQuestions([ask('gardener', 1)], cleared(2)).length, 1)
+  assert.deepEqual(
+    roomyWaitingQuestions([startAsk('gardener', 1), startAsk('gardener', 4)], cleared(2)).map(q => q.timestamp),
+    [t(4)],
+  )
+  // Fresh history marks this event type read at insert, even though the live
+  // insertion row says otherwise. Read is not resolved: the unresolved ask
+  // still waits, in the shape a history row reaches the dot count with.
+  assert.deepEqual(roomyWaitingQuestions([{
+    event_type: 'terminal_attention', from_id: 'gardener', id: 77,
+    timestamp: t(1), read: true, readers: [reader],
+    metadata: { reason: 'permission prompt: Write(lasso-size.md)', snippet: 'Write(lasso-size.md)' },
+  }]), [{
+    agentId: 'gardener', reason: 'permission prompt: Write(lasso-size.md)',
+    snippet: 'Write(lasso-size.md)', timestamp: t(1), key: '77',
+  }])
+  assert.deepEqual(roomyWaitingQuestions([{
+    event_type: 'terminal_attention', from_id: 'gardener', id: 78,
+    timestamp: t(1), read: true, readers: [reader],
+    metadata: { reason: 'permission prompt: Write(lasso-size.md)', approvedAt: t(2) },
+  }]), [])
+  // A reviewed action rides the same event type but is its own workflow: it is
+  // not a waiting question, and Roomy keeps its transcript row.
+  const reviewed = ask('gardener', 1, { _reviewedAction: { state: 'pending' } })
+  assert.deepEqual(roomyWaitingQuestions([reviewed]), [])
+  // Roomy lines carry no card for it: the waiting row at the tail is its place.
+  const lines = roomyConversation([prompt, ask('gardener', 1), reviewed], 'discussion-thinking', { reader }).lines
+  assert.deepEqual(lines.filter((m: any) => m._evType === 'terminal_attention'), [reviewed])
 })

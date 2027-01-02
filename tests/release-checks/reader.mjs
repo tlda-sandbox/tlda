@@ -268,11 +268,11 @@ export async function placePanel(page, { panel, mode, mine }) {
 }
 
 export class Reader {
-  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string, place?: 'a document' | 'the front page'}} options */
-  static async open({ browser, origin, project, screen, seat, mode, before = null, place = 'a document' }) {
+  /** @param {{browser: import('playwright').Browser, origin: string, project: string, screen: string, seat: string, mode: string, who?: string, place?: 'a document' | 'the front page'}} options */
+  static async open({ browser, origin, project, screen, seat, mode, who = 'reader', before = null, place = 'a document' }) {
     const reader = new Reader()
     const { context: contextOptions, panel, engine } = SCREENS[screen]
-    Object.assign(reader, { seat, screen, touch: engine === 'webkit', arrived: new Set(), pageErrors: [], notes: [], olderPages: 0, held: null })
+    Object.assign(reader, { seat, screen, who, touch: engine === 'webkit', arrived: new Set(), pageErrors: [], notes: [], olderPages: 0, held: null })
     reader.context = await browser.newContext(contextOptions)
     const page = reader.page = await reader.context.newPage()
     page.setDefaultTimeout(20_000)
@@ -308,15 +308,16 @@ export class Reader {
   /** Opens the page, or opens it again if the chat has got stuck. */
   async load() {
     const { page, origin, project, screen, seat, mode, panel } = this
+    const who = encodeURIComponent(this.who || 'reader')
     let placed = false
     if (this.place === 'the front page') {
       // It has one chat, always in the same place, and nothing to lay out.
-      await page.goto(`${origin}/?pw=1&name=reader`)
+      await page.goto(`${origin}/?pw=1&name=${who}`)
       await page.waitForFunction(() => !window.__tldraw_editor__ && document.querySelector('.fleet-chat-log-anchored'), null, { timeout: 60_000 })
       placed = true
     }
     for (let attempt = 1; !placed; attempt++) {
-      await page.goto(`${origin}/?project=${project}&pw=1&name=reader`)
+      await page.goto(`${origin}/?project=${project}&pw=1&name=${who}`)
       await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt, null, { timeout: 60_000 })
       placed = await placePanel(page, { panel, mode, mine: `checks-${seat}` })
       if (!placed && attempt === 3) throw new Error(`The chat panel could not be put on screen (${screen}, ${seat})`)

@@ -119,6 +119,16 @@ export async function openPeople({ origin, appDir, dir }) {
       await seatAgent(line, agent)
       return { ...agent, says: (to = HELPER.name) => chatFrom(line, agent.id, to, passage(1).text) }
     },
+    /** One more human on their own fleet line, for a check whose mail is
+     *  addressed to a named person (the server owner's terminal notices). */
+    addPerson: async (person = READER) => {
+      const line = await openReaderLine({ origin, appDir }, person)
+      extraLines.push(line)
+      return {
+        ...person,
+        says: (message, to = HELPER.name, extra) => chatFrom(line, person.id, to, message, extra),
+      }
+    },
     /** A subagent of `parent`, made known the way a machine does when one of its agents starts one. `works` counts as being active. */
     addSubagent: async (parent, name) => {
       const { observeNativeSubagent } = await load('daemon/jsonl-ingestor.mjs')
@@ -138,6 +148,7 @@ export async function openPeople({ origin, appDir, dir }) {
       return { id, name: `${parent.name}:${name}`, works: () => activity({ tool: '_text', arg: passage(1).text }, { id }) }
     },
     helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
+    helperSaysTo: (to, message, extra) => chatFrom(helperLine, HELPER.id, to, message, extra),
     // Send the app's own completion notice to the reader of this copy.
     wakeNotice: async () => {
       const { deliverWakeCompletion } = await load('server/lib/wake-completion.mjs')
@@ -185,6 +196,12 @@ export async function openPeople({ origin, appDir, dir }) {
     helperStatus: activity => daemon.socket.send(JSON.stringify({
       type: 'agent-status', agent_id: HELPER.id, activity, ts: new Date().toISOString(),
     })),
+    /** The daemon surfaces a question the agent is blocked on, the frame a
+     *  real pane scrape sends when a permission prompt will not move. */
+    helperWaitsForYes: (reason = 'permission prompt: Write(lasso-size.md)', snippet = 'Write(lasso-size.md)', agent = HELPER) =>
+      daemon.socket.send(JSON.stringify({
+        type: 'terminal_attention', agent_id: agent.id, text: reason, reason, snippet,
+      })),
     helperAlive: alive => daemon.socket.send(JSON.stringify({ type: 'process-liveness', agent_id: HELPER.id, alive })),
     /** What the agent thinks before it acts, where its harness shows that. */
     helperThinks: text => activity({ tool: '_reasoning', arg: text, status: 'completed' }),
