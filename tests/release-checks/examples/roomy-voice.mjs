@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createDocument, drawChats } from './app-copy.mjs'
 import { HELPER, READER } from './people.mjs'
 import { installRecorder, Reader } from './reader.mjs'
-import { addMicrophone, addSpeechService } from './speech.mjs'
+import { addMicrophone, addSpeechService, quietLine } from './speech.mjs'
 
 export default async function check({ page, context, screen, copy, origin, people, save, shot }) {
   await createDocument(copy.origin, 'orchard')
@@ -31,7 +31,7 @@ export default async function check({ page, context, screen, copy, origin, peopl
     for (let i = 0; i < 80 && !speech.connected(); ++i) await wait(100)
     assert.ok(speech.connected(), 'No connection to the speech service')
     await wait(650)
-    assert.equal(await wave.evaluate(el => getComputedStyle(el).opacity), '0')
+    assert.ok(await wave.evaluate(quietLine))
     assert.equal(await field.evaluate(el => getComputedStyle(el, '::placeholder').opacity), '0')
   }
   const readings = []
@@ -78,18 +78,21 @@ export default async function check({ page, context, screen, copy, origin, peopl
       assert.equal(trace.height, draft ? 8 : 16)
       assert.deepEqual(await layout(), before)
       const quiet = await wave.evaluate(async (el, start) => {
-        let fadeAt
+        let pauseAt
         while (performance.now() - start < 3000) {
           const elapsed = Math.round(performance.now() - start)
-          if (!el.hasAttribute('data-speaking')) fadeAt ??= elapsed
-          if (getComputedStyle(el).opacity === '0') return { fadeAt, hiddenAt: elapsed }
+          if (!el.hasAttribute('data-speaking')) pauseAt ??= elapsed
+          if (pauseAt && Array.from(el.children).every(bar => bar.getBoundingClientRect().height === 0)) {
+            return { pauseAt, flatAt: elapsed }
+          }
           await new Promise(requestAnimationFrame)
         }
-        throw new Error('Waveform still visible after three seconds')
+        throw new Error('Waveform did not flatten after three seconds')
       }, quietAt)
       readings.at(-1).quiet = quiet
       console.log(screen, name, 'quiet in ms', quiet)
-      assert.ok(quiet.fadeAt >= 1200 && quiet.hiddenAt <= 2300)
+      assert.ok(quiet.pauseAt >= 1200 && quiet.flatAt <= 2300)
+      assert.ok(await wave.evaluate(quietLine))
       assert.equal(await mic.getAttribute('aria-pressed'), 'true')
       assert.equal(await color(), green)
       assert.equal(await mic.locator('svg').innerHTML(), icon)
