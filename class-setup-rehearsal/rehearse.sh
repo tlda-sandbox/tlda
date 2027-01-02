@@ -28,6 +28,9 @@ mkdir -p /tmp/hand && echo '{"documents":{"zz":{}}}' > /tmp/hand/manifest.json &
 run_pages; grep -q ' ok: hand-' $STATUS/pages.txt && ok "a signed hand copy is served" || { no "hand copy"; cat $STATUS/pages.txt; }
 printf x >> $DROP/pages.tar.gz; run_pages; grep -q 'signature on the hand copy' $STATUS/pages.txt && ok "a changed hand copy is refused" || { no "a changed hand copy"; cat $STATUS/pages.txt; }
 rm $DROP/pages.tar.gz $DROP/pages.sig; run_pages; grep -Eq ' ok: [0-9a-f]{40}' $STATUS/pages.txt && ok "without it, back to the public site" || { no "back to the site"; cat $STATUS/pages.txt; }
+sudo sed -i '' 's|^PAGES_REPO_NEW=.*|PAGES_REPO_NEW=qtm285/test-site|' $LIB/class.conf; run_pages; grep -q 'from qtm285/test-site' $STATUS/pages.txt && ok "it moves to the new site once that has deployed" || { no "the move to the new site"; cat $STATUS/pages.txt; }
+sudo sed -i '' 's|^PAGES_REPO_NEW=.*|PAGES_REPO_NEW=qtm285/no-such-site|' $LIB/class.conf; run_pages; grep -q 'old pages kept' $STATUS/pages.txt && ! grep -q 'qtm285.github.io' $STATUS/pages.txt && ok "once moved, it does not go back" || { no "it went back"; cat $STATUS/pages.txt; }
+sudo cp /tmp/lib.conf.keep $LIB/class.conf
 cp $DROP/release.tar.gz /tmp/rel.keep; cp $DROP/release.sha256 /tmp/sha.keep
 printf x >> $DROP/release.tar.gz; shasum -a 256 $DROP/release.tar.gz | awk '{print $1}' > $DROP/release.sha256
 (cd / && sudo -u $CLASS_USER sh $LIB/update.sh); grep -q 'REFUSED: the signature' $STATUS/update.txt && health && ok "a changed release is refused" || { no "a changed release was not refused"; cat $STATUS/update.txt; }
