@@ -323,6 +323,50 @@ body {
   white-space: normal;
 }
 
+.notebook-reading-inbox {
+  margin-top: 2rem;
+  padding: 1rem 10px 0;
+  border-top: 1px solid var(--border);
+  overflow-wrap: anywhere;
+}
+
+.notebook-reading-inbox h2 {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+}
+
+.notebook-reading-inbox h2:focus {
+  outline: none;
+}
+
+.notebook-reading-inbox p {
+  margin: 0.25rem 0 0.75rem;
+  color: var(--text-muted);
+  font-size: 0.9rem;
+}
+
+.notebook-reading-inbox ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.notebook-reading-inbox li {
+  padding: 0.35rem 0;
+  font-size: 0.9rem;
+}
+
+.notebook-reading-inbox a {
+  color: inherit;
+}
+
+.notebook-reading-inbox li span {
+  display: block;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
 .notebook-coauthors {
   display: block;
   margin-top: 2px;
@@ -468,6 +512,10 @@ body {
 @media (max-width: 520px) {
   .notebook-index {
     padding: 1rem;
+  }
+
+  .notebook-reading-inbox {
+    padding-inline: 8px;
   }
 
   .notebook-index .project-index-axis,

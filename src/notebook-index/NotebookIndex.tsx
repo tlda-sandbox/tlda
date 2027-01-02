@@ -74,6 +74,7 @@ export function NotebookIndex() {
   })
 
   const described = (data?.labels || []).filter(label => label.description)
+  const inbox = data?.inbox || []
   const renderPaper = (paper: NotebookPaper, pdfLabel?: string, chips?: React.ReactNode) => (
     <PaperRow
       key={paper.path}
@@ -131,6 +132,12 @@ export function NotebookIndex() {
               {data.bylineLink.label}
             </a>
           </>}
+          {inbox.length > 0 && (
+            <span className="notebook-inbox-byline">
+              <span aria-hidden="true"> · </span>
+              <a className="notebook-byline-link" href="#notebook-inbox-heading">Inbox</a>
+            </span>
+          )}
         </span>
         {data?.intro && <p>{data.intro}</p>}
       </header>
@@ -208,6 +215,20 @@ export function NotebookIndex() {
               : Array.from(paperRows.values())}
           </div>
         </div>
+        {inbox.length > 0 && (
+          <section className="notebook-reading-inbox" aria-labelledby="notebook-inbox-heading">
+            <h2 id="notebook-inbox-heading" tabIndex={-1}>Inbox</h2>
+            <p>Things I want to read. Some were written for me by agents, and I haven't checked them.</p>
+            <ul>
+              {inbox.map((entry, index) => (
+                <li key={`${entry.href}-${index}`}>
+                  <a href={entry.href}>{entry.title}</a>
+                  <span>{entry.author}</span>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
       </main>
     </div>
   )

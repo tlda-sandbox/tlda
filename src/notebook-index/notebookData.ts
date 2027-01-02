@@ -55,6 +55,12 @@ export type NotebookReading = {
   byPath: Record<string, ReadingTags>
 }
 
+export interface NotebookInboxEntry {
+  title: string
+  author: string
+  href: string
+}
+
 export interface NotebookIndexData {
   version: 1
   author: string
@@ -63,6 +69,7 @@ export interface NotebookIndexData {
   bylineLink?: { label: string; href: string; icon?: string }
   labels: NotebookLabel[]
   papers: NotebookPaper[]
+  inbox?: NotebookInboxEntry[]
   labelTags?: NotebookReading
   reading?: NotebookReading
   grouping?: {

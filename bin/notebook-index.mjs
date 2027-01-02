@@ -12,7 +12,8 @@
 //   notebook-index data    --repo <dir> [--ref origin/main] [--server <url>]
 //                          [--publishing-at <ISO timestamp with time zone>]
 //       Write site/notebook-index.json: papers newest edit first, their
-//       labels, pushed editions and edit dots up to the published revision.
+//       labels, pushed editions and edit dots up to the published revision,
+//       followed by the reading inbox in its listed order.
 //       Only supply a publication time for a new paper edition being staged
 //       with this index. It never overrides a date already recorded by Git.
 //   notebook-index stage   --repo <dir> --dist <client dist> [--base /notebook/]
@@ -63,6 +64,7 @@ const commands = {
         editions: paper.editions.map(edition => `${edition.revision.slice(0, 7)} ${edition.publishedAt}${edition.href ? '' : ' (not kept)'}`),
         dots: paper.edits ? paper.edits.commits.reduce((sum, commit) => sum + commit.changedPages.length, 0) : 0,
       })),
+      ...(data.inbox ? { inbox: data.inbox.length } : {}),
       ...report,
     }
   },

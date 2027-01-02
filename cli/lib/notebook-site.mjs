@@ -118,6 +118,15 @@ export function validateConfig(config) {
     if (!Array.isArray(paper.labels)) fail(`"${paper.path}" needs a labels list`)
     for (const label of paper.labels) if (!names.has(label)) fail(`"${paper.path}" has the label "${label}", which the label list does not define`)
   }
+  if (config.inbox === undefined) return
+  if (!Array.isArray(config.inbox)) fail('inbox must be a list')
+  for (const [index, entry] of config.inbox.entries()) {
+    for (const key of ['title', 'author', 'href']) {
+      if (typeof entry?.[key] !== 'string' || !entry[key].trim()) fail(`inbox entry ${index + 1} needs ${key}`)
+    }
+    const url = URL.parse(entry.href)
+    if (!url || !['http:', 'https:'].includes(url.protocol)) fail(`inbox entry ${index + 1} needs an HTTP or HTTPS link`)
+  }
 }
 
 export async function readConfig(repo) {
@@ -395,9 +404,10 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
     name,
     description: description ?? config.papers.filter(p => p.labels.includes(name)).map(p => p.title).join(' · '),
   }))
+  const inbox = (config.inbox || []).map(({ title, author, href }) => ({ title, author, href }))
   const data = {
     version: 1, author: config.author, title: config.title, intro: config.intro, bylineLink: config.bylineLink,
-    labels, papers, grouping: notebookGrouping(config),
+    labels, papers, grouping: notebookGrouping(config), ...(inbox.length ? { inbox } : {}),
   }
   // Published readers use "reading" to enable their own navigation bar.
   // Index-only tags belong to the existing label filter instead.
