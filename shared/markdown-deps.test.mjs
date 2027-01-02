@@ -216,7 +216,9 @@ for (const [name, scan] of [['sync', scanMarkdownDependencyClosure], ['async', s
       assert.ok(led.files.includes('common/manifest.json')); assert.deepEqual(led.leanInputs, ['common/manifest.json', ...brought])
       for (const offered of ['lib/lake-manifest.json', 'common/manifest.json']) {
         put('offers.md', `[the manifest](${offered}) [a](lib/Some/A.lean)`)
-        assert.ok(!(await scan('offers.md', root)).leanInputs.includes(offered))
+        const offer = await scan('offers.md', root)
+        assert.ok(offer.files.includes('common/manifest.json')); assert.equal(offer.leanInputs.includes('common/manifest.json'), false)
+        assert.equal(offer.leanInputs.includes('lib/lake-manifest.json'), offered !== 'lib/lake-manifest.json')
       }
       rmSync(join(root, 'lib/lake-manifest.json')); put('lib/lake-manifest.json')
     }
