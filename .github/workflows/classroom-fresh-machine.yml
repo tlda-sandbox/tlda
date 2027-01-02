@@ -199,7 +199,7 @@ jobs:
           cat "$RUNNER_TEMP/server.log"; exit 1
       - name: Homework 1 from the website to Positron and back
         run: |
-          SITE=https://qtm285.github.io/test-site/static/book/homework
+          SITE=https://skipstats.now/pic-test/static/book/homework
           curl -fsSLo hw.zip "$SITE/handouts/homework-conditioning-handout.zip"
           curl -fsSLo hw.html "$SITE/homework-conditioning.html"
           Rscript -e 'for (p in c("rstudioapi", "tidyverse", "knitr", "rmarkdown")) cat(p, requireNamespace(p, quietly = TRUE), "\n")'
@@ -259,7 +259,7 @@ jobs:
       - uses: r-lib/actions/setup-r@v2
       - name: The homeworks, as posted
         run: |
-          SITE=https://qtm285.github.io/test-site/static/book/homework/handouts
+          SITE=https://skipstats.now/pic-test/static/book/homework/handouts
           for homework in conditioning covariate-shift; do curl -fsSLo "$homework.zip" "$SITE/homework-$homework-handout.zip"; done
           mkdir previous && (cd previous && if [ "$RUNNER_OS" = macOS ]; then ditto -xk ../covariate-shift.zip .; else powershell -NoProfile -Command "Expand-Archive ../covariate-shift.zip ."; fi)
           Rscript -e 'for (p in c("rstudioapi", "tidyverse")) cat(p, requireNamespace(p, quietly = TRUE), "\n")'

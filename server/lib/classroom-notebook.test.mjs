@@ -380,7 +380,7 @@ test('classroom draft API, PDF/photo Git commits, auth isolation, QR transfer, a
       store.upsertStudent({ id: 'fall:cy', courseId: 'fall', displayName: 'Cy', enrollmentToken: 'cy-secret-token-123456' })
       app.locals.classroomReaderUrls = ['https://class.example/']
       const visit = (path, token) => fetch(`${base}/classroom/assignments/hw-boot/draft${path}`, { redirect: 'manual', headers: token ? { 'x-tlda-student-token': token } : {} })
-      const joining = 'https://class.example/app.html?workspace=classroom-register&course=qtm285&location=static%2Fbook%2Fhomework%2Fhomework-bootstrap.html'
+      const joining = 'https://class.example/app.html?workspace=classroom-register&course=qtm285&homework=hw-boot'
       for (const token of [null, 'cy-secret-token-123456']) for (const path of ['', '/page/homework/homework-bootstrap.html']) {
         const answer = await visit(path, token)
         assert.deepEqual([answer.status, answer.headers.get('location')], [302, joining], `${token} ${path}`)

@@ -55,7 +55,7 @@ jobs:
       - name: The real first homework
         if: ${{ !cancelled() }}
         run: |
-          node tests/helpers/copy-homework-page.mjs https://qtm285.github.io/test-site homework-conditioning "$RUNNER_TEMP/site"
+          node tests/helpers/copy-homework-page.mjs https://skipstats.now/pic-test homework-conditioning "$RUNNER_TEMP/site"
           npx playwright install chromium
           for browser in chromium webkit; do
             mkdir -p shots/real-$browser

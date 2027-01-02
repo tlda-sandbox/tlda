@@ -150,7 +150,7 @@ test('a homework given only its name and due date has the posted page that carri
   assert.match(html, /Count the beds/)
   assert.match(await draft('ana'), /Count the beds/)
   const join = (await get('/classroom/assignments/spring-beds/draft', null, 'manual')).headers.get('location')
-  assert.equal(new URL(join).searchParams.get('location'), 'static/book/homework/beds.html', 'somebody who joins comes back to it')
+  assert.equal(new URL(join).searchParams.get('homework'), 'spring-beds', 'somebody who joins comes back to it')
   post('beds', 'spring-beds', 'Count all the beds')
   assert.match((await page('bo'))[1], /Count all the beds/)
   assert.match(await draft('bo'), /Count all the beds/)

@@ -59,7 +59,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     if (panel.open) placeDrawer()
     toggle.setAttribute('aria-expanded', String(panel.open))
     onOpen(panel.open)
-    if (panel.open) draw()
+    if (panel.open) { draw(); void refresh() }
   }
   const close = () => { if (panel.open) { panel.open = false; sync() } }
   for (const part of [panel, drawer]) {
@@ -230,6 +230,14 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
   sync()
   return {
     refresh, close, copy, addFile,
+    /** Drawings saved from the canvas, each with the answer it is kept under. */
+    drawings: () => [...scopes].flatMap(([scope, { photos: list = [] }]) => list.filter(item => item.meta?.ink && !item.removed).map(item => ({ scope, ...item }))),
+    addDrawing: (scope, data, ink) => add(scope, { id: crypto.randomUUID(), kind: 'photo', name: null, data, meta: { ink } }),
+    /** A drawing that a newer one has taken the place of. */
+    async retire({ scope, id }) {
+      scopes.set(scope, await adapter.removeMedia(scope, 'image', id, { source: getSource() }))
+      draw()
+    },
     redraw: draw,
     /** On a phone the button sits in the open piece's spare line, not over the text. */
     dock(line, screen = null) {
@@ -259,16 +267,16 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
         return trigger
       }
       return element('div', { className: 'nb-over nb-ui' },
-        act('save', 'Save to Library', `Keep this ${kind === 'table' ? 'table' : 'plot'}`, async trigger => {
+        act('save', 'Save to Library', 'Save to library', async trigger => {
           const item = await save()
           if (!item) return
           notices.say(`${item.name} saved to the Library.`)
           setIcon(trigger, 'check')
           setTimeout(() => setIcon(trigger, 'save'), 1800)
         }),
-        act('saveCopy', 'Save to Library and copy its Markdown', '', async trigger => {
+        act('insert', 'Put in answer', 'Put in answer', async () => {
           const item = await save()
-          if (item) await copy(kind === 'table' ? data : classroomImageMarkdown(item), trigger, item.name)
+          if (item) addToAnswer(scope, kind === 'table' ? data : classroomImageMarkdown(item), item.name)
         }))
     },
     destroy: () => { stopWatching(); panel.remove() },

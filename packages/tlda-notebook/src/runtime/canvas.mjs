@@ -4,11 +4,24 @@
 const shapeId = new URLSearchParams(window.location.search).get('_tldaShape')
 export const onCanvas = window.parent !== window && Boolean(shapeId)
 
+// The canvas acts on its next frame after it has heard, and may hear late: while
+// somebody types very fast, the browser keeps every message waiting.
+let asked = 0, heard = 0, heardAt = 0
+if (onCanvas) {
+  const hear = event => { if (event.source === window && event.data?.type === 'tlda-wheel' && event.data.notebook) { heard++; heardAt = performance.now() } }
+  window.parent.addEventListener('message', hear)
+  window.addEventListener('pagehide', () => window.parent.removeEventListener('message', hear), { once: true })
+}
+/** Whether the canvas may still be about to do what `scrollPage` asked. */
+export const pageIsMoving = () => heard < asked || performance.now() - heardAt < 150
+
 /** Move the page under the reader by `dy` of its own pixels: the canvas when it is on one. */
 export function scrollPage(dy) {
   if (!dy) return
-  if (onCanvas) window.parent.postMessage({ type: 'tlda-wheel', shapeId, deltaX: 0, deltaY: dy, deltaInFramePx: true }, window.location.origin)
-  else window.scrollBy(0, dy)
+  if (onCanvas) {
+    asked++
+    window.parent.postMessage({ type: 'tlda-wheel', shapeId, deltaX: 0, deltaY: dy, deltaInFramePx: true, notebook: true }, window.location.origin)
+  } else window.scrollBy(0, dy)
 }
 
 /** Share the reader's input with the canvas. */

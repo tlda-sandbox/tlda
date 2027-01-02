@@ -68,3 +68,4 @@ export function prepareEnvelopeShapesForReopen(
     createAssetId?: (index: number) => string
   },
 ): { ok: true; shapes: Array<Record<string, unknown>>; assets: Array<Record<string, unknown>>; shapeIds: string[] } | { ok: false; error: string }
+export function captureTldrawToSvg(args: { records: readonly never[]; shapeIds?: readonly never[] | null }): { ok: true; svg: string } | { ok: false; error: string }

@@ -39,7 +39,7 @@ export function FormatToolbar({ format, toolIds }: { format?: string; toolIds?: 
   )
 }
 
-function ToolbarButton({ toolId, tool }: {
+export function ToolbarButton({ toolId, tool }: {
   toolId: string
   tool: { id: string; icon: any; label: string; onSelect: (source: any) => void; kbd?: string }
 }) {

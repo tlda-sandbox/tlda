@@ -1,3 +1,4 @@
+import '../../tests/helpers/without-vite.mjs'
 import { zipSync, strToU8 } from 'fflate'
 
 // The student's own download and the instructor's per-student download read one

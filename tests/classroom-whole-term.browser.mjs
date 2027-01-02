@@ -5,7 +5,7 @@
 // them back, and each student reads their own.
 //
 // Usage, after vite build:
-//   node --import tsx tests/classroom-whole-term.browser.mjs [--dist <folder>] [--shots <folder>]
+//   node --import tsx tests/classroom-whole-term.browser.mjs [--shots <folder>]
 // With a copy of a class site, it does a real homework from it:
 //   --publication <folder with manifest.json and static/> --page homework/<name>.html --answer <id of the box to write in>
 // TLDA_TEST_BROWSER=webkit runs it in Safari's engine, without passkeys, which can
@@ -20,11 +20,12 @@ import * as playwright from 'playwright'
 import { strToU8, zipSync } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 import { classroomSite } from './helpers/classroom-site.mjs'
+import { press } from './helpers/press-in-homework.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const flag = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? null : process.argv[at + 1] }
-const dist = path.resolve(flag('dist') || 'dist'), shots = flag('shots')
-if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build, or pass --dist <folder>.`)
+const dist = path.resolve('dist'), shots = flag('shots')
+if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build.`)
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whole-term-'))
 const publication = path.resolve(flag('publication') || path.join(dir, 'pub')), bookPage = flag('page') || 'homework/hw.html', box = flag('answer') || 'ans-exr-one'
@@ -45,14 +46,14 @@ tlda-classroom-assignment: "hw"
 // The class is given a homework's name and due date. Its page is found by the name in it.
 const named = /^tlda-classroom-assignment: *"?([^"\s]+)/m.exec(fs.readFileSync(path.join(publication, 'static/book', bookPage), 'utf8'))[1]
 let backend, port
+const site = await classroomSite({ port: () => port })
 const start = async () => {
   backend = createClassroomBackend({ database: path.join(dir, 'classroom.db'), filesRoot: path.join(dir, 'files'), roomsRoot: path.join(dir, 'rooms'),
-    clientLogFile: path.join(dir, 'client.log'), publicationManifestPath: path.join(publication, 'manifest.json') })
+    clientLogFile: path.join(dir, 'client.log'), publicationManifestPath: path.join(publication, 'manifest.json'), readerUrls: [`${site.origin}/`] })
   await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
   port = backend.server.address().port
 }
 await start()
-const site = await classroomSite({ dist, port: () => port })
 const { origin } = site
 // As long as a real one: a short word turns up by chance in an embedded font.
 const FERN = randomBytes(32).toString('hex')
@@ -79,11 +80,13 @@ try {
     const { authenticatorId } = await keys.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })
     return { page, keys, authenticatorId }
   }
-  const joinPage = `${origin}/app.html?workspace=classroom-register&course=garden`
+  // Where a posted homework's own link leads.
+  const homeworkPage = `${origin}/classroom/assignments/${named}/draft`
+  const opened = page => homework(page).locator('html[data-tlda-notebook="ready"]').waitFor()
   const homework = page => page.frameLocator('.classroom-reader iframe')
   const answer = page => homework(page).locator(`#${box}`)
   const write = async (page, text) => {
-    await answer(page).locator('.nb-empty:visible, .cm-content, .nb-piece').last().click()
+    await press(answer(page).locator('.nb-empty:visible, .cm-content, .nb-piece').last())
     await answer(page).locator('.cm-content').waitFor()
     await page.keyboard.press('Control+End')
     await page.keyboard.type(text, { delay: 15 })
@@ -93,7 +96,7 @@ try {
   const join = async (name, pronouns, colour) => {
     const student = { name, email: `${name.toLowerCase()}@school.example`, first: await device(), second: await device() }
     const { page } = student.first
-    await page.goto(joinPage)
+    await page.goto(homeworkPage)
     await page.getByLabel('Name you go by').fill(name)
     await page.getByLabel('University email').fill(student.email)
     await page.getByLabel(/^Pronouns/).fill(pronouns)
@@ -102,11 +105,13 @@ try {
     await page.getByRole('button', { name: 'Change', exact: true }).waitFor()
     await shot(page, `${name}-1-join`)
     await page.getByRole('button', { name: 'Join', exact: true }).click()
-    await page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' }).or(page.getByText(`Signed in as ${name}.`)).first().waitFor()
-    if (await page.getByRole('button', { name: 'Not now' }).count()) await page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' }).click()
-    await page.getByText(`Signed in as ${name}.`).waitFor()
+    // A browser without passkeys isn't asked about one.
+    const passkey = page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' })
+    await passkey.or(page.locator('.classroom-reader')).first().waitFor()
+    if (await passkey.count()) await passkey.click()
+    await opened(page)
     const row = () => backend.store.db.prepare('SELECT pronouns, picture FROM students WHERE id=?').get(`garden:${student.email}`)
-    await until(() => row().picture, `${name}’s picture was saved`)
+    assert.ok(row().picture, `${name}’s picture was saved before the homework opened`)
     assert.equal(row().pronouns, pronouns)
 
     // The same passkey works on the second device, as a phone's or Apple's does.
@@ -114,18 +119,16 @@ try {
     if (passkeys) {
       const { credentials } = await student.first.keys.send('WebAuthn.getCredentials', { authenticatorId: student.first.authenticatorId })
       await student.second.keys.send('WebAuthn.addCredential', { authenticatorId: student.second.authenticatorId, credential: credentials[0] })
-      await other.goto(joinPage)
+      await other.goto(homeworkPage)
       await other.getByRole('button', { name: 'Join with my passkey' }).click()
-      await other.getByText(`Signed in as ${name}.`).waitFor()
+      await opened(other)
     } else {
-      const token = await page.evaluate(() => JSON.parse(localStorage.getItem('tlda-classroom-token:garden')).activeToken)
+      const token = await page.evaluate(() => JSON.parse(localStorage.getItem('tlda-classroom-token:garden')).accounts[0].token)
       await other.goto(`${origin}/app.html?course=garden&classroomToken=${token}`)
       await other.locator('.classroom-gradebook').waitFor()
     }
-    for (const page of [student.first.page, other]) {
-      await page.goto(`${origin}/classroom/assignments/${named}/draft`)
-      await homework(page).locator('html[data-tlda-notebook="ready"]').waitFor()
-    }
+    await other.goto(homeworkPage)
+    await opened(other)
     return student
   }
   const students = await Promise.all([join('Ada', 'she/her', 'teal'), join('Bo', 'they/them', 'coral')])
@@ -148,7 +151,7 @@ try {
     await sleep(3000)
     await shot(page, `${name}-2-down`)
     console.log(`   ${name} sees:`, (await homework(page).locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260))
-    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
+    await press(homework(page).getByRole('button', { name: 'Hand in', exact: true }).first())
     await until(async () => /^Not handed in\. The class server isn’t answering\. Your work is saved/.test(await homework(page).locator('.nb-receipt').first().innerText()), 'it says that it is not handed in, and that nothing is lost', 40_000)
     await shot(page, `${name}-3-hand-in-down`)
     assert.match(await answer(page).innerText(), new RegExp(`${name} typed this while it was down\\.`))
@@ -159,13 +162,8 @@ try {
 
   // Pressed again now that it is back, as the page says to.
   await Promise.all(students.map(async ({ name, first: { page } }) => {
-    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
-    await until(async () => {
-      // A homework with other questions in it says first that they have no answers yet.
-      const anyway = page.getByRole('button', { name: 'Hand in anyway' })
-      if (await anyway.isVisible()) { await shot(page, `${name}-4-asked`); await anyway.click() }
-      return /^Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText())
-    }, `there is a receipt for ${name}`, 60_000)
+    await press(homework(page).getByRole('button', { name: 'Hand in', exact: true }).first())
+    await until(async () => /^Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText()), `there is a receipt for ${name}`, 60_000)
     await shot(page, `${name}-4-handed-in`)
   }))
   const receipt = ({ email }) => backend.store.getSubmission(named, `garden:${email}`)

@@ -1,5 +1,7 @@
 import crypto from 'node:crypto'
 import express from 'express'
+import { bringDrawingsIn } from './classroom-drawings.mjs'
+import { answerOf, knowDrawings, placedDrawings } from '../../packages/tlda-notebook/src/core/drawings.mjs'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, posix } from 'node:path'
@@ -25,6 +27,7 @@ import {
   listClassroomDraftFiles,
   readClassroomDraftFile,
   readClassroomDraftSource,
+  readHandedOutSource,
   saveClassroomDraftSource,
   zipClassroomDraft,
 } from './classroom-draft-source.mjs'
@@ -199,7 +202,7 @@ function formatQuestionLibrary(items, apiBase) {
         ? `Plot ${++plotCount}`
         : item.kind === 'pdf'
           ? (item.name || `PDF ${++pdfCount}`)
-          : `Photo ${++photoCount}`
+          : item.meta?.ink ? `Drawing ${item.meta.ink.number}` : item.meta?.handwriting ? 'Handwriting' : `Photo ${++photoCount}`
       photos.push({
         id: item.id,
         kind: item.kind,
@@ -441,6 +444,8 @@ export function createClassroomDraftManager({
   handoutDeps = {},
 }) {
   const inflightInit = new Map()
+  let readRoomRecords = null
+  const drawing = new Map()
 
   function draftPaths(assignmentId, studentId) {
     const dir = join(draftsRoot, 'classroom-drafts', draftKey(assignmentId, studentId))
@@ -465,7 +470,23 @@ export function createClassroomDraftManager({
       : resolveAssignmentHandoutArchive(assignment, handoutDeps)
   }
 
+  /** The student's draft, with the handwriting in its answers as it is now. */
   async function ensureStudentDraft(assignment, studentId) {
+    const draft = await findStudentDraft(assignment, studentId)
+    if (!readRoomRecords) return draft
+    // One at a time for each homework: those who ask meanwhile wait for the same answer.
+    const key = `${assignment.id}\0${studentId}`
+    if (!drawing.has(key)) {
+      drawing.set(key, bringDrawingsIn({ ...draft, assignmentId: assignment.id, studentId, readRoomRecords, store })
+        // The strokes are kept whatever happens here, and the next reader tries again.
+        .catch(error => console.error(`[classroom] the handwriting in ${assignment.id} could not be brought up to date:`, error))
+        .finally(() => drawing.delete(key)))
+    }
+    await drawing.get(key)
+    return draft
+  }
+
+  async function findStudentDraft(assignment, studentId) {
     const key = `${assignment.id}\0${studentId}`
     const existing = inflightInit.get(key)
     if (existing) return existing
@@ -532,11 +553,12 @@ export function createClassroomDraftManager({
     draftPaths,
     corrections,
     posted,
-    withPage,
     resolvePage,
     resolveArchive,
     ensureStudentDraft,
     resolveGitDraftForToken,
+    /** Where the canvas's strokes are read from. */
+    drawingsFrom(read) { readRoomRecords = read },
   }
 }
 
@@ -556,6 +578,7 @@ export function refuseOtherReader(req, res) {
  * inside `createClassroomRouter` (already gated by `classroomPrincipal`).
  */
 export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrSvg, readRoomRecords = null }) {
+  draftManager.drawingsFrom?.(readRoomRecords)
   const resolveStudentAssignment = (req, res, next) => {
     // Before anything else is refused: an open page has to hear that its student
     // is gone, whoever is signed in now.
@@ -606,6 +629,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         title: assignment.title,
         revision,
         document: source,
+        handedOut: await readHandedOutSource(repoPath, qmdFile),
         qmdFile,
         defaultFence: defaultClassroomChunkInfo(source),
         questions: readClassroomQmdAnswerIds(source),
@@ -623,7 +647,8 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   router.put('/assignments/:assignmentId/draft/source', resolveStudentAssignment, async (req, res, next) => {
     const assignment = req.classroomDraftAssignment
     const studentId = req.classroomPrincipal.studentId
-    const { document, revision, changeId } = req.body || {}
+    const { document: sent, revision, changeId } = req.body || {}
+    let document = sent
     if (typeof document !== 'string' || document.length > MAX_QMD_CHARS
       || typeof revision !== 'string' || !/^[a-f0-9]{40}$/.test(revision)
       || typeof changeId !== 'string' || !/^[a-f0-9-]{36}$/.test(changeId)) {
@@ -631,6 +656,8 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     }
     try {
       const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
+      // A page that has made room for its first stroke, and the picture already made of it here.
+      document = knowDrawings(sent, placedDrawings((await readClassroomDraftSource(repoPath, qmdFile)).source))
       const apiBase = basePathFor(assignment.id)
       const pageBase = `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
       const linkedPaths = classroomLinkedPaths(document, [apiBase, pageBase])
@@ -646,6 +673,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
           revision: result.revision,
         })
       }
+      if (document !== sent && result.source === undefined) Object.assign(result, { source: document, base: result.revision, keptBoth: [] })
       res.set('Cache-Control', 'private, no-store')
       return res.json({ revision: result.revision, changeId,
         ...(result.source === undefined ? {} : { document: result.source, base: result.base, keptBoth: result.keptBoth }) })
@@ -655,14 +683,14 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     }
   })
 
-  // Whether the student has drawn on the homework, for a page that cannot show it.
+  // Whether the student has drawn on the homework outside its answers, for a page that cannot show that.
   router.get('/assignments/:assignmentId/draft/drawing', resolveStudentAssignment, async (req, res, next) => {
     const { documentKey, file } = homeworkNotebookPage(req.classroomDraftAssignment.id)
     try {
       const records = !readRoomRecords ? [] : await readRoomRecords(studentOverlayRoomId(pageRoomId(`doc-${documentKey}`, file), req.classroomPrincipal.studentId))
         .catch(error => { if (error.code === 'ENOENT') return []; throw error })
       res.set('Cache-Control', 'private, no-store')
-      return res.json({ drawn: records.some(record => record.typeName === 'shape') })
+      return res.json({ drawn: records.some(record => record.typeName === 'shape' && !answerOf(record)) })
     } catch (error) { next(error) }
   })
 
@@ -895,14 +923,13 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   })
 }
 
-/** The class website's page for joining this homework's class, which leads back to the homework as posted. */
+/** The class website's page for joining this homework's class, which leads back to the homework. */
 function joinClassUrl(reader, assignment) {
   if (!reader) return null
   const url = new URL('app.html', reader)
   url.searchParams.set('workspace', 'classroom-register')
   url.searchParams.set('course', assignment.courseId)
-  const page = normalizeBookPage(assignment.bookPageFile)
-  if (page) url.searchParams.set('location', `static/book/${page}`)
+  url.searchParams.set('homework', assignment.id)
   return url.href
 }
 
@@ -968,7 +995,7 @@ export function createClassroomDraftPageRouter({
     // earlier one, is sent to join it. What the page itself loads is refused.
     const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
     const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
-      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], await draftManager.withPage(wanted)) : null
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
     if (joining) {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
       return res.redirect(302, joining)

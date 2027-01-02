@@ -396,7 +396,7 @@ export function createLocalStandaloneAdapter({
           if (outcome?.persisted === 'memory') {
             updateStatus(UNSAVED_TAB_ONLY_MESSAGE, true)
           } else {
-            updateStatus('Saved locally in this browser')
+            updateStatus('Saved in this browser')
           }
         } catch (error) {
           updateStatus(`Could not save locally: ${error?.message || error}`, true)
@@ -406,7 +406,7 @@ export function createLocalStandaloneAdapter({
       if (hasLocalEdits) {
         updateStatus('Restored local draft from this browser')
       } else if (restoredFromStorage) {
-        updateStatus('Local standalone draft (saved in this browser)')
+        updateStatus('Saved in this browser')
       } else if (isAnswersOnly) {
         updateStatus('Checking browser storage…')
         const seedOutcome = await backing.putDraft(key, { document: currentDoc, updatedAt: new Date().toISOString() })
@@ -414,7 +414,7 @@ export function createLocalStandaloneAdapter({
         if (seedOutcome?.persisted === 'memory') {
           updateStatus(UNSAVED_TAB_ONLY_MESSAGE, true)
         } else {
-          updateStatus('Local standalone draft (saved in this browser)')
+          updateStatus('Saved in this browser')
         }
       } else {
         updateStatus('Your edits save in this browser')
