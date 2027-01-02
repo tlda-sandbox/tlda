@@ -882,9 +882,16 @@ wss.on('connection', (browserWs) => {
       if (!connectionIsCurrent(connection, attemptId)) return
       if (msg.type === 'Results') {
         const alt = msg.channel?.alternatives?.[0]
-        if (!alt || !alt.transcript) return
-        const text = alt.transcript.trim()
-        if (!text) return
+        const text = alt?.transcript?.trim()
+        // A final can cover only the quiet after the last word. Its position
+        // still matters to a Send waiting for the end of the recording.
+        const finalizedPcmBytes = msg.is_final ? audioClock.finalizedPcmBytes(msg) : null
+        if (!text) {
+          if (finalizedPcmBytes != null) sendToBrowser(browserWs, {
+            type: 'finalized', finalizedPcmBytes, epoch: carriedEpoch ?? activeEpoch,
+          })
+          return
+        }
 
         // Chat keeps interim words on a drop. A sticky recording on its own
         // can save only timed finals. Keep any frame crossing the last word.
@@ -931,6 +938,7 @@ wss.on('connection', (browserWs) => {
           timestamp: Date.now(),
           epoch: stamped,
           answeredPcmBytes,
+          finalizedPcmBytes,
           words,
         })
         if (msg.is_final && Number.isFinite(msg.start)) audioClock.prune(msg.start * 1000)

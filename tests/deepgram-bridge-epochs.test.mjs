@@ -276,8 +276,10 @@ test('a delayed word leaves later frames for the next recognizer on the same bro
     const heard = await waitFor(m => m.text?.startsWith('heard'))
     assert.equal(heard.text, 'heard 81 83 82 5', 'keep the frame crossing the last word, even after an empty result')
     assert.equal(first.answeredPcmBytes, 3200)
+    assert.equal(first.finalizedPcmBytes, null)
     const second = await waitFor(m => m.text === 'second')
     assert.equal(second.answeredPcmBytes, 6400, 'the replayed frame keeps its original browser offset')
+    assert.equal(second.finalizedPcmBytes, 16000, '300 ms covers frames 81, 83 and 82, skipping the dropped frame 4')
   }, { connectScript: 'ok,ok' })
 })
 

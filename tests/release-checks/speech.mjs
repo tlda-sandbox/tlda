@@ -88,7 +88,7 @@ function wordIn(frame) {
 }
 
 /** Stands in for the speech service on one page. */
-export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCABULARY } = {}) {
+export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCABULARY, splitFinal = false } = {}) {
   // Each non-edit speech_epoch replaces the box so pre-send results stay frozen
   // on the old epoch and new-epoch audio can never inherit it; edit advances
   // update liveEpoch.value in place, matching deepgram-sdk-bridge.mjs.
@@ -98,18 +98,33 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
   let held = null
   let lastResult = ''
   let finalizedAt = null
-  const later = message => {
+  const later = (message, delay = delayMs) => {
     const to = socket
     const build = typeof message === 'function' ? message : () => message
     const send = () => { try { if (to === socket) to?.send(JSON.stringify(build())) } catch { /* closed meanwhile */ } }
     if (held) held.push(send)
-    else setTimeout(send, delayMs)
+    else setTimeout(send, delay)
   }
   const result = (epochBox, final, asked = false) => {
     const text = words.join(' ')
     lastResult = text
     const answeredPcmBytes = heardThrough
-    later(() => ({ type: 'transcript', text, answeredPcmBytes, is_final: final, speech_final: final && !asked, from_finalize: asked, start: 0, duration: 1, timestamp: Date.now(), epoch: epochBox.value, words: [] }))
+    const through = receivedBytes
+    const send = (part, end, isFinal, fromFinalize, delay) => later(() => ({
+      type: 'transcript', text: part, answeredPcmBytes: Math.min(end, answeredPcmBytes),
+      is_final: isFinal, speech_final: isFinal && !fromFinalize, from_finalize: fromFinalize,
+      start: 0, duration: end / 32000, finalizedPcmBytes: isFinal ? end : null,
+      timestamp: Date.now(), epoch: epochBox.value, words: [],
+    }), delay)
+    if (splitFinal && asked && words.length >= 2) {
+      // The flush answered for an earlier segment. The last word had
+      // already reached the service but took another 865 ms to finish.
+      const first = words.slice(0, -1).join(' ')
+      const last = words.at(-1)
+      send(first, heardThrough - 3200, true, true, 87)
+      send(last, through, false, false, 162)
+      send(last, through, true, false, 952)
+    } else send(text, through, final, asked)
   }
   const keepWord = () => {
     if (run.word < 0 || run.frames < 3) return false
@@ -137,7 +152,7 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
       }
       if (word === run.word) run.end = start + (at + FRAME) * 2
       quiet = word < 0 ? quiet + 20 : 0
-      if (quiet === 400 && words.length) { const box = liveEpoch; finish(false, box); later(() => ({ type: 'utterance_end', timestamp: Date.now(), epoch: box.value })) }
+      if (quiet === (splitFinal ? 1200 : 400) && words.length) { const box = liveEpoch; finish(false, box); later(() => ({ type: 'utterance_end', timestamp: Date.now(), epoch: box.value })) }
     }
     left = all.slice(at)
   }
@@ -167,6 +182,7 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
       else if (asked.type === 'start') setTimeout(() => { asleep = false; ready() }, asleep ? 1200 : 0)
       else if (asked.type === 'finalize') {
         finalizedAt ??= receivedBytes
+        if (!words.length && run.word < 0) later({ type: 'finalized', epoch: liveEpoch.value, finalizedPcmBytes: receivedBytes })
         finish(true, liveEpoch)
       }
     })

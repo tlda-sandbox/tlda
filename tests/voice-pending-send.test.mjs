@@ -145,7 +145,7 @@ for (const sequence of ['stop', 'stop then send', 'send then stop', 'stop then s
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-async function pressEnterDuring(text) {
+async function pressEnterDuring(text, audioBytes = 0) {
   const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
   __test.resetForVoiceTest()
   __test.forceDeepgram()
@@ -158,9 +158,38 @@ async function pressEnterDuring(text) {
   const hear = (text, flags = {}) => __test.deepgramMessage({ type: 'transcript', epoch, text, is_final: false, speech_final: false, from_finalize: false, ...flags })
   const sent = []
   hear(text)
+  if (audioBytes) __test.sendAudioChunk(new ArrayBuffer(audioBytes))
   assert.equal(submitWhenVoiceFinal(() => sent.push(textarea.value)), true)
   return { hear, sent, done: () => __test.setRecording(false) }
 }
+
+test('an early Finalize answer cannot send the first part of a sentence', async () => {
+  const { hear, sent, done } = await pressEnterDuring('I think I', 32000)
+  try {
+    await wait(87)
+    hear('I think I', { is_final: true, from_finalize: true, finalizedPcmBytes: 16000 })
+    assert.deepEqual(sent, [])
+    await wait(75)
+    hear('need the rest', { is_final: true, finalizedPcmBytes: 30000 })
+    await wait(600)
+    assert.deepEqual(sent, [])
+    hear('of it.', { is_final: true, finalizedPcmBytes: 32000 })
+    assert.deepEqual(sent, ['I think I need the rest of it.'])
+  } finally { done() }
+})
+
+test('a final for silence can finish a pending send only after its audio is covered', async () => {
+  const { __test } = await import('../src/voice.mjs')
+  const { hear, sent, done } = await pressEnterDuring('All done', 32000)
+  try {
+    hear('All done.', { is_final: true, from_finalize: true, finalizedPcmBytes: 16000 })
+    const epoch = __test.state().speechEpoch
+    __test.deepgramMessage({ type: 'finalized', epoch: epoch - 1, finalizedPcmBytes: 32000 })
+    assert.deepEqual(sent, [])
+    __test.deepgramMessage({ type: 'finalized', epoch, finalizedPcmBytes: 32000 })
+    assert.deepEqual(sent, ['All done.'])
+  } finally { done() }
+})
 
 for (const [kind, flags] of [['segment', {}], ['natural end of an earlier utterance', { speech_final: true }]]) {
   test(`a final for an earlier sentence does not send before the last is heard: ${kind}`, async () => {
@@ -234,6 +263,16 @@ async function sendWhileTalking(text) {
   return { textarea, sent, before, after: () => __test.state().speechEpoch, hear, done: () => __test.setRecording(false) }
 }
 const answer = { is_final: true, from_finalize: true }
+
+test('later words also present in the submitted sentence begin a fresh draft', async () => {
+  const { textarea, sent, before, after, hear, done } = await sendWhileTalking("I don't know if I")
+  try {
+    hear(before, "I don't know if I", { ...answer, finalizedPcmBytes: 12000 })
+    assert.deepEqual(sent, ["I don't know if I"])
+    hear(after(), "don't know.", { ...answer, finalizedPcmBytes: 16000 })
+    assert.equal(textarea.value, "don't know.")
+  } finally { done() }
+})
 
 test('words said between Enter and the send start the next message', async () => {
   const { textarea, sent, before, after, hear, done } = await sendWhileTalking('apples baskets')

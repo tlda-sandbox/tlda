@@ -104,6 +104,7 @@ export default async function check({ page, context, screen, copy, origin, peopl
     await page.waitForTimeout(300)
     assert.ok(await wave.evaluate(el => Array.from(el.children).some(bar => bar.getBoundingClientRect().height > 1)))
     assert.deepEqual(await wave.boundingBox(), withDraft)
+    await shot('resumed')
     await press(mic(chat))
     await chat.locator('.conv-wave').waitFor({ state: 'detached' })
     await page.waitForTimeout(1400)
