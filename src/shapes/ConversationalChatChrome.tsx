@@ -1,6 +1,6 @@
 import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
 import { FrontInboxContext, type PickerProject } from './FrontInboxContext'
-import { useFleetProjectChoices } from '../fleet-data-adapter'
+import { useFleetProjectListing } from '../fleet-data-adapter'
 import { registerWMDropTarget } from '../wm/drop-targets'
 import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, type AgentProjectMoveState } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
@@ -240,8 +240,12 @@ export function ConversationalHeader({
 // A paper doesn't have the index's manifest. Read its ordinary project
 // choices while the menu is open, without asking any agent about a move.
 function PaperMoveProjects({ move, finding }: { move: AgentProjectMoveState; finding: string }) {
-  const projects = useFleetProjectChoices()
+  const { projects, loading, error } = useFleetProjectListing()
   if (!move.choosing) return null
+  // AgentMoveProjects holds its first list still. Don't give it the
+  // empty array from before the paper's project names came back.
+  if (!projects.length && loading) return null
+  if (!projects.length && error) return <span role="alert">{error}</span>
   const known: PickerProject[] = projects.filter(p => !p.archived).map(p => ({ name: p.name, title: p.title || p.name }))
   return <div className="conv-agent-list" style={{ order: 1 }}><AgentMoveProjects move={move} finding={finding} known={known} /></div>
 }

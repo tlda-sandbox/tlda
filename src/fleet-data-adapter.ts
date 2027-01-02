@@ -1230,7 +1230,7 @@ export interface FleetMachineProject {
 }
 export interface FleetProjectChoice extends Partial<FleetMachineProject> { name: string; pickerParent?: string | null; archived?: boolean }
 
-function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
+export function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
   const [projects, setProjects] = useState<FleetProjectChoice[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')

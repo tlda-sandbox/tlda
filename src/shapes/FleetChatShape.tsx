@@ -10568,13 +10568,13 @@ export function FleetUnreadAgentRailView({
   }, [enlarged, rows, chatAgents, people.rows])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
   const railRows = useHeldRows(everybody, held, '', unreadRailRowId)
-  // Freeze the mixed list once its first pages are here. Only the
-  // requested month of older contacts can fill in below those rows.
-  const opening = useRef<{ rows: readonly UnreadRailRow[]; partners?: Set<string> } | null>(null)
+  // Only the front Inbox mixes tasks and people. In a paper useHeldRows
+  // already appends late correspondents without moving the first names.
+  const opening = useRef<{ rows: readonly UnreadRailRow[]; partners: Set<string> } | null>(null)
   const front = !!inbox
   const pending = enlarged && inbox && !inbox.ready
-  if (!enlarged || pending || (!roomy && !inbox)) opening.current = null
-  else opening.current ??= { rows: railRows, partners: inbox?.partners }
+  if (!enlarged || !inbox || pending) opening.current = null
+  else opening.current ??= { rows: railRows, partners: inbox.partners }
   const firstRows = opening.current?.rows ?? railRows
   const heldRows = useMemo(() => {
     if (!enlarged || !front || !people.rows.length) return firstRows
