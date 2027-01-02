@@ -181,6 +181,7 @@ import { resolveHandoutDerivative } from './lib/handout-archive.mjs'
 import { classroomDeliveryCache } from './lib/classroom-delivery.mjs'
 import { deriveClassroomHandout, remoteFrozenClassroomTemplate } from './lib/classroom-handout.mjs'
 import { ClassroomStore } from './lib/classroom-store.mjs'
+import { createMissingSolutionNotifier } from './lib/classroom-missing-solution-alert.mjs'
 import { installReviewedActionRoutes, installLegacyPromptResponseRoute, recordLegacyResponse } from './routes/reviewed-actions.mjs'
 import { initAuth, isTokenGatingEnabled, resolveIdentity, extractToken, requireRead, requireOperatorWrite, loginRoute } from './lib/auth.mjs'
 import { mayUseFleetSocket, sendFleetPush } from './lib/fleet-socket-access.mjs'
@@ -8182,10 +8183,17 @@ app.locals.classroomDraftManager = classroomDraftManager
 // Constructed here, not at import: a module-level router opened its database
 // as a side effect of being imported, which made any tool or test that touched
 // the module open one too — including several at once, which SQLite refuses.
+const classroomMissingSolutionNotifier = createMissingSolutionNotifier({
+  store: classroomStore,
+  projectDir: liveProjectDir,
+  sendChat: ({ to, message, metadata }) => fleetStore ? fleetStore.chat('fleet:tlda', to, message, metadata) : false,
+})
+classroomMissingSolutionNotifier.startPolling()
 app.use('/api/classroom', createClassroomRouter({
   store: classroomStore,
   submissionFiles: classroomSubmissionFiles,
   draftManager: classroomDraftManager,
+  missingSolutionNotifier: classroomMissingSolutionNotifier,
   readerUrls: app.locals.classroomReaderUrls,
   roomAccess: (req, roomId) => ({ access: roomAccessFor({ roomId, principal: req.classroomPrincipal, classroomStore }) }),
   readRoomRecords: async roomId => {

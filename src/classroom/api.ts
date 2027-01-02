@@ -6,6 +6,8 @@ import type { LayerTransferRequest, LayerTransferResult } from './moveBetweenLay
 export type GradingStatus = 'ungraded' | 'graded' | 'returned'
 export interface Assignment {
   solutionsLocked?: boolean
+  /** Whether a solution page actually exists on the server and is open to this viewer. */
+  solutionsReady?: boolean
   /** When the solution opens to the class; null when the homework has no due date. */
   solutionsOpenAt?: string | null
  id: string; courseId: string; title: string; dueAt: string | null; solutionsDocKey?: string; solutionsVersion?: string; templateDocKey?: string; templateVersion?: string; sourceDocKey?: string; handoutDocKey?: string; bookPageFile?: string; submission?: Submission | null }

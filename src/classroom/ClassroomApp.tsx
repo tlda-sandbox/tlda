@@ -104,7 +104,29 @@ async function projectPage(page: ClassroomPage): Promise<ClassroomPage> {
   const pageInfo = await fetch(`${STORE_HTTP}/docs/${encodeURIComponent(page.documentKey)}/page-info.json`)
     .then(response => response.ok ? response.json() : []).catch(() => [])
   const declared = Array.isArray(pageInfo) ? pageInfo.find(entry => entry?.file === page.file) : null
-  return { ...page, ...declaredDeckSize(declared) }
+  return {
+    ...page,
+    ...(declared?.title && !page.title ? { title: declared.title } : {}),
+    ...(declared?.variant && !page.variant ? { variant: declared.variant } : {}),
+    ...declaredDeckSize(declared),
+  }
+}
+
+/**
+ * The app URL for a homework's solution page in a student's row, or null when
+ * solutions are not open yet or no solution page exists on the server.
+ */
+export function studentSolutionsHref(currentHref: string, assignment: Assignment, courseId: string): string | null {
+  if (!assignment.solutionsReady || !assignment.solutionsDocKey || !assignment.bookPageFile) return null
+  const url = new URL(currentHref)
+  for (const key of ['workspace', 'assignment', 'student', 'document', 'file', 'token', 'classroomToken', 'name']) {
+    url.searchParams.delete(key)
+  }
+  url.searchParams.set('course', courseId)
+  url.searchParams.set('privateProject', assignment.solutionsDocKey)
+  url.searchParams.set('location', assignment.bookPageFile)
+  url.hash = ''
+  return `${url.pathname}${url.search}`
 }
 
 export async function resolvePublishedPage(location: string, anchor = ''): Promise<ClassroomPage> {
@@ -267,11 +289,12 @@ export function ClassroomApp() {
       .catch(failure => {
         if (cancelled) return
         setSubmission(null)
-        // Opening a published homework chapter before handing anything in is normal.
-        if (!((page?.sourceUrl || page?.notebook) && failure.status === 404)) setError(failure.message)
+        // Opening a published homework chapter, notebook, or due solution before handing anything in is normal.
+        const viewingSolution = page?.variant === 'solutions' || Boolean(assignment?.solutionsDocKey && page?.documentKey === assignment.solutionsDocKey)
+        if (!((page?.sourceUrl || page?.notebook || viewingSolution) && failure.status === 404)) setError(failure.message)
       })
     return () => { cancelled = true }
-  }, [identity, assignmentId, studentId, revision, assignment?.solutionsDocKey, page?.sourceUrl, page?.notebook])
+  }, [identity, assignmentId, studentId, revision, assignment?.solutionsDocKey, page?.sourceUrl, page?.notebook, page?.variant, page?.documentKey])
   useEffect(() => {
     let cancelled = false
     void openClassroomPage().then(page => { if (!cancelled) { setPage(page); setRouteReady(true) } })
@@ -358,13 +381,11 @@ export function ClassroomApp() {
   const openSolutions = async (row: Assignment) => {
     if (!row.solutionsDocKey || !row.bookPageFile) return
     if (!await saveSticky()) return
-    if (identity?.role === 'student') {
-      // The server applies the same submitted/enrolled solution entitlement.
-      await classroomApi.mySubmission(row.id)
-    }
-    setPage(await solutionEntry(row, { storeBase: STORE_HTTP,
+    const next = await solutionEntry(row, { storeBase: STORE_HTTP,
       privateDocument: page?.documentKey === row.solutionsDocKey && !page.sourceUrl ? page.documentKey : undefined,
-      publicationBase: ACTIVE_CONFIG.pages === 'files' ? new URL(FILES_BASE, window.location.href).href : undefined }))
+      publicationBase: ACTIVE_CONFIG.pages === 'files' ? new URL(FILES_BASE, window.location.href).href : undefined })
+    navigatePage(next)
+    setAssignmentId(row.id)
     setError('')
   }
   const upload = async (file: File) => {
@@ -412,7 +433,7 @@ export function ClassroomApp() {
       {submission?.contentRef && <button type="button" onClick={() => setPage(receivedPage(submission))}>{identity?.role === 'instructor' ? 'Open handed-in work' : 'Open your handed-in work'}</button>}
       {submission?.handIns?.filter(handIn => handIn.archiveFile !== submission.archiveFile && handIn.pagePath).map(handIn =>
         <button key={handIn.archiveFile} type="button" onClick={() => setPage(receivedPage({ ...submission, pagePath: handIn.pagePath }))}>Earlier hand-in, {new Date(handIn.submittedAt).toLocaleString()}</button>)}
-      {assignment?.solutionsDocKey && <button type="button" onClick={() => void openSolutions(assignment).catch(failure => setError(failure.message))}>{identity?.role === 'instructor' ? 'Open solution page' : 'Open your returned homework'}</button>}
+      {assignment?.solutionsReady !== false && assignment?.solutionsDocKey && assignment?.bookPageFile && <button type="button" onClick={() => void openSolutions(assignment).catch(failure => setError(failure.message))}>{identity?.role === 'instructor' ? 'Open solution page' : 'Open your returned homework'}</button>}
       {assignment && <span>{assignment.dueAt ? `Due ${new Date(assignment.dueAt).toLocaleString()}` : 'No recorded deadline'}</span>}
       {!page && courseBookHref && <a href={courseBookHref} onClick={onCourseBookClick}>Course book</a>}
       {page && ACTIVE_CONFIG.publicationUrl && !page.file.startsWith('received/') && !page.documentKey.startsWith('submission-')
@@ -431,7 +452,12 @@ export function ClassroomApp() {
     {!page && status && <section className="classroom-gradebook">{courseBookHref && <p className="classroom-gradebook-nav"><a href={courseBookHref} onClick={onCourseBookClick}>Open course book</a></p>}{identity?.role === 'instructor' && <ClassroomHomeworks courseId={courseId} status={status} onChange={reload} />}<table><thead><tr><th>Student</th>{status.assignments.map(row => <th key={row.id}>{row.title}{identity?.role === 'instructor' && <>{' '}<a className="classroom-gradebook-notebook" href={classroomDraftHref(row.id)}>Notebook</a></>}</th>)}</tr></thead>
       <tbody>{status.rows.map(row => <tr key={row.id}><th>{row.displayName}{row.onClassList === false && <small> Not on the class list</small>}</th>{status.assignments.map(assignment => {
         const cell = row.assignments.find(cell => cell.assignmentId === assignment.id)
-        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.submittedAt && <small> {new Date(cell.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cell.late && <strong> Late</strong>}{cell.pressedAt && ` Pressed Submit ${new Date(cell.pressedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, by their computer’s clock.`}{cell.buildFailed && ' Didn’t build'}</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a></>}</td>
+        const solutionsHref = identity?.role === 'student' ? studentSolutionsHref(window.location.href, assignment, courseId) : null
+        return <td key={assignment.id}><button type="button" disabled={!cell?.contentRef} onClick={() => { setStudentId(row.id); setAssignmentId(assignment.id); reload() }}>{cell?.state === 'not-submitted' || !cell ? 'Not handed in' : cell.state}</button>{cell?.submittedAt && <small> {new Date(cell.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}{cell.late && <strong> Late</strong>}{cell.pressedAt && ` Pressed Submit ${new Date(cell.pressedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}, by their computer’s clock.`}{cell.buildFailed && ' Didn’t build'}</small>}{identity?.role === 'student' && <>{' '}<a href={classroomDraftHref(assignment.id)}>Notebook</a>{solutionsHref && <>{' '}<a href={solutionsHref} onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+          event.preventDefault()
+          void openSolutions(assignment).catch(failure => setError(failure.message))
+        }}>Solutions</a></>}</>}</td>
       })}{identity?.role === 'instructor' && <td><SignInLink courseId={courseId} studentId={row.id} name={row.displayName} /></td>}</tr>)}</tbody></table>
       {identity?.role === 'student' && status.needsSorting?.map(row => <p key={row.archiveFile}>Handed in {new Date(row.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Your instructor will put it with the right homework. You don’t need to do anything.</p>)}
       {identity?.role === 'instructor' && <ClassroomRoster courseId={courseId} status={status} onChange={reload} />}</section>}

@@ -14,10 +14,11 @@ const people = (n: number) => `${n} ${n === 1 ? 'person' : 'people'}`
 const named = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
 
 /** What moving a due date does, besides moving it. */
-export function movingMeans(was: number, next: number, handedInAt: number[], now: number): string[] {
+export function movingMeans(was: number, next: number, handedInAt: number[], now: number, hasSolution = true): string[] {
   const late = handedInAt.filter(time => time > next && time <= was).length, onTime = handedInAt.filter(time => time > was && time <= next).length
   return [
-    next <= now ? was <= now ? '' : 'That’s already past: solutions open to the whole class as soon as you save.'
+    !hasSolution ? ''
+      : next <= now ? was <= now ? '' : 'That’s already past: solutions open to the whole class as soon as you save.'
       : was <= now ? `Solutions close again until ${say(next)}, but students have been able to see them since ${say(was)}.`
         : `Solutions open ${say(next)} instead of ${say(was)}.`,
     late ? `${people(late)} who handed in on time would be late.` : '',
@@ -53,6 +54,7 @@ export function ClassroomHomeworks({ courseId, status, onChange }: { courseId: s
     <table className="classroom-homeworks">
       <thead><tr><th>Homework</th><th>Due</th><th>Solutions</th><th>Handed in</th></tr></thead>
       <tbody>{homeworks.map(row => {
+        const hasSolution = row.solutionsReady !== undefined ? row.solutionsReady : Boolean(row.solutionsDocKey && row.bookPageFile)
         const handedInAt = status.rows.flatMap(student => student.assignments.filter(cell => cell.assignmentId === row.id && cell.submittedAt).map(cell => Date.parse(cell.submittedAt!)))
         const to = moving?.id === row.id ? new Date(moving.to).getTime() : NaN
         const moved = !Number.isNaN(to) && field(to) !== field(row.due)
@@ -70,9 +72,9 @@ export function ClassroomHomeworks({ courseId, status, onChange }: { courseId: s
               <input type="datetime-local" autoFocus required aria-label={`When ${row.title} is due`} value={moving.to} onChange={event => setMoving({ id: row.id, to: event.target.value })} />{' '}
               <button type="submit" disabled={busy || !moved}>Save</button>{' '}
               <button type="button" disabled={busy} onClick={() => { setMoving(null); setError('') }}>Cancel</button>
-              {moved && movingMeans(row.due, to, handedInAt, now).map(line => <p key={line}>{line}</p>)}
+              {moved && movingMeans(row.due, to, handedInAt, now, hasSolution).map(line => <p key={line}>{line}</p>)}
             </form>}</td>
-          <td>{!row.solutionsDocKey ? 'None yet' : row.due <= now ? `Open since ${day(row.due)}` : 'Open when it’s due'}</td>
+          <td>{!hasSolution ? 'None yet' : row.due <= now ? `Open since ${day(row.due)}` : 'Open when it’s due'}</td>
           <td>{handedInAt.length} of {status.rows.length}</td>
         </tr>
       })}

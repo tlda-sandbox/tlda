@@ -169,6 +169,11 @@ export class ClassroomStore {
       );
       CREATE INDEX IF NOT EXISTS idx_classroom_webauthn_challenges_expires
         ON classroom_webauthn_challenges(expires_at);
+      CREATE TABLE IF NOT EXISTS missing_solution_alerts (
+        assignment_id TEXT PRIMARY KEY REFERENCES assignments(id) ON DELETE CASCADE,
+        due_at TEXT NOT NULL,
+        alerted_at TEXT NOT NULL
+      );
     `)
     if (this.db.pragma('table_info(classroom_passkeys)').some(column => column.name === 'last_used_at')) {
       // Older servers still select this column if a deployment is rolled back.
@@ -876,6 +881,19 @@ export class ClassroomStore {
     template_source_environment AS templateSourceEnvironment,template_archive_file AS templateArchiveFile,template_sha256 AS templateSha256,template_build_tree AS templateBuildTree,
     source_doc_key AS sourceDocKey,handout_doc_key AS handoutDocKey,handout_filter AS handoutFilter,solution_filter AS solutionFilter,
     book_page_file AS bookPageFile FROM assignments WHERE course_id=? ORDER BY due_at`).all(courseId) }
+  listAllAssignments() { return this.db.prepare(`SELECT id,course_id AS courseId,title,due_at AS dueAt,solutions_doc_key AS solutionsDocKey,
+    solutions_version AS solutionsVersion,template_doc_key AS templateDocKey,template_version AS templateVersion,template_file AS templateFile,template_source_file AS templateSourceFile,
+    template_source_environment AS templateSourceEnvironment,template_archive_file AS templateArchiveFile,template_sha256 AS templateSha256,template_build_tree AS templateBuildTree,
+    source_doc_key AS sourceDocKey,handout_doc_key AS handoutDocKey,handout_filter AS handoutFilter,solution_filter AS solutionFilter,
+    book_page_file AS bookPageFile FROM assignments ORDER BY due_at`).all() }
+  hasMissingSolutionAlert(assignmentId, dueAt) {
+    return !!this.db.prepare('SELECT 1 FROM missing_solution_alerts WHERE assignment_id=? AND due_at=?').get(assignmentId, dueAt)
+  }
+  recordMissingSolutionAlert(assignmentId, dueAt, alertedAt = new Date().toISOString()) {
+    this.db.prepare(`INSERT INTO missing_solution_alerts(assignment_id,due_at,alerted_at)
+      VALUES (?,?,?) ON CONFLICT(assignment_id) DO UPDATE SET due_at=excluded.due_at,alerted_at=excluded.alerted_at`)
+      .run(assignmentId, dueAt, alertedAt)
+  }
 
   // Received metadata is a view of submitted work, never an assignment row or
   // authority to enroll somebody, publish solutions, or set a deadline.

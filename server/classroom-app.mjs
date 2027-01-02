@@ -36,11 +36,12 @@ import { createClassroomAudioMaterializer } from './lib/recording-audio-clip.mjs
 import { retainedRecordingSvg } from './lib/classroom-recorded-svg.mjs'
 import { classroomCommonRoomCourse } from './lib/classroom-publication-course.mjs'
 import { paperFeedbackRouter } from './routes/paper-feedback.mjs'
+import { createMissingSolutionNotifier, MISSING_SOLUTION_RECIPIENT, sendFleetChatMessage } from './lib/classroom-missing-solution-alert.mjs'
 
 const distDir = join(dirname(fileURLToPath(import.meta.url)), '../dist')
 
 /** A Classroom-only process: explicit storage, existing persons and room schema. */
-export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, passkeyDomain = null, buildInfoPath, publicationManifestPath = null, papers, licenseKey = '' }) {
+export function createClassroomBackend({ database, filesRoot, roomsRoot, clientLogFile, readerUrls = [], passkeyDeployment, passkeyDomain = null, buildInfoPath, publicationManifestPath = null, papers, licenseKey = '', notifyMissingSolution = null, fleetUrl = null, fleetToken = null, missingSolutionRecipient = MISSING_SOLUTION_RECIPIENT, missingSolutionCheckIntervalMs = 60_000, now = () => Date.now() }) {
   // Notebook deployments have their own accounts and no operator or course routes.
   if (papers !== undefined) {
     if (!isAbsolute(database) || !isAbsolute(filesRoot)) throw new Error('Notebook needs absolute database and filesRoot paths')
@@ -172,10 +173,27 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
       readProject: files.readProject,
     },
   })
+  const sendMissingSolutionAlert = typeof notifyMissingSolution === 'function'
+    ? notifyMissingSolution
+    : fleetUrl
+      ? ({ to, message, tempId, metadata }) => sendFleetChatMessage({ fleetUrl, token: fleetToken, to, message, tempId, metadata })
+      : null
+  const missingSolutionNotifier = createMissingSolutionNotifier({
+    store,
+    projectDir: files.projectDir,
+    sendChat: sendMissingSolutionAlert,
+    now,
+    recipient: missingSolutionRecipient || MISSING_SOLUTION_RECIPIENT,
+  })
+  const stopMissingSolutionPolling = missingSolutionNotifier.startPolling(missingSolutionCheckIntervalMs)
   app.use('/api/classroom', createClassroomRouter({
     store, submissionFiles: app.locals.classroomSubmissionFiles,
     draftManager: classroomDraftManager,
     projectDir: files.projectDir, sourceDir: files.sourceDir,
+    readProject: files.readSolutionProject,
+    ensureSolutionMetadata: files.ensureSolutionMetadata,
+    placeSolutionArchive: files.placeSolutionArchive,
+    missingSolutionNotifier,
     readerUrls: app.locals.classroomReaderUrls,
     resolvePrincipal: req => principalFor(req),
     roomAccess,
@@ -373,7 +391,8 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
       refuse('400 Bad Request')
     }
   })
-  return { app, server, store, files, async close() {
+  return { app, server, store, files, checkMissingSolutions: () => missingSolutionNotifier.checkAll(), async close() {
+    stopMissingSolutionPolling()
     for (const client of sync.clients) client.terminate()
     await flushAllRooms()
     closeAllRooms()

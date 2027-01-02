@@ -9,6 +9,7 @@ import { join, extname } from 'node:path'
 import { Zip, ZipPassThrough, strFromU8 } from 'fflate'
 import { buildClassroomExport } from '../lib/classroom-export.mjs'
 import { solutionsOpenAt } from '../lib/classroom-solution-opening.mjs'
+import { solutionPageExists } from '../lib/classroom-missing-solution-alert.mjs'
 import { TEXT_PAGE, readHandIn } from '../lib/classroom-submission.mjs'
 import { isSupportedRenderDependency } from '../../cli/lib/html-artifact-files.mjs'
 import { classroomPublicationLocation } from '../../shared/classroom-publication-route.mjs'
@@ -391,16 +392,25 @@ function canReadStudent(principal, assignmentId, studentId, store) {
 // Documents are fetched by key, so handing a student solutionsDocKey before the
 // solution opens hands them the solution: the difference between a rule and a
 // suggestion is whether the key is in the response at all.
-function forStudent(assignment, principal, store) {
-  if (store.maySeeSolutionsFor(assignment, principal)) return assignment
+function forStudent(assignment, principal, store, projectDir = null, missingSolutionNotifier = null) {
+  const ready = solutionPageExists(assignment, projectDir)
+  if (store.maySeeSolutionsFor(assignment, principal)) {
+    if (!ready) void missingSolutionNotifier?.checkAssignment(assignment)
+    return { ...assignment, solutionsReady: ready }
+  }
   const { solutionsDocKey, solutionsVersion, ...withheld } = assignment
   const opens = solutionsOpenAt(assignment)
-  return { ...withheld, solutionsLocked: Boolean(solutionsDocKey?.trim()), solutionsOpenAt: opens === null ? null : new Date(opens).toISOString() }
+  return { ...withheld, solutionsLocked: Boolean(solutionsDocKey?.trim()), solutionsOpenAt: opens === null ? null : new Date(opens).toISOString(), solutionsReady: false }
 }
 
-export function createClassroomRouter({ store, submissionFiles, projectDir, sourceDir, readProject, resolvePrincipal = classroomPrincipal, roomAccess = null, resolveRegistrationAccess = null, resolveManifestAccess = null, resolveLinkAccessToken = null, resolveTemplateVersion, readIssuedTemplate, deriveHandout, putRoomRecords = null, readRoomRecords = null, listFeedbackRooms = null, readerUrls = [], resolveSubmissionBuild, rerunFailedBuild, draftManager = null } = {}) {
+export function createClassroomRouter({ store, submissionFiles, projectDir, sourceDir, readProject, ensureSolutionMetadata = null, placeSolutionArchive = null, missingSolutionNotifier = null, resolvePrincipal = classroomPrincipal, roomAccess = null, resolveRegistrationAccess = null, resolveManifestAccess = null, resolveLinkAccessToken = null, resolveTemplateVersion, readIssuedTemplate, deriveHandout, putRoomRecords = null, readRoomRecords = null, listFeedbackRooms = null, readerUrls = [], resolveSubmissionBuild, rerunFailedBuild, draftManager = null } = {}) {
   if (!store || !submissionFiles || typeof projectDir !== 'function' || typeof sourceDir !== 'function') {
     throw new Error('Classroom API requires its store, submission storage and explicit file roots')
+  }
+  const forInstructor = assignment => {
+    const solutionsReady = solutionPageExists(assignment, projectDir)
+    if (!solutionsReady) void missingSolutionNotifier?.checkAssignment(assignment)
+    return { ...assignment, solutionsReady }
   }
   const router = Router()
   router.use((req, res, next) => {
@@ -632,21 +642,67 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.get('/courses/:courseId/assignments', (req, res, next) => {
     if (!presentedBearer(req)) return next()
     if (!store.getCourse(req.params.courseId)) return res.status(404).json({ error: 'Course not found' })
-    res.json({ assignments: store.listAssignments(req.params.courseId) })
+    res.json({ assignments: store.listAssignments(req.params.courseId).map(forInstructor) })
   })
-  // Attach an already-built solutions project to an assignment
-  // (`tlda classroom attach`). The gradebook's marking link needs both a
-  // solutions project and the page in it, and only `classroom setup` ever
-  // wrote them -- for the homework it rendered itself. A homework that was
-  // built as its own project had no way in, so "Open submitted work" was dead
-  // for the course's real homework. The page defaults to the project's only
-  // page; a project with several must have one named, and the refusal lists
-  // them. Everything else on the assignment row is kept as it is.
-  if (readProject) router.post('/courses/:courseId/assignments/:assignmentId/solutions', async (req, res) => {
-    if (!presentedBearer(req)) return res.status(401).json({ error: 'Unauthorized' })
+  // Attach an already-built solutions project or place a rendered solution ZIP
+  // into the server's private solutions folder (`tlda classroom attach`).
+  // The page defaults to the project's or archive's only HTML page; several
+  // pages require naming one, and the refusal lists them. Everything else on
+  // the assignment row is kept as it is.
+  const MAX_SOLUTION_ARCHIVE_BYTES = 50 * 1024 * 1024
+  if (readProject || placeSolutionArchive) router.post('/courses/:courseId/assignments/:assignmentId/solutions', async (req, res) => {
+    const bearer = presentedBearer(req)
+    const principal = bearer ? null : resolvePrincipal(req, store)
+    if (!bearer && !principal) return res.status(401).json({ error: 'Unauthorized' })
+    if (!bearer && !store.isInstructorOf(principal, req.params.courseId)) {
+      return res.status(403).json({ error: 'Instructor access required' })
+    }
     const { courseId, assignmentId } = req.params
     const row = store.getAssignment(assignmentId)
     if (!row || row.courseId !== courseId) return res.status(404).json({ error: `Assignment "${assignmentId}" is not in course "${courseId}"` })
+    const contentType = String(req.headers['content-type'] || '').split(';', 1)[0].trim().toLowerCase()
+    if (contentType === 'application/zip' || contentType === 'application/octet-stream') {
+      if (typeof placeSolutionArchive !== 'function') {
+        return res.status(501).json({ error: 'This server does not accept direct solution archive uploads; pass a JSON solutionsDocKey instead' })
+      }
+      const chunks = []
+      let total = 0
+      let failed = false
+      const archive = await new Promise((resolve, reject) => {
+        req.on('aborted', () => { failed = true; reject(Object.assign(new Error('Solution upload stopped before it finished'), { status: 400 })) })
+        req.on('error', error => { failed = true; reject(Object.assign(new Error(`Solution upload failed: ${error.message}`), { status: 400 })) })
+        req.on('data', chunk => {
+          if (failed) return
+          total += chunk.length
+          if (total > MAX_SOLUTION_ARCHIVE_BYTES) {
+            failed = true
+            reject(Object.assign(new Error('Solution archive exceeds the 50 MB limit'), { status: 413 }))
+            return
+          }
+          chunks.push(chunk)
+        })
+        req.on('end', () => { if (!failed) resolve(Buffer.concat(chunks)) })
+      }).catch(error => {
+        res.status(error.status || 400).json({ error: error.message })
+        return null
+      })
+      if (!archive) return
+      if (!archive.length) return res.status(422).json({ error: 'Solution upload was empty' })
+      const requestedKey = String(req.query?.solutionsDocKey || '').trim()
+      const solutionsDocKey = requestedKey || `solutions-${row.id}`
+      const pageFile = String(req.query?.page || req.query?.bookPageFile || '').trim() || null
+      try {
+        const placed = await placeSolutionArchive(solutionsDocKey, archive, { title: row.title, pageFile })
+        const solutionsVersion = req.query?.solutionsVersion ? String(req.query.solutionsVersion) : row.solutionsVersion
+        const updated = store.upsertAssignment({ ...row, solutionsDocKey: placed.solutionsDocKey, solutionsVersion, bookPageFile: placed.bookPageFile })
+        return res.json({ ...updated, solutionsReady: solutionPageExists(updated, projectDir) })
+      } catch (error) {
+        return res.status(error.status || 400).json({ error: error.message, ...(error.pages ? { pages: error.pages } : {}) })
+      }
+    }
+    if (typeof readProject !== 'function') {
+      return res.status(400).json({ error: 'Upload a rendered solution ZIP with Content-Type: application/zip' })
+    }
     const solutionsDocKey = String(req.body?.solutionsDocKey || '').trim()
     if (!solutionsDocKey) return res.status(400).json({ error: 'solutionsDocKey is required' })
     const project = await readProject(solutionsDocKey)
@@ -666,8 +722,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     } else if (pages.length && !pages.includes(bookPageFile.replace(/^_book\//, ''))) {
       return res.status(400).json({ error: `"${bookPageFile}" is not a page of project "${solutionsDocKey}"`, pages })
     }
+    if (typeof ensureSolutionMetadata === 'function') ensureSolutionMetadata(solutionsDocKey, bookPageFile, row.title)
     const solutionsVersion = req.body?.solutionsVersion ? String(req.body.solutionsVersion) : row.solutionsVersion
-    res.json(store.upsertAssignment({ ...row, solutionsDocKey, solutionsVersion, bookPageFile }))
+    const updated = store.upsertAssignment({ ...row, solutionsDocKey, solutionsVersion, bookPageFile })
+    res.json({ ...updated, solutionsReady: solutionPageExists(updated, projectDir) })
   })
   // Asked by the homework's posted page, which anybody can read.
   router.get('/assignments/:assignmentId/place', (req, res) => {
@@ -997,7 +1055,7 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
   router.put('/courses/:courseId/assignments/:assignmentId/due', instructor, (req, res) => {
     if (!isMoment(req.body?.dueAt)) return res.status(400).json({ error: dueDateNeeds(req.body?.dueAt) })
     const assignment = store.setDueDate(req.params.courseId, req.params.assignmentId, req.body.dueAt)
-    return assignment ? res.json(assignment) : res.status(404).json({ error: 'This class has no such homework.' })
+    return assignment ? res.json(forInstructor(assignment)) : res.status(404).json({ error: 'This class has no such homework.' })
   })
   router.delete('/courses/:courseId/assignments/:assignmentId', instructor, (req, res) => {
     if (store.removeUnusedAssignment(req.params.courseId, req.params.assignmentId)) return res.json({ removed: true })
@@ -1011,9 +1069,9 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (p.role === 'student' && p.courseId !== req.params.courseId) return res.status(403).json({ error: 'Forbidden' })
     if (p.role === 'instructor' && !store.isInstructorOf(p, req.params.courseId)) return res.status(403).json({ error: 'Forbidden' })
     const assignments = store.listWorkAssignments(req.params.courseId, p.role === 'student' ? { studentId: p.studentId } : {})
-    if (store.isInstructorOf(p, req.params.courseId)) return res.json({ assignments })
+    if (store.isInstructorOf(p, req.params.courseId)) return res.json({ assignments: assignments.map(forInstructor) })
     res.json({ assignments: assignments.map(assignment => ({
-      ...forStudent(assignment, p, store),
+      ...forStudent(assignment, p, store, projectDir, missingSolutionNotifier),
       submission: store.getSubmission(assignment.id, p.studentId),
     })) })
   })
@@ -1038,7 +1096,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     // The page needs to know which side of the asymmetry it is rendering, and
     // the endpoint already knows. Carrying it here saves the client asking a
     // second question about a request it has already made.
-    res.json({ ...status, ...(p.role === 'student' ? { assignments: status.assignments.map(assignment => forStudent(assignment, p, store)) } : {}), viewer: { role: p.role } })
+    const assignments = p.role === 'student'
+      ? status.assignments.map(assignment => forStudent(assignment, p, store, projectDir, missingSolutionNotifier))
+      : status.assignments.map(forInstructor)
+    res.json({ ...status, assignments, viewer: { role: p.role } })
   })
 
   const sendExport = async (req, res, course, students, assignments, filename) => {
@@ -1167,11 +1228,11 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
     if (!assignment) {
       const refusal = otherClass(req, req.params.assignmentId, p)
       const homework = !refusal && p.role === 'student' && store.getAssignment(req.params.assignmentId)
-      if (homework) return res.json(forStudent(homework, { ...p, ...{ studentId: store.studentOfPerson(store.personOf(p.studentId).personId, homework.courseId)?.id } }, store))
+      if (homework) return res.json(forStudent(homework, { ...p, ...{ studentId: store.studentOfPerson(store.personOf(p.studentId).personId, homework.courseId)?.id } }, store, projectDir, missingSolutionNotifier))
       return refusal ? res.status(409).json(refusal) : res.status(404).json({ error: 'Assignment not found' })
     }
     if (p.role === 'student' && p.courseId !== assignment.courseId) return res.status(403).json({ error: 'Forbidden' })
-    res.json(forStudent(assignment, p, store))
+    res.json(forStudent(assignment, p, store, projectDir, missingSolutionNotifier))
   })
 
   if (readIssuedTemplate || deriveHandout) router.get('/assignments/:assignmentId/handout.zip', async (req, res) => {
