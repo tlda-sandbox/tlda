@@ -260,7 +260,7 @@ function extractSeedFromArchive(archiveBytes, assignmentId) {
   const seededFiles = files.map(file =>
     file.path === chosen.path ? { path: file.path, bytes: Buffer.from(preparedSource, 'utf8') } : file,
   )
-  return { qmdFile: chosen.path, files: seededFiles, parts: homeworkParts(chosen.bytes.toString('utf8')) }
+  return { qmdFile: chosen.path, files: seededFiles, parts: homeworkParts(chosen.bytes.toString('utf8'), files) }
 }
 
 /** The R packages posted beside the page's own R runtime, when the course posts them. */
@@ -502,8 +502,8 @@ export function createClassroomDraftManager({
     const posted = postedParts.get(assignment.id).parts
     const version = crypto.createHash('sha256').update(JSON.stringify(posted)).digest('hex').slice(0, 16)
     const at = await firstSeen(join(draftsRoot, 'classroom-posted', `${draftKey(assignment.id, '')}.json`), version)
-    const { exercises, sections } = correctedParts({ began, posted, own: homeworkParts(source) })
-    return exercises.length || sections.length ? { at, version, exercises, sections } : null
+    const corrected = correctedParts({ began, posted, own: homeworkParts(source) })
+    return Object.values(corrected).some(parts => parts.length) ? { at, version, ...corrected } : null
   }
 
   async function resolveGitDraftForToken(token, assignmentId) {

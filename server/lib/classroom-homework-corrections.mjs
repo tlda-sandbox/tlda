@@ -3,28 +3,31 @@ import crypto from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
+const DATA_FILE = /\.(?:csv|tsv|txt|json|rds|rda|rdata|xlsx?|dta|parquet)$/i
 const hash = text => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
 
 /**
  * A homework's parts, each with a hash of its words: every exercise and answer
- * by its id, and the text outside them by the heading it is under, '#' at the top.
+ * by its id, and what is outside them by the heading it is under, '#' at the top:
+ * '#Data' is the text there and '`Data' its code. Each data file is '/' and its path.
  */
-export function homeworkParts(qmd) {
+export function homeworkParts(qmd, files = []) {
   const text = String(qmd).replace(/\r\n/g, '\n').replace(/^\s*---[ \t]*\n[\s\S]*?\n---[ \t]*\n/, '')
   const parts = new Map()
   const add = (key, line) => parts.set(key, `${parts.get(key) || ''}${line.trim()}\n`)
   const open = []
-  let heading = '#', code = null
+  let heading = '', code = null
   for (const line of text.split('\n')) {
     const fence = /^\s*(`{3,}|~{3,})/.exec(line)?.[1]
     if (code) { if (fence?.startsWith(code) && line.trim() === fence) code = null }
     else if (fence) code = fence
     else if (/^\s*:{3,}\s*\S/.test(line)) open.push(/#((?:ans-)?exr-[\w-]+)/.exec(line)?.[1] || null)
-    else if (!open.length) heading = /^#{1,6}\s+(.+?)\s*(?:\{[^}]*\})?\s*$/.exec(line)?.[1].replace(/^/, '#') || heading
-    add(open.find(Boolean) || heading, line)
+    else if (!open.length) heading = /^#{1,6}\s+(.+?)\s*(?:\{[^}]*\})?\s*$/.exec(line)?.[1] ?? heading
+    add(open.find(Boolean) || `${code || fence ? '`' : '#'}${heading}`, line)
     if (!code && /^\s*:{3,}\s*$/.test(line)) open.pop()
   }
-  return Object.fromEntries([...parts].map(([key, words]) => [key, words.replace(/\n{2,}/g, '\n').trim()]).filter(([, words]) => words).map(([key, words]) => [key, hash(words)]))
+  return Object.fromEntries([...[...parts].map(([key, words]) => [key, words.replace(/\n{2,}/g, '\n').trim()]).filter(([, words]) => words).map(([key, words]) => [key, hash(words)]),
+    ...files.filter(file => DATA_FILE.test(file.path)).map(file => [`/${file.path}`, hash(file.bytes)])])
 }
 
 /**
@@ -34,8 +37,9 @@ export function homeworkParts(qmd) {
  */
 export function correctedParts({ began, posted, own = {} }) {
   const changed = Object.keys(posted).filter(key => posted[key] !== began[key] && posted[key] !== own[key])
-  const exercises = [...new Set(changed.filter(key => key[0] !== '#').map(key => key.replace(/^ans-/, '')))]
-  return { exercises: exercises.map(id => ({ id, box: changed.includes(`ans-${id}`) })), sections: changed.filter(key => key[0] === '#').map(key => key.slice(1)) }
+  const named = mark => changed.filter(key => key[0] === mark).map(key => key.slice(1))
+  const exercises = [...new Set(changed.filter(key => !/^[#`/]/.test(key)).map(key => key.replace(/^ans-/, '')))]
+  return { exercises: exercises.map(id => ({ id, box: changed.includes(`ans-${id}`) })), sections: named('#'), code: named('`'), data: named('/') }
 }
 
 /** When this version of a homework was first seen here, kept in `file`. */

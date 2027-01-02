@@ -347,7 +347,7 @@ test('where the browser can keep nothing, a homework whose student has gone is c
   }))
 })
 
-test('somebody who had begun a homework is told which exercise was corrected, and their own copy stays as it was', { timeout: 60_000 }, async () => {
+test('somebody who had begun a homework is told which exercise was corrected, and their own copy stays as it was', { timeout: 90_000 }, async () => {
   const before = student(), after = student(), context = await device(), page = await before.open(context)
   await write(page, 'begun before the correction')
   assert.ok(await until(async () => (await before.saved()).includes('begun before')))
@@ -381,6 +381,14 @@ test('somebody who had begun a homework is told which exercise was corrected, an
     assert.equal(new URL(corrected.url()).hash, '#exr-two')
     assert.match(await corrected.locator('#exr-two').innerText(), /Compute the mean\./)
     assert.equal(await corrected.locator('.nb-bar, .cm-content').count(), 0, 'the posted page can be typed on')
+    // Code that loads the data, and the data: what they run is what they began with, so they are told.
+    writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(qmd.replace('beds <- read.csv("data/beds.csv")', 'beds <- 10 * read.csv("data/beds.csv")')), 'hw/data/beds.csv': strToU8('size\n40\n60\n') }))
+    await open(page)
+    assert.deepEqual(await said(page).allInnerTexts(), [`The code at the start and the data in beds.csv were corrected on ${day}, after you started. Yours still runs the old code and data. See it as posted`])
+    await runCode(page)
+    const output = on(page).locator('#ans-exr-two .nb-output')
+    assert.ok(await until(async () => /\[1\]/.test(await output.innerText()), 45_000))
+    assert.match(await output.innerText(), /\[1\] 10\b/, 'it does not run what it says it runs')
   } finally { writeFileSync(zip, zipSync(handout)); writeFileSync(posted, html) }
 })
 
