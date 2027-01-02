@@ -28,4 +28,8 @@ await Promise.all([copy(`static/book/homework/handouts/${name}-handout.zip`, tru
     const at = beside(page, reference), text = await copy(at)
     if (text && at.endsWith('.css')) await Promise.all([...text.matchAll(/url\(["']?([^)"']+)/g)].map(match => match[1]).filter(local).map(inside => copy(beside(at, inside))))
   })])
+// R's packages, beside the script that runs it.
+const [, packages, details] = /"sharedImage":\{"dataFile":"([^"]+)","metadataFile":"([^"]+)"/.exec(html) || []
+const runtime = /src="([^"]+\/live-runtime\.js)"/.exec(html)?.[1]
+if (packages && runtime) await Promise.all([packages, details].map(file => copy(beside(beside(page, runtime), file), true)))
 console.log(`${got.size} files of ${name} in ${folder}`)
