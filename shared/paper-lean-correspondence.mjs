@@ -107,19 +107,97 @@ function scanStructure(text) {
   return { environments, headings }
 }
 
-/** The running text of a TeX target: what it says for the whole paper. What a
- * statement, a proof or any other environment says holds only there, so each is
- * blanked, as is the preamble; lists and displays stay part of the text. */
-function runningText({ text }) {
-  const without = (from, ranges) => ranges.reduce((out, [start, end]) => out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, '\0') + out.slice(end), from)
-  // Preambles first, also of a whole paper this one inputs: a \begin in a
-  // macro's definition opens nothing.
-  const body = without(text, [...text.matchAll(/\\begin\s*\{document\}/g)].map(({ index }, i, all) => {
-    const from = i && text.indexOf('\\documentclass', all[i - 1].index)
-    return [from < 0 ? index : from, index]
-  }))
-  return without(body, scanStructure(body).environments
-    .filter(env => !/^(document|itemize|enumerate|description)$/.test(env.name) && !EQUATION.test(env.name)).map(env => [env.start, env.end]))
+const blankRanges = (text, ranges) => ranges.reduce((out, [start, end]) => out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, '\0') + out.slice(end), text)
+
+const DEFINES = /\\(?:(?:re|provide)?newcommand|(?:re)?newenvironment|(?:New|Renew|Provide|Declare)Document(?:Command|Environment)|DeclareRobustCommand|DeclareMathOperator|[egx]?def)(?![A-Za-z])\*?/g
+
+/** The branches TeX doesn't print, or may not. A switch the paper declares and
+ * sets itself (`\newif\ifarxiv`, `\arxivtrue`) says which; for any other \if both
+ * are left out, and one that never closes takes the rest. `text` still has the
+ * preambles, where switches are set; `shown` has them blanked. */
+function unprintedBranches(shown, text) {
+  const ranges = [], open = [], switches = new Map()
+  const begin = /\\begin\s*\{document\}/.exec(text)?.index ?? 0
+  const live = () => open.every(f => f.value !== null && f.value !== (f.otherwise !== null)) ? true : open.some(f => f.value !== null && f.value === (f.otherwise !== null)) ? false : null
+  for (const match of text.matchAll(/\\newif\s*\\if([A-Za-z@]+)|\\(if(?!f(?![A-Za-z]))[A-Za-z@]*|else|or|fi|[A-Za-z@]+(?:true|false))(?![A-Za-z@])/g)) {
+    const [token, declared, name] = match, at = match.index
+    // A definition's own opens nothing where it stands.
+    if (at > begin && shown[at] === '\0' && !(declared || /(true|false)$/.test(name))) continue
+    if (declared) { if (!switches.has(declared)) switches.set(declared, false); continue }
+    const set = /^(.+)(true|false)$/.exec(name)
+    if (set && switches.has(set[1])) {
+      const value = set[2] === 'true', now = live()
+      // Set where it may not happen: no longer known, unless it was so already.
+      const sure = now === true && (at < begin || shown[at] !== '\0')
+      if (now !== false && switches.get(set[1]) !== value) switches.set(set[1], sure ? value : null)
+    } else if (/^if/.test(name)) {
+      open.push({ start: at, otherwise: null, value: name === 'iftrue' ? true : name === 'iffalse' ? false : switches.get(name.slice(2)) ?? null })
+    } else if (open.length && name === 'else') open.at(-1).otherwise = at
+    else if (open.length && name === 'or') open.at(-1).value = null
+    else if (open.length && name === 'fi') {
+      const { start, otherwise, value } = open.pop(), end = at + token.length
+      if (value === null) ranges.push([start, end])
+      else if (value) ranges.push([otherwise ?? at, end])
+      else ranges.push([start, otherwise ?? end])
+    }
+  }
+  if (open.length) ranges.push([open[0].start, text.length])
+  return ranges
+}
+
+/** A TeX target's text with everything blanked that isn't sure to be printed:
+ * preambles, what follows a file's \end{document} or \endinput, the unprinted
+ * side of a conditional, macro definitions, comments and verbatim. Offsets stay. */
+function printedText({ text, segments }) {
+  const ranges = []
+  // Preambles, also of a whole paper this one inputs.
+  const begins = [...text.matchAll(/\\begin\s*\{document\}/g)].map(match => match.index)
+  begins.forEach((index, i) => {
+    const from = i && text.indexOf('\\documentclass', begins[i - 1])
+    ranges.push([from < 0 ? index : from, index])
+  })
+  for (const match of text.matchAll(DEFINES)) {
+    // The name, its arguments and defaults, then the groups of the definition.
+    let at = match.index + match[0].length, groups = 0
+    for (;;) {
+      const gap = /^(?:\s|#\d?|\\[A-Za-z@]+|\\[^A-Za-z])*/.exec(text.slice(at, at + 400))[0].length
+      const group = readTexArgument(text, at + gap, '{', '}') || readTexArgument(text, at + gap, '[', ']')
+      if (!group || (/def$/.test(match[0]) && groups)) break
+      groups++
+      at = group.end
+    }
+    ranges.push([match.index, at])
+  }
+  ranges.push(...unprintedBranches(blankRanges(text, ranges), text))
+  // After the branches: an \endinput can stand inside one, before its \fi.
+  for (const { index } of text.matchAll(/\\end\s*\{document\}|\\endinput(?![A-Za-z])/g)) {
+    const here = segments.find(s => index >= s.textStart && index < s.textStart + s.length)
+    for (const s of segments) if (here && s.file === here.file && s.textStart + s.length > index) ranges.push([Math.max(index, s.textStart), s.textStart + s.length])
+  }
+  ranges.push(...scanStructure(text).environments.filter(env => /^(comment|[vV]erbatim\*?|lstlisting|minted)$/.test(env.name)).map(env => [env.start, env.end]))
+  return blankRanges(text, ranges)
+}
+
+/** The running text of printed text: what a statement, a proof or any other
+ * environment says is blanked; lists and displays stay part of it. */
+const runningText = printed => blankRanges(printed, scanStructure(printed).environments
+  .filter(env => !/^(document|itemize|enumerate|description)$/.test(env.name) && !EQUATION.test(env.name)).map(env => [env.start, env.end]))
+
+/** How many different things a Lean text says `name` of: `Bounded f` and `Bounded g` are two. */
+function leanUses(text, name) {
+  // An `open … (Bounded)` line names it and says nothing of it.
+  const code = maskLeanNonCode(text || '').replace(/^\s*(?:open|export)\b.*$/gm, ''), uses = new Set()
+  const short = name.split('.').at(-1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  for (const match of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_'])${short}(?![\\p{L}\\p{N}_'.])`, 'gu'))) {
+    let at = match.index + match[0].length, depth = 0
+    for (; at < code.length; at++) {
+      if (/[([{⦃⟨]/.test(code[at])) depth++
+      else if (/[)\]}⦄⟩]/.test(code[at]) && --depth < 0) break
+      else if (!depth && /[→,∧∨↔:;=]/.test(code[at])) break
+    }
+    uses.add(code.slice(match.index + match[0].length, at).replace(/\s+/g, ' ').trim())
+  }
+  return uses.size
 }
 
 /** Where `words` stand in `text`, whole words only and however the lines break; -1 if nowhere. */
@@ -608,7 +686,8 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     return { cites: own, ...(Object.keys(citeVia).length ? { citeVia } : {}) }
   }
   // Where the paper prints the words a Lean block quotes for a hypothesis: in
-  // the item's own statement, or in the running text of any of its TeX roots.
+  // the item's own statement, or in the running text of any of its TeX roots,
+  // where only a reader can say whether they hold for this item.
   const running = new Map()
   const printedWords = (item, words) => {
     if (item.anchor) return placeOfWords(item.words, words) < 0 ? null : { words }
@@ -616,10 +695,11 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     for (const t of [own, ...targets.filter(t => t !== own && t.format !== 'qmd')]) {
       if (!running.has(t.target)) {
         const linear = linearizeTex(t.root, t.read)
-        running.set(t.target, { linear, text: runningText(linear) })
+        const printed = printedText(linear)
+        running.set(t.target, { linear, printed, text: runningText(printed) })
       }
-      const { linear, text } = running.get(t.target)
-      if (t === own && placeOfWords(linear.text.slice(item.range.start, item.range.end), words) >= 0) return { words }
+      const { linear, printed, text } = running.get(t.target)
+      if (t === own && placeOfWords(printed.slice(item.range.start, item.range.end), words) >= 0) return { words }
       const at = placeOfWords(text, words)
       if (at >= 0) return { words, elsewhere: sourcePosition(linear, at, t.read) }
     }
@@ -636,7 +716,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const lean = leanByItem.get(k) || []
     const fields = fieldsByItem.get(k) || []
     const own = new Set(lean.flatMap(b => b.declarations))
-    const takes = new Map(), hypotheses = new Map()
+    const takes = new Map(), hypotheses = new Map(), usedIn = new Map()
     for (const block of lean) {
       // A theorem beside an assumption or definition is a result about it:
       // what it takes is not what the item takes.
@@ -649,7 +729,15 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       // definition's split covers only its type, not the statement.
       const assumed = !block.provedBy && block.qualified ? usesByCompanion.get(block.path)?.edges?.[block.qualified] : null
       const premise = decl => !assumed || assumed.includes(decl.qualified)
-      for (const decl of found.hypotheses) { if (premise(decl)) hypotheses.set(decl.name, decl); takes.set(decl.name, decl) }
+      for (const decl of found.hypotheses) {
+        takes.set(decl.name, decl)
+        if (!premise(decl)) continue
+        hypotheses.set(decl.name, decl)
+        if (!usedIn.has(decl.name)) usedIn.set(decl.name, [])
+        // A checked `-- proved by:` definition's statement only names it: its body says how often.
+        usedIn.get(decl.name).push({ quotes: (block.printedHypotheses || []).filter(h => h.name === decl.name || h.name === decl.qualified),
+          uses: Math.max(leanUses(statement, decl.name), block.provedBy ? leanUses(block.source, decl.name) : 0) })
+      }
       for (const decl of found.definitions) takes.set(decl.name, decl)
       for (const decl of leanReachesThrough(block, statement, own)) if (!takes.has(decl.name)) takes.set(decl.name, decl)
     }
@@ -671,12 +759,15 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         // "not an assumption"): shown quietly, never as an unproved assumption.
         const role = !d.prop ? 'setting' : doc && LEAN_ONLY.test(doc) ? 'convention' : 'hypothesis'
         const found = { name: d.name, role, path: d.path, line: d.line, doc }
-        // The author's quote counts only while the paper still prints it.
-        const quoted = role === 'hypothesis' ? lean.flatMap(b => b.printedHypotheses || []).filter(h => h.name === d.name || h.name === d.qualified) : []
+        // The author's quotes count only while the paper still prints them, and
+        // each for one thing the theorem says the hypothesis of.
+        const places = role === 'hypothesis' ? usedIn.get(d.name) || [] : [], quoted = places.flatMap(place => place.quotes)
         if (!quoted.length) return found
-        const printed = quoted.map(h => printedWords(item, h.words))
-        const adds = quoted.flatMap(h => h.adds ? [h.adds] : [])
-        return printed.every(Boolean) ? { ...found, role: adds.length ? 'stronger' : 'printed', printed, ...(adds.length ? { adds } : {}) } : { ...found, notPrinted: quoted.filter((h, i) => !printed[i]).map(h => h.words) }
+        const printed = quoted.map(h => printedWords(item, h.words)), adds = quoted.flatMap(h => h.adds ? [h.adds] : [])
+        if (!printed.every(Boolean)) return { ...found, notPrinted: quoted.filter((h, i) => !printed[i]).map(h => h.words) }
+        const short = places.find(place => new Set(place.quotes.map(h => h.words)).size < place.uses)
+        if (short) return { ...found, printed, unquoted: { uses: short.uses, quotes: new Set(short.quotes.map(h => h.words)).size } }
+        return { ...found, role: adds.length ? 'stronger' : printed.some(p => p.elsewhere) ? 'elsewhere' : 'printed', printed, ...(adds.length ? { adds } : {}) }
       })
     // Each under the structure that declares it, not the block's first declaration.
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: f.structure || b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))

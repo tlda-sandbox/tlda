@@ -1136,6 +1136,7 @@ const STORY = {
   unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
   stronger: ['differ', '⚠ Lean assumes more than the paper states'],
+  elsewhere: ['differ', '⚠ not in this statement; the paper says elsewhere'],
   printed: ['agree', 'the paper states it'],
   convention: ['quiet', 'a Lean convention, not an assumption'],
   viaUnused: ['quiet', "cited only via that item; Lean's statement does not name these on their own (that item's Lean may carry them)"],
@@ -1145,10 +1146,10 @@ const STORY = {
 /** What the column says of a hypothesis whose printed words the Lean quotes.
  * Markdown typesets their math, which HTML's escapes would break. */
 const quotedHtml = text => text.split(/(\$[^$]+\$)/).map((part, i) => i % 2 ? part.replace(/</g, '\\lt ').replace(/>/g, '\\gt ') : escapeHtml(part)).join('')
-const quotedPlace = ({ words, elsewhere }) => `“${words}”${elsewhere ? ` (not in this statement; ${elsewhere.file}:${elsewhere.line})` : ''}`
+const quotedPlace = ({ words, elsewhere }) => `“${words}”${elsewhere ? ` (${elsewhere.file}:${elsewhere.line})` : ''}`
 const printedNote = ({ printed }) => `the paper states it: ${printed.map(quotedPlace).join(', ')}`
 const strongerNote = ({ printed, adds }) => `${printed.map(quotedPlace).join(', ')}; Lean adds: ${adds.join('; ')}`
-const notPrintedNote = hypothesis => hypothesis?.notPrinted ? ` (the Lean quotes words the paper doesn't state here or in its running text: ${hypothesis.notPrinted.map(words => `“${words}”`).join(', ')})` : ''
+const notPrintedNote = hypothesis => hypothesis?.unquoted ? ` (Lean assumes it of ${hypothesis.unquoted.uses} things, and its quotes are for ${hypothesis.unquoted.quotes}: ${hypothesis.printed.map(quotedPlace).join(', ')})` : hypothesis?.notPrinted ? ` (the Lean quotes words the paper doesn't state here or in its running text: ${hypothesis.notPrinted.map(words => `“${words}”`).join(', ')})` : ''
 
 /**
  * The mapping story of a theorem, told under its Lean statement: one line per
@@ -1197,7 +1198,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     }
   }
   for (const h of row.lean.leanOnly.filter(item => item.role === 'hypothesis')) add(null, 'borrowed', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
-  for (const role of ['stronger', 'printed']) for (const h of row.lean.leanOnly.filter(item => item.role === role)) add(null, role, [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
+  for (const role of ['stronger', 'elsewhere', 'printed']) for (const h of row.lean.leanOnly.filter(item => item.role === role)) add(null, role, [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
   for (const h of row.lean.leanOnly.filter(item => item.role === 'convention')) add(null, 'convention', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
   if (!lines.length) return null
   const links = new Map()
@@ -1211,7 +1212,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   // Blank lines around quoted TeX let Markdown typeset its math inside the table.
   const cells = lines.map(line => {
     const [tone, base] = STORY[line.story]
-    const text = line.reason ? `≈ differs, explained: ${line.reason}` : line.story === 'printed' ? printedNote(line.hypothesis) : line.story === 'stronger' ? `${base}: ${strongerNote(line.hypothesis)}` : base + notPrintedNote(line.hypothesis)
+    const text = line.reason ? `≈ differs, explained: ${line.reason}` : line.story === 'printed' ? printedNote(line.hypothesis) : line.story === 'stronger' ? `${base}: ${strongerNote(line.hypothesis)}` : line.story === 'elsewhere' ? `${base}: ${line.hypothesis.printed.map(quotedPlace).join(', ')}` : base + notPrintedNote(line.hypothesis)
     // An item cited through another (a cited theorem's conditions, a cited
     // section's assumptions) says which.
     const through = line.key && (edges.via?.[line.key] || row.citeVia?.[line.key])
@@ -1277,8 +1278,10 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
     const label = separate ? (externalHyps.length === 1 ? 'Lean hypothesis' : 'Lean hypotheses') : '⚠ assumed in Lean, not proved'
     plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">${label}:</span> ${links}`)
   }
-  const strongerHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'stronger')
-  if (strongerHyps.length) plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">${STORY.stronger[1]}:</span> ${strongerHyps.map(item => `${placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')}, ${quotedHtml(strongerNote(item))}`).join('. ')}`)
+  for (const [role, note] of [['stronger', strongerNote], ['elsewhere', item => item.printed.map(quotedPlace).join(', ')]]) {
+    const hyps = story ? [] : lean.leanOnly.filter(item => item.role === role)
+    if (hyps.length) plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">${STORY[role][1]}:</span> ${hyps.map(item => `${placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')}, ${quotedHtml(note(item))}`).join('. ')}`)
+  }
   const printedHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'printed')
   if (printedHyps.length) plainMarks.push(`<span style="color: #6a737d;">Lean hypotheses:</span> ${printedHyps.map(item => `${placedName(defs, item, itemName(row), 'color: #6a737d; border-bottom: 1px dotted #6a737d;')}, ${quotedHtml(printedNote(item))}`).join('; ')}`)
   const conventions = story ? [] : lean.leanOnly.filter(item => item.role === 'convention')

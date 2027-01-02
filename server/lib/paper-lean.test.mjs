@@ -144,11 +144,14 @@ test('bundled structures fold inline, long Lean wraps, prefixes shorten, boilerp
   const conventionMd = paperLeanSections(conventionRecord)[0].markdown
   assert.match(conventionMd, /Lean conventions, not assumptions:.*MeasurableSelection/)
   assert.doesNotMatch(conventionMd, /assumed in Lean, not proved/)
-  // A hypothesis the paper states shows the paper's words, and where they are
-  // if this statement doesn't have them; a quote not found leaves the warning.
+  // A hypothesis the statement prints shows its words. Words from elsewhere in the
+  // paper show where they are, and keep a warning as a quote not found does.
   const said = extra => paperLeanSections({ ...richRecord, rows: richRecord.rows.map(r => r.lean?.leanOnly?.length ? { ...r, lean: { ...r.lean, leanOnly: r.lean.leanOnly.map(h => ({ ...h, ...extra })) } } : r) })[0].markdown
-  const statedMd = said({ role: 'printed', printed: [{ words: 'a < b' }, { words: 'fair draws', elsewhere: { file: 'main.tex', line: 4 } }] })
-  assert.match(statedMd, /MeasurableSelection<\/span>, the paper states it: “a &lt; b”, “fair draws” \(not in this statement; main\.tex:4\)/)
+  const statedMd = said({ role: 'printed', printed: [{ words: 'a < b' }] })
+  assert.match(statedMd, /MeasurableSelection<\/span>, the paper states it: “a &lt; b”/)
+  assert.match(said({ role: 'elsewhere', printed: [{ words: 'fair draws', elsewhere: { file: 'main.tex', line: 4 } }] }),
+    /⚠ not in this statement; the paper says elsewhere:<\/span>.*MeasurableSelection<\/span>, “fair draws” \(main\.tex:4\)/)
+  assert.match(said({ printed: [{ words: 'a < b' }], unquoted: { uses: 2, quotes: 1 } }), /assumed in Lean, not proved:.*MeasurableSelection<\/span> \(Lean assumes it of 2 things, and its quotes are for 1: “a &lt; b”\)/)
   assert.doesNotMatch(statedMd, /assumed in Lean, not proved/)
   // TeX in the words is Markdown's to typeset: no HTML escape inside it, and no tag either.
   assert.match(said({ role: 'printed', printed: [{ words: '$a<b>c$ & <i>' }] }), /“\$a\\lt b\\gt c\$ &amp; &lt;i&gt;”/)
