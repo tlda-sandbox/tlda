@@ -1670,7 +1670,8 @@ export async function mountNotebook({
   document.addEventListener('pointerdown', event => {
     if (!editorModule) void editor()
     selecting = !getSelection().isCollapsed && !event.target.closest?.('.cm-editor')
-    press = { x: event.clientX, y: event.clientY, at: event.timeStamp, touch: event.pointerType !== 'mouse' }
+    // On the screen: the page itself may be moving under the finger.
+    press = { x: event.screenX, y: event.screenY, at: event.timeStamp, touch: event.pointerType !== 'mouse' }
   }, true)
   if ('requestIdleCallback' in window) requestIdleCallback(() => { if (coarse) void editor() })
   document.addEventListener('pointerover', () => { if (!editorModule) void editor() }, { once: true })
@@ -1683,7 +1684,7 @@ export async function mountNotebook({
     if (target.closest(CONTROLS)) return
     const photo = target.closest('.nb-image > img')
     if (selecting || !getSelection().isCollapsed) return
-    if (press && event.detail && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
+    if (press && event.detail && Math.hypot(event.screenX - press.x, event.screenY - press.y) > 6) return
     // A held finger is asking for a selection, whether or not it got one.
     if (press?.touch && event.detail && event.timeStamp - press.at > 400) return
     library.close()

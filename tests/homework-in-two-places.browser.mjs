@@ -609,6 +609,17 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
   await aside(other)
   assert.ok(await until(async () => await ink(other) === 1), 'the drawing is not on the other device')
 
+  // A click just after the page was moved is a click on what is there.
+  const empty = on(other).locator('#ans-exr-one .nb-empty')
+  for (const by of [40, -40, 40, -40]) {
+    await empty.evaluate((node, deltaY) => node.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true })), by)
+    await sleep(30)
+    const { x, y } = await empty.boundingBox()
+    await other.mouse.click(x + 12, y + 30)
+    await on(other).locator('#ans-exr-one .cm-content').waitFor({ timeout: 3000 })
+    await other.keyboard.press('Escape')
+    await empty.waitFor()
+  }
   await write(other, '')
   for (let line = 0; line < 25; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
   const caret = () => on(other).locator('.cm-cursor-primary').evaluate(node => {
