@@ -1,5 +1,5 @@
 import { parseFilter, evalExpr, labelsForAgent } from '../../shared/fleet-labels.mjs'
-import { fleetRosterCategory } from '../../shared/fleet-runtime-status.mjs'
+import { agyStartLine, fleetRosterCategory } from '../../shared/fleet-runtime-status.mjs'
 import { fleetRosterStatus, summarizeFleetRosterTruth } from './fleet-roster-truth.mjs'
 import { announcePageJson } from '../../shared/pagination-announce.mjs'
 import { fleetAgentProject, fleetProjectDescendants } from '../../shared/fleet-agent-project.mjs'
@@ -14,6 +14,8 @@ const ROW_METADATA = ['shell', 'hidden', 'model', 'project', 'doc', 'cwd', 'daem
 
 export function fleetTableRow(agent) {
   const row = {}
+  const start = agyStartLine(agent)
+  if (start) row.agy_start = start
   for (const key of ROW_FIELDS) if (agent[key] != null) row[key] = agent[key]
   const metadata = {}
   for (const key of ROW_METADATA) if (agent.metadata?.[key] != null) metadata[key] = agent.metadata[key]

@@ -68,6 +68,7 @@ export function fleetTableDeadRowToAgent(row: any): any {
     human,
     labels: Array.isArray(row.labels) ? row.labels : [],
     dead: row.status === 'dead',
+    ...(row.agy_start && { agy_start: row.agy_start }),
     last_active: row.last_active || null,
     last_seen: agoMs == null ? null : new Date(Date.now() - agoMs).toISOString(),
     registered_at: null,

@@ -3610,6 +3610,28 @@ export class FleetStore {
     return result;
   }
 
+  // Both reserved shells and agents that have logged in can be waiting for
+  // the launcher. Only the server can write agy_launch.
+  getPendingAgyStarts() {
+    this._ensureAgentRegistryLoaded();
+    return this._agentRegistry.all()
+      .filter(a => !a.dead && !a.human && a.metadata?.agy_launch?.pending)
+      .map(a => ({ agentId: a.id, launch: a.metadata.agy_launch }));
+  }
+
+  // Keep an early launcher receipt separate from the resume identity until
+  // login. A terminal failure closes the wait even across another restart.
+  recordAgyStartResult({ agentId, requestId, conversationId }) {
+    const update = conversationId
+      ? "json_set(metadata, '$.agy_launch.pending.verifiedConversationId', ?)"
+      : "json_remove(metadata, '$.agy_launch.pending')";
+    const result = this.db.prepare(`UPDATE agents SET metadata = ${update}
+      WHERE id = ? AND json_extract(metadata, '$.agy_launch.pending.requestId') = ?`)
+      .run(...(conversationId ? [conversationId] : []), agentId, requestId);
+    if (result.changes) this._syncAgentRegistry(agentId);
+    return result.changes === 1;
+  }
+
   bindAgyConversation({ agentId, machine, workspaceId, operationId, conversationId }) {
     this.db.transaction(() => {
       const agent = this.getAgent(agentId);
@@ -3617,6 +3639,7 @@ export class FleetStore {
       const launch = meta?.agy_launch;
       if (!launch || agent.dead || agent.human || !meta.mintSubscriptionsWrittenAt
           || launch.operationId !== operationId || launch.machine !== machine || launch.workspaceId !== workspaceId
+          || (launch.pending && (!launch.pending.login || launch.pending.verifiedConversationId !== conversationId))
           || !matchesAgyLaunchRoute(meta, this.getAgentDaemonRoute(agentId)?.daemon_key)) {
         throw new Error(`No matching AGY workspace login for ${agentId} on ${machine}`);
       }
@@ -3624,7 +3647,7 @@ export class FleetStore {
           this.db.prepare("SELECT 1 FROM agents WHERE json_extract(metadata, '$.agy_launch.conversationId') = ?").get(conversationId)) {
         throw new Error(`Missing or conflicting AGY resume identity for ${agentId}`);
       }
-      this.db.prepare("UPDATE agents SET metadata = json_set(metadata, '$.agy_launch.conversationId', ?) WHERE id = ?")
+      this.db.prepare("UPDATE agents SET metadata = json_set(json_remove(metadata, '$.agy_launch.pending'), '$.agy_launch.conversationId', ?) WHERE id = ?")
         .run(conversationId, agentId);
     }).immediate();
     this._syncAgentRegistry(agentId);
@@ -3644,6 +3667,13 @@ export class FleetStore {
         // snapshot taken before an ownership correction cannot undo it later.
         this._setAgentDaemonRoute.run(agent.id, daemonKey);
         this.upsertAgent(agent);
+        // A mint-shell can write subscriptions and a route. Only this login
+        // transaction establishes that the workspace actually logged in.
+        const joined = current.metadata.agy_launch?.pending && this.getAgent(agent.id).metadata;
+        if (joined?.mintSubscriptionsWrittenAt && matchesAgyLaunchRoute(joined, daemonKey)) {
+          this.db.prepare("UPDATE agents SET metadata = json_set(metadata, '$.agy_launch.pending.login', json('true')) WHERE id = ?")
+            .run(agent.id);
+        }
       }).immediate();
     } catch (error) {
       // upsertAgent maintains the registry too; restore its after-image if the
@@ -3918,12 +3948,12 @@ export class FleetStore {
         agent = { ...agent, metadata };
       }
       if (agyLaunch) {
-        const { launchedBy, operationId, daemonKey, projectId, model, account } = agyLaunch;
+        const { launchedBy, operationId, daemonKey, projectId, model, account, pending } = agyLaunch;
         if (before || this.db.prepare("SELECT 1 FROM agents WHERE json_extract(metadata, '$.agy_launch.operationId') = ?").get(operationId)) {
           throw new Error('AGY launch already reserved. No second start.');
         }
         agent = { ...agent, metadata: { ...agent.metadata, launched_by: launchedBy,
-          agy_launch: { operationId, machine: agent.metadata.cloud_machine, workspaceId: agent.metadata.cloud_session_id, daemonKey, projectId, model, account } } };
+          agy_launch: { operationId, machine: agent.metadata.cloud_machine, workspaceId: agent.metadata.cloud_session_id, daemonKey, projectId, model, account, pending } } };
       }
       const hasLabels = Object.prototype.hasOwnProperty.call(agent, 'labels');
       const nextLabels = hasLabels ? this._normalizeCompleteLabels(agent.labels) : null;

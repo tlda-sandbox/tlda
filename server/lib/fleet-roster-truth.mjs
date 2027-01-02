@@ -1,5 +1,5 @@
 import { activityHealthForProjection } from '../../shared/activity-health.mjs'
-import { fleetRosterCategory, runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
+import { agyStartLine, fleetRosterCategory, runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { resolveModelAlias } from '../../shared/model-alias-history.mjs'
 
 export async function observeRosterChannelHealth(rows, readHealth, { signal } = {}) {
@@ -38,6 +38,7 @@ export function fleetRosterStatus(agent) {
 function rowForAgent(agent, now = Date.now()) {
   const lastSeenMs = agent.last_seen ? now - new Date(agent.last_seen).getTime() : null
   const runtime = agent.runtime_status || null
+  const start = agyStartLine(agent)
   return {
     id: agent.id,
     name: agentName(agent),
@@ -61,6 +62,7 @@ function rowForAgent(agent, now = Date.now()) {
     // which is free-form provenance. AGENTS.md §"Our client/server lines can
     // move": what the server sends is the thing to change.
     pending: !!agent.metadata?.shell,
+    ...(start && { agy_start: start }),
     last_seen_ago_s: lastSeenMs == null ? null : Math.round(lastSeenMs / 1000),
     model: agent.metadata?.model ? resolveModelAlias(agent.metadata.model) : null,
     inbox_status: agent.metadata?.inboxStatus || null,

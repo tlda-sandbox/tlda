@@ -5,7 +5,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import type { useAgentDirectoryFamilies } from './FleetAgentsShape'
-import { runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtime-status.mjs'
+import { agyStartLine, runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { agentPanelSortDescription, clickColumn, fleetAgentProject, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order.ts'
 import {
   fleetAgentLabelColor,
@@ -372,6 +372,7 @@ export function FleetAgentDirectoryRow({
   }
   const isNativeChild = isNativeFleetSubagent(row.agent)
   const worker = hostedWorkerLine(row.agent)
+  const agyStart = agyStartLine(row.agent)
   const webChat = webChatLine(row.agent)
   const isChildRow = isChild || isNativeChild
   const hasChildren = childCount > 0
@@ -462,6 +463,7 @@ export function FleetAgentDirectoryRow({
             formatFleetAgentActivityHealthForAgent returns '' for a human. */}
         <span
           className={`fleet-agents-col-model${row.model ? '' : ' unrecorded'}`}
+          data-agy-start={agyStart || undefined}
           title={row.human
             ? ''
             : row.model
@@ -470,6 +472,9 @@ export function FleetAgentDirectoryRow({
         >
           <span className="fleet-agents-model-text">{row.human ? '' : (row.model || '–')}</span>
           {!row.human && <FleetAgentMachineIcon machine={row.machine} />}
+          {agyStart && <span className="fleet-agents-start" title={agyStart}>
+            {agyStart === 'Starting' ? agyStart : "Can't resume"}
+          </span>}
         </span>
         <span className="fleet-directory-scroll-cell fleet-directory-scroll-blank" aria-hidden="true" />
         <span className="fleet-agents-col-seen fleet-directory-scroll-cell" title={row.agoTitle}>
@@ -483,7 +488,7 @@ export function FleetAgentDirectoryRow({
             <span>{worker.job}</span>
           </> : <>
             {webChat && <span className="fleet-agents-health">{webChat} </span>}
-            {row.dimmed && !webChat && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
+            {row.dimmed && !webChat && !agyStart && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
             {row.activityHealth && <span className="fleet-agents-health">{row.activityHealth}</span>}
             <span>{taskDesc ? taskDesc.substring(0, 50) : ''}</span>
           </>}
@@ -532,6 +537,7 @@ export function FleetAgentDirectoryRow({
               </button>
             )}
           </div>
+          {agyStart && agyStart !== 'Starting' && <div className="fleet-agents-detail-message" style={{ whiteSpace: 'normal' }}>{agyStart}</div>}
           {hibernateMessage && !row.dimmed && (
             <div className="fleet-agents-detail-message" role="status" style={{ whiteSpace: 'normal', overflowWrap: 'anywhere' }}>
               {hibernateMessage}
