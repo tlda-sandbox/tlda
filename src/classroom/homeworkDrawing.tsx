@@ -240,19 +240,28 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
     const hold = (event: PointerEvent) => {
       if (event.isPrimary) held = { touch: event.pointerType === 'touch', selected: layer.getSelectedShapeIds(), places: ink() }
     }
-    const release = () => {
+    const release = (event: PointerEvent) => {
       later()
-      if (!carrying) return
-      const [carried, id] = [carrying, pointer && answerUnder(pointer)]
-      // A finger brushing over ink nobody had selected does not take it along.
-      const brushed = held.touch && carried.some(shape => !held.selected.includes(shape)) ? held.places.filter(({ id }) => carried.includes(id)) : null
+      const picking = layer.isIn('select')
       carrying = null
+      if (!event.isPrimary || !picking) return
+      if (event.type === 'pointerup') pointer = layer.screenToPage({ x: event.clientX, y: event.clientY })
+      const id = pointer && answerUnder(pointer)
       notebookIn(book, page)?.drawing.over()
-      // Once tldraw has put it down.
+      const { touch, selected, places } = held
+      // Once tldraw has put it down. What was carried is what is somewhere else:
+      // a quick drag can be over before there was anything to see of it.
       requestAnimationFrame(() => {
-        if (brushed) { layer.store.put(brushed); return }
-        for (const shape of carried.map(shape => layer.getShape(shape))) {
-          if (!shape || !INK.has(shape.type as string)) continue
+        if (layer.isDisposed) return
+        const before = new Map(places.map(shape => [shape.id, shape]))
+        const carried = layer.getSelectedShapes().filter(shape => {
+          const was = before.get(shape.id)
+          // Only carried: made bigger or turned, it stays where it belongs.
+          return was && INK.has(shape.type as string) && was.props === shape.props && was.rotation === shape.rotation && (Math.abs(was.x - shape.x) > 0.5 || Math.abs(was.y - shape.y) > 0.5)
+        })
+        // A finger brushing over ink nobody had selected does not take it along.
+        if (touch && carried.some(shape => !selected.includes(shape.id))) { layer.store.put(carried.map(shape => before.get(shape.id)!)); return }
+        for (const shape of carried) {
           // In the same answer too: it may have been put on other words.
           if (id) putIn(shape, id, true)
           else if (inAnswer(shape)) put(shape, null)
