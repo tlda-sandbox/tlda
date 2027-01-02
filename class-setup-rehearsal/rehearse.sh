@@ -23,6 +23,11 @@ sudo ps -U $CLASS_USER -wwE -o command= | grep -q 'TLDA_CLASSROOM_PUBLICATION_MA
 sudo cp $LIB/class.conf /tmp/lib.conf.keep; sudo sed -i '' 's|^PAGES_REPO=.*|PAGES_REPO=qtm285/no-such-site|' $LIB/class.conf
 (cd / && sudo -u $CLASS_USER sh $LIB/pages.sh); grep -q 'old pages kept' $STATUS/pages.txt && sudo test -f $CLASS_ROOT/pages/current/manifest.json && ok "a failed fetch keeps the old pages" || { no "a failed fetch"; cat $STATUS/pages.txt; }
 sudo cp /tmp/lib.conf.keep $LIB/class.conf
+run_pages() { (cd / && sudo -u $CLASS_USER sh $LIB/pages.sh); }
+mkdir -p /tmp/hand && echo '{"documents":{"zz":{}}}' > /tmp/hand/manifest.json && tar -czf $DROP/pages.tar.gz -C /tmp/hand manifest.json && openssl dgst -sha256 -sign /tmp/k.pem -out $DROP/pages.sig $DROP/pages.tar.gz
+run_pages; grep -q ' ok: hand-' $STATUS/pages.txt && ok "a signed hand copy is served" || { no "hand copy"; cat $STATUS/pages.txt; }
+printf x >> $DROP/pages.tar.gz; run_pages; grep -q 'signature on the hand copy' $STATUS/pages.txt && ok "a changed hand copy is refused" || { no "a changed hand copy"; cat $STATUS/pages.txt; }
+rm $DROP/pages.tar.gz $DROP/pages.sig; run_pages; grep -Eq ' ok: [0-9a-f]{40}' $STATUS/pages.txt && ok "without it, back to the public site" || { no "back to the site"; cat $STATUS/pages.txt; }
 cp $DROP/release.tar.gz /tmp/rel.keep; cp $DROP/release.sha256 /tmp/sha.keep
 printf x >> $DROP/release.tar.gz; shasum -a 256 $DROP/release.tar.gz | awk '{print $1}' > $DROP/release.sha256
 (cd / && sudo -u $CLASS_USER sh $LIB/update.sh); grep -q 'REFUSED: the signature' $STATUS/update.txt && health && ok "a changed release is refused" || { no "a changed release was not refused"; cat $STATUS/update.txt; }
