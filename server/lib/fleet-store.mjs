@@ -7467,6 +7467,15 @@ export class FleetStore {
     return { newestUnreadId: rows[0]?.id ?? null, last };
   }
 
+  // Emails sent about these chats' mail since then. Only mail from the two days
+  // before can have had one.
+  emailNoticeCount(agentIds, since) {
+    const from = new Date(Date.parse(since) - 24 * 60 * 60 * 1000).toISOString();
+    const rows = this.db.prepare(`SELECT r.agent_id AS id, e.metadata FROM recipients r JOIN events e ON e.id = r.event_id
+      WHERE r.agent_id IN (SELECT value FROM json_each(?)) AND r.timestamp >= ? AND json_type(e.metadata, '$.email_notice') = 'object'`).all(JSON.stringify(agentIds), from);
+    return rows.map(row => JSON.parse(row.metadata).email_notice[row.id]).filter(notice => notice?.at >= since).reduce((sum, notice) => sum + notice.tries, 0);
+  }
+
   recordEmailNotice(agentId, { event_id: eventId, at, tries, state }) {
     return this.db.prepare(`UPDATE events SET metadata = json_patch(COALESCE(metadata, '{}'), ?) WHERE id = ?`)
       .run(JSON.stringify({ email_notice: { [agentId]: { at, tries, state } } }), eventId).changes === 1;

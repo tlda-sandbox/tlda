@@ -6,7 +6,7 @@ import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, o
 import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-event-webhook.mjs'
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
-import { createHostedEmailNotice } from './hosted-email-notice.mjs'
+import { createHostedEmailNotice, sendByScript } from './hosted-email-notice.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-output.mjs'
 import { leanBuildTool } from '../../shared/lean-build.mjs'
@@ -72,7 +72,7 @@ export function subscriptionSetupNotice(recipientId) {
   ].join('\n')
 }
 
-export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, sendEmail = null, log = null }) {
+export function createHostedEvents(config, { fleetStore, fleetSearchStore, environment = process.env, post = postWebhook, now = Date.now, wait = delay, onRead = () => {}, onClaim = () => {}, onTurn, onWorkers, sendChat, documents, attachmentFiles = null, queueCli, projectAgent, requestLeanBuild, studentProject, sendEmail = null, fetchScript = fetch, log = null }) {
   validateHostedEventsConfig(config)
   const bindings = new Map(), tokens = new Map(), inflight = new Map(), mutations = new Map()
   const ownAgents = async binding => {
@@ -700,19 +700,24 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   }
 
   // The address of whoever owns the chats of this connector, when email starts them.
-  const emailFor = binding => binding?.chatSession && sendEmail ? bindings.get(binding.loginRecipientId)?.chatLogin?.email : undefined
-  const emailNotice = createHostedEmailNotice({ fleetStore, send: options => sendEmail(options), readableUnread: binding => chatPolicy.countReadableUnread(binding), now, log })
+  // The limit is one for all the connector's chats.
+  const emailFor = binding => {
+    const { email: to, emailScriptFile: file, emailsPerDay } = (binding?.chatSession && bindings.get(binding.loginRecipientId)?.chatLogin) || {}
+    if (!file && !(to && sendEmail)) return null
+    return { to, file, emailsPerDay, agents: [...bindings.values()].filter(other => other.chatSession && other.loginRecipientId === binding.loginRecipientId).map(other => other.recipientId) }
+  }
+  const emailNotice = createHostedEmailNotice({ fleetStore, send: route => route.file ? sendByScript({ ...route, get: fetchScript }) : sendEmail(route), readableUnread: binding => chatPolicy.countReadableUnread(binding), now, log })
   // Mail left unread, mail that came while a chat was at work, and mail from
   // before a restart. Asks the same question a new message does.
   async function emailUnread() {
     for (const binding of [...bindings.values()]) {
-      const to = emailFor(binding)
-      if (to && await allowed(binding)) await emailNotice.notify(binding, to)
+      const route = emailFor(binding)
+      if (route && await allowed(binding)) await emailNotice.notify(binding, route)
     }
   }
   let emailTimer = null
   function startEmailSweep(intervalMs = 60_000) {
-    if (emailTimer || !sendEmail || !config.bindings.some(entry => entry.chatLogin?.email)) return
+    if (emailTimer || !config.bindings.some(entry => entry.chatLogin?.emailScriptFile || (sendEmail && entry.chatLogin?.email))) return
     let running = false
     const look = () => {
       if (running) return

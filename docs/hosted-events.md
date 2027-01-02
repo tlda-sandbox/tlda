@@ -231,6 +231,13 @@ email:
 
 On a Mac role the password is the file `config/secrets/TLDA_EMAIL_PASSWORD` (mode 600).
 
+An owner who already has a Google Apps Script web app that mails them needs no
+account on the server. Set `emailScriptFile` in place of `email`: the absolute path
+of a file (mode 600) that holds the web app's address. The server posts
+`{subject, text}` there, and the script puts `[tlda]` in front of the subject and
+answers `sent`. Such an email comes from the owner to the owner. Whoever knows the
+address can send as the script does, so keep it in that file only.
+
 The email has the subject `[tlda] <agent's name>` and the text "You have mail in
 tlda." It never carries the message, its sender or a key. The task it starts calls
 `reattach` with that name, reads `inbox`, answers with `chat` and then calls
@@ -243,6 +250,9 @@ tlda." It never carries the message, its sender or a key. The task it starts cal
 - A chat that called a tool in the last five minutes is at work and gets no email,
   since a second run would take the agent away from the first. If mail is still
   unread once it has stopped, the email goes then.
+- `emailsPerDay` (1 to 60, default 60) is the most that all chats of the connector
+  send in any 24 hours. Past it the sender's receipt says so, and the email goes when
+  there is room again.
 - Mail older than a day sends nothing, and neither does mail this chat may not read.
 - Each unread message records the email sent about it (`email_notice` in its
   metadata). Nothing else is kept, so a restart changes nothing.

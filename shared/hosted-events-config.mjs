@@ -113,8 +113,11 @@ export function validateHostedEventsConfig(config) {
       throw new Error('hostedEvents chatMessages "own" requires chatExcludedAgentsFile')
     }
     if (binding.chatLogin !== undefined) {
-      exact(binding.chatLogin, ['maxAgents', 'prefix', 'email'], 'chatLogin policy')
-      const { maxAgents, prefix, email } = binding.chatLogin
+      exact(binding.chatLogin, ['maxAgents', 'prefix', 'email', 'emailScriptFile', 'emailsPerDay'], 'chatLogin policy')
+      const { maxAgents, prefix, email, emailScriptFile, emailsPerDay } = binding.chatLogin
+      if (email !== undefined && emailScriptFile !== undefined) throw new Error('hostedEvents chatLogin takes email or emailScriptFile, not both')
+      if (emailScriptFile !== undefined && (typeof emailScriptFile !== 'string' || !emailScriptFile.startsWith('/') || /[\0\r\n]/.test(emailScriptFile))) throw new Error('hostedEvents chatLogin.emailScriptFile must be an absolute file path, never the address itself')
+      if (emailsPerDay !== undefined && ((email ?? emailScriptFile) === undefined || !Number.isInteger(emailsPerDay) || emailsPerDay < 1 || emailsPerDay > 60)) throw new Error('hostedEvents chatLogin.emailsPerDay must be 1..60 (default 60), beside email or emailScriptFile')
       if (email !== undefined && (typeof email !== 'string' || !/^[^\s@<>"(),:;]+@[^\s@<>"(),:;]+\.[^\s@<>"(),:;]+$/.test(email))) throw new Error('hostedEvents chatLogin.email must be one plain address')
       if (maxAgents !== undefined && (!Number.isInteger(maxAgents) || maxAgents < 1 || maxAgents > 1000)) throw new Error('hostedEvents chatLogin.maxAgents must be 1..1000 (default 50)')
       if (prefix !== undefined && !CHAT_LOGIN_PREFIXES.includes(prefix)) throw new Error(`hostedEvents chatLogin.prefix must be one of ${CHAT_LOGIN_PREFIXES.join(', ')}`)

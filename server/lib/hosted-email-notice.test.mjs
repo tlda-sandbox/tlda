@@ -1,12 +1,12 @@
 // A web chat that an email starts: when one is sent, when it is not, and what it says.
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { createHostedEvents } from './hosted-events.mjs'
-import { createEmailNoticeSender } from './hosted-email-notice.mjs'
+import { createEmailNoticeSender, sendByScript } from './hosted-email-notice.mjs'
 import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
 
@@ -21,14 +21,14 @@ const MINUTE = 60_000, HOUR = 60 * MINUTE
 const config = (chatLogin = {}) => ({ namespace: 'n', callbackOrigins: [], bindings: [{ recipientId: connector, hostedThreadId: 'gemini', tokenEnv: 'TOK', initializeClient: true,
   chatLogin: { prefix: 'gemini', email: OWNER, ...chatLogin }, chatMessages: 'all', chatMessagesSince: '2026-12-22T00:00:00Z', fleetRead: true, fleetChat: { mode: 'local' } }] })
 
-async function setup(t, { chatLogin, sendEmail } = {}) {
+async function setup(t, { chatLogin, sendEmail, fetchScript } = {}) {
   const store = new FleetStoreClient(join(root, randomBytes(5).toString('hex') + '.db'), { taskDoc: false })
   t.after(() => store.close())
   await store.upsertAgent({ id: 'fleet:peer', friendly_name: 'peer', dead: false, human: false })
-  const f = { store, clock: Date.now(), emails: [], warnings: [] }
+  const f = { store, clock: Date.now(), emails: [], warnings: [], fetchScript }
   f.start = async () => {
     f.service = createHostedEvents(config(chatLogin), { fleetStore: store, studentProject: () => false, environment: { TOK: token }, now: () => f.clock, log: { warn: line => f.warnings.push(line) },
-      sendEmail: sendEmail === null ? null : async email => { f.emails.push(email); await sendEmail?.() } })
+      fetchScript: f.fetchScript, sendEmail: sendEmail === null ? null : async email => { f.emails.push(email); await sendEmail?.() } })
     await f.service.rehydrate()
     f.holders = await f.service.authenticateOwner('Bearer ' + token)
   }
@@ -56,7 +56,7 @@ test('a message sends one email that names the agent and nothing else, and no se
   assert.equal(await f.service.hasRoute(id), true)
   const first = await Promise.all([f.mail(id, 'the secret plan'), f.mail(id, 'more')])
   assert.ok(first.every(result => result.ok && result.channel === 'email' && result.delivered === false))
-  assert.deepEqual(f.emails, [{ to: OWNER, agent: name }])
+  assert.deepEqual(f.emails.map(({ to, agent }) => ({ to, agent })), [{ to: OWNER, agent: name }])
   f.clock += MINUTE
   assert.equal((await f.mail(id)).status, 'already-emailed')
   await f.service.emailUnread()
@@ -147,4 +147,50 @@ test('the email itself: the agent in the subject, no message text, no way to add
   assert.deepEqual(head.split('\r\n').map(line => line.split(':')[0]), ['From', 'To', 'Subject', 'Date', 'Message-ID', 'MIME-Version', 'Content-Type'])
   assert.match(head, /^Subject: \[tlda\] chat-a Bcc: x@example\.com$/m)
   assert.deepEqual([sent[0].envelopeFrom, sent[0].to], ['agents@example.com', OWNER])
+})
+
+test('the day\'s emails are shared by all the connector\'s chats, and the receipt says when they are used', async t => {
+  const f = await setup(t, { chatLogin: { emailsPerDay: 2 } }), ids = [f.chat.recipient_id]
+  for (let i = 0; i < 2; i++) ids.push((await f.call('login')).recipient_id)
+  f.clock += 10 * MINUTE
+  const results = await Promise.all(ids.map(id => f.mail(id)))
+  assert.deepEqual(results.map(result => result.ok), [true, true, false])
+  assert.match(results[2].reason, /all 2 emails for today are used/)
+  await f.read(f.chat.session_key) // reading does not give an email back
+  await f.service.emailUnread()
+  assert.equal(f.emails.length, 2)
+  f.clock += 24 * HOUR + MINUTE
+  await f.mail(ids[2])
+  assert.equal(f.emails.length, 3)
+})
+
+const SCRIPT = 'https://script.example.com/macros/s/private-part/exec'
+const scriptFile = (text = SCRIPT + '\n', mode = 0o600) => { const file = join(root, randomBytes(4).toString('hex')); writeFileSync(file, text); chmodSync(file, mode); return file }
+test('the owner\'s own script sends it: once, without the prefix, and without naming its address anywhere', async t => {
+  const calls = []
+  const fetchScript = async (url, options) => {
+    calls.push([String(url), options.method, options.body])
+    return options.method === 'POST' ? new Response(null, { status: 302, headers: { location: 'https://answers.example.com/x' } }) : new Response('sent\n')
+  }
+  const f = await setup(t, { chatLogin: { email: undefined, emailScriptFile: scriptFile() }, sendEmail: null, fetchScript }), id = f.chat.recipient_id
+  assert.equal(await f.service.hasRoute(id), true)
+  assert.equal((await f.mail(id, 'the secret plan')).status, 'sent')
+  assert.deepEqual(calls, [[SCRIPT, 'POST', JSON.stringify({ subject: f.chat.name, text: 'You have mail in tlda.' })], ['https://answers.example.com/x', undefined, undefined]])
+})
+
+test('a script that does not confirm, and a file others can read, are failures that do not show the address', async () => {
+  const wrong = [
+    [scriptFile(), async () => new Response('no', { status: 200 }), /did not confirm the email \(HTTP 200\)/],
+    [scriptFile(), async () => { throw new TypeError(`fetch failed: ${SCRIPT}`) }, /did not answer/],
+    [scriptFile(), async () => new Response(null, { status: 302, headers: { location: 'http://plain.example.com/' } }), /did not answer/],
+    ...[scriptFile(SCRIPT, 0o644), scriptFile('http://script.example.com/'), scriptFile(''), join(root, 'missing')].map(file => [file, async () => assert.fail('nothing is sent'), /missing, or not one https address/]),
+  ]
+  for (const [file, get, expected] of wrong) await assert.rejects(sendByScript({ file, agent: 'a', get }), error => expected.test(error.message) && !`${error.stack}${error.cause}`.includes('private-part'))
+})
+
+test('the script\'s setting takes a path, never the address, and excludes the other way', () => {
+  const only = extra => config({ email: undefined, ...extra })
+  assert.doesNotThrow(() => validateHostedEventsConfig(only({ emailScriptFile: '/etc/x', emailsPerDay: 30 })))
+  assert.doesNotThrow(() => validateServerConfigTopLevel({ hostedEvents: only({ emailScriptFile: '/etc/x' }) }))
+  for (const bad of [{ emailScriptFile: SCRIPT }, { emailScriptFile: '/etc/x', email: OWNER }, { emailsPerDay: 5 }, { emailScriptFile: '/etc/x', emailsPerDay: 61 }]) assert.throws(() => validateHostedEventsConfig(only(bad)))
 })

@@ -3,6 +3,7 @@
 // says nothing else. What has been sent is recorded on the unread message it was
 // sent for, so reading the mail settles it and there is nothing else to keep.
 import { randomUUID } from 'node:crypto'
+import { lstatSync, readFileSync } from 'node:fs'
 
 export const EMAIL_AGAIN_MS = 2 * 60 * 60 * 1000
 // A chat that called within this time is at work and sees the mail for itself.
@@ -11,6 +12,8 @@ export const AT_WORK_MS = 5 * 60 * 1000
 // Turning this on, or a long outage, must not start every chat that ever left
 // something unread.
 const RECENT_MS = 24 * 60 * 60 * 1000
+const EMAILS_PER_DAY = 60
+const TEXT = 'You have mail in tlda.'
 
 // Nothing read since the last email: one more after two hours, then only for
 // mail that came after that one.
@@ -25,25 +28,58 @@ export function createEmailNoticeSender({ account, transport, now = Date.now }) 
   return ({ to, agent }) => transport.send({ envelopeFrom: account, to, raw: [
     `From: tlda <${header(account)}>`, `To: ${header(to)}`, `Subject: [tlda] ${header(agent)}`, `Date: ${new Date(now()).toUTCString()}`,
     `Message-ID: <${randomUUID()}@${header(account).split('@').pop()}>`,
-    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', 'You have mail in tlda.'].join('\r\n') })
+    'MIME-Version: 1.0', 'Content-Type: text/plain; charset=utf-8', '', TEXT].join('\r\n') })
+}
+
+// A web app in the owner's own Google account that mails its owner, so the email
+// comes from them to them. It puts [tlda] in front of the subject itself. Its
+// address is all it takes to use it: it is read from its file for each email, and
+// no error carries it.
+export async function sendByScript({ file, agent, get = fetch }) {
+  let url
+  try {
+    const stat = lstatSync(file)
+    if (!stat.isFile() || (stat.mode & 0o077)) throw new Error()
+    url = new URL(readFileSync(file, 'utf8').trim())
+    if (url.protocol !== 'https:' || url.username || url.password) throw new Error()
+  } catch { throw new Error('the file with the sender\'s address is missing, or not one https address in a file only the server\'s user can read') }
+  let reply, text
+  try {
+    const signal = AbortSignal.timeout(30_000)
+    reply = await get(url, { method: 'POST', redirect: 'manual', signal, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ subject: header(agent), text: TEXT }) })
+    // Google gives a script's answer at a second address.
+    if ([301, 302, 303].includes(reply.status)) {
+      const next = new URL(reply.headers.get('location'), url)
+      if (next.protocol !== 'https:') throw new Error()
+      reply = await get(next, { redirect: 'error', signal })
+    }
+    text = (await reply.text()).slice(0, 256).trim()
+  } catch { throw new Error('the owner\'s mail script did not answer') }
+  if (reply.status !== 200 || text !== 'sent') throw new Error(`the owner's mail script did not confirm the email (HTTP ${reply.status})`)
 }
 
 export function createHostedEmailNotice({ fleetStore, send, readableUnread, now = Date.now, log = console }) {
   const sending = new Map(), seen = new Map()
-  async function consider(binding, to) {
+  // One at a time, so that two agents cannot both take the day's last email.
+  let turn = Promise.resolve()
+  async function consider(binding, route) {
     const id = binding.recipientId
     if (now() - (seen.get(id) ?? -Infinity) < AT_WORK_MS) return { ok: true, status: 'chat-at-work' }
     const mail = await fleetStore.emailNoticeState(id, new Date(now() - RECENT_MS).toISOString())
     if (!emailDue(mail, now())) return { ok: true, status: mail.last ? 'already-emailed' : 'no-unread-mail' }
     // Mail the chat may not read would start a run that finds nothing.
     if (!await readableUnread(binding)) return { ok: false, reason: 'no-mail-this-chat-can-read' }
+    const limit = route.emailsPerDay ?? EMAILS_PER_DAY
+    if (await fleetStore.emailNoticeCount(route.agents, new Date(now() - RECENT_MS).toISOString()) >= limit) {
+      return { ok: false, status: 'daily-limit', reason: `all ${limit} emails for today are used; the next one goes when a day has passed since an earlier one` }
+    }
     const agent = (await fleetStore.getAgent(id))?.friendly_name || id
     const { last } = mail, again = last?.tries === 1
     const notice = { event_id: again ? last.event_id : mail.newestUnreadId, at: new Date(now()).toISOString(), tries: again ? 2 : 1 }
     // Recorded first: a server that stops here leaves one email unsent for two
     // hours, never one sent twice.
     await fleetStore.recordEmailNotice(id, { ...notice, state: 'sending' })
-    try { await send({ to, agent }) } catch (error) {
+    try { await send({ ...route, agent }) } catch (error) {
       await fleetStore.recordEmailNotice(id, { ...notice, state: 'failed' })
       log?.warn?.(`[hosted-email] the email for ${id} was not sent: ${error?.message || error}`)
       return { ok: false, status: 'failed', reason: `the email was not sent: ${error?.message || error}` }
@@ -54,9 +90,12 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
   return {
     atWork: id => { seen.set(id, now()) },
     // Messages that arrive together share one email.
-    notify(binding, to) {
+    notify(binding, route) {
       const id = binding.recipientId
-      if (!sending.has(id)) sending.set(id, consider(binding, to).finally(() => sending.delete(id)))
+      if (!sending.has(id)) {
+        turn = turn.then(() => consider(binding, route), () => consider(binding, route))
+        sending.set(id, turn.finally(() => sending.delete(id)))
+      }
       return sending.get(id).then(result => ({ delivered: false, channel: 'email', reason: null, ...result }))
     },
   }
