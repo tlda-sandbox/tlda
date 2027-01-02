@@ -276,6 +276,12 @@ has not logged in, that the day's emails are used up, or that it took its mail a
 then made no call for ten minutes without acknowledging it. The times are
 kept on the agent (`web_chat_emailed`, `web_chat_called_at`).
 
+Each email starts a new chat, which knows nothing of the last one. So `reattach` also
+returns the agent's open tasks, and the last ten messages with each of up to three
+people whose mail is waiting, within about 24,000 characters, the newest first to be
+kept. They are records that the chat could read with `tasks` and `thread` anyway. The
+new mail is not among them; it is in `inbox`.
+
 **A tool added for these chats can stop every run.** Gemini asks its owner to allow
 each tool the first time, also in a run that an email started, and nobody is there to
 answer. tlda cannot see the question. So tell the owner the names first, and have them

@@ -843,7 +843,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     if (!moved.recipientId) return refusal(`Nothing was changed. This connector has no living chat agent "${args.agent}". ${moved.names.length ? `It has: ${moved.names.join(', ')}.` : 'It has none.'}`)
     const chat = chatBinding(entry, moved.recipientId, digest(sessionKey))
     bindings.set(chat.recipientId, chat)
-    return loggedIn(chat, sessionKey, true)
+    // The old key is gone already, so a failure here must not cost the new one.
+    const resume = await fleetReader.resume(chat).catch(error => {
+      log?.warn?.(`[hosted-events] what ${chat.recipientId} was doing could not be read: ${error?.message || error}`)
+      return { note: 'Your open tasks and earlier messages could not be read just now. Use tasks and thread.' }
+    })
+    return loggedIn(chat, sessionKey, true, resume)
   }
   // Mail this chat may not read does not end the wait, and says nothing. Only a
   // change in the plain count is worth asking the policy about again.
@@ -857,14 +862,14 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       await wait(Math.min(INBOX_LOOK_MS, until - now()))
     }
   }
-  async function loggedIn(chat, sessionKey, resumed) {
+  async function loggedIn(chat, sessionKey, resumed, extra = null) {
     await chatCalled(chat)
     const agent = await fleetStore.getAgent(chat.recipientId)
     // How long a start takes, for telling people.
     const started = agent?.metadata?.web_chat
     if (started && !started.first_login_at) await fleetStore.updateAgentMeta(chat.recipientId, { web_chat: { ...started, first_login_at: new Date(now()).toISOString() } })
     const value = { recipient_id: chat.recipientId, name: agent?.friendly_name ?? null, session_key: sessionKey, resumed,
-      unread_count: await chatPolicy.countReadableUnread(chat) }
+      unread_count: await chatPolicy.countReadableUnread(chat), ...extra }
     return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false }
   }
   async function toolResultBody(binding, name, args, { fingerprint, chatRefused } = {}) {

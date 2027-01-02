@@ -175,7 +175,9 @@ test('reattach moves one agent and its mail to a new key and ends the old one', 
   const a = await f.login({ name: 'lost' }), b = await f.login({ name: 'bystander' })
   await f.mail(a.recipient_id, 'waiting')
   refused(await f.call('reattach', { agent: 'peer' }), /no living chat agent "peer".*lost/)
-  const moved = (await f.call('reattach', { agent: 'lost' })).structuredContent
+  // This fixture has no history worker: the chat still gets its agent, and is told.
+  const { note, ...moved } = (await f.call('reattach', { agent: 'lost' })).structuredContent
+  assert.match(note, /could not be read just now/)
   assert.deepEqual({ ...moved, session_key: null }, { ...a, session_key: null, resumed: true, unread_count: 1 })
   assert.notEqual(moved.session_key, a.session_key)
   refused(await f.call('inbox', { session_key: a.session_key }), /moved to another chat/)

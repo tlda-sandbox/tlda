@@ -25,6 +25,7 @@ const OWN_THREAD_TOOL = {
 }
 const keys = new Map(HOSTED_FLEET_READ_TOOLS.map(tool => [tool.name, Object.keys(tool.inputSchema.properties)]))
 const WINDOW = 24000, PREVIEW = 1600
+const RESUME_TASKS = 5, RESUME_PEOPLE = 3, RESUME_MESSAGES = 10
 function invalid(message) { throw Object.assign(new Error(message), { code: -32602, status: 400 }) }
 const tooOld = binding => `This chat reads only what was said from ${binding.chatMessagesSince} on`
 function metadata(value) { return typeof value === 'string' ? JSON.parse(value) : value || {} }
@@ -149,7 +150,38 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
         agent_id: event.agent_id, task_id: event.task_id, ...preview(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false })),
         detail: { message_id: event.id } })) }
   }
-  return { tool, tools: binding => {
+  // What a chat that starts afresh needs to go on: its open tasks, and the last
+  // messages with each person whose mail waits for it. The same records it could
+  // read with `tasks` and `thread`; the waiting mail itself stays in `inbox`.
+  async function resume(binding) {
+    if (!hostedFleetReadAllowed(binding) || policy.mode(binding) === 'none') return null
+    let room = WINDOW
+    const take = (text, most) => {
+      const whole = String(text || ''), kept = whole.slice(0, Math.max(0, Math.min(most, room)))
+      room -= kept.length
+      return { text: kept, ...(kept.length < whole.length ? { text_truncated: true } : {}) }
+    }
+    const tasks = (await fleetStore.getActiveTasksByAgentLimited(binding.recipientId, RESUME_TASKS))
+      .filter(task => !beforeChatMessagesSince(binding, task.delegated_at))
+      .map(task => ({ id: task.id, delegated_by: task.delegated_by, delegated_at: task.delegated_at, status: task.status,
+        ...take([task.description, task.message !== task.description && task.message, ...(task.success_criteria || []).map(line => `- ${line}`)].filter(Boolean).join('\n'), WINDOW / 2 / RESUME_TASKS) }))
+    const { messages: unread } = await policy.readInbox(binding, { limit: 100, view: 'recent' })
+    const people = [...new Set(unread.map(row => row.from).reverse())].filter(id => id && id !== binding.recipientId).slice(0, RESUME_PEOPLE)
+    const waiting = new Set(unread.map(row => row.id)), types = ['chat', 'amend', 'delegate', 'report']
+    const rows = people.length ? await historyWorker().getFleetEventsPage({ agent: binding.recipientId, limit: 101, types,
+      _requestContext: { source: 'hosted-fleet', tool: 'reattach', agent: binding.recipientId, limit: 101, types } }) : []
+    const kept = new Map(people.map(id => [id, []]))
+    // Newest first, so what does not fit is the oldest.
+    for (const event of rows) {
+      const person = people.find(id => event.from === id || (event.from === binding.recipientId && event.recipients.includes(id)))
+      if (!person || waiting.has(event.id) || room <= 0 || kept.get(person).length >= RESUME_MESSAGES || !await policy.mayReadEvent(binding, event)) continue
+      kept.get(person).unshift({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from, ...noted(event),
+        ...take(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false }), WINDOW / 4) })
+    }
+    return { open_tasks: tasks, earlier_messages: people.map(id => ({ with: id, messages: kept.get(id) })).filter(row => row.messages.length),
+      note: 'New mail is in inbox. A text marked text_truncated is complete in thread({message_id}) or tasks({task_id}), and older messages are in thread({agent_id}).' }
+  }
+  return { tool, resume, tools: binding => {
     if (!hostedFleetReadAllowed(binding)) return []
     const mode = policy.mode(binding)
     if (mode === 'none') return []

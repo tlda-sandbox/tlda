@@ -28,7 +28,7 @@ async function setup(t, { chatLogin, sendEmail, fetchScript } = {}) {
   await store.upsertAgent({ id: 'fleet:peer', friendly_name: 'peer', dead: false, human: false })
   const f = { store, clock: Date.now(), emails: [], warnings: [], fetchScript }
   f.start = async () => {
-    f.service = createHostedEvents(config(chatLogin), { fleetStore: store, studentProject: () => false, environment: { TOK: token }, now: () => f.clock, log: { warn: line => f.warnings.push(line) },
+    f.service = createHostedEvents(config(chatLogin), { fleetStore: store, fleetSearchStore: store, studentProject: () => false, environment: { TOK: token }, now: () => f.clock, log: { warn: line => f.warnings.push(line) },
       fetchScript: f.fetchScript, sendEmail: sendEmail === null ? null : async email => { f.emails.push(email); await sendEmail?.() } })
     await f.service.rehydrate()
     f.holders = await f.service.authenticateOwner('Bearer ' + token)
@@ -354,4 +354,33 @@ test('the day\'s emails used up shows on the row, and starting one needs a conne
   await assert.rejects(off.service.startWebChat({ model: 'gemini-web', name: 'x' }), /^Error: refused: no connector here can start gemini-web/)
   const full = await setup(t, { chatLogin: { maxAgents: 1 } })
   await assert.rejects(full.service.startWebChat({ model: 'gemini-web', name: 'x' }), /refused: 1 of these chats/)
+})
+
+test('a run that takes an agent over gets its open tasks and the last messages with whoever waits', async t => {
+  const f = await setup(t), { agent_id: id } = await f.service.startWebChat({ model: 'gemini-web', name: 'reader', launchedBy: 'fleet:peer' })
+  await f.store.upsertAgent({ id: 'fleet:other', friendly_name: 'other', dead: false, human: false })
+  const say = async (from, to, text, { unread = false, at = f.clock, type = 'chat' } = {}) => Number((await f.store.insertEventRecord({ type, from, to, text, timestamp: new Date(at).toISOString(), unread }, { notify: false })).id)
+  await f.store.upsertTask({ id: 'task-1', agent: id, description: 'Read the proof', message: 'Look at step 3. ' + 'x'.repeat(5000), delegated_by: 'fleet:peer', delegated_at: new Date(f.clock).toISOString(), status: 'pending', success_criteria: ['every step checked'] })
+  await f.store.upsertTask({ id: 'task-old', agent: id, description: 'Too old to show', delegated_by: 'fleet:peer', delegated_at: '2026-12-01T00:00:00Z', status: 'pending' })
+  await say('fleet:peer', id, 'from before its date', { at: Date.parse('2026-12-01T00:00:00Z') })
+  for (let i = 1; i <= 12; i++) await say(i % 2 ? 'fleet:peer' : id, i % 2 ? id : 'fleet:peer', `turn ${i}`)
+  await say('fleet:other', id, 'somebody who is not waiting')
+  const waiting = await say('fleet:peer', id, 'the new question', { unread: true })
+  const back = await f.call('reattach', { agent: 'reader' })
+  assert.equal(back.unread_count, 1)
+  assert.deepEqual(back.open_tasks.map(task => task.id), ['task-1'])
+  assert.match(back.open_tasks[0].text, /^Read the proof\nLook at step 3/); assert.equal(back.open_tasks[0].text_truncated, true)
+  assert.deepEqual(back.earlier_messages.map(row => row.with), ['fleet:peer'])
+  const [{ messages }] = back.earlier_messages
+  assert.equal(messages.length, 10)
+  assert.match(messages[0].text, /turn 3$/); assert.match(messages.at(-1).text, /turn 12$/)
+  assert.ok(messages.some(message => message.from === id), 'its own side of the conversation too')
+  assert.ok(!messages.some(message => message.id === waiting), 'new mail stays in inbox')
+  assert.doesNotMatch(JSON.stringify(back), /from before its date|Too old|not waiting/)
+  // Long messages: the newest stay, and the whole answer stays small.
+  for (let i = 0; i < 10; i++) await say(id, 'fleet:peer', `long ${i} ` + 'y'.repeat(20_000))
+  const long = await f.call('reattach', { agent: 'reader' }), rows = long.earlier_messages[0].messages
+  assert.match(rows.at(-1).text, /long 9/); assert.equal(rows.at(-1).text_truncated, true)
+  assert.ok(JSON.stringify(long).length < 30_000)
+  assert.equal((await f.call('login', { session_key: long.session_key })).open_tasks, undefined)
 })

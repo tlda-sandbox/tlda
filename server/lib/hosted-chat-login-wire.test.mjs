@@ -198,6 +198,7 @@ test('a message to a web chat that email starts sends one email from the real se
     assert.doesNotMatch(mails[1], /proof|closely/)
     const reader = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'reattach', { agent: 'reader' })
     assert.equal(reader.recipient_id, made.agent_id); assert.equal(reader.unread_count, 1)
+    assert.deepEqual(reader.open_tasks.map(task => [task.id, task.text]), [[made.task_id, 'Read the proof\nRead it closely.']])
     assert.equal((await launch({ name: 'reader' })).assigned_name, 'reader-jr', 'a taken name rotates')
     await arrived(2) // no job yet, so nothing to start it for
     await assert.rejects(launch({ name: 'two words' }), /refused: a name here is one word/)
