@@ -815,8 +815,26 @@ export function fleetDaemonEnvironmentNames(values) {
     .sort()
 }
 
+const saidUnknown = new Set()
+
+// Every program reads daemon.yaml to find its server, and an agent's tools keep
+// running from the release the agent was started with. A setting added since
+// then must not stop them: they say so once and go on. The daemon, and whatever
+// writes the file, read it through validateDaemonConfigTopLevel and refuse.
+export function withoutUnknownDaemonSettings(root) {
+  if (!isRecord(root)) return root
+  const unknown = Object.keys(root).filter(key => !DAEMON_CONFIG_TOP_LEVEL_KEYS.includes(key))
+  if (!unknown.length) return root
+  const names = unknown.join(', ')
+  if (!saidUnknown.has(names)) {
+    saidUnknown.add(names)
+    process.stderr.write(`tlda config: this release does not know ${names} in daemon.yaml, and goes on without\n`)
+  }
+  return Object.fromEntries(Object.entries(root).filter(([key]) => !unknown.includes(key)))
+}
+
 export function resolveStrictEnvironmentAuthority(root, envName = null) {
-  const config = validateDaemonConfigTopLevel(root, 'daemon config')
+  const config = validateDaemonConfigTopLevel(withoutUnknownDaemonSettings(root), 'daemon config')
   if (envName !== null && typeof envName !== 'string') {
     throw new TypeError('tlda config: environment name override must be a string')
   }

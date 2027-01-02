@@ -111,7 +111,7 @@ import { getActiveEnvName, getRereadNotice } from '../shared/config.mjs';
 import { formatModelOptionWarnings, listModels as listSpawnModels, normalizeSpawnModelKwargs } from '../agent-launch/models.mjs';
 import {
   defaultDaemonConfigPath,
-  readDaemonConfig,
+  readDaemonConfigLeniently,
   withDaemonModelAliases,
 } from '../agent-launch/permission-ledger.mjs';
 import { classifyLaunder } from '../agent-runtime/launder-classifier.mjs';
@@ -700,7 +700,7 @@ let _spawnModelCatalog = null;
 let _spawnModelCatalogAt = 0;
 async function getSpawnModelCatalog({ maxAgeMs = 60_000 } = {}) {
   if (_spawnModelCatalog && Date.now() - _spawnModelCatalogAt < maxAgeMs) return _spawnModelCatalog;
-  const daemonConfig = readDaemonConfig(defaultDaemonConfigPath(CONFIG_DIR));
+  const daemonConfig = readDaemonConfigLeniently(defaultDaemonConfigPath(CONFIG_DIR));
   const data = listSpawnModels(withDaemonModelAliases({}, daemonConfig));
   _spawnModelCatalog = data;
   _spawnModelCatalogAt = Date.now();
@@ -794,7 +794,7 @@ const cloudUnsupported = mint => Object.keys(mint).filter(key => !['machine', 'm
 
 function configuredSpawnProfileNames() {
   try {
-    const daemonConfig = readDaemonConfig(defaultDaemonConfigPath(CONFIG_DIR));
+    const daemonConfig = readDaemonConfigLeniently(defaultDaemonConfigPath(CONFIG_DIR));
     const profiles = daemonConfig?.profiles && typeof daemonConfig.profiles === 'object' && !Array.isArray(daemonConfig.profiles)
       ? daemonConfig.profiles
       : {};
@@ -823,7 +823,7 @@ async function validateSpawnRequest(opts = {}) {
   const catalog = await getSpawnModelCatalog();
   const result = validateSpawnModelSelection({ model, kind }, catalog);
   if (!result.ok) return { error: result.error, warnings: [] };
-  const daemonConfig = readDaemonConfig();
+  const daemonConfig = readDaemonConfigLeniently();
   const config = withDaemonModelAliases({}, daemonConfig);
   try {
     const normalized = normalizeSpawnModelKwargs({ model, ...spawnModelOptionsFromArgs(opts) }, { config });
