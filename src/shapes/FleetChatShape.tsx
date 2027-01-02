@@ -141,7 +141,7 @@ import { CANONICAL_REFERENCE_SOURCE, canonicalEventReference, parseCanonicalEven
 import { autoDereferenceChatHtml, findReferencedAgent, loadCommitReferencePreview, loadDocumentLinkPreview, loadFileReferencePreview, loadGuidanceSkillNames, loadProjectLinkPreview, loadRangeReferencePreview, loadReferencePreview, loadTaskReferencePreview, parseFileReference, projectLinkTarget, referenceTimeHtml, renderLinkDestinationPreview, renderReferencePreview, slidePreviewTarget } from '../fleet/reference-preview.mjs'
 import { loadPaperItemPreview } from '../fleet/paper-item-preview'
 import { paperItemHref } from '../../shared/paper-item-link.mjs'
-import { isTerminalAvailableForAgent, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
+import { isTerminalAvailableForAgent, recipientIds, visibleChatEvents } from '../fleet/fleet-chat-visibility.mjs'
 import type { Suggestion } from '../fleet-data-adapter'
 import { useUsageLimitStatus } from './FleetUsageLimitNotice'
 import { usageLimitedTarget } from '../fleet/usage-limited-target'
@@ -249,7 +249,7 @@ import {
   type UnreadRailMode,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
-import { inboxDmLabel, isUnreadForMe } from '../fleet/inbox-threads'
+import { inboxDmLabel, inboxThreadBuckets, isUnreadForMe } from '../fleet/inbox-threads'
 import { FleetSearchResultsView } from './FleetSearchResultsView'
 import './fleet-chat.css'
 import { installPenCorrectionConsumer } from '../tools/PenTool/penCorrectionConsumer'
@@ -3380,6 +3380,54 @@ function SemanticChatOperationView({
   )
 }
 
+// Virtual rows mount well outside the window. Only acknowledge the start
+// of a message that has reached the foreground, even for a page-tall reply.
+function watchChatRead(row: HTMLElement, reader: string, eventId: number) {
+  let frame = 0
+  let intersecting = false
+  function check() {
+    frame = 0
+    if (!intersecting || !row.isConnected || row.closest('[inert]') || getHumanId() !== reader ||
+        document.visibilityState !== 'visible' || !document.hasFocus()) return
+    const line = row.querySelector('.chat-line') ?? row
+    const rect = line.getBoundingClientRect()
+    const x = rect.left + rect.width / 2
+    const y = rect.top + Math.min(10, rect.height / 2)
+    // Intersection alone includes a row underneath an open task or menu.
+    if (!row.contains(document.elementFromPoint(x, y))) return
+    stop()
+    fleetDurable('mark-event-read', { event_id: eventId, agent: reader }).catch((error: unknown) => {
+      log.warn('chat', 'read receipt failed', { eventId, reader, error: String(error) })
+    })
+  }
+  function schedule() {
+    if (intersecting && !frame) frame = requestAnimationFrame(check)
+  }
+  const observer = new IntersectionObserver(entries => {
+    intersecting = entries[entries.length - 1].isIntersecting
+    schedule()
+  })
+  observer.observe(row)
+  // Scrolling to the start of a long message or uncovering the chat
+  // needn't change whether the row intersects the viewport.
+  document.addEventListener('scroll', schedule, true)
+  document.addEventListener('visibilitychange', schedule)
+  document.addEventListener('click', schedule, true)
+  document.addEventListener('keyup', schedule, true)
+  window.addEventListener('focus', schedule)
+  function stop() {
+    intersecting = false
+    observer.disconnect()
+    cancelAnimationFrame(frame)
+    document.removeEventListener('scroll', schedule, true)
+    document.removeEventListener('visibilitychange', schedule)
+    document.removeEventListener('click', schedule, true)
+    document.removeEventListener('keyup', schedule, true)
+    window.removeEventListener('focus', schedule)
+  }
+  return stop
+}
+
 // --- Virtual chat message row ---
 // Defined outside FleetChatInner so React.memo comparisons are stable.
 // Receives raw rendered HTML from renderChatLine/renderActivityGroup and a
@@ -3388,6 +3436,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   html,
   postProcess,
   itemKey,
+  reader,
   expandedRowsRef,
   semanticRenderCtx,
   currentProject,
@@ -3399,6 +3448,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   html: string
   postProcess: (html: string) => string
   itemKey: string
+  reader?: string
   expandedRowsRef: React.RefObject<Set<string>>
   semanticRenderCtx: any
   currentProject?: string
@@ -3418,6 +3468,9 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   // render left the rewritten folds unwired, so they would not open.
   const innerHtml = useMemo(() => ({ __html: processed }), [processed])
   const divRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (reader && divRef.current) return watchChatRead(divRef.current, reader, Number(itemKey))
+  }, [reader, itemKey])
   const reportedActivityIdsRef = useRef<Set<string>>(new Set())
   // Replacing a row's HTML must not briefly empty an unchanged nested card.
   // The list measures that transient height and moves the reader mid-fold.
@@ -3627,7 +3680,7 @@ export const ChatMessageRow = memo(function ChatMessageRow({
   return (
     <div ref={divRef} data-item-key={itemKey} onClick={toggleThreadMiddle} dangerouslySetInnerHTML={innerHtml} />
   )
-}, (prev, next) => prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.activityAutoFoldSeconds === next.activityAutoFoldSeconds && prev.editor === next.editor)
+}, (prev, next) => prev.reader === next.reader && prev.html === next.html && prev.postProcess === next.postProcess && prev.itemKey === next.itemKey && prev.expandedRowsRef === next.expandedRowsRef && prev.currentProject === next.currentProject && prev.semanticRenderCtx === next.semanticRenderCtx && prev.hostShapeId === next.hostShapeId && prev.semanticOperationPageSize === next.semanticOperationPageSize && prev.activityAutoFoldSeconds === next.activityAutoFoldSeconds && prev.editor === next.editor)
 
 /**
  * A yank's outcome, as a toast: the markdown that went to the clipboard, or why
@@ -4311,9 +4364,10 @@ function FleetChatInner({
   }, [chatLogEl, editor])
 
   // Unread-per-sender for the rail (and the quiet single static dot on the
-  // Conversational top-left thread-picker icon), read from the shared to-me
+  // Conversational top-left thread-picker icon), read from the shared chat
   // buffer only when either is active.
   const watchOtherUnread = showUnreadRail || roomy
+  const frontInbox = useContext(FrontInboxContext)
   const railMe = railIdentity.name || railIdentity.id || ''
   const railEvents = useFleetEvents(
     watchOtherUnread ? unreadRailFilter(railMe) : null,
@@ -4324,12 +4378,17 @@ function FleetChatInner({
     const humanId = getHumanId()
     const counts: Record<string, number> = {}
     if (!watchOtherUnread || !humanId) return counts
+    if (roomy) {
+      const fresh = frontInbox?.newByPartner ?? inboxThreadBuckets(railEvents, id => typeof id === 'string' ? id : null, humanId).newByPartner
+      for (const sender of fresh) counts[sender] = 1
+      return counts
+    }
     for (const event of railEvents) {
-      if (event.type !== 'chat' || !isUnreadForMe(event, humanId) || !event.from) continue
+      if (event.type !== 'chat' || !recipientIds(event).includes(humanId) || !isUnreadForMe(event, humanId) || !event.from) continue
       counts[event.from] = (counts[event.from] || 0) + 1
     }
     return counts
-  }, [watchOtherUnread, railEvents])
+  }, [watchOtherUnread, railEvents, roomy, frontInbox?.newByPartner])
 
   const displayedUnreadSenderIds = useMemo(() => {
     const humanId = getHumanId()
@@ -4426,6 +4485,7 @@ function FleetChatInner({
   // status row is a real measured item so the anchored list remains the scroll
   // authority when status/suggestions change height.
   type RawItem = {
+    reader?: string
     key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean
     turn?: boolean; afterGap?: boolean; own?: boolean; answer?: boolean; thinking?: string; choices?: Suggestion[]
   }
@@ -4803,6 +4863,9 @@ function FleetChatInner({
         }
         if (html) {
           const item: RawItem = { key: itemKey, html }
+          if (!hasHistoryClock && ctx.viewerIsHuman && ctx.viewerId && m.type === 'chat' &&
+              m._dbId && m.from !== ctx.viewerId && recipientIds(m).includes(ctx.viewerId) &&
+              isUnreadForMe(m, ctx.viewerId)) item.reader = ctx.viewerId
           if (roomy) {
             item.own = m.from === ctx.viewerId
             item.answer = !!m._isText
@@ -7739,12 +7802,11 @@ function FleetChatInner({
     const set = new Set<string>()
     for (const [senderId, count] of Object.entries(unreadRailCounts)) {
       if (count <= 0) continue
-      if (effectiveDisplayedUnreadSenderIds.has(senderId)) continue
       if (activeConversationalParticipantIds.has(senderId)) continue
       set.add(senderId)
     }
     return set
-  }, [unreadRailCounts, effectiveDisplayedUnreadSenderIds, activeConversationalParticipantIds])
+  }, [unreadRailCounts, activeConversationalParticipantIds])
 
   const [convAddMenuOpen, setConvAddMenuOpen] = useState(false)
   const convAddMenuRef = useRef<HTMLDivElement>(null)
@@ -9140,7 +9202,7 @@ function FleetChatInner({
           {(roomyFocus || showUnreadRail) && (
             <FleetUnreadAgentRail
               unreadCounts={unreadRailCounts}
-              displayedUnreadSenderIds={effectiveDisplayedUnreadSenderIds}
+              displayedUnreadSenderIds={roomy ? activeConversationalParticipantIds : effectiveDisplayedUnreadSenderIds}
               chatAgent={moveTarget}
               startDrag={startUnreadRailDrag}
               onSelectAgent={roomyFocus ? selectConversationalAgent : moveChatToAgent}
@@ -9266,6 +9328,7 @@ function FleetChatInner({
                     html={item.html || ''}
                     postProcess={postProcess}
                     itemKey={String(item.key)}
+                    reader={item.reader}
                     expandedRowsRef={expandedRowsRef}
                     semanticRenderCtx={ctx}
                     currentProject={doc?.projectName}
@@ -9900,16 +9963,17 @@ function unreadRailBufferKey(me: string) {
 }
 
 function unreadRailFilter(me: string): [string, string][][] | null {
-  return me ? [[['to', me]]] : null
+  return me ? [[['to', me]], [['from', me]]] : null
 }
 
 const sharedUnreadRailSubs = new Map<string, { refs: number; dispose: () => void }>()
 
 function useUnreadRailSubscription(enabled: boolean) {
   const identity = useFleetIdentity()
+  const roomy = useSyncExternalStore(subscribePref, getChatLook) === 'roomy'
   const me = identity.name || identity.id || ''
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled && !roomy) return
     const dnf = unreadRailFilter(me)
     if (!dnf) return
     const bufferKey = unreadRailBufferKey(me)
@@ -9934,7 +9998,7 @@ function useUnreadRailSubscription(enabled: boolean) {
         current.dispose()
       }
     }
-  }, [me, enabled])
+  }, [me, enabled, roomy])
 }
 
 /**

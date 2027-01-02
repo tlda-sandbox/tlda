@@ -6,7 +6,7 @@ export type InboxPicker = {
   current?: string | null
   query: string
   pick: (name: string, id: string) => void
-  renderThread?: (row: FleetAgentDirectoryRowModel, preview: string, unread: boolean, open: () => void) => ReactNode
+  renderThread?: (row: FleetAgentDirectoryRowModel, preview: string, open: () => void) => ReactNode
 }
 
 // The front page has one chat. Its existing people button is also the way
@@ -16,5 +16,6 @@ export const FrontInboxContext = createContext<{
   ready: boolean
   taskOpen: boolean
   partners: Set<string>
+  newByPartner: ReadonlySet<string>
   list: (picker: InboxPicker) => ReactNode
 } | null>(null)

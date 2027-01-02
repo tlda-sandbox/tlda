@@ -35,6 +35,10 @@ export function convertChatEvent(e) {
     toNames: Array.isArray(e.toNames) ? e.toNames : null,
     toNamesNow: Array.isArray(e.toNamesNow) ? e.toNamesNow : null,
   }
+  // Delivery can include observers. Preserve the actual audience, including
+  // an explicitly empty list, for both rendering and read receipts.
+  const addressed = e.addressed_to ?? e.metadata?.addressed_to
+  if (Array.isArray(addressed)) msg.addressed_to = addressed
   const tempId = e._tempId || e.metadata?.client_temp_id
   if (tempId) msg._tempId = tempId
   if (type === 'delegate') {

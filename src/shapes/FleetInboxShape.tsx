@@ -24,7 +24,7 @@ import type { LabelRegionInfo } from '../docLinks'
 import { useToasts } from './shapeToasts'
 import { fleetInboxProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { fleetParticipantResolver } from '../fleet/participant-resolver'
-import { inboxDmLabel, inboxThreadBuckets, isUnreadForMe, olderHistoryUnloaded } from '../fleet/inbox-threads'
+import { inboxDmLabel, inboxThreadBuckets, olderHistoryUnloaded } from '../fleet/inbox-threads'
 // @ts-ignore — vanilla JS module
 import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate, settleFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
@@ -431,9 +431,9 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   }, [agents])
 
   // Group chat messages into per-correspondent threads.
-  const threads = useMemo<Thread[]>(() => {
-    if (!myId) return []
-    const { byPartner, unreadByPartner } = inboxThreadBuckets(events, resolveParticipant, myId)
+  const { threads, newByPartner } = useMemo(() => {
+    if (!myId) return { threads: [], newByPartner: new Set<string>() }
+    const { byPartner, unreadByPartner, newByPartner } = inboxThreadBuckets(events, resolveParticipant, myId)
     const out: Thread[] = []
     for (const [partnerId, msgs] of byPartner) {
       msgs.sort((a, b) => ((a.timestamp || '') < (b.timestamp || '') ? -1 : 1))
@@ -450,7 +450,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
     }
     // Newest thread on top (inbox order).
     out.sort((a, b) => (a.lastTs < b.lastTs ? 1 : -1))
-    return out
+    return { threads: out, newByPartner }
   }, [events, myId, describeCorrespondent, resolveParticipant])
 
   const visibleThreads = threads
@@ -534,17 +534,6 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
     addToast({ title: message, severity: 'error' })
   }, [addToast])
 
-  const markThreadRead = useCallback((t: Thread) => {
-    const unread = t.messages.filter(
-      (e: any) => (Array.isArray(e.recipients) ? e.recipients : [])
-        .some((id: string) => resolveParticipant(id) === myId) &&
-        isUnreadForMe(e, myId!) && (e._dbId || e.id),
-    )
-    for (const e of unread) {
-      fleetDurable('mark-event-read', { event_id: e._dbId || e.id, agent: myId }).catch(() => {})
-    }
-  }, [myId, resolveParticipant])
-
   const [markingAllRead, setMarkingAllRead] = useState(false)
   const [clearedOlderUnreads, setClearedOlderUnreads] = useState(false)
   useEffect(() => {
@@ -575,8 +564,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
 
   const openThread = useCallback((t: Thread) => {
     setOpenPartner(t.partnerId)
-    markThreadRead(t)
-  }, [setOpenPartner, markThreadRead])
+  }, [setOpenPartner])
 
   // The opened conversation queries its own history, including when its partner
   // is outside the initial inbox page.
@@ -685,7 +673,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
       onCaptureNote={captureNote}
       threads={visibleThreads}
       notes={visibleDocNotes}
-      onOpen={picker ? t => { markThreadRead(t); picker.pick(t.dmLabel, t.partnerId) } : openThread}
+      onOpen={picker ? t => picker.pick(t.dmLabel, t.partnerId) : openThread}
       onOpenMarkdownTag={openInboxMarkdownTag}
       onOpenItem={setOpenItemKey}
       onStartDrag={startDrag}
@@ -822,6 +810,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   return <>
     <FrontInboxContext.Provider value={{
       ready,
+      newByPartner,
       projects: index.projects, taskOpen: !!activeItem, list,
       partners: new Set(visibleThreads.map(thread => thread.partnerId)),
     }}>
@@ -1060,7 +1049,7 @@ function InboxList(props: InboxListProps) {
   const renderThread = (t: Thread) => {
     if (picker?.renderThread) {
       const row = initial!.rows.get(t.partnerId)!
-      return <div key={t.partnerId}>{picker.renderThread(row, t.preview, !!t.unread, () => onOpen(t))}</div>
+      return <div key={t.partnerId}>{picker.renderThread(row, t.preview, () => onOpen(t))}</div>
     }
     return <MessageRow key={t.partnerId} t={picker ? { ...t, markdownTag: undefined } : t}
       onOpen={onOpen} onOpenMarkdownTag={onOpenMarkdownTag} onStartDrag={onStartDrag} />
