@@ -48,7 +48,7 @@ test('its row says where it is, from the start to a stop', async t => {
   const { agent_id: id } = await f.start('reader')
   const row = await f.store.getAgent(id)
   assert.equal(row.friendly_name, 'reader'); assert.equal(row.metadata.model, 'carbon')
-  assert.equal(await f.line(id), 'Your first message starts it')
+  assert.equal(await f.line(id), null, 'a new one is an ordinary row')
   await f.start('other', 'helium')
   assert.deepEqual((await f.service.webChats()).map(chat => [chat.name, chat.model]).sort(), [['other', 'helium'], ['reader', 'carbon']], 'the bot is told the model')
   await assert.rejects(f.start('third', 'opus'), /refused: google has carbon, neon, helium, not opus/)

@@ -17,7 +17,7 @@ const clock = at => new Date(at).toLocaleTimeString('en-US', { hour: 'numeric', 
 
 // Null when there is nothing to say: the chat is at work, or has no mail waiting.
 export function webChatLine(agent, now = Date.now()) {
-  const { web_chat: chat, web_chat_called_at: calledAt, web_chat_unread_since: since, web_chat_mail_taken: taken } = agent?.metadata || {}
+  const { web_chat_called_at: calledAt, web_chat_unread_since: since, web_chat_mail_taken: taken } = agent?.metadata || {}
   if (agent?.dead || !agent?.id?.startsWith('fleet:gemini-')) return null
   const called = Date.parse(calledAt) || 0
   if (taken) {
@@ -28,5 +28,5 @@ export function webChatLine(agent, now = Date.now()) {
     if (now - Date.parse(since) >= WEB_CHAT_START_MS) return `Unread since ${clock(since)}, and it hasn't started. ${MAY_ASK}`
     return calledAt ? `Unread since ${clock(since)}` : 'Starting, takes about ten minutes'
   }
-  return chat && !calledAt && !since ? 'Your first message starts it' : null
+  return null
 }

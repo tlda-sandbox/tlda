@@ -225,7 +225,7 @@ Nothing in tlda can start a chat on a web account. Gemini can start one when an 
 arrives, so a bot outside tlda emails the chat's owner. tlda says what it knows:
 
 - The fleet socket's `web-chats` request returns, for each living chat that logged in
-  through a `chatLogin`: `agent_id`, `name`, `connector`, `unread` (the ids and times of
+  through a `chatLogin`: `agent_id`, `name`, `connector`, `model`, `unread` (the ids and times of
   the unread messages it may read), `called_at` (its last call, noted at most once a
   minute), and `mail_taken` (when it last fetched mail, and which of it is not
   acknowledged yet). No text. Only a bot may ask.
@@ -237,10 +237,13 @@ without a call.
 
 #### Starting one from tlda
 
-A connector with `prefix: gemini` is offered as one more model of the machine
-`cloud`: "Gemini on the web" in the start form, `gemini-web` in
-`delegate({ mint: { machine: "cloud", model: "gemini-web", name }, ... })`. tlda makes
-the agent at once, with its name, inbox and task. The name is one word, and a taken one
+With a connector that has `prefix: gemini`, agents can be started on `google`, a place
+like any machine, with the models `carbon`, `neon` and `helium`:
+`delegate({ mint: { machine: "google", model: "neon", name }, ... })`, or the same in
+the start form. tlda can't set the model of such a chat. It keeps the one that was
+chosen on the agent and tells it to the bot, and the owner has one task in Gemini for
+each model. An agent without one counts as `carbon`. tlda makes the agent at once, with
+its name, inbox and task. The name is one word, and a taken one
 gets a variant. Whatever starts the chat tells it that name, and the chat calls
 `reattach` with it, reads `inbox`, answers with `chat` and then calls `ack_inbox`.
 
