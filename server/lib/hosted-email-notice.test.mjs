@@ -239,7 +239,7 @@ test('a chat that took its mail is writing until it acknowledges it, however qui
   await f.start()
   f.clock += 40 * MINUTE
   assert.equal((await f.mail(id, 'one more')).status, 'chat-at-work')
-  const again = await f.call('inbox', { session_key: key })
+  const again = await f.call('inbox', { session_key: key, limit: 1 }) // the restart ended the first receipt
   await f.call('ack_inbox', { session_key: key, fetched_receipt: again.fetched_receipt, event_ids: messages.map(message => message.id) })
   assert.equal(f.emails.length, 1); assert.ok(fetched_receipt)
   f.clock += 6 * MINUTE; await f.service.emailUnread()
@@ -270,6 +270,7 @@ test('acknowledging a part, or nothing, leaves it writing about the rest', async
   await f.mail(id, 'a'); await f.mail(id, 'b')
   const { messages: [a, b], fetched_receipt } = await f.call('inbox', { session_key: key })
   const ack = event_ids => f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids })
+  await f.call('inbox', { session_key: key, limit: 1 }) // a smaller look forgets nothing
   await ack([a.id]); await ack([])
   f.clock += 28 * MINUTE; await f.service.emailUnread()
   assert.equal(f.emails.length, 1)

@@ -100,7 +100,10 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
   }
   return {
     atWork: id => { seen.set(id, now()) },
-    tookMail: (id, ids) => fleetStore.updateAgentMeta(id, { hosted_mail_taken: { at: new Date(now()).toISOString(), ids } }),
+    async tookMail(id, ids) {
+      const before = (await fleetStore.getAgent(id))?.metadata?.hosted_mail_taken?.ids || []
+      await fleetStore.updateAgentMeta(id, { hosted_mail_taken: { at: new Date(now()).toISOString(), ids: [...new Set([...before, ...ids])] } })
+    },
     // It is done once nothing it took is left unread. Until then an
     // acknowledgment is a sign of work, and its time starts again.
     async acknowledged(id) {
