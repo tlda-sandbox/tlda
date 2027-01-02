@@ -195,6 +195,11 @@ on resume, the saved conversation ID in that same CLI session.
 A new worker's first turn only logs in. Fleet needs that turn to end before it
 can save the conversation ID, so it allows ten minutes for the workspace to
 start and log in, then wakes the worker for any work already sent.
+If the server restarts during a launch, it continues waiting on the original
+mailbox until the original deadline. It never sends a second start. A Fleet
+login and a verified launcher reply from the selected account are both
+required. If the launch ends without a verified conversation, the Agents
+row says that Fleet can't resume it. The provider may still have a worker.
 The first wake for a message is one attempt. While that message stays unread,
 Fleet asks for another turn after 1, 2, 4 and 8 minutes and then every 15, one
 turn for everything waiting (`server/lib/agy-follow-up.mjs`). These retries carry

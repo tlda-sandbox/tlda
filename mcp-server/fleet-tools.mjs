@@ -7448,7 +7448,7 @@ If it should remain open: call \`report(summary="...")\` with the current eviden
         const status = a.pending ? 'pending' : a.status;
         const channel = a.channel_health?.symptom;
         const channelText = channel ? `channel: ${channel === 'no-channel' ? 'no reader' : channel}${a.channel_health.observed_at ? ` (observed ${a.channel_health.observed_at})` : ''}` : '';
-        const row = { name: a.name, status, seen, inbox: a.inbox_status || '', delivery: a.delivery_channel || '', model: a.model || '', act: [health || act, channelText].filter(Boolean).join('; ') };
+        const row = { name: a.name, status, seen, inbox: a.inbox_status || '', delivery: a.delivery_channel || '', model: a.model || '', act: [a.agy_start, health || act, channelText].filter(Boolean).join('; ') };
         return Object.fromEntries(Object.entries(row).map(([key, value]) => [key, oneLine(value)]));
       };
       const f = rows.map(fmt);

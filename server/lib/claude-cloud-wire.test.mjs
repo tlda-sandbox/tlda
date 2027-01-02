@@ -1252,7 +1252,7 @@ test('a hosted-adapter recipient reads a chatted file through its attachment too
   } finally { await d.cleanup() }
 })
 
-test('AGY keeps one launch waiter through a daemon disconnect, up to its deadline or a server restart', { timeout: 180000, ...NEED_NATS }, async () => {
+test('AGY keeps one launch waiter through a daemon disconnect and server restart until the original deadline', { timeout: 180000, ...NEED_NATS }, async () => {
   // Let the first launch outlast a real heartbeat timeout. Accelerate the
   // deadline test, which is the third fresh-start request in this process.
   const d = await deployment({ withBroker: true, preload: `
@@ -1336,6 +1336,15 @@ test('AGY keeps one launch waiter through a daemon disconnect, up to its deadlin
   }
 
   const mailbox = async ({ mailbox_id }) => rpc('mint-mailbox', { mailbox_id })
+  async function rosterLine({ agent_id }) {
+    const response = await fetch(d.base + '/api/fleet-table?filter=' + encodeURIComponent(agent_id),
+      { headers: { authorization: 'Bearer ' + d.env.TLDA_TOKEN_RW } })
+    assert.equal(response.status, 200)
+    const row = (await response.json()).agents.find(agent => agent.id === agent_id)
+    assert.ok(row)
+    assert.ok(!JSON.stringify(row).includes(projectId))
+    return row.agy_start
+  }
   const reservation = ({ agent_id }) => d.seed(store => store.getAgent(agent_id))
   const verified = conversationId => ({ state: 'started', verified: true, projectId, conversationId })
   const reply = (socket, { request }, result) => socket.send({ type: 'rpc-reply', id: request.id,
@@ -1390,6 +1399,7 @@ test('AGY keeps one launch waiter through a daemon disconnect, up to its deadlin
     }, 'unconfirmed receipt verdict')
     assert.match(unconfirmed.reason, /provider-turn-unconfirmed/)
     assert.equal((await reservation(unknown)).metadata.agy_launch.conversationId, undefined)
+    assert.match(await rosterLine(unknown), /can't resume/i)
     assert.equal(requests.length, 2)
 
     const timeout = await launch('timeout-worker')
@@ -1404,20 +1414,50 @@ test('AGY keeps one launch waiter through a daemon disconnect, up to its deadlin
     assert.equal(requests.length, 3)
 
     const restart = await launch('restart-worker')
+    const loggedIn = await launch('login-first')
+    await login(loggedIn)
+    const confirmed = await launch('launcher-first')
+    const beforeId = randomUUID()
+    reply(daemon, confirmed, verified(beforeId))
+    await until(async () => (await reservation(confirmed)).metadata.agy_launch.pending?.verifiedConversationId === beforeId,
+      'launcher proof before login')
     await disconnect(daemon)
-    assert.equal((await mailbox(restart)).status, 'pending')
+    const original = await mailbox(restart)
+    assert.equal(original.status, 'pending')
     await d.stop()
+    await d.seed(store => store.insertEventRecord({ type: 'chat', from: caller, to: restart.agent_id,
+      text: 'Work waiting at login', unread: true, metadata: {}, timestamp: new Date().toISOString() }, { notify: false }))
     await startServer()
     daemon = await connect()
+    assert.equal((await mailbox(restart)).deadline_at, original.deadline_at)
+    assert.equal((await mailbox(confirmed)).status, 'pending')
+    assert.equal((await reservation(confirmed)).metadata.agy_launch.conversationId, undefined)
     await login(restart)
-    reply(daemon, restart, verified(randomUUID()))
-    await until(() => d.log().includes(`rpc-reply ${restart.request.id} acked with no caller waiting`), 'reply after server restart')
-    assert.equal((await mailbox(restart)).status, 'unknown')
-    assert.equal((await reservation(restart)).metadata.agy_launch.conversationId, undefined)
+    assert.equal(await rosterLine(restart), 'Starting')
+    const wrong = await connect('wrong-launcher')
+    reply(wrong, restart, verified(randomUUID()))
+    await until(() => d.log().includes(`ignored start reply ${restart.request.id} from wrong-launcher:cloud-wire`), 'wrong launcher after restart')
+    assert.equal((await mailbox(restart)).status, 'pending')
+    const afterId = randomUUID(), loginId = randomUUID()
+    reply(daemon, restart, verified(afterId))
+    reply(daemon, loggedIn, verified(loginId))
+    await login(confirmed)
+    for (const [worker, id] of [[restart, afterId], [loggedIn, loginId], [confirmed, beforeId]]) {
+      await until(async () => (await mailbox(worker)).status === 'completed', `completion of ${worker.name}`)
+      const launch = (await reservation(worker)).metadata.agy_launch
+      assert.equal(launch.conversationId, id)
+      assert.equal(launch.pending, undefined)
+    }
+    const resume = await until(() => requests.find(r => r.conversationId === afterId), 'one inbox turn after restart')
+    assert.equal(resume.workspaceId, restart.request.workspaceId)
+    reply(daemon, { request: resume }, verified(afterId))
+    assert.equal(await rosterLine(restart), undefined)
+    assert.match(await rosterLine(unknown), /can't resume/i)
     const replay = await rpc('cloud-launch', { machine, name: restart.name, operation_id: restart.operation_id })
     assert.equal(replay.mailbox_id, restart.mailbox_id)
     await assert.rejects(rpc('cloud-launch', { machine, name: restart.name, operation_id: randomUUID() }), /unavailable|already reserved/)
-    assert.equal(requests.length, 4, 'restart did not reissue the pending launch')
+    assert.equal(requests.filter(r => !r.conversationId).length, 6, 'no launch replay')
+    assert.equal(requests.length, 7, 'only one inbox turn')
 
     const limited = await launch('limited-worker')
     reply(daemon, limited, { state: 'refused', reason: 'daily-limit', refusedAt: '2027-01-01T01:20:26.122Z' })
@@ -1427,7 +1467,7 @@ test('AGY keeps one launch waiter through a daemon disconnect, up to its deadlin
     }, 'daily limit in the fresh launch mailbox')
     assert.match(refused.error, /Google's daily limit, back at 3 a\.m\. EST on January 1/)
     assert.ok((await reservation(limited)).dead)
-    assert.equal(requests.length, 5)
+    assert.equal(requests.length, 8)
   } catch (error) {
     error.message += '\nDisposable unified-server log:\n' + d.log()
     throw error

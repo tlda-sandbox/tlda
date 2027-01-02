@@ -156,6 +156,7 @@ export function createDaemonRpcSender({
     if (entry) {
       entry.machine_id = targetMachine
       entry.env_name = envName
+      if (opts.receiptSaved) entry.receiptSaved = opts.receiptSaved
     }
     return promise
   }

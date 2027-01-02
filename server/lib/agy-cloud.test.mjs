@@ -270,11 +270,53 @@ test('pending reservation survives login and binds only with independent launche
   assert.notEqual(calls[2][3].requestId, calls[1][3].requestId)
 })
 
+test('a restored AGY waiter keeps its launcher, account and remaining time. A failed wait stays closed', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  for (const scenario of ['wrong account', 'moved', 'disabled', 'expired', 'last second', 'retired']) {
+    const machines = machinesFor({ ...named, accounts: { ...named.accounts } })
+    const { launch, store, login, calls } = setup(t, () => new Promise(() => {}), machines)
+    const { agent_id: id, mailbox_id: box } = await launch({ ...args, machine: selected })
+    login(id)
+    const { requestId } = calls[0][3]
+    if (scenario === 'moved') machines[machine].launch.accounts[account] = other
+    if (scenario === 'disabled') machines[machine].launch.accounts[account] = { ...config, enabled: false }
+    if (scenario === 'retired') store.markDead(id)
+    t.mock.timers.tick(scenario === 'expired' ? 660_000 : 659_000)
+    const mailboxes = new MailboxLibrarian(), pending = new Map()
+    const restored = createAgyCloudLaunch({ fleetStore: store, mailboxes, spawns: new SpawnLibrarian(),
+      start: () => assert.fail('a restart must not start another worker'), report: () => {} })
+    await restored.restore(pending, machines)
+    if (scenario === 'retired') {
+      assert.equal(pending.size, 0)
+      assert.equal(mailboxes.get(box), undefined)
+      continue
+    }
+    if (scenario === 'wrong account' || scenario === 'last second') {
+      const entry = pending.get(requestId)
+      assert.equal(entry.machine_id + ':' + entry.env_name, daemonKey)
+      assert.equal(mailboxes.get(box).status, 'pending')
+      if (scenario === 'wrong account') entry.resolve({ ...started, account: named.defaultAccount })
+      else {
+        t.mock.timers.tick(999)
+        assert.equal(pending.size, 1)
+        t.mock.timers.tick(1)
+      }
+      await entry.receiptSaved
+    }
+    await tick()
+    assert.equal(pending.size, 0)
+    assert.equal(mailboxes.get(box).status, 'indeterminate', scenario)
+    assert.equal(store.getAgent(id).metadata.agy_launch.conversationId, undefined)
+    assert.deepEqual(store.getPendingAgyStarts(), [])
+    assert.equal(calls.length, 1)
+  }
+})
+
 test('a new launch is waited for past ten minutes, a resume for five', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const proof = Promise.withResolvers()
   const store = {}, waits = [], bound = []
-  Object.assign(store, { bindAgyConversation: async row => { bound.push(row) }, getInboxDeliveriesLimited: async () => [] })
+  Object.assign(store, { recordAgyStartResult: async () => true, bindAgyConversation: async row => { bound.push(row) }, getInboxDeliveriesLimited: async () => [] })
   const start = agyProcessStart((_daemon, _op, _params, { timeoutMs }) => { waits.push(timeoutMs); return proof.promise })
   const spawns = new SpawnLibrarian({ loginDeadlineMs: 60_000 })
   const mailboxes = new MailboxLibrarian()

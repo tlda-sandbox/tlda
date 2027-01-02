@@ -23,6 +23,8 @@ export interface MailboxLibrarianOptions {
 }
 
 export interface StartMailboxInput<TMeta extends Record<string, unknown> = Record<string, unknown>> {
+  id?: string
+  startedAt?: number
   kind: string
   ownerId: string
   timeoutMs?: number
@@ -31,7 +33,7 @@ export interface StartMailboxInput<TMeta extends Record<string, unknown> = Recor
 
 const DEFAULT_TIMEOUT_MS = 5 * 60_000
 
-function defaultMailboxId() {
+export function defaultMailboxId() {
   const rand = globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
   return `mailbox:${String(rand).slice(0, 12)}`
 }
@@ -54,10 +56,11 @@ export class MailboxLibrarian {
   }
 
   start<TMeta extends Record<string, unknown> = Record<string, unknown>>(input: StartMailboxInput<TMeta>): MailboxEntry<TMeta> {
-    const startedAt = this.now()
+    const now = this.now()
+    const startedAt = input.startedAt ?? now
     const timeoutMs = input.timeoutMs ?? DEFAULT_TIMEOUT_MS
     const entry: MailboxEntry<TMeta> = {
-      id: this.idGenerator(),
+      id: input.id ?? this.idGenerator(),
       kind: input.kind,
       ownerId: input.ownerId,
       status: 'pending',
@@ -65,6 +68,7 @@ export class MailboxLibrarian {
       deadlineAt: timeoutMs > 0 ? startedAt + timeoutMs : undefined,
       meta: (input.meta || {}) as TMeta,
     }
+    if (input.id && this.entries.get(entry.id)) throw new Error(`Mailbox ${entry.id} already exists`)
     this.entries.upsert(entry)
     if (timeoutMs > 0) {
       const timer = this.setTimer(() => {
@@ -77,7 +81,7 @@ export class MailboxLibrarian {
         this.entries.upsert(expired)
         this.timers.delete(entry.id)
         this.onExpire?.(expired)
-      }, timeoutMs)
+      }, Math.max(0, startedAt + timeoutMs - now))
       this.timers.set(entry.id, timer)
     }
     return entry

@@ -49,6 +49,17 @@ test('a login after the deadline still completes the spawn: the deadline only no
   assert.deepEqual(late, ['fleet:muse'])
 })
 
+test('restoring during the late login window preserves only the remaining time', async () => {
+  const c = clock()
+  c.advance(359_000)
+  const librarian = new SpawnLibrarian({ loginDeadlineMs: 60_000, ...c })
+  const wait = librarian.awaitLogin({ id: 'fleet:late', name: 'late', startedAt: 0 })
+  c.advance(999)
+  assert.equal(await settled(wait), 'pending')
+  c.advance(1)
+  assert.deepEqual(await settled(wait), { ok: false, reason: 'login-timeout' })
+})
+
 test('a login before the deadline completes without a notice', async () => {
   const c = clock()
   const librarian = new SpawnLibrarian({ loginDeadlineMs: 60_000, ...c })

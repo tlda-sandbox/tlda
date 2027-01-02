@@ -1,4 +1,5 @@
 import ts from 'typescript'
+import { agyStartLine } from '../../shared/fleet-runtime-status.mjs'
 import { heldOrder } from './held-order.ts'
 import { clickColumn, normalizeAgentsView, type AgentPanelSortKeys } from './fleet-agent-panel-order.ts'
 import { fleetAgentMachineIconKind, fleetAgentModelLabel, fleetAgentModelCatalogOrder, orderFleetAgentDirectory, toFleetAgentDirectoryRow } from './FleetAgentDirectoryModel.ts'
@@ -93,6 +94,7 @@ equal(fleetAgentMachineIconKind(''), '', 'no machine, no glyph')
 const {
   chatFilterAgentRows,
   displayParentAgentId,
+  fleetTableDeadRowToAgent,
   isPersistentBotAgent,
   isUnsupportedAgentAccountsError,
   orderChatFilterAgentRows,
@@ -101,6 +103,18 @@ const {
   projectFleetAgentDirectoryContext,
   projectFleetAgentDirectoryFolding,
 } = await import('./FleetAgentDirectoryModel.ts')
+
+test('the directory shows an unconfirmed AGY launch on the full row and the filtered row', () => {
+  const full = { id: 'fleet:launch', metadata: { agy_launch: {} } }
+  const line = agyStartLine(full)
+  assert.match(line, /can't resume/i)
+  const filtered = fleetTableDeadRowToAgent({ id: full.id, status: 'unknown', agy_start: line })
+  assert.equal(agyStartLine(toFleetAgentDirectoryRow(filtered).agent), line)
+  assert.equal(agyStartLine({ ...full, dead: true }), null)
+  assert.equal(agyStartLine({ metadata: { agy_launch: { pending: {} } } }), 'Starting')
+  assert.equal(agyStartLine({ metadata: { agy_launch: { conversationId: 'verified' } } }), null)
+  assert.equal(agyStartLine({ metadata: { kind: 'agy' } }), null)
+})
 
 const parentAgent = {
   id: 'fleet:parent-1',

@@ -4815,9 +4815,14 @@ let daemonBrokerLink = null
 const cloudJoin = createCloudJoin({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, readSession: createCloudSessionReader() })
 const _cloudLaunchInflight = new Map()
 const cloudTitle = createCloudTitle({ cloudJoin, fleetStore })
-const cloudLaunch = createCloudLaunch({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, fireRoutine: createRoutineFire(), cloudJoin, formatCollisions: formatNameCollisions,
-  launchAgy: createAgyCloudLaunch({ cloudJoin, fleetStore, start: startAgy, mailboxes: mailboxLibrarian, spawns: spawnLibrarian,
-    report: deliverSpawnMailboxCompletion, failShell: failServerMintShell, notify: (id, source) => cloudMachineWake.notify(id, source) }) })
+const launchAgy = createAgyCloudLaunch({ cloudJoin, fleetStore, start: startAgy, mailboxes: mailboxLibrarian, spawns: spawnLibrarian,
+  report: deliverSpawnMailboxCompletion, failShell: failServerMintShell, notify: (id, source) => cloudMachineWake.notify(id, source),
+  changed: id => broadcastState(id),
+  // Both proofs can predate this boot. Give the original launcher a chance to
+  // reconnect before the ordinary inbox dispatch reports it offline.
+  waitForLauncher: key => waitForDaemonReady(key, DAEMON_RPC_RECONNECT_GRACE_MS).catch(() => {}) })
+const cloudLaunch = createCloudLaunch({ machines: serverRuntimeConfig.cloudMachines || {}, fleetStore, fireRoutine: createRoutineFire(), cloudJoin,
+  formatCollisions: formatNameCollisions, launchAgy })
 const watchCloudLaunch = createCloudLaunchWatch({
   machines: serverRuntimeConfig.cloudMachines || {},
   readSessionState: createCloudSessionStateReader(),
@@ -14879,6 +14884,7 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     }
     if (msg.error) entry.reject(rpcReplyError(msg))
     else entry.resolve(msg.result)
+    if (entry.receiptSaved) await entry.receiptSaved
     return
   }
 
@@ -15106,6 +15112,9 @@ process.on('unhandledRejection', (err) => {
 traceStartupPhaseSync('migrate-project-parts', () => migrateAllProjectParts(PROJECTS_DIR))
 
 await traceStartupPhase('recover-build-publications', () => recoverBuildPublications())
+
+await launchAgy.restore(pendingRpcs, serverRuntimeConfig.cloudMachines || {})
+  .catch(error => console.error(`[agy] could not restore pending starts: ${error.message}`))
 
 markStartupPhase('listen', 'start')
 server.listen(PORT, HOST, () => {
