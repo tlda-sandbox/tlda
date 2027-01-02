@@ -5,6 +5,7 @@ import {
   getIndicesBetween,
   react,
   sortByIndex,
+  unsafe__withoutCapture,
 } from 'tldraw'
 import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box, TLCamera } from 'tldraw'
 import { initialCameraBounds, liveCameraBounds } from './loaders/pageLayout'
@@ -786,11 +787,12 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
         const pageId = editor.getCurrentPageId()
         if (pageId === open) return
         open = pageId
+        // At once, as a handle that is still followed comes along to the page that opens.
+        unsafe__withoutCapture(() => leaveBesidePaper(editor))
         const paper = papers.find(paper => pageOf(paper.pages[0]) === pageId)
         queueMicrotask(() => {
           if (editor.isDisposed || open !== pageId) return
           if (paper) watchBesidePaper(editor, paper.parts, paper.pages, document.name, onOwner, handleKey(paper.pages[0]))
-          else leaveBesidePaper(editor)
         })
       })
       shownPaper.set(editor, stop)

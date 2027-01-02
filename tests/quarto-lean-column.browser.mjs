@@ -142,7 +142,8 @@ test('in a project with several chapters, each has its own Lean beside it', { ti
   // What every page of the canvas has, by the chapter on it: its sections, and the handles to drag them by.
   const all = () => tab.evaluate(() => {
     const records = window.__tldraw_editor__.store.allRecords().filter(({ typeName }) => typeName === 'shape'), on = {}
-    for (const { parentId, props } of records) { const name = /\/(\w+)\.html/.exec(props.url || '')?.[1]; if (name && !props.url.includes('-paper-lean/')) on[parentId] = name }
+    // The app puts a copy of every other page far off on the first one, too.
+    for (const { id, parentId, props } of records) if (/^shape:chapters-page-\d+$/.test(id)) on[parentId] = /\/(\w+)\.html/.exec(props.url)[1]
     const count = Object.fromEntries(Object.values(on).sort().map(name => [name, [0, 0]]))
     for (const { id, parentId, props } of records) {
       if (/-paper-lean\//.test(props.url || '')) count[on[parentId]][0]++
