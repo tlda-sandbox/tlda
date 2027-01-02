@@ -2074,6 +2074,11 @@ export function MessageList<T extends MessageListItem>({
           wheelWindowMs: ANCHORED_WHEEL_ATTRIBUTION_MS,
           continuationMs: ANCHORED_MOMENTUM_CONTINUATION_MS,
         })) {
+          if (lastReboundAtRef.current === null || now - lastReboundAtRef.current >= ANCHORED_MOMENTUM_CONTINUATION_MS) {
+            emitChatScrollDetector('bottom-rebound-held', {
+              from: prevSensorTop, to: nextSensorTop, nativeMax, wheelAgeMs: lastWheelRef.current ? now - lastWheelRef.current.at : null,
+            })
+          }
           lastReboundAtRef.current = now
           syncSlice()
           syncSensorExtent()
@@ -2172,7 +2177,7 @@ export function MessageList<T extends MessageListItem>({
       syncSensorExtent()
     }
     if (atSensorEdge(nextSensorTop)) recenterSensor(el)
-  }, [initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, recenterWhenPaused, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
+  }, [emitChatScrollDetector, initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, recenterWhenPaused, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null

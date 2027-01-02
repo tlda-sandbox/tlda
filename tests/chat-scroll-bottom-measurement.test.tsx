@@ -35,7 +35,7 @@ const ROW_H = 100
 const INITIAL_STATUS_H = 24
 const ROWS = 30
 
-async function setupAnchoredHarness(options: { reportLastRow?: boolean, replySpace?: { key: string, height: number }, style?: React.CSSProperties } = {}) {
+async function setupAnchoredHarness(options: { reportLastRow?: boolean, replySpace?: { key: string, height: number }, style?: React.CSSProperties, onScrollAnomaly?: (what: string, data: Record<string, unknown>) => void } = {}) {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
 
@@ -505,7 +505,8 @@ const nativeScroll = (h: Harness, delta: number) => h.act(async () => {
 })
 
 test('Safari taking the list up while the wheel turns down does not leave the bottom', async () => {
-  const h = await setupAnchoredHarness()
+  const held: string[] = []
+  const h = await setupAnchoredHarness({ onScrollAnomaly: what => { held.push(what) } })
   try {
     const onScreen = () => h.getSliceTranslateY() - h.scroller.scrollTop
     const resting = onScreen()
@@ -529,6 +530,7 @@ test('Safari taking the list up while the wheel turns down does not leave the bo
     await settle(h)
     assert.equal(h.listRef.current!.isAtTail(), true)
     assert.equal(onScreen(), resting - 80)
+    assert.deepEqual(held, Array(4).fill('bottom-rebound-held'), 'each glide is logged once')
   } finally {
     await h.cleanup()
   }
