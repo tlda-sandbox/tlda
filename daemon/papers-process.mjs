@@ -23,7 +23,7 @@ import { createDaemonApi } from './server-http.mjs'
 
 const LOCK_RETRY_MS = 200
 const STOP_MS = 2000
-const ACTOR_WAIT_MS = 10_000
+const ACTOR_WAIT_MS = 1000
 
 async function start(settings) {
   const log = createLogger('daemon')

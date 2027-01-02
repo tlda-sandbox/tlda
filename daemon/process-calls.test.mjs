@@ -89,3 +89,24 @@ test('when the channel ends, a call under way is unknown, a later one was not se
   assert.equal(a.underWay, 0)
   b.end()
 })
+
+test('what still runs for a process that has gone is nobody\'s call to the next one', async () => {
+  const where = new AsyncLocalStorage()
+  const operations = {
+    hold: run => where.run('held', () => run()),
+    where: () => where.getStore() || 'nowhere',
+  }
+  const first = ends({}, operations).a
+  const second = ends({}, operations).a
+  let asked
+  const answered = new Promise(resolve => { asked = resolve })
+  // The same numbers on both: what runs for the first must not count as the
+  // second's call of that number.
+  let release
+  const other = second.call('hold', () => new Promise(resolve => { release = resolve }))
+  const gone = first.call('hold', async () => { first.end('has exited'); asked(await second.call('where')) }).catch(error => error)
+  assert.equal(await answered, 'nowhere')
+  assert.equal((await gone).code, 'ERR_PROCESS_GONE')
+  release()
+  await other
+})
