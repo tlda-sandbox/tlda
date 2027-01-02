@@ -1294,7 +1294,8 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
     plainMarks.push('<span style="color: #6a737d; font-weight: normal;">pairing not compared with the print</span>')
   }
   const where = row.page ? ` · p. ${row.page}` : ''
-  const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
+  // A statement with several labels is found by any of them.
+  const anchor = row.label ? [row.label, ...row.aliases || []].map(label => `<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(row.target)}"></span>`).join('') : ''
   const title = row.kind === 'equation' ? '' : row.title?.split(/(\$[^$]+\$)/g)
     .map((part, i) => i % 2 ? part : escapeHtml(part)).join('')
   // Every item is a block, so a highlight inside it says which item it is
@@ -1550,8 +1551,10 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     canvas.labelRows = new Map()
     for (const row of record.rows) {
       if (row.repeat || !row.label) continue
-      if (!canvas.labelRows.has(row.label)) canvas.labelRows.set(row.label, [])
-      canvas.labelRows.get(row.label).push(row)
+      for (const label of [row.label, ...row.aliases || []]) {
+        if (!canvas.labelRows.has(label)) canvas.labelRows.set(label, [])
+        canvas.labelRows.get(label).push(row)
+      }
     }
     canvas.drawn = drawn
     canvas.printed = new Map()

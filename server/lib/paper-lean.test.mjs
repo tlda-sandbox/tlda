@@ -37,6 +37,9 @@ test('what only a proof uses is listed under the result whose proof uses it, alw
   // A statement dependency stays on its own page, outside the fold.
   assert.ok(!details.includes('Assumption S'))
   assert.match(text, /### <span id="lean-label-S" data-lean-label="S" data-lean-target="main"><\/span>Assumption S/)
+  // A second label on a statement is an anchor of the same heading.
+  assert.match(paperLeanMarkdown({ ...record, rows: record.rows.map(r => r.key === 'S' && !r.repeat ? { ...r, aliases: ['S2'] } : r) }),
+    /### <span id="lean-label-S" data-lean-label="S" data-lean-target="main"><\/span><span id="lean-label-S2" data-lean-label="S2" data-lean-target="main"><\/span>Assumption S/)
   // Nothing a body result does not reach is listed.
   assert.ok(!text.includes('Theorem U'))
   assert.match(text, /2 items used only in proofs are listed under the result whose proof uses them/)

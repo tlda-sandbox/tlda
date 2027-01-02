@@ -713,3 +713,36 @@ ${said.map(line => `-- hypothesis: ${line}\n`).join('')}theorem small (i : IID) 
   // The warning is back when the paper stops saying it.
   assert.deepEqual(roles(both, tex.replace('is a small class', 'is any class')), ['printed', 'hypothesis', 'hypothesis'])
 })
+
+test('two labels on one statement are one item, found by either, and a label inside it or on another is not', () => {
+  const tex = String.raw`\documentclass{article}
+\begin{document}
+\begin{proposition}\label{prop:round}
+\label{prop:feasible}
+Rounding works.
+\end{proposition}
+\begin{proof} By Lemma~\ref{lem:help}. \end{proof}
+\begin{lemma}\label{lem:help} Help. \begin{enumerate} \item\label{lem:help-i} First part. \end{enumerate} \end{lemma}
+\begin{corollary}\label{cor:next} By Proposition~\ref{prop:feasible}, all is well. \end{corollary}
+\begin{align}\label{eq:one} a \\\\ \label{eq:two} b \end{align}
+\end{document}
+`
+  const numbers = { 'prop:round': { envName: 'Proposition', number: '1' }, 'prop:feasible': { envName: 'Proposition', number: '1' }, 'lem:help-i': { envName: 'Lemma', number: '2' },
+    'lem:help': { envName: 'Lemma', number: '2' }, 'cor:next': { envName: 'Corollary', number: '3' }, 'eq:one': { number: '1' }, 'eq:two': { number: '2' } }
+  const rowsWith = label => paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: file => file === 'main.tex' ? tex : null, theoremMap: numbers, body: true }],
+    companions: [{ file: 'checks/A.lean', content: `-- ---- \\ref{${label}} ----\n-- > Rounding works.\ntheorem rounds : True := trivial\n\n-- ---- \\ref{eq:two} ----\n-- > b\ndef b := 1\n` }],
+  }).rows
+  // Whichever label the Lean names, the proposition has it, once.
+  for (const label of ['prop:round', 'prop:feasible']) {
+    const rows = rowsWith(label)
+    assert.equal(at(rows, 'prop:feasible'), undefined)
+    assert.deepEqual([at(rows, 'prop:round').aliases, at(rows, 'prop:round').lean.pairing], [['prop:feasible'], 'paired'], label)
+    assert.ok(at(rows, 'lem:help-i'))
+    // What cites the second label cites the proposition, and its proof is the proposition's.
+    assert.deepEqual(at(rows, 'cor:next').cites, ['main\u0000prop:round'])
+    assert.equal(rows.find(row => row.key === 'main\u0000lem:help' && row.via === 'proof').parent, 'main\u0000prop:round')
+    // Rows of one display stay apart.
+    assert.equal(at(rows, 'eq:two').aliases, undefined)
+  }
+})

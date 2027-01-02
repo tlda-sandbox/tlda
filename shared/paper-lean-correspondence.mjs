@@ -151,6 +151,9 @@ export function citedLabels(text) {
   return out
 }
 
+/** Whether an item goes by this label: its own, or another label on the same statement. */
+const goesBy = (item, label) => item.label === label || !!item.aliases?.includes(label)
+
 /** One TeX target's labelled items, in document order. */
 export function paperItems({ target, root, read, theoremMap = {}, body = false }) {
   const linear = linearizeTex(root, read)
@@ -178,15 +181,22 @@ export function paperItems({ target, root, read, theoremMap = {}, body = false }
     // left out and named, never allowed to end the whole correspondence.
     if (!env && !heading) { skipped.push(label); continue }
     const range = env ? { start: env.start, end: env.end } : { start: heading.start, end: heading.end }
+    // A second label on one statement is another name for it. A label inside
+    // something nested there (a list's item) or with a number of its own isn't,
+    // and each row of a display is an equation of its own.
+    const direct = !!env && env === enclosing[0] && kind !== 'equation'
+    const same = direct && items.find(item => item.direct && item.range.start === range.start && item.kind === kind
+      && item.number === (mapped.number || null) && item.envName === (mapped.envName || null))
+    if (same) { (same.aliases ??= []).push(label); continue }
     const position = sourcePosition(linear, range.start, read)
     const last = sourcePosition(linear, Math.max(range.start, (env ? env.end : heading.titleEnd) - 1), read)
-    items.push({ target, label, kind, environment: env?.name || null, offset: at, range, labelSource: sourceOffset(linear, at),
+    items.push({ target, label, kind, environment: env?.name || null, offset: at, range, direct, labelSource: sourceOffset(linear, at),
       body: body && (appendix === null || at < appendix),
       envName: mapped.envName || null, number: mapped.number || null,
       title: mapped.title ? paperHeading(mapped.title, { findLabel: label => theoremMap[label] }) : null, page: mapped.page || null,
       file: position?.file || null, line: position?.line || null, endLine: last?.line || null })
   }
-  const byLabel = new Map(items.map(item => [item.label, item]))
+  const byLabel = new Map(items.flatMap(item => [item.label, ...item.aliases || []].map(label => [label, item])))
   // A proof belongs to the item it names in its title, or to the item just
   // before it when it has no title.
   for (const proof of proofs) {
@@ -207,7 +217,7 @@ export function paperItems({ target, root, read, theoremMap = {}, body = false }
   }
   // A section's members are what it contributes; what its prose cites is not.
   for (const item of items) item.cites = item.kind === 'section' ? []
-    : citedLabels(text.slice(item.range.start, item.range.end)).filter(c => c.label !== item.label)
+    : citedLabels(text.slice(item.range.start, item.range.end)).filter(c => !goesBy(item, c.label))
   return { target, root, items, prefixes, foreignProofs: items.foreignProofs || [], skipped }
 }
 
@@ -339,18 +349,18 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   const key = item => `${item.target}\u0000${item.label}`
   const byTarget = new Map(scanned.map(s => [s.target, s]))
   const defined = new Map()
-  for (const s of scanned) for (const item of s.items) {
-    if (!defined.has(item.label)) defined.set(item.label, [])
-    defined.get(item.label).push(item)
+  for (const s of scanned) for (const item of s.items) for (const label of [item.label, ...item.aliases || []]) {
+    if (!defined.has(label)) defined.set(label, [])
+    defined.get(label).push(item)
   }
   // A label as one target writes it: its own, or another document's through
   // that document's \externaldocument prefix.
   const resolve = (fromTarget, label) => {
     const own = byTarget.get(fromTarget)
-    const local = own?.items.find(item => item.label === label)
+    const local = own?.items.find(item => goesBy(item, label))
     if (local) return local
     for (const [prefix, other] of own?.prefixes || []) {
-      if (label.startsWith(prefix)) return byTarget.get(other)?.items.find(item => item.label === label.slice(prefix.length)) || null
+      if (label.startsWith(prefix)) return byTarget.get(other)?.items.find(item => goesBy(item, label.slice(prefix.length))) || null
     }
     return null
   }
@@ -359,7 +369,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   const resolveWritten = written => {
     const slash = written.indexOf('/')
     if (slash > 0 && byTarget.has(written.slice(0, slash))) {
-      const found = byTarget.get(written.slice(0, slash)).items.find(item => item.label === written.slice(slash + 1))
+      const found = byTarget.get(written.slice(0, slash)).items.find(item => goesBy(item, written.slice(slash + 1)))
       if (found) return found
     }
     const found = defined.get(written) || []
@@ -670,7 +680,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       })
     // Each under the structure that declares it, not the block's first declaration.
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: f.structure || b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
-    rows.push({ key: k, target: item.target, label: item.label, kind: item.kind, envName: item.envName, number: item.number, title: item.title,
+    rows.push({ key: k, target: item.target, label: item.label, ...(item.aliases ? { aliases: item.aliases } : {}), kind: item.kind, envName: item.envName, number: item.number, title: item.title,
       ...(item.anchor ? { anchor: item.anchor, name: item.name, words: item.words, order: item.offset } : {}),
       page: item.page, body: item.body, file: item.file, line: item.line, endLine: item.endLine, via, depth, parent,
       ...citesOf(item, k),
@@ -685,7 +695,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     for (const cite of item.cites) for (const target of expand(item.target, cite)) add(target, 'statement')
     for (const decl of takes.values()) if (decl.block) add(resolveWritten(decl.block.label), 'lean')
     for (const tag of lean.flatMap(b => b.fields.flatMap(f => f.tags))) add(resolveWritten(tag.label), 'lean')
-    const proofs = [...(item.proofs || []), ...scanned.flatMap(s => s.foreignProofs.filter(p => p.owner === item.label && p.ownerPrefix === item.target).map(p => ({ ...p, from: s.target })))]
+    const proofs = [...(item.proofs || []), ...scanned.flatMap(s => s.foreignProofs.filter(p => goesBy(item, p.owner) && p.ownerPrefix === item.target).map(p => ({ ...p, from: s.target })))]
     for (const proof of proofs) for (const cite of proof.cites) for (const target of expand(proof.from || item.target, cite)) add(target, 'proof')
     for (const child of next) row(child.item, child.via, depth + 1, k)
   }
