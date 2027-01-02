@@ -1,0 +1,108 @@
+#!/usr/bin/env node
+// A paper's claims have IDs, `[words]{#clm-peak}`, for what is beside them to
+// hang on. Changes each one's paragraph in a real browser, on a page rendered
+// by plain `quarto render`. Needs Quarto and Playwright.
+//   node packages/tlda-notebook/test/claims.browser.mjs [chapter.qmd]
+// With a chapter of your own, its claims are tried and not the ones below.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { tmpdir } from 'node:os'
+import { extname, join, normalize, resolve } from 'node:path'
+import { buildNotebook } from '../build.mjs'
+
+const playwright = createRequire(import.meta.url)('playwright')
+const extension = resolve(import.meta.dirname, '../../../extensions/tlda-notebook')
+const work = mkdtempSync(join(tmpdir(), 'tlda-claims-'))
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' }
+const claims = String.raw`---
+title: Claims
+format: tlda-notebook-html
+---
+
+Before it. [This is largest at $t=[0,1]$, *always* [(Why)](#why)]{#clm-peak}. We go on.
+
+Here. [If $x>0$, then [(Why)](#why)
+$$
+\mathbb{P}(x)
+=1
+$$]{#clm-sure}
+And so on.
+
+[If there is an $r$ with
+$$
+x \le r
+$$
+then $y\le r$]{#clm-radius}, and [it is small]{#clm-small .small}. Done.
+
+- [One in a list [(Why)](#why)]{#clm-list}.
+
+# Why {#why}
+
+Because.
+`
+let browser, server
+
+try {
+  await buildNotebook()
+  cpSync(join(extension, '_extensions'), join(work, '_extensions'), { recursive: true })
+  // Nothing is run: the claims are in the text.
+  const source = process.argv[2] ? readFileSync(process.argv[2], 'utf8') : claims
+  writeFileSync(join(work, 'claims.qmd'), source)
+  execFileSync('quarto', ['render', 'claims.qmd', '--no-execute'], { cwd: work, stdio: 'pipe' })
+  server = createServer((request, response) => {
+    try {
+      const file = join(work, normalize(decodeURIComponent(new URL(request.url, 'http://x').pathname)))
+      const bytes = readFileSync(file)
+      response.writeHead(200, { 'content-type': types[extname(file)] || 'application/octet-stream' }).end(bytes)
+    } catch { response.writeHead(404).end() }
+  })
+  await new Promise(done => server.listen(0, '127.0.0.1', done))
+  browser = await playwright[process.env.BROWSER || 'chromium'].launch(process.env.HTTPS_PROXY ? { proxy: { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1' } } : {})
+  const page = await browser.newPage({ viewport: { width: 1200, height: 900 } })
+  page.setDefaultTimeout(5000)
+  await page.goto(`http://127.0.0.1:${server.address().port}/claims.html`)
+  await page.waitForFunction(() => document.documentElement.dataset.tldaNotebook === 'ready')
+  await page.waitForTimeout(600)
+  assert.equal(await page.evaluate(() => window.tldaNotebook.currentText()), source)
+  const ids = await page.evaluate(() => [...document.querySelectorAll('[id^="clm-"]')].map(node => node.id))
+  assert.ok(ids.length >= 5, String(ids))
+  // KaTeX or not, a formula counts as one sign, and so do any spaces.
+  const claim = id => page.evaluate(id => {
+    const nodes = document.querySelectorAll(`[id="${id}"]`), copy = nodes[0]?.cloneNode(true)
+    copy?.querySelectorAll('.math').forEach(math => math.replaceWith(' ∎ '))
+    return copy && { count: nodes.length, words: copy.textContent.replace(/\s+/g, ' ').trim(), links: [...copy.querySelectorAll('a')].map(link => link.getAttribute('href')) }
+  }, id)
+  const before = Object.fromEntries(await Promise.all(ids.map(async id => [id, await claim(id)])))
+  for (const id of ids) {
+    await page.evaluate(id => document.getElementById(id).closest('.nb-piece').scrollIntoView({ block: 'center' }), id)
+    // Left of a formula or a link there is always a letter to click.
+    const at = await page.evaluate(id => {
+      const piece = document.getElementById(id).closest('.nb-piece'), walker = document.createTreeWalker(piece, NodeFilter.SHOW_TEXT)
+      while (walker.nextNode()) {
+        const node = walker.currentNode
+        if (!/\w{2}/.test(node.data) || node.parentElement.closest('a, .math')) continue
+        const range = document.createRange()
+        range.setStart(node, node.data.search(/\w/)); range.setEnd(node, node.data.search(/\w/) + 1)
+        const box = range.getBoundingClientRect()
+        return { x: box.x + 2, y: box.y + box.height / 2 }
+      }
+    }, id)
+    await page.mouse.click(at.x, at.y)
+    await page.waitForFunction(() => window.tldaNotebook.active).catch(error => { throw new Error(`${id} did not open`, { cause: error }) })
+    assert.ok((await page.evaluate(() => window.tldaNotebook.active.editor.text)).includes(`{#${id}`), `${id}: another piece opened`)
+    await page.keyboard.press('Control+End'); await page.keyboard.type(' So there.'); await page.keyboard.press('Escape')
+    await page.waitForFunction(() => !window.tldaNotebook.active)
+    assert.deepEqual(await claim(id), before[id], id)
+  }
+  assert.equal((await page.evaluate(() => window.tldaNotebook.currentText())).split(' So there.').length - 1 > 0, true)
+  assert.doesNotMatch(await page.evaluate(() => { const copy = document.querySelector('main').cloneNode(true); copy.querySelectorAll('.math, .nb-cell, .quarto-embedded-source-code, script').forEach(node => node.remove()); return copy.textContent }), /\{#|\]\{|\$\$/)
+  assert.equal(await page.locator('.nb-tex-error').count(), 0)
+  console.log(`ok  ${ids.length} claims keep their ID, link and math when their paragraph is changed, and show no brackets`)
+} finally {
+  await browser?.close()
+  server?.close()
+  rmSync(work, { recursive: true, force: true })
+}

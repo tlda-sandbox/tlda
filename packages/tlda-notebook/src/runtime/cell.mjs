@@ -29,7 +29,8 @@ export function scrollWindow(content) {
   return element('div', { className: 'nb-scroll-frame' }, view, more)
 }
 
-export function createCell({ block, existing = null, locked, actions }) {
+/** `still` is for a page that others have drawn on: what is changed here is only in this tab, and the chunk keeps its height. */
+export function createCell({ block, existing = null, locked, actions, still = false }) {
   const root = existing || element('div', { className: 'cell' })
   root.classList.add('nb-cell')
   root.toggleAttribute('data-locked', locked)
@@ -37,6 +38,7 @@ export function createCell({ block, existing = null, locked, actions }) {
   const output = element('div', { className: 'nb-output' })
   const bar = element('div', { className: 'nb-cell-bar nb-ui', role: 'toolbar', 'aria-label': 'Chunk' })
   const note = element('div', { className: 'nb-output-note nb-ui', hidden: true })
+  const here = still ? element('div', { className: 'nb-here nb-ui', hidden: true }, 'Only in this tab') : null
   const originals = existing ? [...root.querySelectorAll(CODE)].filter(node => !node.parentElement.closest(CODE)) : []
   // Quarto alternates code and output when a chunk prints more than once.
   // That layout is kept until the chunk is opened or run.
@@ -56,7 +58,7 @@ export function createCell({ block, existing = null, locked, actions }) {
     arrange()
   }
   function arrange() {
-    const outputs = [...root.children].filter(node => node !== code && node !== output && node !== bar && node !== note && node !== home && !originals.includes(node))
+    const outputs = [...root.children].filter(node => node !== code && node !== output && node !== bar && node !== here && node !== note && node !== home && !originals.includes(node))
     if (home) home.append(code)
     else root.prepend(code)
     output.append(...outputs)
@@ -66,6 +68,7 @@ export function createCell({ block, existing = null, locked, actions }) {
   const fromPage = Boolean(existing) && ([...root.children].some(node => node !== code && !originals.includes(node) && node !== home) || interleaved)
   if (settled) arrange()
   root.prepend(bar)
+  if (here) bar.before(here)
 
   const run = current.runnable
     ? iconButton('play', 'Run', () => actions.run(api))
@@ -80,6 +83,19 @@ export function createCell({ block, existing = null, locked, actions }) {
   const down = iconButton('mergeDown', 'Merge with the chunk below', () => actions.merge(api, 1))
   const remove = iconButton('close', 'Delete chunk', () => actions.remove(api))
   bar.append(...[run, stop, above, show, split, up, down, remove].filter(Boolean))
+
+  const began = block.code
+  /** Opened or run, the chunk, its code and its result stay where they were: longer code lies over what is below while it is written, and scrolls after that. */
+  function hold() {
+    if (!still || root.classList.contains('nb-still') || !root.offsetHeight) return settle()
+    const { height } = root.getBoundingClientRect()
+    settle()
+    root.style.height = `${height}px`
+    if (code.offsetHeight) root.style.setProperty('--nb-code-height', `${code.getBoundingClientRect().height}px`)
+    // Without a result on the page there is no room for one, so it lies over what is below.
+    if (!output.childNodes.length) root.classList.add('nb-result-over')
+    root.classList.add('nb-still')
+  }
 
   function draw() {
     const language = current.engine
@@ -103,13 +119,14 @@ export function createCell({ block, existing = null, locked, actions }) {
   function mark(text = editor ? editor.text : current.code) {
     const stale = outputCode !== null && output.childNodes.length > 0 && text.trim() !== outputCode.trim()
     root.classList.toggle('nb-stale', stale)
+    if (here) here.hidden = text === began
     note.hidden = !(stale && !current.runnable)
     if (!note.hidden) note.textContent = `Saved output from before this edit. ${engineName(language())} does not run in the browser.`
   }
   const language = () => current.engine
 
   function replaceOutput(nodes, from) {
-    settle()
+    hold()
     output.replaceChildren(...nodes)
     outputCode = from
     mark()
@@ -137,7 +154,7 @@ export function createCell({ block, existing = null, locked, actions }) {
     redraw: draw,
     /** `foot` is a line of its own between the code and its output. */
     openEditor(create, foot = null) {
-      settle()
+      hold()
       codeShown = true
       code.hidden = false
       root.classList.remove('nb-code-hidden')

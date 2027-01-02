@@ -227,7 +227,24 @@ function splitDisplayMath(lines, start, end, first) {
     i = close
   }
   part('paragraph', text, end)
+  // `[words $$…$$ words]{#id}` is one thing, and so is the paragraph around it.
+  const equations = parts.filter(({ kind }) => kind === 'math').map(({ start: line }) => lines.slice(start, line - first).join('\n').length)
+  if (bracketedSpans(lines.slice(start, end).join('\n')).some(([from, to]) => equations.some(at => at >= from && at < to))) return null
   return parts.length > 1 ? parts : null
+}
+
+/** Where Pandoc's `[words]{#id .class}` begin and end. Brackets in TeX and code are not theirs. */
+function bracketedSpans(raw) {
+  const text = raw.replace(/\$\$[\s\S]*?\$\$|\$[^$\n]+\$|(`+)[\s\S]*?\1|\\[[\]]/g, all => ' '.repeat(all.length))
+  const open = [], spans = []
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] === '[') open.push(i)
+    else if (text[i] === ']' && open.length) {
+      const from = open.pop()
+      if (/^\{[^{}\n]*[#.=][^{}\n]*\}/.test(text.slice(i + 1))) spans.push([from, i])
+    }
+  }
+  return spans
 }
 
 /** Close whatever half-typed text left open, so it cannot swallow what follows. */

@@ -43,7 +43,7 @@ function readReferences(body) {
   return { references, citations }
 }
 
-function pandocInline(md, state) {
+function pandocInline(md, state, html) {
   const escape = md.utils.escapeHtml
   const texRule = (current, silent) => {
     const { src, pos } = current
@@ -94,6 +94,30 @@ function pandocInline(md, state) {
     const value = state.inlineValue(tokens[index].content)
     return value === null ? `<code class="nb-inline-r" title="Shown when the page is rendered again">${escape(tokens[index].content)}</code>` : escape(value)
   }
+  // `[words]{#id .class}`, with anything inside that a paragraph can have.
+  md.inline.ruler.before('link', 'bracketed', (current, silent) => {
+    if (current.src[current.pos] !== '[') return false
+    const from = current.pos, to = md.helpers.parseLinkLabel(current, from, false)
+    const attributes = to < 0 ? null : /^\{[^{}\n]*[#.=][^{}\n]*\}/.exec(current.src.slice(to + 1))?.[0]
+    if (!attributes) return false
+    if (!silent) {
+      const { id, classes, attributes: { style } } = parseAttributes(attributes)
+      const tag = classes.includes('underline') || classes.includes('ul') ? 'u' : classes.includes('mark') ? 'mark' : 'span'
+      const open = current.push('bracketed_open', tag, 1)
+      // In a homework, an answer can't take the name of something on the page.
+      if (html && id) open.attrSet('id', id)
+      if (classes.length) open.attrSet('class', classes.join(' '))
+      if (html && style) open.attrSet('style', style)
+      const end = current.posMax
+      current.pos = from + 1
+      current.posMax = to
+      current.md.inline.tokenize(current)
+      current.push('bracketed_close', tag, -1)
+      current.posMax = end
+    }
+    current.pos = to + 1 + attributes.length
+    return true
+  })
   md.inline.ruler.before('link', 'reference', (current, silent) => {
     const rest = current.src.slice(current.pos)
     if (rest[0] === '[') {
@@ -161,7 +185,7 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
     },
   }
   const md = new MarkdownIt({ html, typographer: true, linkify: false })
-  pandocInline(md, state)
+  pandocInline(md, state, html)
   md.renderer.rules.table_open = () => '<div class="nb-table"><table class="table">\n'
   md.renderer.rules.table_close = () => '</table></div>\n'
   md.renderer.rules.fence = (tokens, index) => {
@@ -213,6 +237,8 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
         if (figure?.[1] && !/\]\(/.test(figure[1]) && !/^(?:Photo|Plot) \d+$/.test(figure[1])) {
           return `<figure class="figure nb-figure">${md.renderInline(block.raw.trim())}<figcaption class="figure-caption">${md.renderInline(figure[1])}</figcaption></figure>`
         }
+        // A line of TeX can begin like a list or a heading.
+        if (block.kind === 'paragraph' && block.raw.includes('$$')) return `<p>${md.renderInline(block.raw.trim())}</p>`
         return markdown(block.raw)
       }
       const callout = block.classes.find(name => name.startsWith('callout-'))

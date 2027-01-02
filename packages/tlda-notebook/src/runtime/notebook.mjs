@@ -126,7 +126,9 @@ export async function mountNotebook({
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
-  const doc = createNotebookDocument(published, { lockedByDefault })
+  const textLocked = adapter.capabilities?.text === false
+  body.classList.toggle('nb-text-locked', textLocked)
+  const doc = createNotebookDocument(published, { lockedByDefault, textLocked })
   const webr = isWebrDocument(published)
   const katexReady = loadKatex()
   const renderer = createRenderer({
@@ -174,7 +176,7 @@ export async function mountNotebook({
   }
 
   function makeCell(block, existing) {
-    const cell = createCell({ block, existing, locked: doc.isLocked(block), actions: cellActions })
+    const cell = createCell({ block, existing, locked: doc.isLocked(block), actions: cellActions, still: textLocked })
     return register(block, cell.element, { cell })
   }
 
@@ -632,7 +634,10 @@ export async function mountNotebook({
       showWorking()
     },
   })
-  const runs = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  const inThisTab = new Map()
+  const runs = adapter.capabilities?.keeps === false
+    ? async (scope, key, run) => { if (run) inThisTab.set(`${scope}:${key}`, run); return inThisTab.get(`${scope}:${key}`) }
+    : openClassroomRunCache(adapter.cacheKey || location.pathname)
   /** The last run of this chunk: from this device if it was of this code, else from wherever it was run last. */
   async function lastRun(scope, key, code) {
     const here = await runs(scope, key).catch(() => null)
@@ -1834,6 +1839,7 @@ export async function mountNotebook({
 
   /** Below the last piece of an answer, or beside a chunk, a click starts new text. */
   function writeInGap(event) {
+    if (textLocked) return
     const list = editable().filter(piece => !piece.hidden)
     let above = null
     let below = null

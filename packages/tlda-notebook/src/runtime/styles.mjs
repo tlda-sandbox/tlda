@@ -178,6 +178,15 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-tok-note { float: right; padding: 0 .3em; border-radius: 3px; background: color-mix(in srgb, var(--yellow, #c9a227) 24%, transparent); }
 .nb-tok-keyword { color: #6e52c8; } .nb-tok-string { color: #2b7a5f; } .nb-tok-number { color: #b04a3c; }
 .nb-tok-operator { color: #8a5a9e; } .nb-tok-call { color: #2f66b8; } .nb-tok-comment { color: var(--nb-muted); font-style: italic; }
+/* Where the text is only read there is nothing to add, to keep or to put somewhere, and no bar for that. */
+.nb-text-locked :is(.nb-bar, .nb-result > .nb-over, .nb-cell-bar [aria-label="Split at the cursor"], .nb-cell-bar [aria-label^="Merge with"], .nb-cell-bar [aria-label="Delete chunk"]) { display: none !important; }
+.nb-here { position: absolute; left: 0; bottom: 100%; padding-bottom: .15rem; font-size: 12px; line-height: 1.3; color: var(--nb-muted); }
+.nb-still > .nb-code { box-sizing: border-box; height: var(--nb-code-height, auto); overflow: auto; }
+.nb-still > .nb-code-open { position: relative; z-index: 5; overflow: visible; }
+.nb-still > .nb-code-open > .cm-editor { min-height: 100%; background: var(--nb-canvas); }
+.nb-still > .nb-output { box-sizing: border-box; height: calc(100% - var(--nb-code-height, 0px)); min-height: 6rem; overflow: auto; }
+.nb-result-over > .nb-code-open { height: auto; min-height: var(--nb-code-height, 0px); background: var(--nb-canvas); }
+.nb-result-over > .nb-output { position: relative; z-index: 4; height: auto; min-height: 0; padding: .6rem; background: var(--nb-canvas); border: 1px solid var(--nb-line); border-radius: 0 0 6px 6px; box-shadow: 0 2px 8px rgb(0 0 0 / 10%); }
 .nb-output { padding-top: .6rem; }
 .nb-output:empty { display: none; }
 .nb-output > :last-child { margin-bottom: 0; }
