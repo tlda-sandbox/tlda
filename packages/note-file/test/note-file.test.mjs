@@ -47,7 +47,7 @@ test('a note about HTML can have a script in it, and the end of one', () => {
   const markdown = 'Write `<script>` and then\n\n```html\n<script>alert(1)</script>\n<\\/script> <!-- <script> -->\n```\n'
   const made = writeNoteFile({ markdown, parts })
   assert.equal(readNoteFile(made).markdown, markdown)
-  assert.equal(made.split(/<\/script/i).length, 5)
+  assert.equal(made.split(/<\/script/i).length, 3)
   // Typed into the file by somebody who doesn't know that, it's still the whole note.
   const typed = made.replace('Write `', 'Write </script> or `')
   assert.equal(readNoteFile(typed).markdown, markdown.replace('Write `', 'Write </script> or `'))

@@ -30,18 +30,19 @@ export function nameOf(text) {
 }
 
 /**
- * The file, from its parts: the same whether tlda writes it or the page saves
- * itself. `of` is the name of the text that `page` was made from.
+ * The file, from its parts: the same whether tlda writes it or the notebook
+ * saves itself. `load` is where the notebook is, and the hash of it; a file
+ * without one can be read, and changed in an editor.
  */
-export const fileText = ({ markdown, title, style, page, of = nameOf(markdown), math, start, maker, opener }) => `${BEFORE}
+export const fileText = ({ markdown, title, style, page, math, start, load = null }) => `${BEFORE}
 ${hide(markdown)}
 ${AFTER}
 <title>${escapeHtml(title)}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${style}</style>
-<main id="page" data-of="${of}">
-${page}</main>
+<div id="tools"></div>
+<main id="page" data-of="${nameOf(markdown)}">
+${page.trim()}
+</main>
 ${math ? `<style id="math">${math}</style>\n` : ''}<script type="text/plain" id="start">${start}</script>
-<script type="text/plain" id="maker">${maker}</script>
-<script id="opener">${opener}</script>
-`
+${load ? `<script src="${escapeHtml(load.src)}" integrity="${load.integrity}" crossorigin="anonymous" onerror="document.getElementById('tools').textContent='Changing it on this page needs a connection.'"></script>\n` : ''}`

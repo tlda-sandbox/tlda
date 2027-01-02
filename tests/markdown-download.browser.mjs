@@ -6,6 +6,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import express from 'express'
 import { chromium } from 'playwright'
+import { buildNoteNotebook } from '../packages/note-file/build-notebook.mjs'
 import { buildNoteFileParts } from '../packages/note-file/parts.mjs'
 import { readNoteFile } from '../packages/note-file/file.mjs'
 
@@ -58,6 +59,7 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
     res.set('Cache-Control', 'no-store').send(renderMarkdownColumnHtml({ ...column, sourceBytes,
       partId: column.metadata?.partId, projectName: project, isTaskDoc: false, mainFile: 'index.md' }))
   })
+  const made = (({ version, integrity }) => ({ version, integrity }))(await buildNoteNotebook())
   const bundle = await build({
     stdin: { resolveDir: process.cwd(), contents: `
       import React from 'react'
@@ -77,12 +79,12 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
     ` }, bundle: true, format: 'esm', platform: 'browser', jsx: 'automatic', write: false,
     plugins: [{ name: 'note-file-parts', setup(build) {
       build.onResolve({ filter: /^virtual:note-file-parts$/ }, ({ path }) => ({ path, namespace: 'made' }))
-      build.onLoad({ filter: /.*/, namespace: 'made' }, async () => ({ contents: JSON.stringify(await buildNoteFileParts()), loader: 'json' }))
+      build.onLoad({ filter: /.*/, namespace: 'made' }, async () => ({ contents: JSON.stringify({ ...await buildNoteFileParts(), notebook: made }), loader: 'json' }))
     } }],
     define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env.DEV': 'false' }, loader: { '.css': 'empty' },
   })
   app.get('/test.js', (_req, res) => res.type('text/javascript').send(bundle.outputFiles[0].text))
-  app.get('/test', (_req, res) => res.type('html').send('<iframe></iframe><div id="host"></div><script>const e={http:location.origin,ws:"ws://"+location.host};window.__TLDA_CONFIG__={name:"test",database:e,store:e,licenseKey:""}</script><script type="module" src="/test.js"></script>'))
+  app.get('/test', (_req, res) => res.type('html').send('<iframe></iframe><div id="host"></div><script>const e={http:location.origin,ws:"ws://"+location.host};window.__TLDA_CONFIG__={name:"test",database:e,store:e,licenseKey:"",noteNotebook:"https://notes.example.org/note/"}</script><script type="module" src="/test.js"></script>'))
   const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)) })
   t.after(() => new Promise(resolve => { server.closeAllConnections(); server.close(resolve) }))
   const base = 'http://127.0.0.1:' + server.address().port
@@ -145,6 +147,7 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
   assert.match(held.markdown, /^---\nnote: [\w-]{16}\n---\n\n# Beds\n\nThe mean is \$\\hat\\mu\$, see the list\.\n\n!\[Three bars\]\([\w-]+-our-plot\.svg\)\n$/)
   assert.equal(Buffer.from([...held.pictures.values()][0].split(',')[1], 'base64').toString(), plot)
   assert.doesNotMatch(noteFile.replace(/base64,[^)"]*/g, ''), new RegExp(`${root}|for us|project=|api/file|127\\.0\\.0\\.1`))
+  assert.ok(noteFile.includes(`<script src="https://notes.example.org/note/${made.version}/note.js" integrity="${made.integrity}" crossorigin="anonymous"`))
   const form = new FormData()
   form.append('file', new Blob([noteFile.replace('The mean is', 'The average is')], { type: 'text/html' }), 'beds.md (1).html')
   const back = await (await fetch(base + '/api/upload', { method: 'POST', headers: { Authorization: headers.Authorization }, body: form })).json()

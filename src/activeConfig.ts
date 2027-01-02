@@ -34,4 +34,6 @@ export const DATABASE_WS = injected.database.ws
 export const STORE_HTTP = injected.store.http
 export const STORE_WS = injected.store.ws
 export const LICENSE_KEY = injected.licenseKey
+/** Where the notebook that a downloaded note becomes is served to anybody; without it a note is only the note and its page. */
+export const NOTE_NOTEBOOK = injected.noteNotebook || ''
 export const PAGES_FROM = injected.pages

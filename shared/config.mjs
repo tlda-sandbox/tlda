@@ -600,7 +600,7 @@ export function initConfig() {
  */
 export function resolveConfig(envName = null) {
   const { name, raw } = resolveStrictEnvironmentAuthority(loadDaemonYaml(), envName)
-  const { database, store, licenseKey, pages, basePath, publicationUrl, frontend } = raw
+  const { database, store, licenseKey, pages, basePath, publicationUrl, noteNotebook, frontend } = raw
   return {
     name,
     database: { http: _httpForm(database), ws: _wsForm(database) },
@@ -613,6 +613,7 @@ export function resolveConfig(envName = null) {
     // base the client build used for its asset URLs.
     basePath: _basePathForm(basePath),
     ...(publicationUrl ? { publicationUrl: new URL(publicationUrl).href } : {}),
+    ...(noteNotebook ? { noteNotebook: new URL(noteNotebook).href } : {}),
     ...(frontend ? { frontend } : {}),
   }
 }

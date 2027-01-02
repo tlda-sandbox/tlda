@@ -15,6 +15,7 @@ export interface RelayAwareConfig {
   database: { http: string; ws: string }
   store: { http: string; ws: string }
   licenseKey: string
+  noteNotebook?: string
   pages: 'store' | 'files'
   frontend?: 'tlda' | 'classroom'
   basePath: string

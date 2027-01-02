@@ -4,9 +4,9 @@ import path from 'node:path'
 
 import { scanMarkdownDeps } from './markdown-deps.mjs'
 import { parseMarkdownDocument, parsePandocAttrs } from './markdown-selector.mjs'
+import { CODE_FENCE_OPEN_RE } from './markdown-as-drawn.mjs'
 
 const MARKDOWN_RE = /\.(?:md|markdown)$/i
-const CODE_FENCE_OPEN_RE = /^(\s*)(`{3,}|~{3,})(.*)$/
 
 function flatten(node) {
   const out = []
@@ -53,51 +53,6 @@ export function maskVolatileMarkdown(content) {
     lines.splice(range.start, range.end - range.start, '<!-- tlda:volatile -->')
   }
   return lines.join('\n')
-}
-
-export function stripVolatileMarkdownMarkersForRender(content) {
-  const lines = String(content ?? '').split('\n')
-  const divStack = []
-  let inCodeFence = false
-  let codeFenceMarker = null
-  let codeFenceWidth = 0
-  return lines.map(line => {
-    const fence = line.match(CODE_FENCE_OPEN_RE)
-    if (fence) {
-      if (!inCodeFence) {
-        inCodeFence = true
-        codeFenceMarker = fence[2][0]
-        codeFenceWidth = fence[2].length
-        const attrs = parsePandocAttrs(fence[3])
-        if (attrs.classes.includes('volatile')) {
-          return `${fence[1]}${fence[2]}${fence[3].slice(0, -attrs.raw.length).trimEnd()}`
-        }
-      } else if (
-        fence[2][0] === codeFenceMarker &&
-        fence[2].length >= codeFenceWidth &&
-        !fence[3].trim()
-      ) {
-        inCodeFence = false
-      }
-      return line
-    }
-    if (inCodeFence) return line
-
-    const divOpen = line.match(/^\s*:::\s*(\{[^}]*\})\s*$/)
-    if (divOpen) {
-      const isVolatile = parsePandocAttrs(divOpen[1]).classes.includes('volatile')
-      divStack.push(isVolatile)
-      return isVolatile ? '' : line
-    }
-    if (/^\s*:::\s*$/.test(line) && divStack.length) {
-      return divStack.pop() ? '' : line
-    }
-    if (/^#{1,6}\s+/.test(line)) {
-      const attrs = parsePandocAttrs(line)
-      if (attrs.classes.includes('volatile')) return line.slice(0, -attrs.raw.length).trimEnd()
-    }
-    return line
-  }).join('\n')
 }
 
 function projectRelativeDependency(dep, root) {

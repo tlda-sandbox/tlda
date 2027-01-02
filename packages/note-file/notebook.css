@@ -1,0 +1,24 @@
+.note #tools { background: #fff; border-bottom: 1px solid #e5e7eb; }
+.note .nb-bar { flex-wrap: nowrap; height: 100%; min-height: 0; margin: 0; gap: .2rem; }
+.note .nb-bar-tools { flex: none; gap: 2px; }
+.note .note-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #57606a; }
+.note .nb-bar [role=button] { -webkit-user-select: none; user-select: none; }
+.note .note-save { opacity: 1; border: 1px solid #d0d7de; border-radius: 999px; padding: 0 14px; margin-left: 6px; }
+.note .nb-working { display: none; }
+/* It goes to the top, where there is room for it, before it is seen. */
+.note #page > .nb-bar { display: none; }
+/* Opening a paragraph takes no more room than reading it: what goes with the editor lies over what is below. */
+.note .nb-page .nb-foot { position: absolute; z-index: 5; left: 0; right: 0; top: 100%; min-height: 0; pointer-events: none; }
+.note .nb-foot > * { pointer-events: auto; }
+.note .nb-tex-preview { flex: 0 1 auto; padding: .3rem .8rem; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
+.note .nb-tex-preview.nb-blank { display: none; }
+.note .nb-foot > .nb-plus { margin-top: 2px; }
+/* Only a note with code has buttons for code. */
+.note:not(.note-code) :is(.nb-bar-tools > [aria-label="Run all chunks"], .nb-bar-tools > [aria-label="Show hidden code"]) { display: none; }
+.note-changes { font: 16px/1.5 system-ui, sans-serif; width: min(44rem, 92vw); max-height: 80vh; border: 1px solid #d0d7de; border-radius: 8px; padding: 1rem; box-sizing: border-box; color: #1f2328; background: #fff; }
+.note-changes > div { overflow: auto; max-height: 60vh; white-space: pre-wrap; }
+.note-changes textarea { width: 100%; height: 30vh; box-sizing: border-box; font: inherit; }
+.note-changes footer { display: flex; justify-content: flex-end; gap: .4rem; padding-top: 1rem; }
+.note-changes button { font: inherit; color: inherit; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: .4em .8em; cursor: pointer; }
+.note-changes del { background: #ffebe9; }
+.note-changes ins { background: #dafbe1; text-decoration: none; }

@@ -36,6 +36,7 @@ export function renderNote(markdown, { pictures = new Map(), diagrams = new Map(
       state.tokens[index - 1].attrSet('id', named[1])
     })
   })
+  md.renderer.rules.footnote_caption = (tokens, index) => String(Number(tokens[index].meta.id + 1)) + (tokens[index].meta.subId > 0 ? `:${tokens[index].meta.subId}` : '')
   const fence = md.renderer.rules.fence
   md.renderer.rules.fence = (tokens, index, options, env, self) => {
     const { info, content } = tokens[index]

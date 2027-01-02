@@ -23,16 +23,17 @@ const shownIn = markdown => [...renderNote(markdown).html.matchAll(/<img\b[^>]*?
  * The file. `pictures` has each picture's address as `data:`, by its name in
  * the Markdown; `start` is the text this began as, which goes along so that what
  * comes back can be shown as changes; `parts` is what `parts.mjs` builds, and
+ * `load` is the notebook that it becomes when it is opened, as `loadFrom` gives it, and
  * `tidy` closes whatever HTML the note leaves open, where there is a browser to ask.
  */
-export function writeNoteFile({ markdown, start = markdown, pictures = new Map(), diagrams = new Map(), parts, tidy = html => html }) {
+export function writeNoteFile({ markdown, start = markdown, pictures = new Map(), diagrams = new Map(), parts, load = null, tidy = html => html }) {
   const missing = shownIn(markdown).filter(name => !pictures.has(name))
   if (missing.length) throw new Error(`The picture ${missing[0]} could not be put into the file.`)
   const plain = renderNote(markdown, { pictures, diagrams, mathFonts: false })
   const math = /<math\b/.test(plain.html)
   const { title, html } = math ? renderNote(markdown, { pictures, diagrams }) : plain
   return fileText({ markdown, title, style: parts.style, page: tidy(html), math: math && parts.math(html),
-    start: toBase64(deflateSync(strToU8(start), { level: 9 })), maker: parts.maker, opener: parts.opener })
+    start: toBase64(deflateSync(strToU8(start), { level: 9 })), load })
 }
 
 // Up to its last line, where somebody wrote the end of a script in it themselves.

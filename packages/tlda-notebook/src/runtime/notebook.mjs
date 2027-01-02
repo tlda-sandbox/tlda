@@ -132,7 +132,7 @@ export async function mountNotebook({
   const renderer = createRenderer({
     body, html: !lockedByDefault, katex: window.katex || null,
     macros: () => window.__tldaKatexMacros || {},
-    resolveImage: path => /-drawing-new\.svg$/.test(path) ? NO_PICTURE_YET : library?.find(path)?.url || null,
+    resolveImage: path => /-drawing-new\.svg$/.test(path) ? NO_PICTURE_YET : library?.find(path)?.url || adapter.pictureUrl?.(path) || null,
   })
 
   // ---- Pieces: each block of the source and what stands for it on the page.
@@ -225,6 +225,13 @@ export async function mountNotebook({
     }
   }
 
+  /** In a note, what comes after the end of a fold is after the fold, and not in it. */
+  function past(block, before) {
+    const ended = adapter.name === 'note' && before && /^\s*<\/([a-z]+)>\s*$/i.exec(block.raw || '')?.[1]
+    const fold = ended && before.closest(ended)
+    return fold && body.contains(fold) && fold !== body ? fold : before
+  }
+
   const container = block => containers.get(block)
   const nodeOf = block => container(block)?.element || pieces.get(block)?.element || null
 
@@ -241,7 +248,7 @@ export async function mountNotebook({
         const piece = (home !== body && containerOpen(home)) ? makePiece(block) : makeHidden(block)
         place(piece.element, before, home)
       }
-      before = nodeOf(block) || before
+      before = past(block, nodeOf(block) || before)
     }
   }
   const containerOpen = home => [...containers.values()].some(entry => entry.body === home && entry.answer)
@@ -275,7 +282,7 @@ export async function mountNotebook({
         }
         place(piece.element, before, home)
       }
-      before = nodeOf(block) || before
+      before = past(block, nodeOf(block) || before)
     }
     const forget = block => {
       pieces.delete(block)
@@ -1227,7 +1234,8 @@ export async function mountNotebook({
     })
     foot.before(active.editor.view.dom)
     // The line takes the place of the space that was under the piece.
-    holder.style.marginBottom = `${Math.max(0, parseFloat(getComputedStyle(holder).marginBottom) - foot.offsetHeight)}px`
+    // Unless it lies over what is below, and takes no room.
+    if (getComputedStyle(foot).position !== 'absolute') holder.style.marginBottom = `${Math.max(0, parseFloat(getComputedStyle(holder).marginBottom) - foot.offsetHeight)}px`
     active.editor.focus()
   }
 
@@ -1953,7 +1961,9 @@ export async function mountNotebook({
   })
   if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy() }, { once: true })
 
-  return { adapter, engine, doc, pieces, items, close, undo, redo, library, drawing, get active() { return active }, currentText }
+  return { adapter, engine, doc, pieces, items, close, undo, redo, library, drawing, bar, tools, get active() { return active }, currentText,
+    /** Another text for the whole document, which Undo takes back. */
+    replace(text) { close(); apply(text) } }
 }
 
 const between = (low, value, high) => Math.max(low, Math.min(high, value))

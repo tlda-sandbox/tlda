@@ -11,6 +11,7 @@ import { resolveLocalImage } from './shared/local-image.mjs'
 import { buildSwSource } from './src/tailscale/buildSwSource.mjs'
 // @ts-expect-error — vanilla JS module
 import { buildNotebook } from './packages/tlda-notebook/build.mjs'
+import { buildNoteNotebook } from './packages/note-file/build-notebook.mjs'
 import { buildNoteFileParts } from './packages/note-file/parts.mjs'
 
 const tlsDir = join(homedir(), '.config/tlda')
@@ -183,11 +184,18 @@ function createClassroomNotebookBundle(): Plugin {
 }
 const classroomNotebookBundle = createClassroomNotebookBundle()
 
-// What goes into every note file, made once; the app asks for it when somebody downloads one.
+// What goes into every note file, made once; the app asks for it when somebody
+// downloads one. The notebook that the files load is put beside the app, in
+// note/<version>/, to be copied to where anybody can reach it.
 const noteFileParts: Plugin = {
   name: 'tlda-note-file-parts',
   resolveId: id => id === 'virtual:note-file-parts' ? `\0${id}` : null,
-  load: async id => id === '\0virtual:note-file-parts' ? `export default ${JSON.stringify(await buildNoteFileParts())}` : null,
+  async load(id) {
+    if (id !== '\0virtual:note-file-parts') return null
+    const parts = await buildNoteFileParts(), { version, integrity, files } = await buildNoteNotebook({ parts })
+    if (!this.meta.watchMode) for (const [name, source] of files) this.emitFile({ type: 'asset', fileName: `note/${version}/${name}`, source })
+    return `export default ${JSON.stringify({ ...parts, notebook: { version, integrity } })}`
+  },
 }
 
 const offlineShellSwPlugin: Plugin = {

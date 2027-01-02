@@ -1,5 +1,5 @@
 import { appendToken } from '../authToken'
-import { DATABASE_HTTP } from '../activeConfig'
+import { DATABASE_HTTP, NOTE_NOTEBOOK } from '../activeConfig'
 import { bytesToBase64 } from './standaloneHtmlExport'
 import { writeNoteFile } from '../../packages/note-file/file.mjs'
 import { withMath } from '../../packages/note-file/fonts.mjs'
@@ -12,7 +12,7 @@ import { leftOver, noteId, outgoing, withoutPictures } from '../../packages/note
  * mean something here.
  */
 export async function makeNoteFile({ note, from, shownAt }: { note: string; from: string; shownAt: string }): Promise<{ file: string; left: string[] }> {
-  const { default: parts } = await import('virtual:note-file-parts')
+  const { default: { notebook, ...parts } } = await import('virtual:note-file-parts')
   const hosts = [window.location.href, DATABASE_HTTP].flatMap(address => { try { return [new URL(address).hostname] } catch { return [] } })
   const { markdown: written, pictures } = outgoing(note, { id: await noteId(from), own: hosts })
   // What another website doesn't let this page read is left out, with its description in its place.
@@ -27,5 +27,5 @@ export async function makeNoteFile({ note, from, shownAt }: { note: string; from
   }))
   const tidy = (html: string) => { const box = document.createElement('template'); box.innerHTML = html; return box.innerHTML }
   const markdown = withoutPictures(written, left)
-  return { file: writeNoteFile({ markdown, pictures: new Map(read.filter(picture => picture !== null)), parts: withMath(parts), tidy }), left: leftOver(markdown) }
+  return { file: writeNoteFile({ markdown, pictures: new Map(read.filter(picture => picture !== null)), parts: withMath(parts), load: NOTE_NOTEBOOK ? { src: `${NOTE_NOTEBOOK.replace(/\/+$/, '')}/${notebook.version}/note.js`, integrity: notebook.integrity } : null, tidy }), left: leftOver(markdown) }
 }
