@@ -148,12 +148,16 @@ export function installRecorder() {
     let text = null
     const track = () => {
       if (text && log.contains(text) && text.textContent.includes(mark)) return
+      // Chromium drops a target's queued measurement when it is
+      // unobserved. If layout already ran, keep that complete frame.
+      const measured = observer.takeRecords()
+      if (measured.length) return record(measured)
       if (text) observer.unobserve(text)
       text = find(mark)
       if (text) { targets.add(text); observer.observe(text) }
     }
     const changes = mark && new MutationObserver(track)
-    const observer = new IntersectionObserver(entries => {
+    const record = entries => {
       observer.disconnect()
       if (changes) changes.disconnect()
       if (state.recording !== recording) return
@@ -174,7 +178,8 @@ export function installRecorder() {
         underLastLine: atEnd ? box.bottom - end.bottom : null,
         height: box.height, following: log.hasAttribute('data-chat-tail-pinned'),
       })
-    })
+    }
+    const observer = new IntersectionObserver(record)
     for (const target of [log, list, above, below]) if (target) observer.observe(target)
     if (changes) {
       track()
