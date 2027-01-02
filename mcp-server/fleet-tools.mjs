@@ -162,6 +162,8 @@ const BIN = path.join(__dirname, 'bin');
 let _agentCwdCache = null;
 function getAgentCwd() {
   if (_agentCwdCache !== null) return _agentCwdCache;
+  // The relay started where the agent works, and says so (shared-tools.mjs).
+  if (process.env.TLDA_TOOLS_ROLE) return (_agentCwdCache = process.cwd());
   try {
     const out = execFileSync('lsof', ['-a', '-d', 'cwd', '-p', String(process.ppid)], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] });
     const line = out.trim().split('\n').find(l => /\s+cwd\s+/.test(l));
@@ -8346,6 +8348,9 @@ function clientCanHear() {
   return _clientHasRequested || (_clientListedTools && claudeHarness());
 }
 function armBrokerInbox() {
+  // The process that only opens files for the shared one (shared-tools.mjs):
+  // the notices are consumed there.
+  if (process.env.TLDA_TOOLS_ROLE === 'files') return;
   if (!activeAgentId() || !_channelRWS?.connected) return;
   if (clientCanHear()) {
     void ensureBrokerInbox();
@@ -9259,7 +9264,7 @@ function startChannelWS({ bootstrap = false } = {}) {
 
 // --- Tmux session detection (for registration only) ---
 let _tmuxSession = process.env.FLEET_TMUX_SESSION || null;
-if (!_tmuxSession) {
+if (!_tmuxSession && !process.env.TLDA_TOOLS_ROLE) {
   try {
     const s = execSync('tmux display-message -p "#{session_name}"', { encoding: 'utf8', timeout: 1000 }).trim();
     if (s.startsWith('fleet-')) _tmuxSession = s;
@@ -9277,6 +9282,20 @@ export function initFleet(serverInstance) {
     }
   }
   if (activeAgentId()) startChannelWS();
+}
+
+/** End every connection and database this process holds for its agent. */
+export async function closeFleet() {
+  for (const timer of _fleetTransportFlushTimers.values()) clearTimeout(timer);
+  _fleetTransportFlushTimers.clear();
+  if (_brokerFallbackTimer) clearTimeout(_brokerFallbackTimer);
+  const inbox = _brokerInbox;
+  _brokerInbox = null;
+  _brokerInboxAgentId = null;
+  await inbox?.stop();
+  const channel = _channelRWS;
+  _channelRWS = null;
+  channel?.close();
 }
 
 export function recordMcpExit(code, reason) {

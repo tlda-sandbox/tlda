@@ -13,6 +13,7 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import {
   activeAgentId,
+  closeFleet,
   deliverOperationMailboxCompletion,
   getFleetTools,
   handleFleetTool,
@@ -1651,8 +1652,11 @@ httpServer.on('error', (err) => {
   }
   throw err;
 });
-// This machine only: nothing here asks who is calling.
-httpServer.listen(HTTP_PORT, '127.0.0.1', () => {
+// This machine only: nothing here asks who is calling. Not where the tools are
+// split over two processes (shared-tools.mjs): one agent coming or going must
+// not take these ports from another.
+const SERVES_LOCAL_PORTS = !process.env.TLDA_TOOLS_ROLE;
+if (SERVES_LOCAL_PORTS) httpServer.listen(HTTP_PORT, '127.0.0.1', () => {
   httpRunning = true;
   console.error(`Feedback HTTP server running on port ${HTTP_PORT}`);
 });
@@ -1663,8 +1667,8 @@ let wss = null;
 const wsClients = new Set();
 
 try {
-  wss = new WebSocketServer({ host: '127.0.0.1', port: WS_PORT, verifyClient: ({ origin }) => !origin });
-  wss.on('error', (err) => {
+  if (SERVES_LOCAL_PORTS) wss = new WebSocketServer({ host: '127.0.0.1', port: WS_PORT, verifyClient: ({ origin }) => !origin });
+  wss?.on('error', (err) => {
     if (err.code === 'EADDRINUSE') {
       console.error(`Port ${WS_PORT} in use — skipping WebSocket server (collab instance likely running)`);
       wss = null;
@@ -3415,13 +3419,21 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   };
 });
 
-// Start MCP server
-const transport = new StdioServerTransport();
-await server.connect(transport);
-console.error('Unified MCP server started (tlda + fleet)');
+// Start MCP server. No top-level await: lib/agent-tools.mjs runs this file as
+// a function, with a `process` of each agent's own.
+const transport = new StdioServerTransport(process.stdin, process.stdout);
+server.connect(transport).then(() => {
+  console.error('Unified MCP server started (tlda + fleet)');
 
-// Initialize fleet tools (channel WS, agent registration)
-initFleet(server);
+  // Initialize fleet tools (channel WS, agent registration)
+  initFleet(server);
 
-// ---- Process safety (from fleet MCP) ----
-installProcessSafety({ recordExit: recordMcpExit });
+  // ---- Process safety (from fleet MCP) ----
+  installProcessSafety({ recordExit: recordMcpExit });
+}).catch((err) => {
+  console.error(`Unified MCP server did not start: ${err?.stack || err}`);
+  process.exit(1);
+});
+
+// For shared-tools.mjs.
+export { activeAgentId, closeFleet, noteClientListedTools, noteClientRequest };

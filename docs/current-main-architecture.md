@@ -520,6 +520,35 @@ An agent's harness session and transcript persist independently of tlda's
 registry pointer to them. A missing resume handle means the registry lost that
 pointer; it does not mean the underlying session or transcript was deleted.
 
+### One tools process for all agents of a machine
+
+By default each agent's client starts `mcp-server/index.mjs`, which loads about
+50 MB before it does anything. With `sharedTools` in `daemon.yaml`, `all` or a
+list of agents' names, the daemon keeps one process for them instead
+(`mcp-server/shared-tools.mjs`), and a client starts `mcp-server/tools-relay.pl`.
+So far only Claude agents take part, and the setting counts for agents started
+after it.
+
+- **State.** `mcp-server/lib/agent-tools.mjs` bundles the tools into one function
+  and calls it once per agent, with a `process`, timers and `require` of that
+  agent's own. So a module variable in the tools stays one agent's, as it was,
+  and goes when the agent goes. What the function starts after that is refused.
+- **Files.** The process is outside the agents' fences. Its `fs` reaches tlda's
+  own folders and no others, and it runs no command (`lib/tool-files.mjs`). A
+  call that names a file, or might, is carried out by a complete tools process in
+  the agent's fence, which the relay starts when it is needed and ends after five
+  idle minutes. `lib/tool-route.mjs` lists the calls that are answered without
+  it; a new tool is not among them until somebody has checked that it opens no
+  file.
+- **Identity.** An agent is who its relay's environment says. The server takes an
+  agent's name on trust from the tools already, so this is as strong as before
+  and no stronger.
+- **Failure.** When the process ends, the daemon starts another, and the relays
+  tell it who they are. A call that was running is answered as uncertain and not
+  repeated. An agent that starts while there is none gets its complete tools.
+- **What one agent can do to another.** They share a thread: work that blocks it
+  holds up every agent. Do not add synchronous work to the calls answered there.
+
 ## Addressing and subscribing are orthogonal
 
 Two independent questions, and conflating them corrupts the app's behaviour.

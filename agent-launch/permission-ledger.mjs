@@ -1171,7 +1171,7 @@ export function withDaemonModelAliases(config = {}, daemonConfig = {}) {
   // No daemon models AND no daemon profiles: return an empty daemon authority.
   // Fail closed: no profiles means no permission profiles.
   if (!Object.keys(daemonModels).length && !Object.keys(daemonProfiles).length) {
-    return { permissionProfiles: {}, ...(daemonConfig?.accounts ? { accounts: daemonConfig.accounts } : {}), ...(daemonConfig?.browserProfiles ? { browserProfiles: daemonConfig.browserProfiles } : {}) }
+    return { permissionProfiles: {}, ...(daemonConfig?.accounts ? { accounts: daemonConfig.accounts } : {}), ...(daemonConfig?.browserProfiles ? { browserProfiles: daemonConfig.browserProfiles } : {}), ...(daemonConfig?.sharedTools ? { sharedTools: daemonConfig.sharedTools } : {}) }
   }
   const { aliases, harnessOptions, modelSpecs, defaultModel } = normalizeDaemonModelRows(daemonModels)
   // Permission grants, model aliases, specs, and catalog are daemon-owned.
@@ -1193,6 +1193,8 @@ export function withDaemonModelAliases(config = {}, daemonConfig = {}) {
     ...(daemonConfig.accounts ? { accounts: daemonConfig.accounts } : {}),
     // Whose agents start with a browser server (agent-launch/playwright-mcp-browser.mjs).
     ...(daemonConfig.browserProfiles ? { browserProfiles: daemonConfig.browserProfiles } : {}),
+    // Whose agents share one tools process (agent-launch/shared-tools.mjs).
+    ...(daemonConfig.sharedTools ? { sharedTools: daemonConfig.sharedTools } : {}),
   }
 }
 

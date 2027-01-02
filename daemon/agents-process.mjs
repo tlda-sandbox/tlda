@@ -126,6 +126,8 @@ import { createContinuousProfiler } from '../server/lib/continuous-profiler.mjs'
 import {
   projectWorldsPath,
 } from '../shared/project-worlds.mjs'
+import { createSharedToolsClient } from './shared-tools-client.mjs'
+import { sharedToolsFor } from '../agent-launch/shared-tools.mjs'
 import { agentCapFromConfig, askedByPerson, createAgentCapGate, fromThisMachine } from './agent-cap.mjs'
 import { createLaunchPressureThrottle, mintPressureReporter } from './launch-pressure-throttle.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
@@ -2654,6 +2656,7 @@ async function shutdown(reason) {
     failure = error
     log.warn(`agy final activity flush failed: ${error?.message || error}`)
   }
+  sharedTools?.stop()
   jsonlIngestor.shutdown()
   editOperationStore.close()
   teardownWatchers({ jsonl: false, reason: 'shutdown' })
@@ -2684,6 +2687,12 @@ setInterval(() => {
 // after a restart then has one to refuse on. In the background; never awaited.
 cachedSeatUsage({ startup: true })
 transportProgress.start()
+
+// One process with the tlda tools of every agent that `sharedTools` names.
+const sharedTools = sharedToolsFor(readDaemonConfig(DAEMON_CONFIG_FILE)).length
+  ? createSharedToolsClient({ log: createLogger('shared-tools') })
+  : null
+sharedTools?.start()
 
 const daemon = part.serve({
   rpc: machineRpc,

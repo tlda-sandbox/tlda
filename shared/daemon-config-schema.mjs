@@ -56,6 +56,9 @@ export const DAEMON_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // The permission profiles whose agents start with a browser server. Absent
   // leaves it to agent-launch/playwright-mcp-browser.mjs, which validates it too.
   'browserProfiles',
+  // `all` or the agents' names that share one tlda tools process. Absent leaves
+  // every agent its own (agent-launch/shared-tools.mjs).
+  'sharedTools',
   'terminalInputAllowed',
   // True refuses a new local agent whose folder configures no guidance for its
   // harness (agent-launch/mint-guidance.mjs). Absent or false starts it as
