@@ -1,8 +1,7 @@
 import fs from 'fs'
-import { execFile } from 'child_process'
+import { runProgram as execFileP } from '../../shared/run-program.mjs'
 import os from 'os'
 import path from 'path'
-import { promisify } from 'util'
 import { activeEnvName, gitAuthorEnv } from '../identity.mjs'
 import { resolveAgyModel, resolveAgyModelSelection } from '../models.mjs'
 import { kickoffPrompt as codexKickoffPrompt } from './codex.mjs'
@@ -18,7 +17,6 @@ import {
   readAgyLastConversationsPointer,
 } from '../../agent-runtime/agy-session-identity.mjs'
 
-const execFileP = promisify(execFile)
 
 // The agy CLI keeps its auth token profile under the operator's HOME
 // (~/.gemini). An isolated HOME signs the session out (measured: the TUI

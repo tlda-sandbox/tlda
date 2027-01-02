@@ -2,8 +2,7 @@ import { resolveModelSpec } from '../models.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { runProgram as execFileP } from '../../shared/run-program.mjs'
 import { activeEnvName, repoRoot } from '../identity.mjs'
 import { playwrightMcpAllowedForGrant, playwrightMcpBrowserArgs } from '../playwright-mcp-browser.mjs'
 import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
@@ -15,7 +14,6 @@ import { agentModeHookCommand, laneHookBridgeCommand, resolveLaneArtifacts } fro
 import { stableRuntimePath } from '../stable-runtime-path.mjs'
 import { loadModelGuidance } from '../model-guidance.mjs'
 
-const execFileP = promisify(execFile)
 
 function replaceSymlink(targetPath, sourcePath) {
   if (!sourcePath) return

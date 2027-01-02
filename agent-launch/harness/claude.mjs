@@ -1,7 +1,6 @@
 import fs from 'fs'
-import { execFile } from 'child_process'
+import { runProgram as execFileP } from '../../shared/run-program.mjs'
 import path from 'path'
-import { promisify } from 'util'
 import { resolveTranscript } from '../../agent-runtime/resolve-transcript.mjs'
 import { ledgerSessionId } from '../../agent-runtime/ledger-session-tail.mjs'
 import { activeEnvName, gitAuthorEnv } from '../identity.mjs'
@@ -26,7 +25,6 @@ import { loadModelGuidance } from '../model-guidance.mjs'
 // of this prompt were stored in their history that way.
 const LOGIN_PROMPT = `${SYSTEM_MARKER} Call login() with the tlda MCP server. Then call inbox() to check for a pending task.`
 const FENCE_TMP_ROOT = '/tmp/tlda-fence-env'
-const execFileP = promisify(execFile)
 
 function sq(value) {
   return `'${String(value).replace(/'/g, `'\\''`)}'`

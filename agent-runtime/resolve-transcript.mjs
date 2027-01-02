@@ -19,8 +19,7 @@
 // Each runtime supplies a small ADAPTER: { label, isTranscriptPath(path), findByLaunchWindow({agent, launchTs}) }.
 // Internals stay independent — add a runtime by adding an adapter, nothing else changes.
 
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { closeSync, openSync, readSync, readdirSync, statSync } from 'node:fs'
@@ -32,7 +31,6 @@ import {
 } from './agy-session-identity.mjs'
 import { agyConversationIdForCwd } from './agy-activity.mjs'
 
-const execFileP = promisify(execFile)
 const HOME = homedir()
 
 // ---------------------------------------------------------------------------
