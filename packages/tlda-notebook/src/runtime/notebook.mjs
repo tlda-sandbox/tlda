@@ -20,7 +20,7 @@ import { classroomNotebookR } from './notebook-r.mjs'
 import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
-import { joinCanvas, onCanvas, scrollPage } from './canvas.mjs'
+import { joinCanvas, onCanvas, pageIsMoving, scrollPage } from './canvas.mjs'
 import { copyButton } from './copy.mjs'
 import { findWords, wordKeys } from '../core/drawing-words.mjs'
 import { readWords, touches } from './ink-words.mjs'
@@ -1223,15 +1223,20 @@ export async function mountNotebook({
     reveal(box.top, box.bottom, options)
   }
   // The canvas does not know about the caret, so what is being typed keeps
-  // itself on screen. The canvas moves a moment after it is asked to, so the
-  // next look waits for that.
+  // itself on screen. The canvas moves a moment after it is asked to, and not
+  // while somebody types very fast, so the next look waits for that: asked twice
+  // it would move twice. Where it could not move yet, as when it does not know
+  // how long the page has become, it is asked again.
   let looking = false
   let lookAgain = false
+  let wroteAt = -Infinity
   function showCaret() {
     if (!onCanvas || !active) return
+    wroteAt = performance.now()
     lookAgain = true
     if (looking) return
     looking = true
+    let tries = 0
     const placed = () => window.frameElement.getBoundingClientRect().top
     const look = () => {
       lookAgain = false
@@ -1244,8 +1249,10 @@ export async function mountNotebook({
       const asked = at && reveal(at.top, foot && foot - at.top < (seen.bottom - seen.top) * 0.6 ? Math.max(foot, at.bottom) : at.bottom)
       const since = performance.now()
       const wait = () => {
-        if (asked && placed() === before && performance.now() - since < 2000) requestAnimationFrame(wait)
-        else if (lookAgain || asked) requestAnimationFrame(look)
+        if (!asked) { if (lookAgain) requestAnimationFrame(look); else looking = false; return }
+        if (placed() !== before) { tries = 0; requestAnimationFrame(look) }
+        else if (pageIsMoving()) setTimeout(wait, performance.now() - since < 500 ? 16 : 100)
+        else if (tries++ < 20) setTimeout(look, 100)
         else looking = false
       }
       requestAnimationFrame(wait)
@@ -1253,6 +1260,10 @@ export async function mountNotebook({
     requestAnimationFrame(look)
   }
   if (onCanvas) {
+    // Until the canvas has made room for new lines, the browser scrolls inside
+    // this frame to show them. Once it has, the caret is where it belongs, and
+    // that can be off the screen.
+    window.addEventListener('resize', () => { if (performance.now() - wroteAt < 3000) { const at = wroteAt; showCaret(); wroteAt = at } })
     screenWindow.visualViewport?.addEventListener('resize', showCaret)
     window.addEventListener('pagehide', () => screenWindow.visualViewport?.removeEventListener('resize', showCaret), { once: true })
   }

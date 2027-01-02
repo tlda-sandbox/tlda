@@ -621,12 +621,15 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
     await empty.waitFor()
   }
   await write(other, '')
-  for (let line = 0; line < 25; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
+  for (let line = 0; line < 50; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
   const caret = () => on(other).locator('.cm-cursor-primary').evaluate(node => {
     const box = window.frameElement.getBoundingClientRect()
     return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
   })
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
+  // Nothing asked for while the typing was too fast for the canvas comes after, and moves the page past it.
+  await sleep(2500)
+  assert.ok(await caret() > 0 && await caret() < other.viewportSize().height, `the caret went to ${await caret()} of ${other.viewportSize().height}`)
   // An open answer that nobody is typing in has nothing that is drawn over and over.
   assert.deepEqual(await on(other).locator('body').evaluate(() => document.getAnimations().filter(({ playState, effect }) => playState === 'running' && effect.getTiming().iterations === Infinity).map(({ animationName }) => animationName)), [])
   // Down here the bar is out of sight. Hand in has come along where there is room, and on a phone covers nothing.
