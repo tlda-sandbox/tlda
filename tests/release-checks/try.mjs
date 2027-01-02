@@ -66,7 +66,7 @@ const one = async screen => {
     await script({
       page, context, browser, screen, copy, people, project, checkout, origin: copy.browserOrigin,
       url: `${copy.browserOrigin}/?project=${project}&pw=1&name=reader`,
-      shot: name => page.screenshot({ path: join(kept, `${name}.png`), scale: 'css' }),
+      shot: (name, target = page) => target.screenshot({ path: join(kept, `${name}.png`), scale: 'css' }),
       save: (name, value) => writeFileSync(join(kept, name), typeof value === 'string' ? value : JSON.stringify(value, null, 2)),
     })
     console.log(`[${screen}] your script finished`)

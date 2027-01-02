@@ -23,6 +23,8 @@ export function chatAgentRowSignature(a: any): string {
     // through labelsForAgent, which reads these.
     a.runtime_status?.kind,
     a.runtime_status?.status,
+    // Reaching the composer can clear a waiting question while still awake.
+    a.runtime_status?.evidence?.startup_wait_cleared_at,
     a.metadata?.model,
     a.metadata?.project,
     a.metadata?.doc,

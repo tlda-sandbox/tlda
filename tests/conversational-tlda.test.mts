@@ -464,6 +464,14 @@ test('a waiting question shows until its own agent moves again, and Roomy keeps 
   assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1, { _promptResponse: 'approved' })]), [])
   // The latest question per agent wins, and two agents can wait at once.
   const second = ask('gardener', 3, { _reason: 'permission prompt: Bash(rm old.txt)' })
+  const earlier = ask('gardener', 1)
+  const answered = { ...second, _dbId: undefined, id: '3', metadata: { rejectedAt: t(4) } }
+  assert.deepEqual(roomyWaitingQuestions([earlier, second, answered]), [])
+  assert.deepEqual(roomyWaitingQuestions([answered, second, earlier]), [])
+  assert.deepEqual(roomyWaitingQuestions([worked('gardener', 4), second, earlier]), [])
+  assert.deepEqual(roomyWaitingQuestions([second, earlier]), roomyWaitingQuestions([second]))
+  assert.deepEqual(roomyWaitingQuestions([second, { ...second, _snippet: 'updated' }]).map(q => q.snippet), ['updated'])
+  assert.equal(roomyWaitingQuestions([ask('gardener', 1, { _dbId: undefined }), ask('beekeeper', 1, { _dbId: undefined })]).length, 2)
   const both = roomyWaitingQuestions([ask('beekeeper', 1), ask('gardener', 2), second])
   assert.deepEqual(both.map(q => [q.agentId, q.reason]), [
     ['beekeeper', 'permission prompt: Write(lasso-size.md)'],
@@ -480,6 +488,7 @@ test('a waiting question shows until its own agent moves again, and Roomy keeps 
     startupWaitClearedAtByAgent: new Map([[from, t(minute)]]),
   })
   assert.deepEqual(roomyWaitingQuestions([startAsk('gardener', 1)], cleared(1)), [])
+  assert.deepEqual(roomyWaitingQuestions([earlier, startAsk('gardener', 2)], cleared(2)), [])
   assert.equal(roomyWaitingQuestions([startAsk('gardener', 1)], cleared(0)).length, 1)
   assert.equal(roomyWaitingQuestions([startAsk('gardener', 1)], cleared(2, 'beekeeper')).length, 1)
   assert.equal(roomyWaitingQuestions([ask('gardener', 1)], cleared(2)).length, 1)

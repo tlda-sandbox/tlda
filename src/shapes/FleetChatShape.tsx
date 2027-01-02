@@ -4356,10 +4356,6 @@ function FleetChatInner({
     }
     return marks
   }, [agents])
-  const waitingQuestions = useMemo(
-    () => (roomy ? roomyWaitingQuestions(messages, { startupWaitClearedAtByAgent }) : []),
-    [roomy, messages, startupWaitClearedAtByAgent],
-  )
   const sent = roomy && visit.sent
   // The filtered echo carries the send id. The receipt binds the original
   // event to its database id and drops its temporary id. Either can arrive
@@ -4407,6 +4403,16 @@ function FleetChatInner({
     undefined,
     watchOtherUnread ? unreadRailBufferKey(railMe) : null,
   )
+  const waitingHistory = frontInbox && 'waitingHistory' in frontInbox && Array.isArray(frontInbox.waitingHistory)
+    ? frontInbox.waitingHistory : undefined
+  const waiting = useMemo(
+    () => roomy ? roomyWaitingQuestions([...(waitingHistory ?? []), ...railEvents, ...messages], { startupWaitClearedAtByAgent }) : [],
+    [roomy, waitingHistory, railEvents, messages, startupWaitClearedAtByAgent],
+  )
+  const waitingQuestions = useMemo(
+    () => waiting.filter(question => activeConversationalParticipantIds.has(question.agentId)),
+    [waiting, activeConversationalParticipantIds],
+  )
   const unreadRailCounts = useMemo(() => {
     const humanId = getHumanId()
     const counts: Record<string, number> = {}
@@ -4415,9 +4421,7 @@ function FleetChatInner({
       const fresh = frontInbox?.newByPartner ?? inboxThreadBuckets(railEvents, id => typeof id === 'string' ? id : null, humanId).newByPartner
       for (const sender of fresh) counts[sender] = 1
       // Waiting questions are delivered as read. They light the same dot.
-      for (const question of roomyWaitingQuestions(railEvents, { startupWaitClearedAtByAgent })) {
-        counts[question.agentId] = 1
-      }
+      for (const question of waiting) counts[question.agentId] = 1
       return counts
     }
     for (const event of railEvents) {
@@ -4425,7 +4429,7 @@ function FleetChatInner({
       counts[event.from] = (counts[event.from] || 0) + 1
     }
     return counts
-  }, [watchOtherUnread, railEvents, roomy, frontInbox?.newByPartner, startupWaitClearedAtByAgent])
+  }, [watchOtherUnread, railEvents, roomy, frontInbox?.newByPartner, waiting])
 
   const displayedUnreadSenderIds = useMemo(() => {
     const humanId = getHumanId()
@@ -4433,7 +4437,7 @@ function FleetChatInner({
     if (!humanId) return ids
     for (const message of chatMessages) {
       const toMe = message.to === humanId || (Array.isArray(message.recipients) && message.recipients.includes(humanId))
-      if ((message.type === 'chat' || message.type === 'terminal_attention') && isUnreadForMe(message, humanId) && toMe && message.from) {
+      if (message.type === 'chat' && isUnreadForMe(message, humanId) && toMe && message.from) {
         ids.add(message.from)
       }
     }
@@ -5071,7 +5075,6 @@ function FleetChatInner({
       // A question nothing can proceed without stays below everything, new
       // messages included, until it is answered from wherever.
       for (const question of waitingQuestions) {
-        if (statusTargetIds && !statusTargetIds.has(question.agentId)) continue
         items.push({ key: `waiting:${question.agentId}:${question.key}`, html: '', waiting: question })
       }
     }
@@ -6058,7 +6061,7 @@ function FleetChatInner({
   // derived from it further down and falls back to the filter's own terminal
   // target, which is what makes the hover follow the filter instead of holding
   // whoever happened to be picked first.
-  const [termHoverPick, setTermHoverPick] = useState<{ agentId: string; filterKey: string } | null>(null)
+  const [termHoverPick, setTermHoverPick] = useState<{ agentId: string; filterKey: string; overChat?: boolean } | null>(null)
   // The transcript listeners are attached once per chatLogEl, so they read the
   // live filter key from a ref rather than a closure that would go stale.
   const filterKeyRef = useRef(filterKey)
@@ -9309,27 +9312,27 @@ function FleetChatInner({
                 renderItem={(item) => <>
                 {item.waiting ? (
                   <div className="chat-activity-inline-wrap">
-                    <div
+                    <button
+                      type="button"
                       className="chat-activity-card roomy-work collapsed roomy-waiting"
-                      style={{ cursor: 'pointer', touchAction: 'none' }}
+                      style={{ cursor: 'pointer', textAlign: 'left', font: 'inherit', color: 'inherit', background: 'none', border: 0, padding: 0 }}
                       title="Open the terminal to answer"
-                      onPointerDown={(e) => {
+                      onPointerDown={stopEventPropagation}
+                      onClick={(e) => {
                         e.stopPropagation()
-                        pickTerminalHover(item.waiting!.agentId)
+                        setTermHoverPick({ agentId: item.waiting!.agentId, filterKey, overChat: true })
                         setTermHoverPinned(true)
                         setTermHoverVisible(true)
                       }}
                     >
-                      <div className="activity-header">
-                        <span className="activity-latest-prose">
-                          {statusTargetIds?.size !== 1 && <>{ctx.agentLabel(item.waiting.agentId)} </>}
-                          {`Waiting for a yes: ${item.waiting.reason}`}
+                      <span className="activity-header" style={{ height: 'auto', display: 'block' }}>
+                        <span className="activity-latest-prose" style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
+                          {statusTargetIds?.size !== 1 && <>{ctx.agentLabel(item.waiting.agentId)} · </>}
+                          {item.waiting.reason === 'waiting at its start screen' ? 'Waiting at its start screen' : 'Waiting for an answer'}
+                          {' · '}{item.waiting.snippet || item.waiting.reason.replace(/^permission prompt: /i, '')}
                         </span>
-                      </div>
-                      {item.waiting.snippet && item.waiting.snippet !== item.waiting.reason && (
-                        <div className="activity-latest-prose" style={{ whiteSpace: 'pre-wrap' }}>{item.waiting.snippet}</div>
-                      )}
-                    </div>
+                      </span>
+                    </button>
                   </div>
                 ) : item.thinking ? (
                   <div className="chat-activity-inline-wrap">
@@ -9460,6 +9463,7 @@ function FleetChatInner({
               agentId={activeTerminalHoverId}
               agentName={agentNames[activeTerminalHoverId] || activeTerminalHoverId.replace('fleet:', '')}
               pinned={termHoverPinned}
+              overChat={termHoverPick?.filterKey === filterKey && termHoverPick.overChat}
               terminalInputAllowed={effectiveTerminalInputAllowed(selectedTerminalHoverAgent)}
               anchorRef={maximize?.maximized ? terminalTopRef : inputAreaRef}
               onDismiss={() => dismissTerminalNotification(activeTerminalHoverId)}

@@ -84,7 +84,17 @@ export async function openPeople({ origin, appDir, dir }) {
   }
 
   const readerLine = await openReaderLine({ origin, appDir })
-  const daemon = await openBrokerDaemon({ brokerHttpUrl: origin, dir, machineId: MACHINE, envName: ENVIRONMENT })
+  const screens = new Map()
+  const daemon = await openBrokerDaemon({
+    brokerHttpUrl: origin, dir, machineId: MACHINE, envName: ENVIRONMENT,
+    reply: message => {
+      if (screens.has(message.agent_id)) {
+        if (message.op === 'start-terminal-watch') return { cols: 80, rows: 24 }
+        if (message.op === 'capture-pane') return { pane: screens.get(message.agent_id) }
+      }
+      return { ok: true }
+    },
+  })
   const helperLine = await openLine({ origin, appDir })
   const seatAgent = async (line, agent) => {
     const seat = { agent_id: agent.id, machine_id: MACHINE, env_name: ENVIRONMENT, kind: 'claude' }
@@ -202,10 +212,15 @@ export async function openPeople({ origin, appDir, dir }) {
     })),
     /** The daemon surfaces a question the agent is blocked on, the frame a
      *  real pane scrape sends when a permission prompt will not move. */
-    helperWaitsForYes: (reason = 'permission prompt: Write(lasso-size.md)', snippet = 'Write(lasso-size.md)', agent = HELPER) =>
+    helperWaitsForYes: (reason = 'permission prompt: Write(lasso-size.md)', snippet = 'Write(lasso-size.md)', agent = HELPER) => {
+      screens.set(agent.id, snippet)
       daemon.socket.send(JSON.stringify({
-        type: 'terminal_attention', agent_id: agent.id, text: reason, reason, snippet,
-      })),
+        type: 'terminal_attention', agent_id: agent.id, text: reason, reason, snippet, ts: new Date().toISOString(),
+      }))
+    },
+    helperAtComposer: () => daemon.socket.send(JSON.stringify({
+      type: 'agent-startup-problem', agent_id: HELPER.id, resolved: true, ts: new Date().toISOString(),
+    })),
     helperAlive: alive => daemon.socket.send(JSON.stringify({ type: 'process-liveness', agent_id: HELPER.id, alive })),
     /** What the agent thinks before it acts, where its harness shows that. */
     helperThinks: text => activity({ tool: '_reasoning', arg: text, status: 'completed' }),

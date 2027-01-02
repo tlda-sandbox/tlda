@@ -364,9 +364,6 @@ export function workLineAt(start: string, item: any, prior: WorkLine | undefined
   return { line: { start, label: next, until, recent: [...prior.recent.slice(-9), next] }, revisitAt: Infinity }
 }
 
-// A turn runs to the next message addressed to that speaker. History has
-// no idle events. Only the open end of each speaker's conversation needs
-// the live status or a short wait for more words.
 export type RoomyWaitingQuestion = {
   agentId: string
   reason: string
@@ -389,13 +386,20 @@ export function roomyWaitingQuestions(
     startupWaitClearedAtByAgent?: ReadonlyMap<string, string | number | null | undefined>
   } = {},
 ): RoomyWaitingQuestion[] {
-  const resumedAt = new Map<string, number>()
+  // The Inbox, the rail and the open chat have overlapping windows. A
+  // response can arrive on any one of them before the others catch up.
+  const latest = new Map<string, { at: number; id: number }>()
   const waiting = new Map<string, RoomyWaitingQuestion>()
   for (const event of events) {
     const from = String(event?.from || event?.from_id || '')
     if (!from) continue
-    const at = Date.parse(event?.timestamp || '') || 0
     const type = String(event?.type || event?.event_type || '')
+    if (type !== 'terminal_attention' && type !== 'activity' && type !== 'chat' &&
+        type !== 'report' && type !== 'task_done' && type !== 'delegate') continue
+    const at = Date.parse(event?.timestamp || '') || 0
+    const id = Number(event?._dbId ?? event?.id) || 0
+    const prior = latest.get(from)
+    if (prior && (at < prior.at || (at === prior.at && id < prior.id))) continue
     if (type === 'terminal_attention') {
       let metadata = event?.metadata
       if (typeof metadata === 'string') {
@@ -404,8 +408,10 @@ export function roomyWaitingQuestions(
       // A reviewed action rides this type but has its own lifecycle and card;
       // it is not an agent stopped at a question in its terminal.
       if (event?._reviewedAction || metadata?.reviewedAction) continue
+      if (id && id === prior?.id && !waiting.has(from)) continue
+      latest.set(from, { at, id })
+      waiting.delete(from)
       if (event?._promptResponse || metadata?.approvedAt || metadata?.rejectedAt) continue
-      if (at < (resumedAt.get(from) ?? 0)) continue
       const reason = String(event?._reason || metadata?.reason || event?.text || 'needs attention')
       if (reason === 'waiting at its start screen') {
         const cleared = startupWaitClearedAtByAgent?.get(from)
@@ -421,15 +427,15 @@ export function roomyWaitingQuestions(
       })
       continue
     }
-    if (type === 'activity' || type === 'chat' || type === 'report' || type === 'task_done' || type === 'delegate') {
-      if (at >= (resumedAt.get(from) ?? 0)) resumedAt.set(from, at)
-      const live = waiting.get(from)
-      if (live && at >= (Date.parse(live.timestamp) || 0)) waiting.delete(from)
-    }
+    latest.set(from, { at, id })
+    waiting.delete(from)
   }
   return [...waiting.values()].sort((a, b) => (Date.parse(a.timestamp) || 0) - (Date.parse(b.timestamp) || 0))
 }
 
+// A turn runs to the next message addressed to that speaker. History has
+// no idle events. Only the open end of each speaker's conversation needs
+// the live status or a short wait for more words.
 export function roomyConversation(events: any[], focus: FocusSalience, {
   reader, working = new Map(), ended = new Set(), shown = new Set(), repliesWithoutWork: seen, previousLines, now = Date.now(),
 }: {

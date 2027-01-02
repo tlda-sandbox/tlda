@@ -53,6 +53,15 @@ test('unchanged fleet rows are serialized once across roster updates and subscri
   assert.notEqual(chatAgentSignature([{ ...agent, labels: ['changed'] }]), first)
 })
 
+test('a startup clear reaches the chat even when the agent stays awake and idle', () => {
+  const store = createChatAgentsSnapshotStore()
+  const row = (evidence: object) => ({ ...base, runtime_status: { ...base.runtime_status, evidence } })
+  store.update([row({ startup_waiting: true })])
+  const cleared = row({ startup_wait_cleared_at: '2026-12-09T20:02:00Z' })
+  assert.deepEqual(store.update([cleared]), { changed: true, snapshot: [cleared] })
+  assert.equal(store.update([row({ ...cleared.runtime_status.evidence, activity_at: '2026-12-09T20:03:00Z' })]).changed, false)
+})
+
 test('createChatAgentsSnapshotStore preserves snapshot identity across non-chat deltas without serializing untouched rows', () => {
   const store = createChatAgentsSnapshotStore()
   let untouchedReads = 0
