@@ -117,3 +117,40 @@ test('an instructor moves a due date, adds a homework and takes an unused one aw
   assert.deepEqual([await remove('rows', 'ana'), await remove('beds', 'fern-garden'), await remove('rows', 'fern-garden'), await remove('rows', 'fern-garden')], [403, 409, 200, 404])
   assert.ok(store.getAssignment('beds') && !store.getAssignment('rows'))
 })
+
+test('a homework given only its name and due date has the posted page that carries the name, also when it is posted later', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'posted-')), book = path.join(dir, 'pub/static/book/homework')
+  fs.mkdirSync(path.join(book, 'handouts'), { recursive: true })
+  for (const name of ['files', 'rooms']) fs.mkdirSync(path.join(dir, name))
+  fs.writeFileSync(path.join(dir, 'pub/manifest.json'), '{}')
+  const qmd = (name, title) => `---\ntitle: ${title}\ntlda-classroom-assignment: "${name}"\n---\n\n::: {#exr-one .callout-exercise}\n${title}\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n`
+  const post = (stem, name, title) => {
+    fs.writeFileSync(path.join(book, `${stem}.html`), `<html><body><div id="exr-one" class="callout callout-exercise">${title}</div><script type="application/x-quarto-qmd">\n${qmd(name, title)}</script></body></html>`)
+    fs.writeFileSync(path.join(book, `handouts/${stem}-handout.zip`), zipSync({ [`${stem}/${stem}.qmd`]: strToU8(qmd(name, title)) }))
+  }
+  const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: path.join(dir, 'files'), roomsRoot: path.join(dir, 'rooms'), clientLogFile: path.join(dir, 'log'),
+    publicationManifestPath: path.join(dir, 'pub/manifest.json'), readerUrls: ['https://class.example/'] })
+  await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const { store } = backend, origin = `http://127.0.0.1:${backend.server.address().port}`
+  store.upsertCourse({ id: 'garden', title: 'Garden', preferredName: 'Fern' })
+  store.upsertAssignment({ id: 'spring-beds', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00' })
+  for (const name of ['ana', 'bo']) store.registerStudent({ courseId: 'garden', preferredName: name, universityLogin: name, enrollmentToken: name })
+  const get = (route, token, redirect = 'follow') => fetch(`${origin}${route}`, { redirect, headers: token ? { 'x-tlda-student-token': token } : {} })
+  const page = async token => { const response = await get('/classroom/assignments/spring-beds/draft/page', token); return [response.status, await response.text()] }
+  const draft = async token => (await (await get('/api/classroom/assignments/spring-beds/draft/source', token)).json()).document
+
+  post('another', 'spring-rows', 'Rows')
+  assert.equal((await page('ana'))[0], 404, 'another homework is not shown in its place')
+  post('beds', 'spring-beds', 'Count the beds')
+  const [status, html] = await page('ana')
+  assert.equal(status, 200)
+  assert.match(html, /Count the beds/)
+  assert.match(await draft('ana'), /Count the beds/)
+  const join = (await get('/classroom/assignments/spring-beds/draft', null, 'manual')).headers.get('location')
+  assert.equal(new URL(join).searchParams.get('location'), 'static/book/homework/beds.html', 'somebody who joins comes back to it')
+  post('beds', 'spring-beds', 'Count all the beds')
+  assert.match((await page('bo'))[1], /Count all the beds/)
+  assert.match(await draft('bo'), /Count all the beds/)
+  assert.doesNotMatch(await draft('ana'), /Count all/, 'work already begun keeps the homework it began from')
+})

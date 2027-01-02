@@ -34,9 +34,16 @@ if (!flag('publication')) {
   const book = path.join(publication, 'static/book/homework')
   fs.mkdirSync(path.join(book, 'handouts'), { recursive: true })
   fs.writeFileSync(path.join(publication, 'manifest.json'), '{}')
-  fs.writeFileSync(path.join(book, 'hw.html'), `<!doctype html><html><head><title>Beds</title></head><body>${callout('exr', 'exr-one', '<p>Count the beds.</p>')}${callout('ans', 'exr-one', '')}</body></html>`)
+  fs.writeFileSync(path.join(book, 'hw.html'), `<!doctype html><html><head><title>Beds</title></head><body>${callout('exr', 'exr-one', '<p>Count the beds.</p>')}${callout('ans', 'exr-one', '')}<script type="application/x-quarto-qmd" data-hw-notebook-source>
+---
+title: Beds
+tlda-classroom-assignment: "hw"
+---
+</script></body></html>`)
   fs.writeFileSync(path.join(book, 'handouts/hw-handout.zip'), zipSync({ 'hw/hw.qmd': strToU8('---\ntitle: Beds\n---\n\n::: {#exr-one .callout-exercise}\nCount the beds.\n:::\n\n::: {#ans-exr-one .callout-answer}\n\n:::\n') }))
 }
+// The class is given a homework's name and due date. Its page is found by the name in it.
+const named = /^tlda-classroom-assignment: *"?([^"\s]+)/m.exec(fs.readFileSync(path.join(publication, 'static/book', bookPage), 'utf8'))[1]
 let backend, port
 const start = async () => {
   backend = createClassroomBackend({ database: path.join(dir, 'classroom.db'), filesRoot: path.join(dir, 'files'), roomsRoot: path.join(dir, 'rooms'),
@@ -53,7 +60,7 @@ const FERN = randomBytes(32).toString('hex')
   const { store } = backend
   store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
   store.registerInstructor({ courseId: 'garden', displayName: 'Fern', universityLogin: 'fern', token: FERN })
-  store.upsertAssignment({ id: 'hw', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00', bookPageFile: bookPage })
+  store.upsertAssignment({ id: named, courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00' })
 }
 
 const kind = process.env.TLDA_TEST_BROWSER || 'chromium', passkeys = kind === 'chromium'
@@ -116,7 +123,7 @@ try {
       await other.locator('.classroom-gradebook').waitFor()
     }
     for (const page of [student.first.page, other]) {
-      await page.goto(`${origin}/classroom/assignments/hw/draft`)
+      await page.goto(`${origin}/classroom/assignments/${named}/draft`)
       await homework(page).locator('html[data-tlda-notebook="ready"]').waitFor()
     }
     return student
@@ -161,7 +168,7 @@ try {
     }, `there is a receipt for ${name}`, 60_000)
     await shot(page, `${name}-4-handed-in`)
   }))
-  const receipt = ({ email }) => backend.store.getSubmission('hw', `garden:${email}`)
+  const receipt = ({ email }) => backend.store.getSubmission(named, `garden:${email}`)
   const receipts = students.map(student => receipt(student).submittedAt)
   assert.deepEqual(students.map(student => receipt(student).handIns.length), [1, 1])
   console.log('ok: both handed in, each once, with a receipt')

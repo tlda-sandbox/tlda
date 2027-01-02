@@ -66,6 +66,35 @@ function normalizeBookPage(bookPageFile) {
   return clean
 }
 
+const postedNames = new Map()
+/** The homework a posted page's own .qmd says it is, read again only when the page changes. */
+async function postedHomeworkName(file) {
+  const { mtimeMs, size } = await stat(file)
+  const known = postedNames.get(file)
+  if (known?.mtimeMs === mtimeMs && known.size === size) return known.name
+  const source = /<script\b[^>]*\bapplication\/x-quarto-qmd\b[^>]*>([\s\S]*?)<\/script>/i.exec(await readFile(file, 'utf8'))?.[1] || ''
+  const header = /^\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] || ''
+  const name = /^tlda-classroom-assignment[ \t]*:[ \t]*(["']?)(.+?)\1[ \t]*$/m.exec(header)?.[2] || null
+  postedNames.set(file, { mtimeMs, size, name })
+  return name
+}
+
+/**
+ * The homework with its page. One that was given only a name and a due date has
+ * the posted page whose .qmd carries that name, also when it is posted later.
+ */
+async function withPostedPage(assignment, publicationDir) {
+  if (!assignment || assignment.bookPageFile || !publicationDir) return assignment
+  for (const root of ['static/book', 'static', '.']) {
+    const folder = join(publicationDir, root, 'homework')
+    const pages = (await readdir(folder).catch(() => [])).filter(name => name.endsWith('.html') && !SOLUTIONS_PATH_RE.test(name)).sort()
+    for (const name of pages) {
+      if (await postedHomeworkName(join(folder, name)) === assignment.id) return { ...assignment, bookPageFile: `homework/${name}` }
+    }
+  }
+  return assignment
+}
+
 function escapeAttr(value) {
   return String(value ?? '')
     .replace(/&/g, '&amp;')
@@ -417,13 +446,19 @@ export function createClassroomDraftManager({
     return { dir, repoPath: join(dir, 'draft.git'), metaPath: join(dir, 'meta.json') }
   }
 
+  const publicationDir = () => typeof handoutDeps.classroomPublicationDir === 'function' ? handoutDeps.classroomPublicationDir() : handoutDeps.classroomPublicationDir
+
+  const withPage = assignment => withPostedPage(assignment, publicationDir())
+
   async function resolvePage(assignment) {
+    assignment = await withPage(assignment)
     return resolveHandoutPage
       ? resolveHandoutPage(assignment)
       : resolveAssignmentHandoutPage(assignment, handoutDeps)
   }
 
   async function resolveArchive(assignment) {
+    assignment = await withPage(assignment)
     return resolveHandoutArchive
       ? resolveHandoutArchive(assignment)
       : resolveAssignmentHandoutArchive(assignment, handoutDeps)
@@ -465,6 +500,7 @@ export function createClassroomDraftManager({
 
   return {
     draftPaths,
+    withPage,
     resolvePage,
     resolveArchive,
     ensureStudentDraft,
@@ -896,7 +932,7 @@ export function createClassroomDraftPageRouter({
     // earlier one, is sent to join it. What the page itself loads is refused.
     const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
     const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
-      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], await draftManager.withPage(wanted)) : null
     if (joining) {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
       return res.redirect(302, joining)
