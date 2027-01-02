@@ -42,6 +42,12 @@ test('fleet launches carry the Playwright MCP server alongside tlda', () => {
   assert.ok(!cmd.includes('npx'))
 })
 
+test('a machine that names its browser profiles leaves the server out for the others', () => {
+  const launch = permissionGrant => buildCmd({ ...base, fleetId: 'fleet:example', permissionGrant, config: { browserProfiles: ['ops'] }, env: { META_API_KEY: 'deployment-secret' } })
+  assert.ok(launch('ops').includes('playwright'))
+  assert.ok(!launch('app-dev').includes('playwright'))
+})
+
 test('a math-grant launch carries tlda but no Playwright MCP server', () => {
   const cmd = buildCmd({
     ...base,

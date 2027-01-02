@@ -210,7 +210,8 @@ export function prepareFleetConfig(options) {
   return prepareFleetLaunch(options).env
 }
 
-function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, model = null, env = process.env, harnessOptions = {}, permissionGrant = null }) {
+function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, model = null, env = process.env, harnessOptions = {}, permissionGrant = null, config = null }) {
+  const browser = playwrightMcpAllowedForGrant(permissionGrant, config?.browserProfiles)
   const sourceEnv = { ...env, ...(harnessOptions.env || {}) }
   const sourceRoot = sourceEnv.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
   const identity = localAgentId || fleetId
@@ -248,7 +249,7 @@ function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, mod
       env: mcpEnv,
       framing: 'line_delimited_json',
     },
-    ...(settings.mcpServers?.playwright || !playwrightMcpAllowedForGrant(permissionGrant) ? {} : {
+    ...(settings.mcpServers?.playwright || !browser ? {} : {
       // Absolute repo-local server file, never npx: spawning `npx -y`
       // @playwright/mcp pays registry resolution plus a fresh install
       // check (measured 38s warm), which exceeds the harness MCP startup
@@ -266,9 +267,9 @@ function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, mod
       },
     }),
   }
-  // A denied grant (math) withholds the browser outright: strip an inherited
+  // A grant without a browser withholds it outright: strip an inherited
   // playwright entry too, so the server neither spawns nor is advertised.
-  if (!playwrightMcpAllowedForGrant(permissionGrant)) delete settings.mcpServers.playwright
+  if (!browser) delete settings.mcpServers.playwright
 
   const agentConfigDir = sourceEnv.TLDA_AGENT_CONFIG_DIR || null
   const lane = resolveLaneArtifacts(agentConfigDir)

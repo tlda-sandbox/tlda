@@ -25,6 +25,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { permissionGrantIntersection } from '../server/lib/permission-grants.mjs'
 
 const CHROMIUM_DIR_PATTERN = /^chromium-(\d+)$/
 
@@ -158,10 +159,23 @@ export function playwrightMcpBrowserArgs(deps = {}) {
  * below when they build the launch-time MCP config. Adding a profile here
  * withholds from fresh launches; already-running agents keep their browser
  * until they relaunch.
+ *
+ * A machine can go further with `browserProfiles` in daemon.yaml: then only
+ * agents of the named profiles get the server. Claude Code starts every server
+ * in its list at once, and this one takes 130 MB before anybody opens a page.
  */
 export const PLAYWRIGHT_MCP_DENY_PROFILES = ['math']
 
-export function playwrightMcpAllowedForGrant(permissionGrant) {
+export function playwrightMcpAllowedForGrant(permissionGrant, browserProfiles = null) {
+  if (browserProfiles) {
+    if (!Array.isArray(browserProfiles) || browserProfiles.some(name => typeof name !== 'string' || !name)) {
+      throw new Error(`daemon.yaml: browserProfiles must be a list of permission profile names or absent (got ${JSON.stringify(browserProfiles)})`)
+    }
+    // Somebody started by an agent of another profile holds both of them; what
+    // it was started as is one.
+    const profiles = permissionGrantIntersection(permissionGrant)?.profiles ?? [permissionGrant]
+    return profiles.some(name => browserProfiles.includes(name))
+  }
   // Fail open: only an exact named-profile match withholds. Intersections,
   // missing grants, and anything unrecognised keep today's behavior — a
   // change that silently took the browser from everyone would look identical
