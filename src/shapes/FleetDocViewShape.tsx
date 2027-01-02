@@ -459,7 +459,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       .then(r => r.ok ? r.text() : null)
       .then(text => {
         if (text) {
-          setSvgText(sid, text)
+          // The page may have come by itself meanwhile, in a newer build.
+          if (!getSvgText(sid)) setSvgText(sid, text)
           setSvgReady(true)
         }
       })
