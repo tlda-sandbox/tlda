@@ -1,3 +1,4 @@
+import { leanProjectName } from './lean-build.mjs'
 import { parseDurationMs } from './inbox-attention.mjs'
 import { isAbsoluteRoot } from './runtime-root.mjs'
 import { validateHostedEventsConfig } from './hosted-events-config.mjs'
@@ -191,6 +192,9 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // Ships BEFORE any server.yaml names it: this list is closed, so a config
   // carrying the key is a hard startup failure on a tree that predates it.
   'cloudMachines',
+  // The bot that runs Lean checks: `{ agent: fleet:<id>, projects: [<name>] }`.
+  // Their `lean_build` requests go to its inbox instead of a linked checkout.
+  'leanBot',
   // The message broker (tlda#17): `{ url, maxBytes, maxAge, duplicateWindow,
   // ackWait }` required, `user` + `passwordEnv` and `clientWebsocketUrl`
   // optional. unified-server constructs the notification broker and daemon
@@ -511,6 +515,12 @@ export function validateServerConfigTopLevel(root, label = 'server config') {
   if (config.historyClock !== undefined) validateHistoryClock(config.historyClock, label)
   validateHostedEventsConfig(config.hostedEvents)
   validateCloudMachinesConfig(config.cloudMachines, label)
+  if (config.leanBot !== undefined) {
+    const { agent, projects, ...extra } = isRecord(config.leanBot) ? config.leanBot : {}
+    if (Object.keys(extra).length || !/^fleet:[\w-]+$/.test(agent || '') || !Array.isArray(projects) || !projects.length || !projects.every(leanProjectName)) {
+      throw new Error(`${label}: leanBot must be { agent: "fleet:<id>", projects: [<project name>, ...] }`)
+    }
+  }
   if (config.classroomReaderUrls !== undefined) {
     if (!Array.isArray(config.classroomReaderUrls)) throw new Error(`${label}: classroomReaderUrls must be an array`)
     for (const raw of config.classroomReaderUrls) {

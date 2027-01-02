@@ -4763,6 +4763,7 @@ const requestLeanBuild = createLeanBuildRequest({
   bindingsFor: sourceBindingsForProject,
   repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
+  bot: serverRuntimeConfig.leanBot || null, fleetStore, sendChat: payload => dispatchInternalChat(payload),
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral, (agentId, { workspaceId, conversationId }) => {
   // A resume may take minutes. Ignore receipts for a retired or rebound worker.
@@ -6591,7 +6592,10 @@ app.post('/api/projects/:name/rename', requireOperatorWrite, express.json(), asy
 app.post('/api/projects/:name/lean-build', requireOperatorWrite, express.json(), async (req, res) => {
   if (await refuseOffloadedProject(req, res, req.params.name)) return
   try {
-    res.json(await requestLeanBuild({ ...req.body, project: req.params.name }, 'operator'))
+    // The Lean bot answers whoever asks; the linked machine's queue has only ever
+    // known them as the operator.
+    const { requester, ...body } = req.body || {}
+    res.json(await requestLeanBuild({ ...body, project: req.params.name }, serverRuntimeConfig.leanBot?.projects.includes(req.params.name) ? requester : 'operator'))
   } catch (error) {
     res.status(409).json({ error: error.message })
   }
