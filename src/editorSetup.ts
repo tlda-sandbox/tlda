@@ -28,7 +28,7 @@ import { snapHtmlHighlightToText } from './htmlSelection'
 import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
-import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
+import { compareColumnRightEdge, leaveBesidePaper, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
 import type { ManagedSurfaceOwner } from './wm/managed-surfaces'
 import type { SvgPage } from './loaders/types'
 import { getDeviceId, getHumanId, isDeviceReady, savePerson, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
@@ -736,7 +736,8 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     if (!Array.isArray(pageInfos)) return
     if (ownPages) {
       pageInfos = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && document.pages.some(page => page.file === part.paperPage?.file))
-      if (!pageInfos.length && !document.partPages?.length) return
+      // One that lost its last claim while nobody was looking still has its column on the canvas.
+      if (!pageInfos.length && !editor.store.allRecords().some(record => record.typeName === 'shape' && record.id.startsWith(`shape:${partsName}-page-`))) return
     }
     const unindexed = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && !part.paperLeanEntries)
     if (unindexed.length) {
@@ -774,18 +775,22 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     }
     shownPaper.get(editor)?.()
     shownPaper.delete(editor)
-    if (papers.length < 2) watchBesidePaper(editor, papers[0]?.parts ?? [], papers[0]?.pages ?? document.pages, document.name, onOwner)
+    if (!ownPages || document.pages.length < 2) watchBesidePaper(editor, papers[0]?.parts ?? [], document.pages, document.name, onOwner)
     else {
-      // The column is that of the chapter that is open.
+      // Of several pages, the column is that of the one that is open, and each has a handle of its own. One that has no Lean anymore loses it.
+      const handleKey = (page: SvgPage) => page === document.pages[0] ? document.name : `${document.name}-${page.file}`
+      leaveBesidePaper(editor)
+      removeDocumentPageShapes(editor, document.pages.filter(page => !papers.some(paper => paper.pages[0] === page)).map(page => paperLeanHandleId(handleKey(page))).filter(id => editor.getShape(id)))
       let open: string | undefined
       const stop = react('the open chapter’s Lean', () => {
         const pageId = editor.getCurrentPageId()
         if (pageId === open) return
         open = pageId
-        const index = papers.findIndex(paper => pageOf(paper.pages[0]) === pageId)
+        const paper = papers.find(paper => pageOf(paper.pages[0]) === pageId)
         queueMicrotask(() => {
           if (editor.isDisposed || open !== pageId) return
-          watchBesidePaper(editor, papers[index]?.parts ?? [], papers[index]?.pages ?? document.pages, document.name, onOwner, index > 0 ? `${document.name}-${papers[index].pages[0].file}` : document.name)
+          if (paper) watchBesidePaper(editor, paper.parts, paper.pages, document.name, onOwner, handleKey(paper.pages[0]))
+          else leaveBesidePaper(editor)
         })
       })
       shownPaper.set(editor, stop)

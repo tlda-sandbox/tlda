@@ -105,6 +105,11 @@ function watchAnchors(pages: SvgPage[], moved: () => void, toLean: (page: SvgPag
 
 export const paperLeanHandleId = (project: string) => createShapeId(`paper-lean-handle-${project}`)
 
+/** Another page is open now: this tab stops following the column, which stays on its own page for whoever reads that. */
+export function leaveBesidePaper(editor: Editor) {
+  watched.get(editor)?.stop(true)
+}
+
 export function watchBesidePaper(
   editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string,
   onOwner: (ready: (owner: ManagedSurfaceOwner) => void) => void | (() => void),

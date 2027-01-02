@@ -139,13 +139,59 @@ test('in a project with several chapters, each has its own Lean beside it', { ti
     return { page: Boolean(page), sections: sections.map(({ props }) => /-(clm-\w+)\.html/.exec(props.url)?.[1]), off: page && claim && sections[0] ? Math.round(sections[0].y - page.y - claim.getBoundingClientRect().top * page.props.w / document.querySelector(`iframe[src*="/${name}.html"]`).contentWindow.innerWidth) : null }
   }, name)
   const open = name => tab.evaluate(name => { const editor = window.__tldraw_editor__, shape = editor.store.allRecords().find(({ typeName, props }) => typeName === 'shape' && new RegExp(`/${name}\\.html`).test(props.url || '')); editor.setCurrentPage(shape.parentId) }, name)
-  // There and back again, as somebody does who reads both.
-  for (const [name, id] of [['one', 'clm-one'], ['two', 'clm-two'], ['three', null], ['one', 'clm-one'], ['two', 'clm-two']]) {
+  // What every page of the canvas has, by the chapter on it: its sections, and the handles to drag them by.
+  const all = () => tab.evaluate(() => {
+    const records = window.__tldraw_editor__.store.allRecords().filter(({ typeName }) => typeName === 'shape'), on = {}
+    for (const { parentId, props } of records) { const name = /\/(\w+)\.html/.exec(props.url || '')?.[1]; if (name && !props.url.includes('-paper-lean/')) on[parentId] = name }
+    const count = Object.fromEntries(Object.values(on).sort().map(name => [name, [0, 0]]))
+    for (const { id, parentId, props } of records) {
+      if (/-paper-lean\//.test(props.url || '')) count[on[parentId]][0]++
+      if (id.startsWith('shape:paper-lean-handle-')) count[on[parentId]][1]++
+    }
+    return count
+  })
+  const settle = async (read, wanted, message) => { let now; for (let i = 0; i < 80; i++) { now = await read(); if (JSON.stringify(now) === JSON.stringify(wanted)) { await tab.waitForTimeout(600); now = await read(); if (JSON.stringify(now) === JSON.stringify(wanted)) return } await tab.waitForTimeout(250) } assert.deepEqual(now, wanted, message) }
+  const visit = async (name, id) => {
     await open(name)
     let now
     for (let i = 0; i < 60; i++) { now = await look(name); if (now.page && (id ? Math.abs(now.off ?? 99) < 2 : !now.sections.length)) break; await tab.waitForTimeout(250) }
     assert.deepEqual(now.sections, id ? [id] : [], name)
     if (id) assert.ok(Math.abs(now.off ?? 99) < 2, `${name}: ${JSON.stringify(now)}`)
   }
+  // There and back again, as somebody does who reads both.
+  await visit('one', 'clm-one'); await settle(all, { one: [1, 1], three: [0, 0], two: [1, 0] }, 'the first chapter')
+  await visit('two', 'clm-two'); await settle(all, { one: [1, 1], three: [0, 0], two: [1, 1] }, 'the second one, too')
+  await visit('three', null); await settle(all, { one: [1, 1], three: [0, 0], two: [1, 1] }, 'a page without claims')
+  await visit('one', 'clm-one'); await visit('two', 'clm-two')
+  const change = async (path, content) => {
+    const { sourceRevision } = await (await fetch(`${app.base}/api/projects/chapters`)).json()
+    const sent = await fetch(`${app.base}/api/projects/chapters/source-room/files`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedRevision: sourceRevision, editedBy: 'browser-test', files: [{ path, encoding: 'utf8', content }] }) })
+    assert.equal(sent.status, 202, await sent.text())
+  }
+  // The chapter that is open loses its only claim: nothing of it stays, and nothing of the other one comes.
+  await change('two.qmd', files.get('two.qmd').replace('{#clm-two}', '{.plain}'))
+  await settle(all, { one: [1, 1], three: [0, 0], two: [0, 0] }, 'one chapter left')
+  await visit('one', 'clm-one'); await visit('two', null)
+  // Somebody who opens a page without claims first, in a project with one column.
+  const other = await (await browser.newContext({ viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: true })).newPage()
+  await change('one.qmd', files.get('one.qmd').replace('{#clm-one}', '{.plain}')); await settle(all, { one: [0, 0], three: [0, 0], two: [0, 0] }, 'none left')
+  await change('two.qmd', files.get('two.qmd'))
+  await visit('two', 'clm-two')
+  // Its last claim is taken out while nobody has the project open.
+  const address = tab.url()
+  await tab.goto('about:blank')
+  const stamp = async () => (await (await fetch(`${app.base}/api/projects/chapters`)).json()).lastBuildSuccess
+  const before = await stamp()
+  await change('two.qmd', files.get('two.qmd').replace('{#clm-two}', '{.plain}'))
+  for (let i = 0; i < 100 && await stamp() === before; i++) await tab.waitForTimeout(300)
+  await tab.goto(address, { waitUntil: 'domcontentloaded' })
+  await tab.waitForFunction(() => window.__tldraw_editor__?.getCurrentPageShapes().some(({ props }) => /\/one\.html/.test(props.url || '')), null, { timeout: 60_000 })
+  await settle(all, { one: [0, 0], three: [0, 0], two: [0, 0] }, 'nothing is left over')
+  await change('two.qmd', files.get('two.qmd'))
+  await visit('two', 'clm-two')
+  await other.goto(`${app.base}/?project=chapters&name=other`, { waitUntil: 'domcontentloaded' })
+  await other.waitForFunction(() => window.__tldraw_editor__?.store.allRecords().some(({ typeName, props }) => typeName === 'shape' && /-paper-lean\//.test(props.url || '')), null, { timeout: 60_000 })
+  await other.waitForTimeout(2500)
+  await settle(all, { one: [0, 0], three: [0, 0], two: [1, 1] }, 'a page without claims was opened first')
   assert.deepEqual(faults, [])
 })
