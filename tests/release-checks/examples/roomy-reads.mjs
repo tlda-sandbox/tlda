@@ -62,6 +62,20 @@ export default async function check({ page, browser, screen, copy, origin, peopl
       const id = await people.helperSays(line)
       await seen(id)
     }
+    // Simulate a background tab without navigating away from the real chat.
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    ids.hidden = await people.helperSays('The path needs weeding.')
+    await chat(page).getByText('The path needs weeding.', { exact: false }).first().waitFor()
+    await page.waitForTimeout(600)
+    unseen(ids.hidden)
+    await page.evaluate(() => {
+      delete document.visibilityState
+      document.dispatchEvent(new Event('visibilitychange'))
+    })
+    await seen(ids.hidden)
     await press(trigger(page))
     await press(menu(page).locator('.fleet-inbox-task').filter({ hasText: 'Check the orchard' }))
     const back = page.locator('.index-inbox-detail .fleet-inbox-back')
@@ -120,7 +134,11 @@ export default async function check({ page, browser, screen, copy, origin, peopl
     await page.waitForTimeout(800)
     unseen(ids.below)
     await shot('long')
-    await press(chat(page).locator('.conv-to-bottom'))
+    const arrow = chat(page).locator('.conv-to-bottom')
+    const button = await arrow.boundingBox()
+    const box = await chat(page).boundingBox()
+    assert.ok(Math.abs(button.x + button.width / 2 - box.x - box.width / 2) < 1)
+    await press(arrow)
     await seen(ids.below)
     await page.goto('about:blank')
     ids.restored = await people.helperSays('The notebook is ready.')
