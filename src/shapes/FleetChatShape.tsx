@@ -7417,11 +7417,11 @@ function FleetChatInner({
   const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
   const convMicFailure = convDictFailure || (!convDictating && voiceStatus?.text)
   const showWave = convDictating
-  const convMicListening = convDictating || convLiveVoice
-  const canFinish = convDictating && hasSpoken && !convMicNeedsTap
+  const stopAfterRetry = convDictating && getVoiceStatusSnapshot().stopAfterRetry
+  const convMicListening = (convDictating || convLiveVoice) && !convMicNeedsTap && !stopAfterRetry
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
-    : convDictating && getVoiceStatusSnapshot().stopAfterRetry ? 'Stop dictation'
-    : canFinish ? 'Stop recording'
+    : stopAfterRetry ? 'Stop dictation'
+    : convDictating && hasSpoken ? 'Stop recording'
     : convDictating ? 'Listening' : convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
@@ -7556,19 +7556,27 @@ function FleetChatInner({
   }, [composerDraftKey])
 
   useEffect(() => {
-    if (!showWave) return
-    const bars = Array.from(convWaveRef.current?.children ?? []) as HTMLElement[]
+    const wave = convWaveRef.current
+    if (!showWave || !wave) return
+    const bars = Array.from(wave.children) as HTMLElement[]
     const levels = bars.map(() => 0)
     let sum = 0, samples = 0
+    let quiet: number
     const unsubLevel = onMicLevelChange((heard: number) => {
       if (heard >= 0.035 && dictation.current) {
         dictation.current.heard = true
         sum += heard
+        if (!wave.hasAttribute('data-speaking')) wave.setAttribute('data-speaking', '')
+        // A pause hides the drawing alone. Keep the mic and the words.
+        window.clearTimeout(quiet)
+        quiet = window.setTimeout(() => {
+          wave.removeAttribute('data-speaking')
+          levels.fill(0)
+        }, 1500)
       }
       samples++
     })
-    // Average the real input in quarter-second windows. Only the bars paint,
-    // never the transcript or the text field. Silence leaves a dotted baseline.
+    // Average the real input in quarter-second windows. Only the bars paint.
     const paint = window.setInterval(() => {
       levels.shift()
       levels.push(samples ? sum / samples : 0)
@@ -7579,6 +7587,7 @@ function FleetChatInner({
     }, 250)
     return () => {
       unsubLevel()
+      window.clearTimeout(quiet)
       window.clearInterval(paint)
     }
   }, [showWave])
@@ -9475,7 +9484,7 @@ function FleetChatInner({
                     onClick={() => {
                       setConvAddMenuOpen(false)
                       if (convDictating) {
-                        const { retryMic, paused, stopAfterRetry } = getVoiceStatusSnapshot()
+                        const { retryMic, paused, stopAfterRetry, micOpening } = getVoiceStatusSnapshot()
                         const session = dictation.current
                         if (retryMic || paused || stopAfterRetry) toggleRecording()
                         else if (convDictRetry && session) {
@@ -9484,7 +9493,9 @@ function FleetChatInner({
                           setConvDictRetry(false)
                           setConvDictFailure(null)
                           retryQuietMicrophone(session.applyEdit)
-                        } else if (canFinish) finishConversationalDictation()
+                        } else if (session && !micOpening && Date.now() - session.startedAt >= 500) {
+                          finishConversationalDictation()
+                        }
                       }
                       else if (convLiveVoice) toggleComposerVoice()
                       else startConversationalDictation()
@@ -9493,11 +9504,7 @@ function FleetChatInner({
                     aria-label={convMicLabel}
                     title={convMicLabel}
                   >
-                    {canFinish ? (
-                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="m3 8 3.5 3.5L13 5" />
-                      </svg>
-                    ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
+                    <VoiceMicGlyph glyph={null} slashed={false} size={17} />
                   </button>
                   <RoomySendButton
                     inputRef={inputRef}

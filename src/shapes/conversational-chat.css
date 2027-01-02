@@ -1020,13 +1020,30 @@ body.conv-chat-active #voice-hud {
 }
 
 .conv-wave {
+  /* Two 36px buttons on the right, one on the left, with a 4px gap.
+     Center on the whole box, keeping the bars clear of both ends. */
+  --extra-button: 40px;
   position: absolute;
+  left: calc(50% + var(--extra-button) / 2);
+  transform: translateX(-50%);
   display: flex;
   justify-content: space-between;
-  width: min(100%, 180px);
+  width: clamp(0px, 100% - var(--extra-button) + 8px, 180px);
   height: 16px;
   pointer-events: none;
   color: var(--conv-ghost);
+  opacity: 0;
+  transition: opacity 220ms ease-out;
+}
+
+/* With several lines the field spans the box above the buttons. */
+.conv-composer-row.is-multiline .conv-wave {
+  --extra-button: 0px;
+}
+
+.conv-wave[data-speaking] {
+  opacity: 1;
+  transition: none;
 }
 
 .conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-wave {
@@ -1043,7 +1060,7 @@ body.conv-chat-active #voice-hud {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conv-wave > span { transition: none; }
+  .conv-wave, .conv-wave > span { transition: none; }
 }
 
 /* In the space under the row, so it moves nothing. */

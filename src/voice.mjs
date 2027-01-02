@@ -1229,7 +1229,9 @@ function setMicInputLevel(level) {
     _micLevel = Math.max(_micLevelPending, _micLevel * 0.72)
     paintMicLevel()
     paintComposerMeter()
-    emitMicLevelChange(_micLevel)
+    // Roomy's trace has its own averaging and quiet interval. Start
+    // that interval from the input, independent of the HUD's frame rate.
+    emitMicLevelChange(_micLevelPending)
     const audible = _recording && (_micAudible ? _micLevel >= 0.02 : _micLevel >= 0.035)
     if (audible !== _micAudible) {
       _micAudible = audible
