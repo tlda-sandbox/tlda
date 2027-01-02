@@ -43,7 +43,7 @@ function readReferences(body) {
   return { references, citations }
 }
 
-function pandocInline(md, state) {
+function pandocInline(md, state, html) {
   const escape = md.utils.escapeHtml
   const texRule = (current, silent) => {
     const { src, pos } = current
@@ -94,6 +94,30 @@ function pandocInline(md, state) {
     const value = state.inlineValue(tokens[index].content)
     return value === null ? `<code class="nb-inline-r" title="Shown when the page is rendered again">${escape(tokens[index].content)}</code>` : escape(value)
   }
+  // `[words]{#id .class}`, with anything inside that a paragraph can have.
+  md.inline.ruler.before('link', 'bracketed', (current, silent) => {
+    if (current.src[current.pos] !== '[') return false
+    const from = current.pos, to = md.helpers.parseLinkLabel(current, from, false)
+    const attributes = to < 0 ? null : /^\{[^{}\n]*[#.=][^{}\n]*\}/.exec(current.src.slice(to + 1))?.[0]
+    if (!attributes) return false
+    if (!silent) {
+      const { id, classes, attributes: { style } } = parseAttributes(attributes)
+      const tag = classes.includes('underline') || classes.includes('ul') ? 'u' : classes.includes('mark') ? 'mark' : 'span'
+      const open = current.push('bracketed_open', tag, 1)
+      // In a homework, an answer can't take the name of something on the page.
+      if (html && id) open.attrSet('id', id)
+      if (classes.length) open.attrSet('class', classes.join(' '))
+      if (html && style) open.attrSet('style', style)
+      const end = current.posMax
+      current.pos = from + 1
+      current.posMax = to
+      current.md.inline.tokenize(current)
+      current.push('bracketed_close', tag, -1)
+      current.posMax = end
+    }
+    current.pos = to + 1 + attributes.length
+    return true
+  })
   md.inline.ruler.before('link', 'reference', (current, silent) => {
     const rest = current.src.slice(current.pos)
     if (rest[0] === '[') {
@@ -161,7 +185,7 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
     },
   }
   const md = new MarkdownIt({ html, typographer: true, linkify: false })
-  pandocInline(md, state)
+  pandocInline(md, state, html)
   md.renderer.rules.table_open = () => '<div class="nb-table"><table class="table">\n'
   md.renderer.rules.table_close = () => '</table></div>\n'
   md.renderer.rules.fence = (tokens, index) => {
@@ -213,6 +237,8 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
         if (figure?.[1] && !/\]\(/.test(figure[1]) && !/^(?:Photo|Plot) \d+$/.test(figure[1])) {
           return `<figure class="figure nb-figure">${md.renderInline(block.raw.trim())}<figcaption class="figure-caption">${md.renderInline(figure[1])}</figcaption></figure>`
         }
+        // A line of TeX can begin like a list or a heading.
+        if (block.kind === 'paragraph' && block.raw.includes('$$')) return `<p>${md.renderInline(block.raw.trim())}</p>`
         return markdown(block.raw)
       }
       const callout = block.classes.find(name => name.startsWith('callout-'))
@@ -224,6 +250,43 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
       return `<div class="callout callout-style-simple ${callout} no-icon callout-titled"><div class="callout-header d-flex align-content-center">`
         + `<div class="callout-title-container flex-fill">${md.renderInline(title)}</div></div><div class="callout-body-container callout-body">${drawBlocks(inner)}</div></div>`
     }).join('')
+  }
+
+  /** What Quarto numbered keeps its number, its ID and its frame: only what was changed in it is drawn again. */
+  function asNumbered(block, node, previous) {
+    const { id } = parseAttributes(/\{[^{}]*\}\s*$/.exec(block.raw)?.[0] || '')
+    if (block.kind === 'math') {
+      if (!id || ![...previous.querySelectorAll('[id]')].some(own => own.id === id)) return node
+      const words = new DOMParser().parseFromString(state.pageReferences.references.get(id) || '', 'text/html').body.textContent
+      const number = /\\tag\{([^{}]+)\}/.exec(previous.textContent)?.[1] || /(\S+)$/.exec(words)?.[1]
+      const tex = block.raw.trim().replace(/^\$\$/, '').replace(/\$\$\s*\{#[^{}]*\}$/, '').trimEnd()
+      const own = previous.ownerDocument.createElement('span')
+      own.id = id
+      own.innerHTML = md.renderInline(`$$${tex}${number ? `\n\\tag{${number}}` : ''}\n$$`)
+      node.replaceChildren(own)
+      return node
+    }
+    // "Figure 2:" and "(a)" are Quarto's, and the rest of a caption is the source's.
+    const caption = (own, html) => {
+      const label = /^\s*(?:\p{L}+\u00a0[\w.]+(?::|(?=\s*$))|\(\w+\)(?=\s|$))/u.exec(own.textContent)?.[0].trim() || ''
+      own.innerHTML = `${md.utils.escapeHtml(label)}${label && html ? ' ' : ''}${html}`
+    }
+    const copy = previous.cloneNode(true)
+    copy.querySelectorAll('.nb-ui').forEach(extra => extra.replaceWith())
+    copy.querySelectorAll('.nb-image').forEach(frame => frame.replaceWith(...frame.childNodes))
+    if (previous.tagName === 'FIGCAPTION' && block.kind === 'paragraph') {
+      caption(copy, md.renderInline(block.raw.trim()))
+      return copy
+    }
+    if (!previous.matches('.quarto-float, .quarto-figure') || (id || '') !== previous.id) return node
+    const [was, now] = [copy, node].map(place => place.matches('img, table') ? place : place.querySelector('img, table'))
+    if (!was || !now || was.tagName !== now.tagName) return node
+    const text = copy.querySelector('figcaption')
+    if (text) caption(text, (now.tagName === 'IMG' ? node.querySelector('figcaption') : now.querySelector('caption'))?.innerHTML || '')
+    now.querySelector('caption')?.replaceWith()
+    if (now.tagName === 'IMG') now.classList.add(...was.classList)
+    was.replaceWith(now)
+    return copy
   }
 
   return {
@@ -238,6 +301,7 @@ export function createRenderer({ body, html = true, macros = () => ({}), resolve
       if (holder.children.length === 1) node = holder.children[0]
       else holder.className = 'nb-group'
       if (previous) {
+        node = asNumbered(block, node, previous)
         const kept = previous.querySelector(':scope > .theorem-title')
         if (kept) (node.matches('p, div') ? node : node.querySelector('p') || node).prepend(kept.cloneNode(true), ' ')
         const number = previous.querySelector(':scope > .header-section-number, :scope > .chapter-number')

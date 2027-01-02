@@ -647,3 +647,141 @@ test("each Prop declaration in an assumption's block is that assumption, not onl
   assert.ok(edges.agree.includes('main\u0000as:b'), JSON.stringify(edges))
   assert.deepEqual(edges.paperOnly, [])
 })
+
+test('a hypothesis whose printed words the Lean quotes is no warning, and everything the paper does not say still is', () => {
+  const tex = String.raw`Every name is in capitals.
+\documentclass{article}
+We take every weight to be rational.
+\newcommand{\startlemma}{\begin{quote}}
+\begin{document}
+The draws $X_1, X_2, \ldots$ are independent and
+identically distributed.
+\begin{lemma}\label{lem:small}
+If $\mathcal{F}$ is a small class with a bounded range, $X = Y$.
+\end{lemma}
+\begin{proof} Suppose that the law is discrete. \end{proof}
+\begin{lemma}\label{lem:other} Let the class be countable. Then $Y = Z$. \end{lemma}
+\begin{quote} An aside. \end{quote}
+\input{supplement}
+\end{document}
+`
+  const supplement = String.raw`\documentclass{article}
+A preamble remark.
+\begin{document}
+Ties are broken at random.
+\ifdefined\inside
+\expandafter\endinput
+\fi
+\end{document}
+`
+  const block = (...said) => String.raw`def IID : Prop := True
+def Small : Prop := True
+/-- Every f is measurable, and its range is bounded. -/
+def Bounded : Prop := True
+
+-- ---- \ref{lem:small} ----
+-- > If $\mathcal{F}$ is a small class with a bounded range, $X = Y$.
+${said.map(line => `-- hypothesis: ${line}\n`).join('')}theorem small (i : IID) (s : Small) (e : Bounded) : True := trivial
+`
+  const small = (said, text = tex) => Object.fromEntries(at(paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: file => ({ 'main.tex': text, 'supplement.tex': supplement })[file] ?? null, theoremMap: {}, body: true }],
+    companions: [{ file: 'checks/A.lean', content: block(...said) }],
+  }).rows, 'lem:small').lean.leanOnly.map(item => [item.name, item]))
+  const roles = (...args) => Object.values(small(...args)).map(item => item.role)
+  const both = [String.raw`Small — $\mathcal{F}$ is a small class`, 'IID — independent and identically distributed']
+
+  assert.deepEqual(roles([]), ['hypothesis', 'hypothesis', 'hypothesis'])
+  // The lemma's own words take the warning away. Words of the running text are
+  // placed and keep one: they may not hold here. Nothing was quoted for Bounded.
+  const found = small(both)
+  assert.deepEqual(found.Small.printed, [{ words: String.raw`$\mathcal{F}$ is a small class` }])
+  assert.deepEqual(found.IID.printed, [{ words: 'independent and identically distributed', elsewhere: { file: 'main.tex', line: 6 } }])
+  assert.deepEqual(roles(both), ['elsewhere', 'printed', 'hypothesis'])
+
+  // A whole paper that this one inputs is running text too.
+  assert.deepEqual(small(['IID — broken at random']).IID.printed, [{ words: 'broken at random', elsewhere: { file: 'supplement.tex', line: 4 } }])
+
+  // Words the paper doesn't print, prints only in another lemma, in a proof or
+  // in the preamble, or only as a piece of a word, take no warning away.
+  for (const words of ['every f is measurable', 'the class be countable', 'the law is discrete', 'every weight to be rational', 'name is in capitals', 'A preamble remark', 'An aside', 'bounded ran', '$'])
+    assert.deepEqual([small([`Bounded — ${words}`]).Bounded.role, small([`Bounded — ${words}`]).Bounded.notPrinted], ['hypothesis', [words]], words)
+  // What Lean adds to the printed words is a warning that says so, and a quote
+  // the paper doesn't have is none the better for it.
+  const more = small(['Bounded — a bounded range — adds: every f is measurable']).Bounded
+  assert.deepEqual([more.role, more.printed, more.adds], ['stronger', [{ words: 'a bounded range' }], ['every f is measurable']])
+  assert.equal(small(['Bounded — a bounded range — adds:']).Bounded.role, 'stronger')
+  assert.equal(small(['Bounded — a closed range — adds: every f is measurable']).Bounded.role, 'hypothesis')
+  // A true quote beside a false one doesn't cover it.
+  assert.equal(small(['Bounded — a bounded range', 'Bounded — every f is measurable']).Bounded.role, 'hypothesis')
+  // The warning is back when the paper stops saying it.
+  assert.deepEqual(roles(both, tex.replace('is a small class', 'is any class')), ['elsewhere', 'hypothesis', 'hypothesis'])
+
+  // Words that stand in the source and aren't sure to be printed count nowhere,
+  // also not in the statement itself.
+  const hidden = ['\\newcommand{\\unused}{Every f is measurable.}', '\\providecommand{\\unused}{Every f is measurable.}', '\\renewcommand{\\unused}{Every f is measurable.}', '\\newcommand*\\unused[1][x]{Every f is measurable.}', '\\def\\unused#1{Every f is measurable.}', '\\iffalse Every f is measurable. \\fi',
+    '\\ifdraft \\ifx a b c \\fi Every f is measurable. \\else d \\fi', '\\begin{comment} Every f is measurable. \\end{comment}', '% Every f is measurable.\n']
+  const bounded = text => small(['Bounded — Every f is measurable'], text).Bounded.role
+  for (const words of hidden) {
+    assert.equal(bounded(tex.replace('The draws', () => `${words} The draws`)), 'hypothesis', words)
+    assert.equal(bounded(tex.replace('If $', () => `${words} If $`)), 'hypothesis', `${words} in the lemma`)
+  }
+  // A switch the paper sets itself says which side is printed.
+  const draft = (set, body) => bounded(tex.replace('\\begin{document}', () => `\\newif\\ifdraft ${set}\n\\begin{document}`).replace('If $', () => `${body} If $`))
+  const shown = '\\ifdraft Every f is measurable. \\else Nothing. \\fi', other = '\\ifdraft Nothing. \\else Every f is measurable. \\fi'
+  assert.deepEqual([draft('\\drafttrue', shown), draft('\\drafttrue', other), draft('\\draftfalse', shown), draft('', other)], ['printed', 'hypothesis', 'hypothesis', 'printed'])
+  // A whole paper input on the printed side of a switch is printed up to its end.
+  assert.equal(small(['IID — broken at random'], tex.replace('\\begin{document}', '\\newif\\ifdraft \\drafttrue\n\\begin{document}').replace('\\input{supplement}', '\\ifdraft\n\\input{supplement}\n\\fi')).IID.role, 'elsewhere')
+  for (const body of [shown, other]) assert.equal(draft('\\ifx a b \\drafttrue \\fi', body), 'hypothesis')
+  assert.equal(bounded(`${tex}Every f is measurable.`), 'hypothesis')
+  assert.equal(bounded(tex.replace('The draws', '\\endinput Every f is measurable. The draws')), 'hypothesis')
+  // Said for some results only, as a reader can tell and the app can't.
+  assert.equal(bounded(tex.replace('The draws', 'Only in Lemma 2 we assume the following. Every f is measurable. The draws')), 'elsewhere')
+  assert.equal(bounded(tex.replace('If $', 'Every f is measurable, $a \\iff b$. If $')), 'printed')
+})
+
+test('one quote speaks for one thing a hypothesis is assumed of', () => {
+  const tex = String.raw`\begin{lemma}\label{lem:two} If $f$ is bounded and $g$ is bounded, $X = Y$. \end{lemma}`
+  const bounded = (binders, ...said) => at(paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: file => file === 'main.tex' ? tex : null, theoremMap: {}, body: true }],
+    companions: [{ file: 'checks/A.lean', content: `def Bounded (n : ℕ) : Prop := True\n\n-- ---- \\ref{lem:two} ----\n-- > If\nopen Names (Bounded Other) in\n${said.map(words => `-- hypothesis: Bounded — ${words}\n`).join('')}theorem two ${binders} : True := trivial\n` }],
+  }).rows, 'lem:two').lean.leanOnly[0]
+  const two = '(e : Bounded 1) (f : Bounded (1 + 1))'
+  assert.equal(bounded('(e : Bounded 1)', '$f$ is bounded').role, 'printed')
+  assert.equal(bounded('(e : Bounded 1) (f : Bounded  1)', '$f$ is bounded').role, 'printed')
+  for (const said of [['$f$ is bounded'], ['$f$ is bounded', '$f$ is bounded'], ['$f$ is bounded', '$f$~is  bounded'], ['$f$ is bounded', 'bounded'], ['is bounded', '$f$ is bounded and']])
+    assert.deepEqual([bounded(two, ...said).role, bounded(two, ...said).unquoted], ['hypothesis', { uses: 2, quotes: 1 }])
+  assert.equal(bounded(two, '$f$ is bounded', '$g$ is bounded').role, 'printed')
+})
+
+test('two labels on one statement are one item, found by either, and a label inside it or on another is not', () => {
+  const tex = String.raw`\documentclass{article}
+\begin{document}
+\begin{proposition}\label{prop:round}
+\label{prop:feasible}
+Rounding works.
+\end{proposition}
+\begin{proof} By Lemma~\ref{lem:help}. \end{proof}
+\begin{lemma}\label{lem:help} Help. \begin{enumerate} \item\label{lem:help-i} First part. \end{enumerate} \end{lemma}
+\begin{corollary}\label{cor:next} By Proposition~\ref{prop:feasible}, all is well. \end{corollary}
+\begin{align}\label{eq:one} a \\\\ \label{eq:two} b \end{align}
+\end{document}
+`
+  const numbers = { 'prop:round': { envName: 'Proposition', number: '1' }, 'prop:feasible': { envName: 'Proposition', number: '1' }, 'lem:help-i': { envName: 'Lemma', number: '2' },
+    'lem:help': { envName: 'Lemma', number: '2' }, 'cor:next': { envName: 'Corollary', number: '3' }, 'eq:one': { number: '1' }, 'eq:two': { number: '2' } }
+  const rowsWith = label => paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: file => file === 'main.tex' ? tex : null, theoremMap: numbers, body: true }],
+    companions: [{ file: 'checks/A.lean', content: `-- ---- \\ref{${label}} ----\n-- > Rounding works.\ntheorem rounds : True := trivial\n\n-- ---- \\ref{eq:two} ----\n-- > b\ndef b := 1\n` }],
+  }).rows
+  // Whichever label the Lean names, the proposition has it, once.
+  for (const label of ['prop:round', 'prop:feasible']) {
+    const rows = rowsWith(label)
+    assert.equal(at(rows, 'prop:feasible'), undefined)
+    assert.deepEqual([at(rows, 'prop:round').aliases, at(rows, 'prop:round').lean.pairing], [['prop:feasible'], 'paired'], label)
+    assert.ok(at(rows, 'lem:help-i'))
+    // What cites the second label cites the proposition, and its proof is the proposition's.
+    assert.deepEqual(at(rows, 'cor:next').cites, ['main\u0000prop:round'])
+    assert.equal(rows.find(row => row.key === 'main\u0000lem:help' && row.via === 'proof').parent, 'main\u0000prop:round')
+    // Rows of one display stay apart.
+    assert.equal(at(rows, 'eq:two').aliases, undefined)
+  }
+})

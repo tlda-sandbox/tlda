@@ -130,7 +130,9 @@ function offsetTopInDoc(el: HTMLElement): number {
 
 function declarationExtent(element: HTMLElement) {
   const heading = element.closest<HTMLElement>('h3') ?? element
-  const top = offsetTopInDoc(heading)
+  // Beside a claim of a Quarto page, its words come first, and those are read level with it.
+  const words = heading.matches('h3') ? heading.closest('.lean-item')?.querySelector<HTMLElement>(':scope > .lean-words') : null
+  const top = offsetTopInDoc(words ?? heading)
   let end = heading
   // The first code block is the statement shown up front. Later blocks can
   // include proof material or elaborated types.
@@ -140,7 +142,7 @@ function declarationExtent(element: HTMLElement) {
   }
   // The statement itself, below the heading and the variables in force: the
   // line a paper item is read level with.
-  const statement = end === heading ? top : offsetTopInDoc(end)
+  const statement = words || end === heading ? top : offsetTopInDoc(end)
   if (end.nextElementSibling?.matches('.lean-alias-body')) end = end.nextElementSibling as HTMLElement
   return { top, statement, height: Math.max(60, offsetTopInDoc(end) + (end.offsetHeight || 0) - top) }
 }

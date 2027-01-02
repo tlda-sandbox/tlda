@@ -30,6 +30,13 @@ test('a paragraph with displayed equations is edited in parts and stays one para
   assert.equal(doc.splice(equation.start, equation.end, '- a list'), lines('Before', '', '- a list', '', 'after it.', '', 'Next'))
 })
 
+test('a claim with an ID that goes around an equation keeps its paragraph whole', () => {
+  const kind = (...text) => parseBlocks(lines(...text)).children[0].kind
+  assert.equal(kind('[If $r$ has', '$$', 'x \\le r', '$$', 'then [it is](#there)]{#clm-radius}, and more.'), 'paragraph')
+  assert.equal(kind('[If $x$ [(Lean)](#lean),', '$$', 'x', '$$]{#clm-x}', 'So.'), 'paragraph')
+  assert.equal(kind('[A claim]{#clm-a}, and', '$$', '[0, 1]', '$$', 'then [another]{#clm-b}.'), 'run')
+})
+
 test('half-typed fences and stray closers cannot swallow or end what surrounds them', () => {
   const doc = createNotebookDocument(lines('::: {#ans-q .callout-answer}', 'mine', ':::', '', 'theirs'), { lockedByDefault: true })
   const [answer] = doc.blocks

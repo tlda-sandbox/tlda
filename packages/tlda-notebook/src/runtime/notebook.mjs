@@ -126,7 +126,9 @@ export async function mountNotebook({
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
-  const doc = createNotebookDocument(published, { lockedByDefault })
+  const textLocked = adapter.capabilities?.text === false
+  body.classList.toggle('nb-text-locked', textLocked)
+  const doc = createNotebookDocument(published, { lockedByDefault, textLocked })
   const webr = isWebrDocument(published)
   const katexReady = loadKatex()
   const renderer = createRenderer({
@@ -174,7 +176,7 @@ export async function mountNotebook({
   }
 
   function makeCell(block, existing) {
-    const cell = createCell({ block, existing, locked: doc.isLocked(block), actions: cellActions })
+    const cell = createCell({ block, existing, locked: doc.isLocked(block), actions: cellActions, still: textLocked })
     return register(block, cell.element, { cell })
   }
 
@@ -237,12 +239,19 @@ export async function mountNotebook({
 
   /** Lay `blocks` out in order after the page has been matched to them. */
   function settle(blocks, home) {
+    const panes = home.matches('.panel-tabset') ? [...home.querySelectorAll(':scope > .tab-content > .tab-pane')] : null
     let before = null
     for (const block of blocks) {
       if (block.kind === 'front') continue
       const owned = container(block)
+      const pane = block.kind === 'heading' && !pieces.has(block) && panes?.shift()
       if (owned) settle(block.children, owned.body)
-      else if (!pieces.has(block)) {
+      else if (pane) {
+        // The heading of a tab is its button, and what follows is in its pane.
+        const piece = makeHidden(block)
+        piece.tab = [...home.querySelectorAll('[data-bs-target]')].find(button => button.dataset.bsTarget === `#${pane.id}`)
+        pane.prepend(piece.element)
+      } else if (!pieces.has(block)) {
         // Unmatched text in a page Quarto rendered is usually conditional or
         // generated; it stays reachable without being drawn a second time.
         const piece = (home !== body && containerOpen(home)) ? makePiece(block) : makeHidden(block)
@@ -277,7 +286,17 @@ export async function mountNotebook({
           if (piece.cell) piece.cell.update(block)
         } else {
           const stand = from || dropped[replaced++]
-          piece = makePiece(block, stand && pieces.get(stand)?.element)
+          const was = stand && pieces.get(stand)
+          const tab = block.kind === 'heading' && was?.tab
+          piece = tab ? makeHidden(block) : makePiece(block, was?.element)
+          if (tab) {
+            piece.tab = tab
+            tab.innerHTML = renderer.inline(block.raw.replace(/^#+\s*/, '').replace(/\s*\{[^{}]*\}\s*$/, ''))
+          }
+          // In the place of what it replaces, which can be in a tab or beside another figure.
+          const after = next.slice(next.indexOf(block) + 1).map(later => matches.has(later) && nodeOf(matches.get(later))).find(Boolean)
+          const inOrder = (one, other) => !one || !other || Boolean(one.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING)
+          if (was?.element.isConnected && !piece.element.isConnected && home.contains(was.element) && inOrder(before, was.element) && inOrder(was.element, after)) was.element.before(piece.element)
           if (from) dropped.push(from)
         }
         place(piece.element, before, home)
@@ -632,7 +651,10 @@ export async function mountNotebook({
       showWorking()
     },
   })
-  const runs = openClassroomRunCache(adapter.cacheKey || location.pathname)
+  const inThisTab = new Map()
+  const runs = adapter.capabilities?.keeps === false
+    ? async (scope, key, run) => { if (run) inThisTab.set(`${scope}:${key}`, run); return inThisTab.get(`${scope}:${key}`) }
+    : openClassroomRunCache(adapter.cacheKey || location.pathname)
   /** The last run of this chunk: from this device if it was of this code, else from wherever it was run last. */
   async function lastRun(scope, key, code) {
     const here = await runs(scope, key).catch(() => null)
@@ -682,13 +704,13 @@ export async function mountNotebook({
     if (!piece.cell) return problem
     if (halted) {
       // What was there before is still the best answer to show.
-      if (!piece.cell.hasOutput) piece.cell.showResults(drawResults(scope, results), code)
+      if (!piece.cell.hasOutput) piece.cell.showResults(drawResults(scope, results, { whole: inPaper(piece) }), code)
       notices.error(problem)
       return problem
     }
     const missing = /object '.+' not found|could not find function|there is no package called/.test(problem)
       && cells().some(other => other !== piece && other.block.start < piece.block.start && !ran.has(other))
-    const nodes = drawResults(scope, results)
+    const nodes = drawResults(scope, results, { whole: inPaper(piece) })
     if (sound) nodes.push(element('audio', { controls: true, src: URL.createObjectURL(sound), 'aria-label': 'Transformed result' }))
     piece.cell.showResults(nodes, code, { needsAbove: missing })
     const failed = Boolean(problem) && (/^Error/m.test(problem) || !problem.startsWith('Warning') && results.length === 1)
@@ -727,7 +749,10 @@ export async function mountNotebook({
     }
   }
 
-  function drawResults(scope, results, { buttons: withButtons = true } = {}) {
+  /** In a paper, a plot has the size and the margins of the one Quarto put there. */
+  const inPaper = piece => !lockedByDefault && adapter.name !== 'note' && piece.cell.fromPage
+
+  function drawResults(scope, results, { buttons: withButtons = true, whole = false } = {}) {
     // R sends printed text a line at a time; a run of it is one thing to read.
     const joined = []
     for (const result of results) {
@@ -746,7 +771,7 @@ export async function mountNotebook({
         return holder
       }
       if (svg || png) {
-        const src = svg ? `data:image/svg+xml;base64,${toBase64(trimSvg(svg))}` : `data:image/png;base64,${png}`
+        const src = svg ? `data:image/svg+xml;base64,${toBase64(whole ? svg : trimSvg(svg))}` : `data:image/png;base64,${png}`
         return element('div', { className: 'nb-result nb-result-plot' }, element('img', { src, alt: 'R plot' }), withButtons ? library.saveButtons(scope, 'plot', src) : null)
       }
       if (!result.lines) return null
@@ -766,7 +791,7 @@ export async function mountNotebook({
     const scope = scopeOf(piece.block)
     const saved = await lastRun(scope, runKey(piece), code)
     if (pieces.get(piece.block) !== piece || piece.runs !== before || cell.text !== code) return
-    if (saved?.source === code) cell.showResults(drawResults(scope, saved.results), code)
+    if (saved?.source === code) cell.showResults(drawResults(scope, saved.results, { whole: inPaper(piece) }), code)
     else if (adapter.readRun && !piece.locked && !cell.hasOutput && piece.block.runnable && /^\s*[^#\s]/m.test(code)) {
       cell.wait(saved ? 'This code has changed since it was run. Run it again to see the result.' : 'Run this to see the result here.')
     }
@@ -1838,6 +1863,7 @@ export async function mountNotebook({
 
   /** Below the last piece of an answer, or beside a chunk, a click starts new text. */
   function writeInGap(event) {
+    if (textLocked) return
     const list = editable().filter(piece => !piece.hidden)
     let above = null
     let below = null

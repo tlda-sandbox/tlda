@@ -47,9 +47,10 @@ export async function start() {
   const answers = document.querySelector('[id^="ans-"].callout-answer')
   const homework = script?.dataset.editableScope === 'answers-only' || script?.dataset.editableScope !== 'document' && (script?.hasAttribute('data-hw-notebook') || Boolean(answers))
   if (homework && !answers) return null
-  // In the authoring workspace the source editor owns the file; a second draft
-  // kept by the page would shadow it.
-  if (!homework && isTldaWorkspaceIframe(window) && !script?.hasAttribute('data-tlda-notebook-allow-in-workspace')) return null
+  // On tlda's canvas the project's source is the text, and a second draft kept
+  // by the page would shadow it. So there the text is only read, and a chunk
+  // that somebody changes and runs is changed in their tab and nowhere else.
+  const inProject = !homework && isTldaWorkspaceIframe(window)
   root.dataset.tldaNotebook = 'starting'
 
   const apiBase = (script?.dataset.apiBase || '').replace(/\/+$/, '')
@@ -67,10 +68,12 @@ export async function start() {
       rContext: document.getElementById('tlda-deck-r-context')?.textContent || '',
       documentTitle: document.title || '',
       editableScope: homework ? 'answers-only' : 'document',
+      ...(inProject ? { indexedDbFactory: null, localStorageImpl: null } : {}),
       questions: [...document.querySelectorAll('[id^="ans-"].callout-answer')].map(template => ({
         id: template.id.slice(4), template, question: document.getElementById(template.id.slice(4)),
       })),
     })
+  if (inProject) Object.assign(adapter.capabilities, { text: false, keeps: false })
   const place = homework && !apiBase ? homeworkPlace() : null
   if (place && classIsOn(place)) {
     addStyles(document)

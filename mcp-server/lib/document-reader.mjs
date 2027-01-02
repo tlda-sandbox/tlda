@@ -525,9 +525,16 @@ function viewUploadCache(recordPath, artifactId) {
       }
       const url = `/api/projects/${encodeURIComponent(doc)}/source/${encodeURIComponent(sourceFile)}`
         + (args.sourceRevision ? `?revision=${encodeURIComponent(args.sourceRevision)}` : '');
-      // A subsequent lean_build can pin the exact source this agent read.
-      if (!withIdentity && !args.sourceRevision && args.include !== 'location' && !stampedMap && !sourceFile.endsWith('.lean')) return serverFetch(url);
+      // As it is written: the client would take a file apart that is JSON, such as a Lean check's record.
       const response = await serverFetch(url, { raw: true });
+      // A subsequent lean_build can pin the exact source this agent read.
+      if (!withIdentity && !args.sourceRevision && args.include !== 'location' && !stampedMap && !sourceFile.endsWith('.lean')) {
+        const text = await response.text();
+        if (response.ok) return text;
+        let body = text;
+        try { body = JSON.parse(text); } catch { /* not an error of the server's own, which is JSON */ }
+        throw Object.assign(new Error(body?.error || text || `HTTP ${response.status}`), { status: response.status, body });
+      }
       if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} reading ${sourceFile}`), { status: response.status });
       sourceRevision = response.headers.get('X-TLDA-Source-Revision');
       if (args.ref && args.sourceRevision && !sourceRevision?.toLowerCase().startsWith(args.sourceRevision.toLowerCase())) {

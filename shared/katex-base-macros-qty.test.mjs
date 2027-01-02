@@ -44,3 +44,7 @@ test('chat-safe base macros render \\explain, \\class, \\rmse, and \\MSE without
   const text = rendered.replace(/<[^>]+>/g, '').replace(/\s+/g, '')
   assert.equal(text, 'τ^?+θ?+x+rmse+MSE')
 })
+
+test('\\ensuremath is its argument: a paper writes its letters with it', () => {
+  assert.equal(katex.renderToString('\\F', { macros: { ...baseMacros, '\\F': '\\ensuremath{\\mathcal{F}}' }, output: 'html', throwOnError: true }).replace(/<[^>]+>/g, ''), 'F')
+})
