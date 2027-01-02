@@ -45,7 +45,7 @@ import { ClassroomInstructorHandoff } from './classroom/ClassroomInstructorHando
 import { classroomApi, type ClassroomIdentity } from './classroom/api'
 import { StudentWork } from './classroom/StudentWork'
 import { isSubmissionRef } from './classroom/submissionRoute'
-import { PAGES_FROM, STORE_HTTP } from './activeConfig'
+import { ACTIVE_CONFIG, PAGES_FROM, STORE_HTTP } from './activeConfig'
 import { fetchBookCollections, fetchDocConfig, fetchManifest, joinServedBase, type BookCollection, type BookCollectionMember, type BookCollectionError, type DocConfig } from './pageSource'
 import { requireProjectUpdate } from './projectUpdateResponse'
 import type { BookMember, DerivedCollectionMember } from './BookContext'
@@ -987,6 +987,13 @@ function DocumentApp() {
             const newUrl = new URL(window.location.href)
             newUrl.searchParams.set('project', key)
             newUrl.searchParams.delete('message')
+            // The picker normally mounts the next canvas without loading a
+            // page. After expiry, enter through the shell for this paper.
+            const pair = ACTIVE_CONFIG.appAddress
+            if (pair && newUrl.origin === pair.origin && pair.returnAt !== null && Date.now() >= pair.returnAt) {
+              window.location.replace(newUrl)
+              return
+            }
             // replaceState, not pushState: the address bar keeps naming the
             // document you are in, so ?project= links, bookmarks and agent probes
             // keep working — but choosing a document does not put an entry on

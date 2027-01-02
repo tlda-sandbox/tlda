@@ -106,6 +106,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   const [port, brokerPort, brokerWsPort, browserPort] = await unusedPorts(4)
   const origin = `http://127.0.0.1:${port}`
   const browserOrigin = `http://127.0.0.1:${browserPort}`
+  const publicOrigin = services.browserTlsPort ? 'https://127.0.0.1:' + Number(services.browserTlsPort) : browserOrigin
   // Its temporary folder is its own: the app names a build's folder after the
   // project and the millisecond, so copies sharing one could share a build. The
   // name is short because the daemon keeps a socket there, and a socket's whole
@@ -124,7 +125,7 @@ export async function startCopy({ appDir, dir, natsServer = 'nats-server', withD
   }
   const setup = args => execFileSync(process.execPath, args, {
     cwd: appDir, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...env, TLDA_PUBLIC_ORIGIN: browserOrigin, TLDA_MACHINE_ID: 'checks', TLDA_BROKER_PORT: String(brokerPort), TLDA_BROKER_WS_PORT: String(brokerWsPort) },
+    env: { ...env, TLDA_PUBLIC_ORIGIN: publicOrigin, TLDA_MACHINE_ID: 'checks', TLDA_BROKER_PORT: String(brokerPort), TLDA_BROKER_WS_PORT: String(brokerWsPort) },
   })
   setup(['cli/tlda.mjs', 'config', 'init'])
   setup(['scripts/configure-selfhost-fly.mjs'])

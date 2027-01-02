@@ -1,6 +1,7 @@
 import { leanSourceLocation, missingLiteralLeanReference, sourceLineLocation } from '../../shared/lean-line-reference.mjs'
 import { parseCompareMessage, renderCompareCard, resolveCompareCardStatus } from './compare-card.mjs'
 import { renderReviewedAction } from './reviewed-action-card.mjs'
+import { localAppLink } from './tldaUrl.mjs'
 // chat-render.mjs — Standalone chat line renderer.
 //
 // Extracted from chat.mjs for use in tldraw FleetChatShape
@@ -67,7 +68,7 @@ function stripTags(html = '') {
 }
 
 function markdownApiFileLink(href) {
-  const raw = decodeHtmlAttr(href)
+  const raw = localAppLink(decodeHtmlAttr(href))
   const baseOrigin = globalThis.location?.origin || 'https://tlda.local'
   let url
   try {
@@ -196,7 +197,7 @@ function pendingAttachmentFootnoteHtml(renderedPending) {
 export function sourceLinePageUrl(uploadUrl, location) {
   const origin = globalThis.window?.location?.origin || 'https://tlda.local'
   let url
-  try { url = new URL(uploadUrl, origin) } catch { return uploadUrl }
+  try { url = new URL(localAppLink(uploadUrl), origin) } catch { return uploadUrl }
   if (url.origin !== origin || url.pathname !== '/api/file' || !url.searchParams.get('path')) return uploadUrl
   url.searchParams.set('render', 'source')
   url.searchParams.set('line', String(location.line))
@@ -270,7 +271,7 @@ export function attachmentTokenHtml(message, inlineAttachments, idx) {
         pending: false,
       }
     }
-    const fileUrl = att.url || ''
+    const fileUrl = localAppLink(att.url || '')
     const isImage = /\.(png|jpg|jpeg|gif|webp|svg)$/i.test(att.name || att.path || '')
     if (isImage && fileUrl) return { html: `<img class="chat-image" src="${esc(fileUrl)}" alt="${name}">`, pending: false }
     // A same-machine preserved bare path never gets uploaded — that's the
@@ -285,7 +286,7 @@ export function attachmentTokenHtml(message, inlineAttachments, idx) {
     const ext = (att.path || att.name || '').split('.').pop()?.toLowerCase() || ''
     const icon = ext === 'pdf' ? '📕' : ext === 'md' ? '📄' : '📎'
     const projectRef = recipientAttachmentProjectRef(message, idx)
-    const url = projectRef?.url || fileUrl
+    const url = localAppLink(projectRef?.url || fileUrl)
     if (!url) {
       return {
         html: `<span class="att-upload-failed" title="Not uploaded: no uploaded URL">${filePath || name}</span>`,
@@ -365,7 +366,7 @@ function resolveMarkdownImages(text, inlineAttachments) {
       const idx = imageIdx ?? legacyIdx
       const att = inlineAttachments[+idx]
       if (att?.url && /\.(png|jpg|jpeg|gif|webp|svg)$/i.test(att.name || att.path || '')) {
-        return `![${alt}](${att.url})`
+        return `![${alt}](${localAppLink(att.url)})`
       }
       return match
     })
@@ -976,7 +977,7 @@ export function renderChatLine(m, ctx) {
   // Render attachments as interactive refs
   function renderAttachChip(a) {
     if (a.type === 'shared-doc') {
-      const rawTarget = String(a.url || a.path || '').trim()
+      const rawTarget = localAppLink(String(a.url || a.path || '').trim())
       if (!rawTarget) return ''
       const fileUrl = /^(?:https?:\/\/|\/api\/)/i.test(rawTarget)
         ? rawTarget
@@ -1116,8 +1117,9 @@ export function renderChatLine(m, ctx) {
     // reader's browser cannot fetch. `source.url` is the copy the sender uploaded
     // at send time; it is what actually opens. Path stays as the provenance label
     // and as the fallback for a message sent before uploads existed.
-    const _urlAttr = _src.url ? ` data-url="${esc(String(_src.url))}"` : ''
-    const _tag = referenceTag(_src.url ? String(_src.url) : '')
+    const sourceUrl = localAppLink(String(_src.url || ''))
+    const _urlAttr = sourceUrl ? ` data-url="${esc(sourceUrl)}"` : ''
+    const _tag = referenceTag(sourceUrl)
     sourceChipHtml = ` ${_tag.open} class="ref-chip ref-chip-doc src-chip" data-path="${esc(String(_src.file))}"${_urlAttr}${_sectionAttr} title="${_title}"><span class="ref-chip-doc-icon">📄</span>${_fileName}${_sectionHtml}${_tag.close}`
   }
   // Amend version stepper (V{n} ◀▶) — present only on a message that's been

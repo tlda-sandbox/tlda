@@ -15,6 +15,7 @@ export interface RelayAwareConfig {
   database: { http: string; ws: string }
   store: { http: string; ws: string }
   licenseKey: string
+  appAddress?: { primary: string; origin: string; returnAt: number | null }
   pages: 'store' | 'files'
   frontend?: 'tlda' | 'classroom'
   basePath: string

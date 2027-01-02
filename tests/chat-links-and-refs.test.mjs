@@ -13,6 +13,7 @@ import { normalizeChatDisplayMathDelimiters } from '../shared/chat-math-normaliz
 import { renderChatMath, replaceChatMath } from '../shared/chat-math-render.mjs'
 import { rewriteBareLocalPaths } from '../shared/chat-local-link-safety.mjs'
 import { attachmentTokenHtml, renderChatLine, esc, timeShort } from '../src/fleet/chat-render.mjs'
+import { localAppLink } from '../src/fleet/tldaUrl.mjs'
 import { foldsPast } from '../shared/chat-fold.mjs'
 import { groupFleetSearchResults } from '../shared/fleet-search-query.mjs'
 import { autoDereferenceChatHtml, documentPreviewTarget, loadDocumentLinkPreview, slidePreviewTarget } from '../src/fleet/reference-preview.mjs'
@@ -527,6 +528,7 @@ function renderedSearchHarness(results) {
   runInNewContext(compile(utilityBody), { exports: utility, URL, window: h.dom.window, parseDocPlace, foldsPast,
     _markedFallback: marked, getActiveMacros: () => ({}), normalizeChatDisplayMathDelimiters, renderChatMath, replaceChatMath, rewriteBareLocalPaths,
     isTldaUrl: href => new URL(href, h.dom.window.location.href).origin === h.dom.window.location.origin,
+    localAppLink,
   })
   const renderMarkdown = evaluateFunction('FleetSearchShape.tsx', 'searchRenderMarkdown', {
     md: new MarkdownIt({ html: true, breaks: true, linkify: true }), getActiveMacros: () => ({}), esc,

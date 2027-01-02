@@ -57,7 +57,7 @@ export function installAppLinkAccess(anchor, mode, readToken) {
       const readerBase = new URL(decodeURIComponent(marker.dataset.readerBase), destination)
       if (readerBase.origin !== destination.origin || readerBase.search || readerBase.hash
         || readerBase.username || readerBase.password) return
-      if (!doc.querySelector('script[type="module"][src]')) return
+      if (!doc.querySelector('script[type="module"][src], script[type="module"][data-tlda-address-entry]')) return
       let base, wanted, config
       if (mode === 'files') {
         base = new URL('./', destination)
