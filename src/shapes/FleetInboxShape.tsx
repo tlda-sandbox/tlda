@@ -36,7 +36,12 @@ import { inboxNoteTask, inboxTaskTransfer, notesClaimedByTasks, projectOwnedFlee
 // FleetTaskDetail still has its own composer: a task's reply box is not a chat
 // thread, and nothing about it changed.
 import { ChatComposer } from './ChatComposer'
-import { StandaloneChatPanel } from '../fleet/StandaloneChatPanel'
+import { tldaRenderMarkdown, useChatMessageLinks, useChatMessagePresses } from './FleetChatShape'
+import { autoDereferenceChatHtml } from '../fleet/reference-preview.mjs'
+import { chatRecordReference } from '../tlda-ui/chatLinks'
+import { taskMessages } from '../../shared/task-brief.mjs'
+import { StandaloneChatPanel, resolveMessageDeepLink, type MessageDeepLinkState } from '../fleet/StandaloneChatPanel'
+import { STORE_HTTP } from '../activeConfig'
 // @ts-ignore — vanilla JS module
 import { buildFleetDmFilter } from '../../shared/filter-semantics.mjs'
 import type { VoiceTargetHandle } from './ChatComposer'
@@ -50,12 +55,12 @@ import katex from 'katex'
 import { getActiveMacros } from '../katexMacros'
 import MarkdownIt from 'markdown-it'
 // @ts-ignore — vanilla JS module
-import { esc, timeShort } from '../fleet/chat-render.mjs'
+import { esc, previewText, timeShort, renderChatText } from '../fleet/chat-render.mjs'
 // @ts-ignore — vanilla JS module
 import { fleetDurable } from '../fleet/fleet-data.mjs'
 import { answerChoiceTask, dismissChoiceTask, markAllUnreadRead } from '../fleet-data-adapter'
 // @ts-ignore — vanilla JS module
-import { highlightSyntax, langFromFilePath, loadPanelState, savePanelState } from '../fleet/utils.mjs'
+import { copySourceTemplate, decodeMarkdownInput, loadPanelState, savePanelState } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
 import { getHumanId } from '../fleet/fleet-data.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
@@ -71,9 +76,8 @@ import './fleet-inbox.css'
 
 const DEFAULT_W = 360
 const DEFAULT_H = 560
-function copySourceTemplate(text: string): string {
-  return `<template class="code-block-copy-source">${esc(text)}</template>`
-}
+
+type LinkedMessage = Extract<MessageDeepLinkState, { status: 'ready' }>
 
 // --- Markdown renderer (same shape as FleetSearchShape's) ---
 const md = new MarkdownIt({ html: true, breaks: true, linkify: true })
@@ -87,8 +91,7 @@ md.renderer.rules.fence = (tokens: any[], idx: number) => {
 }
 
 function inboxRenderMarkdown(escapedHtml: string): string {
-  let text = escapedHtml
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+  let text: string = decodeMarkdownInput(escapedHtml)
   text = text.replace(/<(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)[^>]*>[\s\S]*?<\/(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)>/g, '')
   const macros = getActiveMacros()
   text = text.replace(/\$\$([\s\S]*?)\$\$/g, (_, tex: string) => {
@@ -106,33 +109,6 @@ function inboxRenderMarkdown(escapedHtml: string): string {
   }
   result = result.replace(/<a(?![^>]*target=)([^>]*href=")/g, '<a target="_blank"$1')
   return result
-}
-
-function makeChatCtx(agents: any[], tasks: any[], preambleMacros: Record<string, string>) {
-  const agentLabel = (id: string) => {
-    if (!id) return '[unknown]'
-    const a = agents.find((a: any) => a.id === id)
-    if (a) return agentDisplayLabel(a)
-    return typeof id === 'string' ? id : String(id)
-  }
-  const getNickClass = (id: string) => {
-    if (!id) return 'nick-agent-0'
-    const a = agents.find((a: any) => a.id === id)
-    if (a?.human) return 'nick-human'
-    return agentNickClass(id)
-  }
-  return {
-    agentLabel, getNickClass,
-    getAgentColor: agentNickColor,
-    isHumanId: (id: string) => !!(agents.find((a: any) => a.id === id)?.human),
-    getAgents: () => agents,
-    getTasks: () => tasks,
-    tldaToken: null as string | null,
-    renderMarkdown: inboxRenderMarkdown,
-    highlightSyntax,
-    langFromFilePath,
-    preambleMacros,
-  }
 }
 
 interface DocNote {
@@ -193,20 +169,6 @@ interface InboxMarkdownTag {
   label: string
   path: string
   url: string
-}
-
-// Strip markdown / math / chips down to a one-line preview for the thread list.
-function previewText(text: string): string {
-  if (!text) return ''
-  return text
-    .replace(/```[\s\S]*?```/g, '⟨code⟩')
-    .replace(/\$\$[\s\S]*?\$\$/g, '⟨math⟩')
-    .replace(/\$[^$\n]+\$/g, '⟨math⟩')
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^\s*#+\s/gm, '')
-    .replace(/[*_`>]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
 }
 
 function isMarkdownTarget(value: unknown): boolean {
@@ -376,8 +338,6 @@ function FleetInboxInner({ shape }: { shape: any }) {
   // when one of them changes (chatAgentSignature), as the chat shape does.
   const agents = useFleetChatAgents()
   const tasks = useFleetTasks()
-  const preambleMacros = useProjectPreambleMacros(projectName)
-  const ctx = useMemo(() => makeChatCtx(agents, tasks, preambleMacros), [agents, tasks, preambleMacros])
   const resolveParticipant = useMemo(() => fleetParticipantResolver(agents, myId, myName), [agents, myId, myName])
   // Drag a partner name → spawn a filtered chat (same pill drag as the agents panel).
   const { startDrag } = usePillDrag()
@@ -420,7 +380,10 @@ function FleetInboxInner({ shape }: { shape: any }) {
     return typeof value === 'string' && value ? value : null
   }, [conversationScope])
   const [selection, setSelection] = useState<{ scope: string; partnerId: string | null } | null>(null)
-  const openPartner = selection && selection.scope === conversationScope ? selection.partnerId : storedPartner
+  const [taskChat, setTaskChat] = useState<string | LinkedMessage | null>(null)
+  const linkedMessage = typeof taskChat === 'string' ? null : taskChat
+  const openPartner = typeof taskChat === 'string' ? taskChat
+    : selection && selection.scope === conversationScope ? selection.partnerId : storedPartner
   const setOpenPartner = useCallback((partnerId: string | null) => {
     if (!conversationScope) return
     setSelection({ scope: conversationScope, partnerId })
@@ -452,10 +415,10 @@ function FleetInboxInner({ shape }: { shape: any }) {
       // drag value is the friendly name, falling back to the display name.
       friendly: friendlyName || partnerName,
       dmLabel: inboxDmLabel(partnerId, friendlyName),
-      nickClass: ctx.getNickClass(partnerId),
-      color: ctx.getAgentColor(partnerId),
+      nickClass: agent?.human ? 'nick-human' : agentNickClass(partnerId),
+      color: agentNickColor(partnerId),
     }
-  }, [agents, ctx])
+  }, [agents])
 
   // Group chat messages into per-correspondent threads.
   const threads = useMemo<Thread[]>(() => {
@@ -652,13 +615,17 @@ function FleetInboxInner({ shape }: { shape: any }) {
   )
 
   useEffect(() => {
-    if (openItemKey && !activeItem) setOpenItemKey(null)
+    if (openItemKey && !activeItem) {
+      setTaskChat(null)
+      setOpenItemKey(null)
+    }
   }, [openItemKey, activeItem])
 
+  const activeChat = linkedMessage ?? activeThread
   const activeTitle = activeThread
     ? activeThread.partnerName
     : activeItem?.kind === 'fleet-task'
-      ? activeItem.task.description
+      ? previewText(activeItem.task.description.split('\n')[0])
       : activeItem?.kind === 'note'
         ? 'note'
         : null
@@ -714,8 +681,13 @@ function FleetInboxInner({ shape }: { shape: any }) {
         {/* Header */}
         <div className="fleet-inbox-header" onPointerDown={(e) => stopEventPropagation(e)}>
           {activeThread || activeItem ? (
-            <button className="fleet-inbox-back" onPointerUp={(e) => { stopEventPropagation(e); setOpenPartner(null); setOpenItemKey(null) }}>
-              ← inbox
+            <button className="fleet-inbox-back" onPointerUp={(e) => {
+              stopEventPropagation(e)
+              if (taskChat) { setTaskChat(null); return }
+              setOpenPartner(null)
+              setOpenItemKey(null)
+            }}>
+              {taskChat ? '← task' : '← inbox'}
             </button>
           ) : (
             <>
@@ -730,7 +702,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
                 onPointerDown={(e) => { e.stopPropagation(); startDrag(e, 'agent', activeThread.friendly, activeThread.partnerName, activeThread.color) }}
               >{activeThread.partnerName}</span>
             ) : (
-              <span className="fleet-inbox-detail-title">{activeTitle}</span>
+              <span className="fleet-inbox-detail-title">{linkedMessage?.ref ?? activeTitle}</span>
             )
           ) : (
             <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 6, alignItems: 'center' }}>
@@ -780,12 +752,16 @@ function FleetInboxInner({ shape }: { shape: any }) {
           )}
         </div>
 
-        {/* Body */}
-        {activeThread ? (
-          <ConversationView thread={activeThread} myName={myName} />
-        ) : activeItem?.kind === 'fleet-task' ? (
-          <FleetTaskDetail task={activeItem.task} myId={myId} onAssign={assignTask} />
-        ) : activeItem ? (
+        {/* Keep the exact scroll position and open folds while reading a chat. */}
+        {activeItem?.kind === 'fleet-task' && (
+          <div style={{ display: taskChat ? 'none' : 'contents' }}>
+            <FleetTaskDetail key={activeItem.task.id} task={activeItem.task} myId={myId} onAssign={assignTask}
+              inboxId={shape.id} onOpenChat={setTaskChat} />
+          </div>
+        )}
+        {activeChat ? (
+          <ConversationView thread={activeChat} myName={myName} />
+        ) : activeItem?.kind === 'fleet-task' ? null : activeItem ? (
           <div className="fleet-inbox-modal-pop-wrap">
             <ItemDetail item={activeItem} inboxId={shape.id} labels={proofInfo?.labelRegions} />
           </div>
@@ -871,10 +847,15 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
     dismissChoiceTask(task.id).catch(() => { dismissingRef.current = false })
   }, [task.choice, task.id])
   return (
-    <div ref={targetRef} className="fleet-inbox-task" onClick={onOpen ? (e) => { stopEventPropagation(e); onOpen() } : undefined}>
+    <div ref={targetRef} className="fleet-inbox-task" style={{ touchAction: 'pan-y' }}
+      onPointerUp={onOpen ? (e) => {
+        if (e.button !== 0 || dropAgent) return
+        stopEventPropagation(e)
+        onOpen()
+      } : undefined}>
       <div className="fleet-inbox-task-row">
         <span className="fleet-inbox-task-icon">●</span>
-        <span className="fleet-inbox-task-text">{task.description}</span>
+        <span className="fleet-inbox-task-text">{previewText(task.description.split('\n')[0])}</span>
         {task.choice && (
           <button
             type="button"
@@ -1075,22 +1056,27 @@ function ItemDetail({ item, inboxId, labels }: InboxNoteContext & { item: PaperD
  * The filter is the DM filter the chat panel's own DM mode uses, so a thread
  * here and the same conversation in a chat panel are the same query.
  */
-function ConversationView({ thread, myName }: { thread: Correspondent; myName: string }) {
+function ConversationView({ thread, myName }: { thread: Correspondent | LinkedMessage; myName: string }) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
-  // Inbox threads are always direct. Roomy still starts with the chosen detail.
-  const [initialMode] = useState(() => fleetChatTargetForMode(myName, thread.dmLabel, getPref('fleet-chat-default-mode')).trafficMode)
+  // A message link uses the same conversation and starting row as ?message=.
+  // An ordinary Inbox thread keeps its direct-message filter and detail.
+  const homeMessage = 'homeMessage' in thread ? thread.homeMessage : undefined
+  const key = 'partnerId' in thread ? thread.partnerId : 'message:' + thread.homeMessage
+  const [initialMode] = useState(() => 'dmLabel' in thread
+    ? fleetChatTargetForMode(myName, thread.dmLabel, getPref('fleet-chat-default-mode')).trafficMode : 'normal')
   const filter = useMemo(
-    () => buildFleetDmFilter(myName, thread.dmLabel) as [string, string][][],
-    [myName, thread.dmLabel],
+    () => 'filter' in thread ? thread.filter : buildFleetDmFilter(myName, thread.dmLabel) as [string, string][][],
+    [myName, thread],
   )
   return (
     <StandaloneChatPanel
-      key={thread.partnerId}
+      key={key}
       className="fleet-inbox-conv-panel"
       filter={filter}
+      homeMessage={homeMessage}
       trafficMode={getChatLook() === 'roomy' ? initialMode : 'normal'}
-      panelKey={`inbox:${thread.partnerId}`}
+      panelKey={`inbox:${key}`}
       surface="canvas"
       senderDragCanvas={{ editor, frame }}
     />
@@ -1106,7 +1092,41 @@ interface TaskLedgerEvent {
   metadata?: string | Record<string, unknown> | null
 }
 
-function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId: string | null; onAssign: (task: OwnedFleetTask, agent: string) => void }) {
+function TaskMessage({ text, author, at, agents, macros, children }: {
+  text: string
+  author?: string
+  at: string
+  agents: any[]
+  macros: Record<string, string>
+  children?: React.ReactNode
+}) {
+  const maker = agents.find(agent => agent.id === author)
+  const html = useMemo(() => autoDereferenceChatHtml(
+    renderChatText(text, (input: string) => tldaRenderMarkdown(input, macros)), { agents },
+  ), [text, agents, macros])
+  // Keep the existing nodes, including expanded code and loaded pictures, when
+  // a later message arrives or the roster changes outside this message.
+  const content = useMemo(() => ({ __html: html }), [html])
+  return (
+    <div className="fleet-inbox-task-ledger-entry chat-row-wrap">
+      <div className="fleet-inbox-task-byline">
+        {author && <span className="agent-nick" data-agent-id={author}>{maker ? agentDisplayLabel(maker) : author}</span>}
+        {at && <time dateTime={at}>{timeShort(at)}</time>}
+      </div>
+      <div className="chat-line"><div className="message-body" dangerouslySetInnerHTML={content} /></div>
+      {children}
+    </div>
+  )
+}
+
+// A task can stay mounted when a name opens a conversation over it.
+export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat }: {
+  task: OwnedFleetTask
+  myId: string | null
+  onAssign: (task: OwnedFleetTask, agent: string) => void
+  inboxId: TLShapeId
+  onOpenChat: (chat: string | LinkedMessage) => void
+}) {
   const [events, setEvents] = useState<TaskLedgerEvent[]>([])
   const [error, setError] = useState('')
   const [sending, setSending] = useState(false)
@@ -1114,9 +1134,66 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
   const targetRef = useRef<HTMLDivElement>(null)
   const [dropAgent, setDropAgent] = useState<string | null>(null)
 
+  const agents = useFleetChatAgents()
+  const doc = useContext(ProjectContext)
+  const macros = useProjectPreambleMacros(doc?.projectName)
+  const { startDrag, grabbing } = usePillDrag()
+  const pendingMessage = useRef<AbortController | null>(null)
+  useEffect(() => () => pendingMessage.current?.abort(), [])
+  const onOpenAgent = useCallback((agent: string) => {
+    pendingMessage.current?.abort()
+    onOpenChat(agent)
+  }, [onOpenChat])
+  const links = useMemo(() => ({ openAgent: onOpenAgent }), [onOpenAgent])
+  const { handleDocLinkClick } = useChatMessageLinks(inboxId, targetRef, links)
+  const parts = useMemo(() => taskMessages(task.message || task.description, task.delegatedBy, task.delegatedAt),
+    [task.message, task.description, task.delegatedBy, task.delegatedAt])
+  useWheelScroll(targetRef, 'pre, .katex-display')
+  const { addToast } = useToasts()
+  const openMessage = useCallback(async (reference: string) => {
+    pendingMessage.current?.abort()
+    const request = new AbortController()
+    pendingMessage.current = request
+    try {
+      const result = await resolveMessageDeepLink(reference, STORE_HTTP, agents, myId, fetch, request.signal)
+      if (request.signal.aborted) return
+      if (result.status === 'ready') onOpenChat(result)
+      else addToast({ title: `Could not open ${reference}: ${result.error}`, severity: 'error' })
+    } catch (error) {
+      if (!request.signal.aborted) addToast({ title: `Could not open ${reference}: ${String(error)}`, severity: 'error' })
+    }
+  }, [addToast, agents, myId, onOpenChat])
+  const press = (e: React.PointerEvent) => {
+    const target = e.target as HTMLElement
+    e.stopPropagation()
+    const record = chatRecordReference(target)
+    if (record?.pillType === 'msg' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      startDrag(e, 'msg', record.value, record.element.innerText, '#8888a0', () => openMessage(record.value))
+      return
+    }
+    const name = target.closest<HTMLElement>('.agent-nick[data-agent-id]')
+    const id = name?.dataset.agentId
+    if (!name || !id) return
+    const agent = agents.find((a: any) => a.id === id)
+    startDrag(e, 'agent', agent?.friendly_name || id, name.innerText, agentNickColor(id), () => onOpenAgent(id))
+  }
+  const [taskLogEl, setTaskLogEl] = useState<HTMLDivElement | null>(null)
+  const click = useCallback((e: MouseEvent) => {
+    const target = e.target as HTMLElement
+    // A pointer tap on a draggable reference is handled by its drag gesture.
+    if ((e.type === 'pointerup' || e.detail) && target.closest('.agent-nick')) return
+    const record = chatRecordReference(target)
+    if (record && record.pillType === 'msg' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      e.preventDefault()
+      if (e.type === 'click' && !e.detail) openMessage(record.value)
+    } else handleDocLinkClick(e)
+  }, [handleDocLinkClick, openMessage])
+  useChatMessagePresses(taskLogEl, click)
+
   useEffect(() => {
     const element = targetRef.current
-    if (!element) return
+    // A name dragged out of this task must never reassign the task itself.
+    if (!element || grabbing) return
     return registerWMDropTarget<FleetPillDropData>(element, {
       accepts: (payload: WMDropPayload): payload is WMDropPayload<FleetPillDropData> =>
         payload.kind === 'fleet-pill' && (payload.data as FleetPillDropData).pillType === 'agent',
@@ -1124,7 +1201,7 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
       leave: () => setDropAgent(null),
       drop: (payload) => onAssign(task, payload.data.value),
     })
-  }, [onAssign, task])
+  }, [onAssign, task, grabbing])
 
   const loadEvents = useCallback(async () => {
     try {
@@ -1180,11 +1257,11 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
 
   return (
     <>
-      <div ref={targetRef} className="fleet-inbox-conv fleet-inbox-task-ledger">
-        {dropAgent && <div className="fleet-inbox-task-ledger-kind">Assign to {dropAgent}</div>}
-        <div className="fleet-inbox-task-ledger-entry">
-          <div className="fleet-inbox-task-ledger-kind">task</div>
-          <div>{task.message || task.description}</div>
+      <div ref={targetRef} className="fleet-inbox-conv fleet-inbox-task-ledger fleet-chat-shape fleet-chat-shape--roomy"
+        onPointerDown={press}>
+        <div ref={setTaskLogEl} className="fleet-chat-log">
+        {dropAgent && <div className="fleet-inbox-task-byline">Assign to {dropAgent}</div>}
+        <TaskMessage {...parts[0]} agents={agents} macros={macros}>
           {task.choice?.options.map((option, index) => (
             <button type="button" key={index} disabled={sending} title={option.text}
               onPointerDown={stopEventPropagation} onClick={() => void report('', true, index)}>{option.label}</button>
@@ -1196,13 +1273,15 @@ function FleetTaskDetail({ task, myId, onAssign }: { task: OwnedFleetTask; myId:
           {task.criteria.length > 0 && (
             <ul>{task.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
           )}
-        </div>
-        {events.map((event) => (
-          <div key={event.id} className="fleet-inbox-task-ledger-entry">
-            <div className="fleet-inbox-task-ledger-kind">{event.type} · {timeShort(event.timestamp)}</div>
-            {event.text && <div>{event.text}</div>}
-          </div>
+        </TaskMessage>
+        {parts.slice(1).map((part, index) => (
+          <TaskMessage key={index} {...part} agents={agents} macros={macros} />
         ))}
+        {events.filter(event => event.type !== 'delegate' && event.text).map(event => (
+          <TaskMessage key={'event:' + event.id} author={event.from} at={event.timestamp}
+            text={event.text!} agents={agents} macros={macros} />
+        ))}
+        </div>
         {error && <div className="fleet-inbox-task-ledger-error">{error}</div>}
       </div>
       <div className="fleet-inbox-composer-slot fleet-inbox-task-composer" onPointerDown={(e) => stopEventPropagation(e)}>

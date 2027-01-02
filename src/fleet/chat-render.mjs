@@ -109,6 +109,25 @@ function chipifyMarkdownApiFileLinks(html) {
 // chipification of quoted URLs. Plain <code> is selectable and copyable.)
 function linkifyCodeUrls(html) { return html }
 
+// The thread list and task titles both show plain text.
+export function previewText(text) {
+  if (!text) return ''
+  return text
+    .replace(/```[\s\S]*?```/g, '⟨code⟩')
+    .replace(/\$\$[\s\S]*?\$\$/g, '⟨math⟩')
+    .replace(/\$[^$\n]+\$/g, '⟨math⟩')
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/^\s*#+\s/gm, '')
+    .replace(/[*_`>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+}
+
+/** Render authored text identically in a chat, the task notice and the open task. */
+export function renderChatText(text, renderMarkdown) {
+  return chipifyMarkdownApiFileLinks(renderMarkdown(esc(text)))
+}
+
 /** Who has an unfinished task from whom, for `delegationDirection`. */
 export function delegationPairs(tasks) {
   return new Set((tasks || []).filter(t => t.status !== 'done').map(t => `${t.delegated_by}>${t.agent}`))
@@ -725,7 +744,7 @@ export function renderChatLine(m, ctx) {
       cleanDesc = rawDesc.slice(0, nlIdx)
       splitBody = rawDesc.slice(nlIdx + 2)
     }
-    const desc = esc(cleanDesc || taskObj?.description || '')
+    const desc = esc(previewText((cleanDesc || taskObj?.description || '').split('\n')[0]))
     const taskMessage = typeof taskObj?.message === 'string' ? taskObj.message : ''
     const candidateBody = inlineMsg || splitBody
     const message = taskMessage.length > candidateBody.length ? taskMessage : candidateBody
@@ -743,7 +762,7 @@ export function renderChatLine(m, ctx) {
     // The event carries the text it was sent with, and a brief can grow after
     // that. When the task here has no text of its own, the card reads the brief
     // by id once it is opened, with the event's text standing in until then.
-    const bodyHtml = message ? linkifyCodeUrls(renderMarkdown(message)) : ''
+    const bodyHtml = message ? renderChatText(message, renderMarkdown) : ''
     const messageHtml = taskId && !taskMessage
       ? `<div class="lc-message"><div class="semantic-operation-body task-brief-body" data-semantic-operation="${esc(JSON.stringify({ kind: 'task', task_id: taskId, sentLength: message.length }))}">${bodyHtml}</div></div>`
       : bodyHtml ? `<div class="lc-message">${bodyHtml}</div>` : ''
@@ -860,7 +879,7 @@ export function renderChatLine(m, ctx) {
   // Resolve short message-local image refs, and legacy attachment tokens, before
   // renderMarkdown sees them. The stored message never needs the absolute URL.
   const processedText = resolveMarkdownImages(rawText, m._inlineAttachments)
-  const renderSegment = (segment) => linkifyCodeUrls(chipifyMarkdownApiFileLinks(renderMarkdown(esc(segment))))
+  const renderSegment = (segment) => renderChatText(segment, renderMarkdown)
   const parsedCompare = !m._raw ? parseCompareMessage(processedText, m.metadata?.compare || null) : null
   const compareLiveStatus = parsedCompare ? resolveCompareCardStatus(parsedCompare, ctx?.editsSummary || null) : null
   let text = m._raw
@@ -1045,11 +1064,6 @@ export function renderChatLine(m, ctx) {
   const lineClass = `chat-line${isFromUser ? ' from-user' : ''}${isAmbient ? ' ambient' : ''}${isQueued ? ' chat-queued' : ''}${bigGapClass(m, ctx)}`
   // Delegation arrows
   const arrowHtml = { down: '&#8600;', up: '&#8599;', none: '&rarr;' }[delegationDirection(m, delegationPairs(getTasks()))]
-  const planMode = sender?.metadata?.inPlanMode || sender?.metadata?.permission_mode === 'plan'
-  const planModeType = sender?.metadata?.planModeType
-  const planEmoji = planModeType === 'outline' ? '📝' : '📅'
-  const planTitle = planModeType === 'outline' ? 'outline mode' : 'plan mode'
-  const planBadge = planMode ? `<span class="plan-mode-badge plan-badge-click" data-agent-id="${esc(m.from)}" title="Click to exit ${planTitle}">${planEmoji}</span>` : ''
   const fromPrettyGlyph = leadingPrettyGlyphHtml(m.from, getAgents)
   const fromModeGlyph = interactionModeGlyphHtml(m.from, getAgents)
   const fromTitle = nowTitle(m.from, m.fromNameNow)
@@ -1058,8 +1072,8 @@ export function renderChatLine(m, ctx) {
   // keeps its separate job below (line class, and which trailing controls the
   // line carries).
   const nickHtml = showRecipients
-    ? `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}${planBadge}<span class="chat-arrow">${arrowHtml}</span>${toHtml}:</span>`
-    : `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}${planBadge}:</span>`
+    ? `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}<span class="chat-arrow">${arrowHtml}</span>${toHtml}:</span>`
+    : `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}:</span>`
   // Long message: block display
   const rawLineCount = (m.text || '').split('\n').length
   const isLongMsg = rawLineCount > 20

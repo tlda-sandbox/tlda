@@ -386,6 +386,45 @@ test('the repository his students read is refused by name, and the refusal says 
   }
 })
 
+test('every skipstats class site except the two previews needs authorization', () => {
+  for (const remote of [
+    'https://github.com/skipstats/pic.git',
+    'git@github.com:SkipStats/MLT',
+    'ssh://git@github.com:22/skipstats/next-class.git/',
+    'https://example:private@github.com/skipstats/next-test.git',
+    'git@github.com:skipstats/pic-test-old.git',
+    'https://github.com/skipstats/skipstats.github.io.git',
+  ]) {
+    const refusal = classSiteRefusal(remote)
+    assert.match(refusal, /students read/)
+    assert.doesNotMatch(refusal, /private/)
+  }
+  for (const remote of [
+    'https://github.com/SKIPSTATS/PIC-TEST.git/',
+    'git@github.com:skipstats/mlt-test',
+    'https://github.com/other-skipstats/mlt.git',
+  ]) assert.equal(classSiteRefusal(remote), null)
+})
+
+test('the previous Machine Learning Theory organization has only one preview', () => {
+  assert.match(classSiteRefusal('https://github.com/machine-learning-theory/machine-learning-theory.github.io.git'), /students read/)
+  assert.match(classSiteRefusal('git@github.com:Machine-Learning-Theory/other-test.git'), /students read/)
+  assert.equal(classSiteRefusal('git@github.com:machine-learning-theory/test-site.git'), null)
+})
+
+test('the destination is the resolved Git push address, including a separate pushurl', async () => {
+  const checkout = classSite()
+  const git = (...args) => execFileSync('git', ['-C', checkout, ...args])
+  try {
+    git('remote', 'add', 'origin', 'https://github.com/skipstats/pic-test.git')
+    assert.equal(classSiteRefusal(await checkoutRemoteUrl(checkout)), null)
+    git('remote', 'set-url', '--push', 'origin', 'git@github.com:skipstats/pic.git')
+    assert.match(classSiteRefusal(await checkoutRemoteUrl(checkout)), /students read/)
+    git('remote', 'set-url', '--add', '--push', 'origin', 'https://github.com/skipstats/mlt-test.git')
+    await assert.rejects(checkoutRemoteUrl(checkout), /multiple push/)
+  } finally { rmSync(checkout, { recursive: true, force: true }) }
+})
+
 test('a test site and an unknown remote are not refused', () => {
   assert.equal(classSiteRefusal('https://github.com/qtm285/pages-topology-test.git'), null)
   assert.equal(classSiteRefusal('git@github.com:someone/anything-else.git'), null)

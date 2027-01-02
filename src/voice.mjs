@@ -2889,7 +2889,8 @@ export function clearVoiceTarget(textarea) {
 // sink.getCursor()  where in the sink's document dictation should start.
 // sink.getCharBefore() the character before that place, '' at the start (optional).
 //     When it isn't a space, dictation starts with one.
-// sink.onSend(text) the "send" voice keyword was heard (optional).
+// sink.onSend(text, spoken) submits via the composer, which owns afterSend.
+// Only the configured send word applies in that composer, never chat switching.
 // sink.onStop()     recording stopped (optional).
 // sink.label        shown in the HUD, e.g. 'note'.
 export function setVoiceAccumulator(sink) {
@@ -2938,7 +2939,6 @@ export function setVoiceAccumulator(sink) {
     field: sink.field || null,
     onTaken: sink.onTaken || null,
     highlight: sink.highlight,
-    disableMagicCommands: Boolean(sink.disableMagicCommands),
   }
   if (keepRecording) {
     _lastUserEditAt = 0
@@ -3555,7 +3555,8 @@ function _setupRecognition() {
       }
       return
     }
-    if (lastFinal && !_accumulator?.highlight && !_accumulator?.disableMagicCommands) {
+    if (lastFinal && _accumulator?.onSend && handleSendMagicWord(_left.trim())) return
+    if (lastFinal && !_accumulator?.highlight && !_accumulator?.onSend) {
       const leftTrimmed = _left.trim()
 
       // Voice-switch: "left chat"/"right chat" at end of text
@@ -3821,7 +3822,8 @@ function onWhisperMessage(event) {
 
     const leftTrimmed = _left.trim()
 
-    if (_accumulator?.highlight || _accumulator?.disableMagicCommands) return fillTextarea(_left + _interim + _right)
+    if (_accumulator?.onSend && handleSendMagicWord(leftTrimmed)) return
+    if (_accumulator?.highlight || _accumulator?.onSend) return fillTextarea(_left + _interim + _right)
     // Voice-switch: "left chat"/"right chat"
     const switchMatch = leftTrimmed.match(/(right|write|great|left|next|other)\s+chat\s*[.!,]?\s*$/i)
     if (switchMatch) {
@@ -4352,6 +4354,14 @@ function splitSendMagicWord(text) {
   return text.trim().slice(0, match.index).trim()
 }
 
+// Before speech_started, a fresh command can repeat the last few words
+// of the previous message. Still filter its echo and any carried prefix.
+function trimSubmittedSpeech(msg, submitted) {
+  return trimSubmittedPrefixFromDeepgramText(msg.text, submitted, {
+    keepRepeatedEnding: msg.epoch === _speechEpoch && splitSendMagicWord(msg.text) !== null,
+  })
+}
+
 function splitSendAndCloseMagicWord(text) {
   const words = parseCsvPref(getPref('voice-submit-words'))
   if (words.length === 0) return null
@@ -4391,7 +4401,6 @@ function submitTextareaViaMagicWord(cleanText, submittedText) {
 }
 
 function handleSendMagicWord(leftTrimmed) {
-  if (_accumulator?.disableMagicCommands) return false
   const closeText = splitSendAndCloseMagicWord(leftTrimmed)
   if (closeText !== null && _activeTextarea && _activeTargetHandle?.submitAlternate) {
     const composed = withTextRightOfVoice(closeText)
@@ -4402,15 +4411,7 @@ function handleSendMagicWord(leftTrimmed) {
   const cleanText = splitSendMagicWord(leftTrimmed)
   if (cleanText === null) return false
 
-  if (_accumulator && _accumulator.onSend) {
-    if (!cleanText) return false
-    _accumulator.onSend(cleanText)
-    showHud('sent', '#7ab8a0')
-    fadeHud(2500)
-    afterSend()
-    if (_backend === 'deepgram') resetDeepgramTextState({ ignoreUntilUtteranceEnd: true, submittedText: leftTrimmed })
-    return true
-  }
+  if (_accumulator?.onSend) return _accumulator.onSend(cleanText, leftTrimmed)
 
   if (_activeTextarea) {
     return submitTextareaViaMagicWord(cleanText, leftTrimmed)
@@ -4763,7 +4764,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         vlog('DROPPED transcript (waiting for utterance end)', { final: !!msg.is_final, text: msg.text.slice(0, 30) })
         return
       }
-      const trimmed = trimSubmittedPrefixFromDeepgramText(msg.text, _dgIgnoredSubmittedText)
+      const trimmed = trimSubmittedSpeech(msg, _dgIgnoredSubmittedText)
       if (trimmed.droppedWords > 0) {
         if (!trimmed.text) {
           vlog('DROPPED transcript (submitted prefix consumed full carried result)', {
@@ -4791,7 +4792,7 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     }
 
     if (_dgCarriedSubmittedText) {
-      const trimmed = trimSubmittedPrefixFromDeepgramText(msg.text, _dgCarriedSubmittedText)
+      const trimmed = trimSubmittedSpeech(msg, _dgCarriedSubmittedText)
       if (trimmed.droppedWords > 0) {
         if (!trimmed.text) {
           _voiceBoundaryTelemetry.contaminationDropped++
@@ -5186,7 +5187,8 @@ function deliverDeepgramTranscript(msg) {
 
     if (_documentRecording) return
 
-    if (_accumulator?.highlight || _accumulator?.disableMagicCommands) {
+    if (_accumulator?.highlight || _accumulator?.onSend) {
+      if (_accumulator.onSend && msg.is_final && !_pendingVoiceSend && handleSendMagicWord(_left.trim())) return
       fillTextarea(_left + deepgramInterimSeparator(_left, _interim) + _interim)
       if (msg.is_final) finalForPendingVoiceSend(msg)
       return
