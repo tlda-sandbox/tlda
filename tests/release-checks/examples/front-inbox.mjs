@@ -169,7 +169,7 @@ export default async function check({ page, context, browser, project, screen, c
       screen === 'laptop' ? 'mouse' : context.browser().browserType().name() === 'chromium' ? 'chromium-touch' : 'touch',
       async move => {
         await row.waitFor()
-        assert.equal(await row.innerText(), 'Review orchard map')
+        assert.equal(await row.locator('.fleet-inbox-task-text').innerText(), 'Review orchard map')
         const box = await row.boundingBox()
         await move([box.x + 30, box.y + 16])
       })
@@ -208,12 +208,11 @@ export default async function check({ page, context, browser, project, screen, c
     await press(list.locator('.fleet-inbox-task'))
     const report = details.locator('textarea:visible')
     await report.fill('Two pears counted.')
-    await press(details.getByRole('button', { name: 'Report', exact: true }))
+    await press(details.getByRole('button', { name: 'Send', exact: true }))
     await ledger.getByText('Two pears counted.', { exact: false }).first().waitFor()
     assert.equal(await report.inputValue(), '')
-    await report.fill('Row finished.')
     await shot('report')
-    await press(details.locator('.fleet-inbox-task-report-close'))
+    await press(details.getByRole('button', { name: 'Close', exact: true }))
     await details.waitFor({ state: 'hidden' })
     assert.equal(await list.locator('.fleet-inbox-task').count(), 0)
     assert.equal(await draft.inputValue(), 'Save these measurements')

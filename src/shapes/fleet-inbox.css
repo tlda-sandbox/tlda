@@ -487,23 +487,16 @@ body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.
   justify-content: center;
 }
 
-.fleet-inbox-task-dismiss {
+.fleet-inbox-task-remove {
   margin-left: auto;
   flex-shrink: 0;
   background: none;
-  border: 1px solid rgba(200, 150, 70, 0.4);
-  color: #c8965a;
-  font-family: inherit;
-  font-size: 9px;
-  padding: 1px 6px;
-  border-radius: 3px;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  padding: 4px 6px;
   cursor: pointer;
-  opacity: var(--ui-tone-hidden);
-  transition: opacity 0.15s, background 0.12s;
-}
-.fleet-inbox-task-dismiss:hover {
-  opacity: var(--ui-tone-full);
-  background: rgba(200, 150, 70, 0.14);
+  opacity: var(--content-tone-muted);
 }
 
 /* --- Notes group (open/unaddressed annotations projected from the doc) ---
