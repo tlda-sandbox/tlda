@@ -1,6 +1,5 @@
-# Keep the Fly build context small. Dockerfile.live only COPYs src/, shared/,
-# server/lib, server/routes, unified-server.mjs, package + vite config, index.html,
-# and scripts/. Everything below is excluded from the upload context.
+# Keep the Fly build context small. Dockerfile.live uses the prebuilt client
+# in dist/ and the selected server and shared modules.
 node_modules
 **/node_modules
 .git
@@ -48,13 +47,8 @@ mcp-server/lib/*
 !mcp-server/lib/capture-failure.mjs
 !mcp-server/lib/tool-output.mjs
 !mcp-server/lib/deck-annotation-overlay.mjs
-!src
-src/*
-!src/fleet
-src/fleet/*
-!src/fleet/thread-markdown.mjs
-!src/fleet/chat-card-markdown.mjs
-!src/fleet/build-failure-retention.mjs
+!mcp-server/lib/whole-source.mjs
+!mcp-server/lib/harness-adapters.mjs
 test
 tests
 .github
