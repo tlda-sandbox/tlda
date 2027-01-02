@@ -113,17 +113,16 @@ test('the actual daemon factory sends project-specific source startup warnings',
   const ast = ts.createSourceFile('fleet-daemon.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   let construction
   function visit(node) {
-    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createGitSyncManager') construction = node
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createPapers') construction = node
     ts.forEachChild(node, visit)
   }
   visit(ast)
   assert.ok(construction)
   const sent = []
-  const context = vm.createContext({ SOURCE_BINDINGS_FILE: 'bindings', MACHINE_ID: 'test', ACTIVE_ENV: 'testing',
-    SERVER: 'server', TOKEN: null, log: {}, daemonGitExecutor: { execFile() {} },
-    createGitSyncManager: options => options, createGitProjectSync() {}, sendMsg: frame => sent.push(frame) })
+  const context = vm.createContext({ SOURCE_BINDINGS_FILE: 'bindings', PROJECT_WORLDS_FILE: 'worlds', CONFIG_DIR: '/config', DAEMON_STATE_SUFFIX: '.testing', MACHINE_ID: 'test', ACTIVE_ENV: 'testing',
+    SERVER: 'server', TOKEN: null, log: {}, path, createPapers: options => options, sendMsg: frame => sent.push(frame) })
   const options = vm.runInContext(`(${construction.getText(ast)})`, context)
-  options.onSourceStartupWarning({ project: 'project', sourceDir: '/example/source', reason: 'config.lock is held', observedAt: '2026-01-01T00:00:00Z' })
+  options.callbacks.onSourceStartupWarning({ project: 'project', sourceDir: '/example/source', reason: 'config.lock is held', observedAt: '2026-01-01T00:00:00Z' })
   assert.equal(sent.length, 1)
   assert.equal(sent[0].type, 'daemon-warning')
   assert.equal(sent[0].project, 'project')

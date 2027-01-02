@@ -13,13 +13,18 @@ import { createMachineRpc, rpcRequestFingerprint } from './machine-rpc.mjs'
 
 const source = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('fleet-daemon.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+// The process for papers builds the sync manager, on its own executor.
+const papers = ts.createSourceFile('papers-process.mjs', readFileSync(new URL('./papers-process.mjs', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
 let construction, rpcConstruction
 function visit(node) {
-  if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createGitSyncManager') construction = node
-  if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createMachineRpc') rpcConstruction = node
+  if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+    if (node.expression.text === 'createGitSyncManager') construction = node
+    if (node.expression.text === 'createMachineRpc') rpcConstruction = node
+  }
   ts.forEachChild(node, visit)
 }
 visit(ast)
+visit(papers)
 assert.ok(construction)
 const shutdown = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'shutdown')
 assert.ok(shutdown)
@@ -32,15 +37,16 @@ async function verifyDaemonArchiveExecution(t, documentFile) {
   const calls = []
   const observed = (...args) => { calls.push(args); return executor.execFile(...args) }
   const context = vm.createContext({
-    SOURCE_BINDINGS_FILE: 'bindings', MACHINE_ID: 'test', ACTIVE_ENV: 'testing', SERVER: 'server', TOKEN: null, log: {},
-    daemonGitExecutor: { execFile: observed }, createGitSyncManager: options => options,
+    settings: { bindingsFile: 'bindings', daemonId: 'test:testing', server: 'server', token: null }, log: {}, ask: () => async () => {},
+    createEditAuthorLookup() {}, ACTOR_WAIT_MS: 1,
+    executor: { execFile: observed }, createGitSyncManager: options => options,
     createGitProjectSync: options => {
       assert.equal(options.runGit, undefined, 'production does not select the test push branch')
       assert.equal(options.execFileImpl, observed)
       return createGitProjectSync(options)
     },
   })
-  const options = vm.runInContext(`(${construction.getText(ast)})`, context)
+  const options = vm.runInContext(`(${construction.getText(papers)})`, context)
   assert.equal(options.execFile, observed)
   await options.execFile('git', ['init', '-b', 'main'], { cwd: directory })
   const sync = options.createProjectSync({ sourceDir: directory, project: 'project', daemonId: 'daemon', bindingId: 'binding' })
@@ -107,7 +113,7 @@ test('actual daemon factory uses the worker for bulk extraction and preserves im
 test('actual daemon factory uses the worker for selective extraction and preserves immutable source', t => verifyDaemonArchiveExecution(t, 'main.qmd'))
 test('actual daemon factory extracts a Markdown root selectively and preserves immutable source', t => verifyDaemonArchiveExecution(t, 'main.md'))
 
-test('actual shutdown closes the executor before stopping source watchers and exiting, without a drain claim', async () => {
+test('actual shutdown closes papers before stopping the other watchers and exiting, without a drain claim', async () => {
   for (const failed of [false, true]) {
     const events = []
     const warnings = []
@@ -118,7 +124,7 @@ test('actual shutdown closes the executor before stopping source watchers and ex
       // Programs are let go, not ended: one under way still gives its result.
       setProgramRunner: runner => { assert.equal(runner, null); events.push('programs-direct') },
       sourceSync: { closeAll: async () => events.push('source-close') },
-      log: { info() {}, warn: message => warnings.push(message) }, daemonGitExecutor: { close: reason => { events.push(`executor:${reason}`); return Promise.resolve() } },
+      log: { info() {}, warn: message => warnings.push(message) },
       // Stopping agy polling flushes its last activity (215d6b975).
       agySupervisor: { stopActivityPolling: () => { events.push('agy'); return flushed } },
       jsonlIngestor: { shutdown: () => events.push('ingester') }, editOperationStore: { close: () => events.push('store') },
@@ -132,12 +138,12 @@ test('actual shutdown closes the executor before stopping source watchers and ex
     const stopped = run('SIGTERM')
     await run('SIGTERM')
     assert.equal(context._serverReady, false)
-    assert.deepEqual(events, ['source-close', 'executor:SIGTERM', 'programs-direct', 'agy'], 'source admission closes before the flush; transport and stores stay open until it settles')
+    assert.deepEqual(events, ['source-close', 'programs-direct', 'agy'], 'source admission closes before the flush; transport and stores stay open until it settles')
     if (failed) rejectFlush(new Error('index buffer unavailable'))
     else finishFlush()
     await stopped
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(events, ['source-close', 'executor:SIGTERM', 'programs-direct', 'agy', 'ingester', 'store', 'watchers', 'pidfile', 'exit-bound:2000', 'bye', `exit:${failed ? 1 : 0}`])
+    assert.deepEqual(events, ['source-close', 'programs-direct', 'agy', 'ingester', 'store', 'watchers', 'pidfile', 'exit-bound:2000', 'bye', `exit:${failed ? 1 : 0}`])
     assert.deepEqual(warnings, failed ? ['agy final activity flush failed: index buffer unavailable'] : [])
   }
 })

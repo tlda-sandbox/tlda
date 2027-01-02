@@ -893,7 +893,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       onSubmitted: onProposalSubmitted ? event => onProposalSubmitted({ project: item.project, sourceDir: item.sourceDir, ...event }) : null,
       // Resolve the actor and select the observations together, at commit time.
       resolveActor: typeof resolveProposalActor === 'function'
-        ? (members, readContent) => resolveProposalActor({ project: item.project, sourceDir: item.sourceDir, members, readContent })
+        ? (members, readContent, save) => resolveProposalActor({ project: item.project, sourceDir: item.sourceDir, members, readContent, save })
         : null,
     })
     const watchedMembers = new Set()
@@ -1567,12 +1567,14 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       }
       let restoreAgentDirectories = null
       try {
+        // The daemon may be another process, and its answer takes a moment;
+        // the bindings are compared right before they are written.
+        restoreAgentDirectories = await onMoved?.()
         if (!isDeepStrictEqual(load(), all)) throw new Error('Source bindings changed during the directory move; retry the rename')
-        restoreAgentDirectories = onMoved?.()
         save(next)
       } catch (error) {
         const failures = [error]
-        try { restoreAgentDirectories?.() } catch (restoreError) { failures.push(restoreError) }
+        try { await restoreAgentDirectories?.() } catch (restoreError) { failures.push(restoreError) }
         try { await move(to, from); moved = false } catch (restoreError) { failures.push(restoreError) }
         if (failures.length > 1) throw new AggregateError(failures, `${project}: rename failed and rollback was incomplete; directory is ${moved ? to : from}: ${failures.map(failure => failure.message).join('; ')}`)
         throw error
