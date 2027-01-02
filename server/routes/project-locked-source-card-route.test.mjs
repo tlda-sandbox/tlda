@@ -54,7 +54,7 @@ async function withApp(run) {
     const base = `http://127.0.0.1:${server.address().port}/api/projects`
     assert.equal((await fetch(base, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: PROJECT, mainFile: 'deck.qmd', format: 'qmd' }),
+      body: JSON.stringify({ name: PROJECT, documentRoots: [{ path: 'deck.qmd', format: 'qmd' }] }),
     })).status, 201)
     await putShape(ROOM, lockedCard())
     await run(base)
