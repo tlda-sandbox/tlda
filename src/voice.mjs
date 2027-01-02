@@ -1357,7 +1357,7 @@ function runVoiceLivenessWatchdog() {
   if (word !== _lastStatusWord || cause) {
     _lastStatusWord = word
     showRecordingHud()
-  }
+  } else if (_lastVoiceIndicatorSnapshot?.target) renderVoiceIndicator()
   renderPendingSpeech(now)
 }
 
@@ -2147,6 +2147,10 @@ function voiceCauseDetails(now = Date.now()) {
   return lines.join('\n')
 }
 
+export function voiceDetails() {
+  return [voiceCause(), voiceCauseDetails()].filter(Boolean).join('\n')
+}
+
 // About how long it takes to say `text`, for a loss given in words.
 function spokenSeconds(text) {
   return Math.max(1, String(text || '').trim().split(/\s+/).filter(Boolean).length / 2.5)
@@ -2285,17 +2289,11 @@ function voiceComposerTarget() {
 // that takes longer than this.
 const VOICE_START_MS = 3000
 
-function voiceStillStarting() {
-  return Date.now() - _recordStartTime < VOICE_START_MS && voiceStatusLabel() !== 'mic dead'
-}
-
-function voiceGlyphState() {
+function voiceGlyphState(problem) {
   if (!_recording) return null
-  const word = voiceStatusLabel()
-  if (word === 'paused') return 'paused'
-  if (word === 'mic live') return _micAudible ? 'waves' : 'mic'
-  if (word === 'speaking') return 'waves'
-  return voiceStillStarting() ? 'mic' : 'alert'
+  if (_micPausedForBackground) return 'paused'
+  if (problem) return 'alert'
+  return _micAudible || voiceStatusLabel() === 'speaking' ? 'waves' : 'mic'
 }
 
 // Transient one-line status routed from a direct showHud call while the
@@ -2303,36 +2301,50 @@ function voiceGlyphState() {
 // and the fade timer replace it with the live reason.
 let _composerTransientText = null
 
-// The mic-silence warning row, shared by the HUD's reason row and the
-// composer's strip so the two never disagree about when it shows.
+// The external microphone's diagnostic in the floating HUD.
 function voiceMicWarningState() {
   if (!_recording) return null
   if (voiceStatusLabel() !== 'no sound') return null
   return currentExternalMicSilentWarning()
 }
 
-// { text, title, action } for the composer's ghost/strip line. Mirrors the
-// HUD's reason row: paused resumes, reason states cycle details, and
-// warning-only and transient lines are not tappable.
-function voiceComposerStatus() {
+// A quiet room, delayed text, backpressure and recognizer handoffs are
+// diagnostics. Only a failed input or a sustained outage belongs in chat.
+function micFailure() {
+  if (!_recording || _backend !== 'deepgram') return null
+  if (_deepgramHardFailure) return _deepgramHardFailure
+  const track = deepgramMicTrack()
+  if (track?.muted) return 'muted by the OS'
+  if (track?.readyState === 'ended') return 'mic ended by the OS'
+  return null
+}
+
+function voiceComposerProblem(now = Date.now()) {
+  if (!_recording) return null
+  if (_micRetryArmed) return MIC_RETRY_STOP_LABEL
+  if (_micPausedForBackground) return MIC_PAUSED_LABEL
+  if (iosMicMuted()) return MIC_MUTED_LABEL
+  if (_backend !== 'deepgram') return null
+  const failure = micFailure()
+  if (failure) return failure
+  const lastInput = _zeroPcmSince ?? (_lastMicFrameTime || _recordStartTime)
+  if (!_deepgramMicStarting && lastInput && now - lastInput >= 10000) return 'No mic input'
+  if (_relayMissingSince !== null && now - _relayMissingSince >= 10000) return 'Voice disconnected'
+  return null
+}
+
+function voiceComposerStatus(problem) {
   if (_recording && _micRetryArmed) return { text: MIC_RETRY_STOP_LABEL, title: MIC_RETRY_STOP_LABEL, action: 'stop' }
   if (_composerTransientText != null) return { text: _composerTransientText, title: null, action: null }
   if (!_recording) return { text: null, title: null, action: null }
   if (_micPausedForBackground) return { text: MIC_PAUSED_LABEL, title: MIC_PAUSED_LABEL, action: 'resume' }
   if (iosMicMuted()) return { text: MIC_MUTED_LABEL, title: MIC_MUTED_LABEL, action: 'resume' }
-  if (_deepgramHardFailure === MIC_START_FAILED_LABEL) {
-    const text = voiceReasonShort()
-    return { text, title: text, action: 'resume' }
-  }
-  if (voiceStillStarting()) return { text: null, title: null, action: null }
-  const micWarning = voiceMicWarningState()
-  const reason = voiceReasonShort()
-  if (!micWarning?.detail && !reason) return { text: null, title: null, action: null }
-  if (!reason) return { text: micWarning.detail, title: null, action: null }
-  const details = [reason, ...voiceCauseDetails().split('\n')]
+  if (_deepgramHardFailure === MIC_START_FAILED_LABEL) return { text: problem, title: problem, action: 'resume' }
+  if (!problem) return { text: null, title: null, action: null }
+  const details = [problem, ...voiceCauseDetails().split('\n')]
   return {
     text: details[_voiceCauseDetailIndex % details.length],
-    title: `${voiceCause() || reason}\n${voiceCauseDetails()}`,
+    title: voiceDetails(),
     action: 'details',
   }
 }
@@ -2342,8 +2354,10 @@ const VOICE_INDICATOR_SNAPSHOT_KEYS = ['mode', 'target', 'glyph', 'glyphLabel', 
 function buildVoiceIndicatorSnapshot() {
   const mode = normalizeVoiceIndicatorMode(getPref('voice-indicator-mode'))
   const owner = voiceComposerTarget()
-  const glyph = owner ? voiceGlyphState() : null
-  const status = owner ? voiceComposerStatus() : { text: null, title: null, action: null }
+  const problem = owner ? voiceComposerProblem() : null
+  if (owner && !problem) _voiceCauseDetailIndex = 0
+  const glyph = owner ? voiceGlyphState(problem) : null
+  const status = owner ? voiceComposerStatus(problem) : { text: null, title: null, action: null }
   return {
     mode,
     target: owner ? owner.ta : null,
@@ -2374,12 +2388,12 @@ export function getVoiceIndicatorState() {
 
 export function getVoiceStatusSnapshot() {
   const micWarning = voiceMicWarningState()
-  const reason = voiceReasonShort()
   return {
     recording: _recording,
     backend: _backend,
     statusWord: voiceStatusLabel(),
-    reason: reason || null,
+    reason: voiceComposerProblem(),
+    micFailure: micFailure(),
     micWarning: micWarning ? { ...micWarning } : null,
     level: _micLevel,
     audible: _micAudible,
@@ -2414,7 +2428,7 @@ export function activateVoiceIndicatorStatus() {
   if (retry) return retry
   if (_recording && _micPausedForBackground) { toggleRecording(); return 'resumed' }
   if (_composerTransientText != null) { _composerTransientText = null; renderVoiceIndicator(); return 'cleared' }
-  if (_recording && voiceReasonShort()) { _voiceCauseDetailIndex++; renderVoiceIndicator(); return 'details' }
+  if (voiceComposerProblem()) { _voiceCauseDetailIndex++; renderVoiceIndicator(); return 'details' }
   return null
 }
 
@@ -3974,6 +3988,8 @@ let _deepgramConnectDeadline = null
 const DEEPGRAM_CONNECT_TIMEOUT_MS = 10000
 let _deepgramRelayGeneration = 0
 let _deepgramRelayConnected = false
+// Failed dials during one outage must not keep restarting the ten seconds.
+let _relayMissingSince = null
 let _deepgramRecognizerStatus = null // authoritative connected|idle|error from the bridge
 let _deepgramRecognizerRelay = null  // relay socket that delivered the status
 let _deepgramHardFailure = null      // explicit local capture failure
@@ -4582,6 +4598,9 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
     // Before composer epoch/content guards: these words belong to captured
     // audio, including a late final after Wrap, not to the current text field.
     if (relay === _deepgramWs) {
+      // A refused dial can open and close without a single bridge message.
+      // Only a reply tells us that the connection is back.
+      _relayMissingSince = null
       // Replay drains on epoch_ready, before the connected status arrives.
       if (msg.type === 'hello') _finalPositions = msg.finalPositions === 1
       if (msg.type === 'transcript') {
@@ -5452,6 +5471,7 @@ function connectDeepgramBridge(generation) {
       // Keep the mic and PCM backlog alive for the replacement connection.
       _deepgramWs = null
       _deepgramRelayConnected = false
+      _relayMissingSince ??= attemptStartedAt
       relay.onclose = null
       _bridgeTransitions.closed({ cause: 'handshake-timeout', codeAvailable: false })
       _voiceTransitions.record('bridge', 'handshake-timeout')
@@ -5495,6 +5515,7 @@ function connectDeepgramBridge(generation) {
       _bridgeTransitions.closed({ code: event?.code, reason: event?.reason, wasClean: event?.wasClean, everOpened: openedAt !== null })
       _voiceTransitions.record('bridge', 'close')
       _bridgeClosedAt = Date.now()
+      _relayMissingSince ??= _bridgeClosedAt
       _bridgeCloseCode = typeof event?.code === 'number' ? event.code : null
       noteVoiceEvent(`voice socket closed${_bridgeCloseCode != null ? ` (code ${_bridgeCloseCode})` : ''}`)
       _deepgramRelayConnected = false
@@ -6533,6 +6554,7 @@ function startRecording() {
   _lastChromeMissingnessMarker = ''
   _chromeUnexpectedRestartFailures = 0
   _recordStartTime = Date.now()   // Item 2: measure time-to-first-interim
+  _relayMissingSince = _deepgramRelayConnected ? null : _recordStartTime
   _firstInterimLogged = false
 
   showRecordingHud()
@@ -7033,6 +7055,7 @@ export const __test = {
     resetPcmPosition()
     _deepgramWs = ws
     _deepgramRelayConnected = true
+    _relayMissingSince = null
     _deepgramRecognizerRelay = ws
     _deepgramRecognizerStatus = 'connected'
     _deepgramReadyEpoch = _speechEpoch
@@ -7167,6 +7190,7 @@ export const __test = {
     _sessionVoiceInput = ''
     _voiceEvents.length = 0
     _trackEndedAt = _trackMutedAt = _bridgeClosedAt = _bridgeCloseCode = _backlogSince = null
+    _relayMissingSince = null
     _lostSpeech = null
     _voiceCauseDetailIndex = 0
     _lastLoggedCause = null

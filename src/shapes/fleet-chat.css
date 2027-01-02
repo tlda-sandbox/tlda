@@ -666,6 +666,20 @@ body.phone-mode .fleet-composer-line .fleet-composer-scale-inner {
   user-select: none;
   -webkit-user-select: none;
 }
+@keyframes voice-appear {
+  from { opacity: 0; }
+}
+@keyframes voice-disappear {
+  to { opacity: 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.fleet-voice-strip, .conv-mic-failure, .conv-wave) {
+    animation: voice-appear 220ms ease-out;
+  }
+  :is(.fleet-voice-strip, .conv-mic-failure, .conv-wave)[data-fading] {
+    animation: voice-disappear 220ms ease-in forwards;
+  }
+}
 button.fleet-voice-strip {
   appearance: none;
   border: 0;

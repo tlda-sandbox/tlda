@@ -1860,13 +1860,28 @@ function ContextBadge({ percent }: { percent?: number }) {
   )
 }
 
-type VoiceStripStatus = { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null }
+// Keep the last paint for the exit transition, without keeping an old
+// microphone action alive in a composer that no longer owns it.
+function useVoiceFade<T extends string | boolean>(value: T | null) {
+  const [last, setLast] = useState(value)
+  useEffect(() => {
+    if (value !== null) setLast(value)
+    else if (last !== null) {
+      const timer = window.setTimeout(() => setLast(null), 240)
+      return () => window.clearTimeout(timer)
+    }
+  }, [value, last])
+  return value ?? last
+}
+
+type VoiceStripStatus = { text: string; title: string | null; action: 'resume' | 'details' | 'stop' | null; fading: boolean }
 
 function VoiceStrip({ voiceStatus }: { voiceStatus: VoiceStripStatus }) {
   const VoiceStatusElement = voiceStatus?.action ? 'button' : 'span'
   return (
     <VoiceStatusElement
       className="fleet-voice-strip"
+      data-fading={voiceStatus.fading || undefined}
       data-voice-strip={voiceStatus.action ?? 'info'}
       title={voiceStatus.title ?? undefined}
       type={voiceStatus.action ? 'button' : undefined}
@@ -7477,10 +7492,11 @@ function FleetChatInner({
   useEffect(() => onRecordingChange(setComposerRecording), [])
   const voiceIndicator = useVoiceComposerIndicator(inputRef)
   const [unsentVoiceKey, setUnsentVoiceKey] = useState<string | null>(null)
+  const stripText = useVoiceFade(voiceIndicator.stripText)
   const voiceStatus: VoiceStripStatus | null = unsentVoiceKey === composerDraftKey ? {
-    text: 'Still waiting for words. Message not sent.', title: null, action: null,
-  } : voiceIndicator.mode === 'composer' && voiceIndicator.stripText ? {
-    text: voiceIndicator.stripText, title: voiceIndicator.stripTitle, action: voiceIndicator.stripAction,
+    text: 'Still waiting for words. Message not sent.', title: null, action: null, fading: false,
+  } : voiceIndicator.mode === 'composer' && stripText ? {
+    text: stripText, title: voiceIndicator.stripTitle, action: voiceIndicator.stripAction, fading: !voiceIndicator.stripText,
   } : null
 
   // The shortcut and a tap from another chat initially target the textarea.
@@ -7503,7 +7519,7 @@ function FleetChatInner({
   const [convDictRetry, setConvDictRetry] = useState(false)
   const [hasSpoken, setHasSpoken] = useState(false)
   const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
-  const convMicFailure = convDictFailure || (!convDictating && voiceStatus?.text)
+  const convMicFailure = useVoiceFade(convDictFailure)
   const stopAfterRetry = convDictating && getVoiceStatusSnapshot().stopAfterRetry
   const convMicListening = (convDictating || convLiveVoice) && !convMicNeedsTap && !stopAfterRetry
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
@@ -7520,6 +7536,7 @@ function FleetChatInner({
   const previewWords = useRef(false)
   const showWords = convDictating && (sendingVoice || unsentVoiceKey === composerDraftKey) && !!pendingWords
   const showWave = convDictating && !showWords
+  const paintWave = useVoiceFade(showWave || null)
   const finishVoice = useCallback((finish: () => void, sending: boolean, keepDraft?: () => void) => {
     const done = () => {
       setFinishingVoice(null)
@@ -7554,7 +7571,7 @@ function FleetChatInner({
     // Send waits for the same final as Stop, but keeps this input open.
     if (!then) setConvDictating(false)
     setConvDictRetry(false)
-    setConvDictFailure(interrupted ? 'Stopped listening' : null)
+    setConvDictFailure(null)
     const putIn = () => {
       convDictStoppingRef.current = null
       // A different box may have taken the mic while the last words travelled.
@@ -7657,7 +7674,7 @@ function FleetChatInner({
         convDictatingRef.current = false
         setConvDictating(false)
         setConvDictRetry(false)
-        setConvDictFailure('Stopped listening')
+        setConvDictFailure(null)
         save()
         if (field.dataset.composerDraftKey === session.key) insertDictation(field, convDictBufferRef.current, false)
         convDictBufferRef.current = ''
@@ -7682,6 +7699,7 @@ function FleetChatInner({
   useEffect(() => {
     const wave = convWaveRef.current
     if (!showWave || !wave) return
+    wave.removeAttribute('data-speaking')
     // Every width shows the same eight seconds. Resizing changes only the
     // number of bars between the first and last sample.
     const levels = Array<number>(32).fill(0)
@@ -7710,12 +7728,10 @@ function FleetChatInner({
         dictation.current.heard = true
         sum += heard
         if (!wave.hasAttribute('data-speaking')) wave.setAttribute('data-speaking', '')
-        // Settle the bars onto the line without stopping the mic.
+        // The last word travels off the left end like every other word.
         window.clearTimeout(quiet)
         quiet = window.setTimeout(() => {
           wave.removeAttribute('data-speaking')
-          levels.fill(0)
-          draw()
         }, 1500)
       }
       samples++
@@ -7766,12 +7782,12 @@ function FleetChatInner({
         if (voice.backend === 'none') setConvDictFailure('Voice is off in Settings')
         return
       }
-      if (voice.paused || voice.stopAfterRetry || voice.retryMic) {
+      if (voice.paused || voice.stopAfterRetry || voice.retryMic || voice.micFailure) {
         missingSince = null
         session.startedAt = Date.now()
         session.retried = true // The device recovery path already owns the retry.
         session.heard = false
-        setConvDictRetry(!voice.stopAfterRetry)
+        setConvDictRetry(!voice.stopAfterRetry && (voice.paused || voice.retryMic))
         setConvDictFailure(voice.reason)
         return
       }
@@ -7793,9 +7809,9 @@ function FleetChatInner({
         session.retried = true
         retryQuietMicrophone(session.applyEdit)
       }
-      if (elapsed >= 5000) {
+      if (elapsed >= 10000) {
         setConvDictRetry(true)
-        setConvDictFailure('The microphone isn’t working. Tap to try again.')
+        setConvDictFailure('No mic input. Tap to retry.')
       }
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
@@ -9537,8 +9553,8 @@ function FleetChatInner({
               else if (!session && !convDictating) setConvDictFailure(null)
             }}>
               {voiceStatus && (unsentVoiceKey === composerDraftKey || (!convDictating && !convDictFailure)) ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
-                <span className="conv-mic-failure" role="status">
-                  {convDictRetry ? (
+                <span className="conv-mic-failure" role="status" data-fading={!convDictFailure || undefined}>
+                  {convDictRetry && convDictFailure ? (
                     <button type="button" onMouseDown={e => e.preventDefault()} onClick={pressRoomyMic}>
                       {convMicFailure}
                     </button>
@@ -9614,8 +9630,9 @@ function FleetChatInner({
 
                 <div className="conv-composer-field-slot">
                   {dropGhost}
-                  {showWave && (
-                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true" />
+                  {showWave && hasSpoken && <span className="conv-draft-dot" role="img" aria-label="Unsent dictation" />}
+                  {paintWave && !showWords && (
+                    <span ref={convWaveRef} className="conv-wave" data-fading={!convDictating || undefined} aria-hidden="true" />
                   )}
                   {showWords && <span className="conv-pending-words" role="status">{pendingWords}</span>}
                   <InputHighlightUnderlay inputRef={inputRef} />

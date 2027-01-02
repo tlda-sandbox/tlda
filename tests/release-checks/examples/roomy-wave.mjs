@@ -20,6 +20,9 @@ export default async function check({ page, context, screen, copy, origin, peopl
   await page.addInitScript(device => {
     localStorage.setItem('tlda-device-id', device)
     localStorage.setItem('fleet-hud-expanded', '1')
+    const params = new URL(location.href).searchParams
+    localStorage.setItem('tlda-theme-family', params.get('family') || '')
+    localStorage.setItem('tlda-color-scheme', params.get('scheme') || 'dark')
   }, mine)
   await addMicrophone(context)
   const speech = await addSpeechService(page)
@@ -55,8 +58,9 @@ export default async function check({ page, context, screen, copy, origin, peopl
       const wave = box('.conv-wave'), slot = box('.conv-composer-field-slot'), capsule = box('.conv-composer-capsule')
       return { scale: devicePixelRatio, panel: root.getBoundingClientRect().width, box: capsule.width,
         field: slot.width, width: wave?.width, bars: el?.childElementCount, opacity: el && getComputedStyle(el).opacity,
-        left: wave && wave.left - box('.conv-composer-left-slot').right,
-        right: wave && box('.conv-composer-right-slot').left - wave.right,
+        left: wave && wave.left - capsule.left, right: wave && capsule.right - wave.right,
+        mask: el && getComputedStyle(el).maskImage,
+        dot: box('.conv-draft-dot')?.width || 0,
         center: wave && wave.left + wave.width / 2 - capsule.left - capsule.width / 2,
         focused: root.querySelector('textarea') === document.activeElement, draft: root.querySelector('textarea').value,
         listening: root.querySelector('.conv-mic-btn').getAttribute('aria-pressed') }
@@ -72,6 +76,7 @@ export default async function check({ page, context, screen, copy, origin, peopl
     await page.waitForTimeout(800)
     const wave = chat.locator('.conv-wave')
     assert.ok(await wave.evaluate(quietLine), 'listening starts on a faint line')
+    assert.equal(await chat.locator('.conv-draft-dot').count(), 0)
     const resting = await wave.boundingBox()
     await shot('quiet')
     const words = ['apples', 'baskets', 'carrots', 'daisies', 'ferns', 'grapes', 'hedges', 'jars']
@@ -97,6 +102,9 @@ export default async function check({ page, context, screen, copy, origin, peopl
     await shot('typed')
     const withDraft = await wave.boundingBox()
     await page.waitForTimeout(2200)
+    assert.ok(await wave.evaluate(el => Array.from(el.children).some(bar => bar.getBoundingClientRect().height > 1)),
+      'the words still travel across the box after the pause')
+    await page.waitForTimeout(6600)
     assert.ok(await wave.evaluate(quietLine), 'silence leaves one line under the draft')
     assert.deepEqual(await wave.boundingBox(), withDraft)
     await shot('pause')
@@ -128,9 +136,14 @@ export default async function check({ page, context, screen, copy, origin, peopl
       assert.equal(previous.listening, 'false')
       assert.equal(previous.opacity, null)
       assert.equal(previous.draft.toLowerCase().trim(), 'melons onions')
+      assert.equal(previous.dot, 0)
+      assert.equal(await chat.locator('.conv-mic-failure, .fleet-voice-strip').count(), 0)
       assert.equal(next.listening, 'true')
       assert.equal(next.opacity, '1')
       assert.equal(next.draft, '')
+      assert.equal(next.dot, 5)
+      await page.waitForTimeout(8500)
+      await shot('adjacent-quiet')
       await press(mic(chats[1]))
       await page.waitForTimeout(1400)
       assert.equal((await field(chats[1]).inputValue()).toLowerCase().trim(), 'potatoes radishes')
@@ -142,8 +155,27 @@ export default async function check({ page, context, screen, copy, origin, peopl
       assert.equal(sample.listening, 'true')
       assert.equal(sample.opacity, '1')
       assert.equal(sample.draft, sample.name === 'typed' ? 'Typed' : '')
-      assert.ok(sample.left >= 0 && sample.right >= 0 && Math.abs(sample.center) < 1)
-      assert.ok(sample.width >= sample.field - 40 && sample.width / sample.bars <= 7)
+      assert.ok(Math.abs(sample.left - 1) < 1 && Math.abs(sample.right - 1) < 1 && Math.abs(sample.center) < 1)
+      assert.match(sample.mask, /linear-gradient.*linear-gradient/)
+      assert.ok(sample.width / sample.bars <= 7)
+    }
+    if (screen === 'ipad') {
+      for (const [family, scheme] of [['', 'light'], ['fog', 'dark'], ['warm', 'dark'], ['power', 'dark']]) {
+        await page.goto(origin + '/?project=article&pw=1&name=reader&scheme=' + scheme + '&family=' + family)
+        await page.waitForFunction(() => window.__tldraw_editor__ && window.__tldaCameraRestoredAt)
+        assert.ok(await placePanel(page, { panel, mode: 'dm-quiet', mine }))
+        const themed = page.locator('.fleet-hud .fleet-chat-shape--roomy:visible').first()
+        await field(themed).waitFor()
+        if (family) assert.ok(await page.evaluate(cls => document.body.classList.contains(cls), family + '-' + scheme + '-mode'))
+        assert.equal(await page.evaluate(() => document.documentElement.dataset.theme), scheme)
+        await press(mic(themed))
+        await page.waitForTimeout(1200)
+        await speech.say(['apples', 'baskets'])
+        await themed.locator('.conv-draft-dot').waitFor()
+        await shot((family || 'default') + '-' + scheme)
+        await press(mic(themed))
+        await page.waitForTimeout(1500)
+      }
     }
   } finally { save('wave.json', samples) }
 }

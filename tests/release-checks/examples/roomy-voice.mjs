@@ -79,7 +79,7 @@ export default async function check({ page, context, screen, copy, origin, peopl
       assert.deepEqual(await layout(), before)
       const quiet = await wave.evaluate(async (el, start) => {
         let pauseAt
-        while (performance.now() - start < 3000) {
+        while (performance.now() - start < 10000) {
           const elapsed = Math.round(performance.now() - start)
           if (!el.hasAttribute('data-speaking')) pauseAt ??= elapsed
           if (pauseAt && Array.from(el.children).every(bar => bar.getBoundingClientRect().height === 0)) {
@@ -87,11 +87,12 @@ export default async function check({ page, context, screen, copy, origin, peopl
           }
           await new Promise(requestAnimationFrame)
         }
-        throw new Error('Waveform did not flatten after three seconds')
+        throw new Error('The last word did not travel off the end of the trace')
       }, quietAt)
       readings.at(-1).quiet = quiet
       console.log(screen, name, 'quiet in ms', quiet)
-      assert.ok(quiet.pauseAt >= 1200 && quiet.flatAt <= 2300)
+      assert.ok(quiet.pauseAt >= 1200 && quiet.flatAt >= 7000 && quiet.flatAt < 10000)
+      await chat.locator('.conv-draft-dot').waitFor()
       assert.ok(await wave.evaluate(quietLine))
       assert.equal(await mic.getAttribute('aria-pressed'), 'true')
       assert.equal(await color(), green)
@@ -107,6 +108,7 @@ export default async function check({ page, context, screen, copy, origin, peopl
         await press(mic)
       }
       await wait(1500)
+      assert.equal(await chat.locator('.conv-draft-dot').count(), 0)
       if (draft) assert.equal(await field.inputValue(), draft)
       else assert.equal((await field.inputValue()).toLowerCase().match(/[a-z]+/g)?.join(' '), 'apples baskets carrots daisies')
     }
@@ -148,8 +150,9 @@ export default async function check({ page, context, screen, copy, origin, peopl
     speech.speechStarted()
     const answer = speech.holdReplies()
     await speech.say(['daisies', 'hedges'])
-    await warning.filter({ hasText: /text|words/i }).waitFor({ timeout: 18000 })
-    await measure('waiting')
+    await page.waitForFunction(() => window.__tldaVoiceTest.statusLabel() === 'waiting', null, { timeout: 18000 })
+    assert.equal(await warning.count(), 0)
+    await shot('waiting')
     answer()
     await warning.waitFor({ state: 'hidden' })
     await press(chat.getByLabel('Cancel dictation'))
@@ -168,6 +171,8 @@ export default async function check({ page, context, screen, copy, origin, peopl
     })
     await press(mic)
     const retry = warning.getByRole('button')
+    await wait(8500)
+    assert.equal(await retry.count(), 0)
     await retry.waitFor({ timeout: 18000 })
     await measure('retry')
     assert.equal(await color(), idle)

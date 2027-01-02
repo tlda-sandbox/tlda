@@ -93,7 +93,7 @@ export function watchChat({ panel, mic, paint }) {
       // A finger on a chat brings up its panel buttons, whatever it presses.
       if (item.closest(mic) || item.closest('.fleet-btn-group')) continue
       // The trace and cancel glyph change. Their field and button still count.
-      if (item.closest('.conv-wave, .conv-add-btn svg')) continue
+      if (item.closest('.conv-wave, .conv-draft-dot, .conv-add-btn svg')) continue
       const box = item.getBoundingClientRect()
       const style = getComputedStyle(item)
       if (!box.width || !box.height || style.visibility === 'hidden' || style.opacity === '0') continue
@@ -319,8 +319,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           errors.push(JSON.stringify({ opens, warnings, connected: speech.connected() }))
         }
         if (roomy && !await chat.locator('.conv-wave').evaluate(quietLine)) errors.push('no flat line during quiet')
-        // Hold the answer to actual speech. The warning must come and go,
-        // and tapping the listening mic must still put every word in the field.
+        // Delayed text stays in diagnostics. Tapping the listening mic
+        // must still put every word in the field.
         const warning = chat.locator(roomy ? '.conv-mic-failure' : '.fleet-voice-strip')
         speech.speechStarted()
         const release = speech.holdReplies()
@@ -328,7 +328,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           await speech.say(['apples', 'baskets'])
           await sleep(2000)
           if (await warning.isVisible()) errors.push('a warning before the recognizer had time to answer')
-          if (!await until(async () => /no text yet/i.test((await warning.allTextContents()).join(' ')), 11000)) errors.push('no warning for unanswered speech')
+          if (!await until(() => page.evaluate(() => window.__voiceLogs.some(line => line.includes('voice cause') && line.includes('no text yet'))), 11000)) errors.push('no diagnostic for unanswered speech')
+          if (await warning.isVisible()) errors.push('waiting for text appeared in the composer')
         } finally { release() }
         if (roomy) await chat.getByRole('button', { name: 'Stop recording' }).waitFor()
         if (!await until(async () => !await warning.isVisible())) errors.push('warning stayed after words came back')
@@ -507,7 +508,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         if (!await until(() => page.evaluate(() => window.__micStarts === 2), 3800)) errors.push('no automatic retry after two seconds of zero samples')
         if ((await warning.allTextContents()).includes('Can’t hear you yet')) errors.push('warning during the automatic retry')
         if (!await chat.locator('.conv-wave').evaluate(quietLine)) errors.push('no flat line for zero samples')
-        if (!await until(async () => (await warning.allTextContents()).includes('The microphone isn’t working. Tap to try again.'), 4500)) {
+        if (!await until(async () => (await warning.allTextContents()).includes('No mic input. Tap to retry.'), 10500)) {
           errors.push('no way to try again')
         } else {
           if (await warning.evaluate(node => node.scrollWidth > node.clientWidth)) errors.push('clipped retry message')
@@ -543,7 +544,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
               peer.postMessage('mic-start')
               peer.close()
             })
-            await chat.getByText('Stopped listening', { exact: true }).waitFor()
+            await chat.locator('.conv-mic-btn[aria-pressed="false"]').waitFor()
+            if (await chat.locator('.conv-mic-failure, .fleet-voice-strip').count()) errors.push('warning when another tab took the mic')
           } else await press(check)
           if (!await until(async () => (await field.inputValue()).trim().toLowerCase() === words[0], 5000)) errors.push('missing first part')
           await press(mic)
@@ -565,7 +567,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await speech.say(['radishes'])
         await check.waitFor()
         speech.cut()
-        await chat.locator('.conv-mic-failure').filter({ hasText: 'connection lost' }).waitFor()
+        await sleep(8500)
+        if (await chat.locator('.conv-mic-failure').count()) throw new Error('warning before ten seconds without a connection')
+        await chat.locator('.conv-mic-failure').filter({ hasText: 'Voice disconnected' }).waitFor()
         await page.waitForFunction(key => JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.trim().toLowerCase() === 'radishes',
           await field.getAttribute('data-composer-draft-key'))
         outcome.places.push({ where: 'warning while the mic works but the recognizer is down', problems: [], ok: true })
