@@ -92,9 +92,12 @@ export function updateActivityOrder<T extends ActivityOrderAgent & { last_active
   for (let i = asc ? kept - 1 : 0; i >= 0 && i < kept; i += step) {
     const agent = rows[i]
     // A presence update can refresh last_seen. A late log can advance
-    // last_active without the agent having resumed work just now.
+    // last_active without the agent having acted just now. Any fresh work
+    // advances past quiet rows (>= ACTIVE_PAUSE_MS) and stops behind ongoing
+    // work (< ACTIVE_PAUSE_MS), so a steady worker is never trapped below a
+    // row that has since gone quiet.
     if (!agent.last_active || !agent._ts || now - agent._ts >= ACTIVE_PAUSE_MS) continue
-    if (agent._ts - (previousTimes?.get(agent.id) ?? 0) >= ACTIVE_PAUSE_MS) insert(i, step, -1, kept)
+    if (agent._ts > (previousTimes?.get(agent.id) ?? 0)) insert(i, step, -1, kept)
   }
   for (let i = kept; i < rows.length; i++) insert(i, 1, asc ? 1 : -1, rows.length)
   return rows

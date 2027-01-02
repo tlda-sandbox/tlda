@@ -218,8 +218,24 @@ export async function run({ browser, browserOrigin: origin, project, agents, peo
     return problems.slice(0, 1)
   })
 
+  const activeMinutes = text => /now|just/.test(text) ? 0 : /(\d+)\s*s/.test(text) ? 0 : /(\d+)\s*m/.test(text) ? Number(RegExp.$1) : /(\d+)\s*h/.test(text) ? RegExp.$1 * 60 : /(\d+)\s*d/.test(text) ? RegExp.$1 * 1440 : NaN
+  // Active rows stay still within the 3-minute working band so colleagues working
+  // together do not jump over each other. Wait until quiet rows cross 3m before
+  // expecting a returning agent to move past them.
+  const waitQuiet = async (names = null) => {
+    const ok = await until(async () => {
+      const list = (await rows()).filter(row => !names || names.includes(row.name))
+      return list.length > 0 && list.every(row => activeMinutes(row.active) >= 3)
+    }, 200_000)
+    if (!ok) {
+      const seen = (await rows()).map(row => `${row.name} ${row.active}`).join(', ')
+      throw new Error(`the list never settled past 3m: ${seen}`)
+    }
+  }
+
   await step('an agent that has just done something says “now” and goes to the top', async () => {
-    await away(); await sleep(65_000)
+    await away()
+    await waitQuiet()
     const last = (await rows()).filter(row => NAMES.includes(row.name)).at(-1)
     if (/now/.test(last.active)) throw new Error(`${last.name} already said ${last.active}`)
     await agents.find(item => item.name === last.name).says()
@@ -229,9 +245,11 @@ export async function run({ browser, browserOrigin: origin, project, agents, peo
   })
 
   await step('nothing moves while the pointer is on the list', async () => {
-    // Long enough for the times to differ, so that activity would change the order.
-    await sleep(65_000); await agents[2].says(); await sleep(2000)
-    const last = (await rows()).filter(row => NAMES.includes(row.name)).at(-1)
+    // Pick a quiet (>= 3m) agent below other quiet rows so its activity will move
+    // it up once the pointer leaves.
+    const quietCandidate = async () => (await rows()).filter(row => NAMES.includes(row.name) && activeMinutes(row.active) >= 3)
+    if ((await quietCandidate()).length < 2) await waitQuiet()
+    const last = (await quietCandidate()).at(-1)
     const box = await panel.locator(`.fleet-agents-row[data-agent-name="${last.name}"]`).boundingBox()
     await page.mouse.move(box.x + 60, box.y + box.height / 2); await sleep(500)
     const before = await rows()
@@ -246,10 +264,15 @@ export async function run({ browser, browserOrigin: origin, project, agents, peo
 
   await step('the most recently active come first', async () => {
     await away(); await agents[6].says(); await sleep(2500)
-    const minutes = text => /now|just/.test(text) ? 0 : /(\d+)\s*s/.test(text) ? 0 : /(\d+)\s*m/.test(text) ? Number(RegExp.$1) : /(\d+)\s*h/.test(text) ? RegExp.$1 * 60 : /(\d+)\s*d/.test(text) ? RegExp.$1 * 1440 : NaN
-    const list = (await rows()).map(row => ({ ...row, minutes: minutes(row.active) })).filter(row => !Number.isNaN(row.minutes))
-    const wrong = list.findIndex((row, i) => i && row.minutes < list[i - 1].minutes)
-    return wrong > 0 ? [`${list[wrong].name} (${list[wrong].active}) came below ${list[wrong - 1].name} (${list[wrong - 1].active})`] : []
+    const list = (await rows()).map(row => ({ ...row, minutes: activeMinutes(row.active) })).filter(row => !Number.isNaN(row.minutes))
+    // Live order keeps active rows (< 3m) ahead of quiet rows (>= 3m) without
+    // reshuffling quiet rows as minute boundaries pass.
+    const firstQuiet = list.findIndex(row => row.minutes >= 3)
+    const strayActive = firstQuiet >= 0 ? list.slice(firstQuiet + 1).find(row => row.minutes < 3) : null
+    if (strayActive) return [`${strayActive.name} (${strayActive.active}) came below quiet ${list[firstQuiet].name} (${list[firstQuiet].active})`]
+    const gorse = list.find(row => row.name === agents[6].name)
+    if (!gorse || gorse.minutes !== 0) return [`${agents[6].name} said ${gorse?.active ?? 'nothing'} instead of “now”`]
+    return []
   })
 
   await step('pressing a column’s heading sorts by it', async () => {
@@ -264,6 +287,9 @@ export async function run({ browser, browserOrigin: origin, project, agents, peo
     await press(heading('Active')); await sleep(1000)
     if (!/▾/.test(await heading('Active').innerText())) { await press(heading('Active')); await sleep(1000) }
     if (!/▾/.test(await heading('Active').innerText())) problems.push('pressing Active didn’t sort by it')
+    const byRecency = (await rows()).map(row => ({ ...row, minutes: activeMinutes(row.active) })).filter(row => !Number.isNaN(row.minutes))
+    const wrong = byRecency.findIndex((row, i) => i && row.minutes < byRecency[i - 1].minutes)
+    if (wrong > 0) problems.push(`after sorting by Active, ${byRecency[wrong].name} (${byRecency[wrong].active}) came below ${byRecency[wrong - 1].name} (${byRecency[wrong - 1].active})`)
     return problems
   })
 

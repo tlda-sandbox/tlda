@@ -112,6 +112,28 @@ test('a returning agent stops behind ongoing work, and a late log is not a retur
   assert.deepEqual(order([b, row('c', 1), a]), ['a', 'c', 'b'])
 })
 
+test('a steadily working agent moves past a row once that row has been quiet for three minutes', t => {
+  const start = Date.now()
+  const iso = seconds => new Date(start + seconds * 1000).toISOString()
+  const clock = t.mock.method(Date, 'now', () => start)
+  const order = panelOrder()
+  const a = { id: 'a', last_active: iso(0) }
+  const b = { id: 'b', last_active: iso(-5) }
+  const c = { id: 'c', last_active: iso(-600) }
+  assert.deepEqual(order([c, b, a]), ['a', 'b', 'c'])
+  // Both within 3m: b acting holds its place behind a.
+  clock.mock.mockImplementation(() => start + 120_000)
+  const b2 = { id: 'b', last_active: iso(120) }
+  assert.deepEqual(order([a, b2, c]), ['a', 'b', 'c'])
+  // Once a is quiet (>= 3m), b acting again moves past quiet a without
+  // staying trapped underneath a (and does not block c returning later).
+  clock.mock.mockImplementation(() => start + 240_000)
+  assert.deepEqual(order([a, b2, c]), ['a', 'b', 'c'], 'aging alone does not reorder rows')
+  const b4 = { id: 'b', last_active: iso(240) }
+  assert.deepEqual(order([a, b4, c]), ['b', 'a', 'c'])
+  assert.deepEqual(order([a, b4, { id: 'c', last_active: iso(240) }]), ['b', 'c', 'a'])
+})
+
 test('a child in the same visible bin cannot move its family past another row', () => {
   const order = panelOrder()
   const now = Date.now()

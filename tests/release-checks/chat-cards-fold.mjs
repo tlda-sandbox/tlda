@@ -74,8 +74,18 @@ function aimAt({ card, part, mark }) {
   const panel = window.__painted.panel().getBoundingClientRect()
   const box = target.getBoundingClientRect()
   const top = box.top - panel.top
+  const bottom = box.bottom - panel.top
+  const hit = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)
+  const cover = hit && !target.contains(hit) ? hit.getBoundingClientRect() : null
   const above = window.__painted.visibleMarks().filter(item => item.top < top && !found.textContent.includes(item.mark))
-  return { top, bottom: box.bottom - panel.top, height: panel.height, above: above.at(-1)?.mark ?? null }
+  return {
+    top,
+    bottom,
+    height: panel.height,
+    coverTop: cover ? cover.top - panel.top : null,
+    coverBottom: cover ? cover.bottom - panel.top : null,
+    above: above.at(-1)?.mark ?? null,
+  }
 }
 
 export async function run({ browser, browserOrigin: origin, origin: server, project, screen, settings, people, report, only = '' }) {
@@ -83,15 +93,21 @@ export async function run({ browser, browserOrigin: origin, origin: server, proj
   const reader = await Reader.open({ browser, origin, project, screen, seat: 'one', mode })
   const { page } = reader
   const shown = mark => page.evaluate(wordsShown, mark)
-  // Scrolls until what is to be pressed is in view, as a person has to. Left to
-  // itself Playwright would scroll there too, and that would look like movement.
+  // Scrolls until what is to be pressed is in view and uncovered, as a person
+  // has to. Left to itself Playwright would scroll past floating controls like
+  // the bottom arrow during tap(), and that would look like movement.
   const aim = async (kind, part, mark) => {
     for (let tries = 0; tries < 12; tries++) {
       const target = await page.evaluate(aimAt, { card: KINDS[kind].card, part: KINDS[kind][part], mark })
       if (!target) throw new Error(`there is nothing to press to ${part === 'opener' ? 'open' : 'fold'} the card`)
-      const { top, bottom, height } = target
-      if (top >= 0 && bottom <= height) return target
-      await reader.scroll(top < 0 ? top - 60 : Math.min(bottom - height + 60, top - 60))
+      const { top, bottom, height, coverTop, coverBottom } = target
+      if (top >= 0 && bottom <= height && coverTop === null) return target
+      let delta
+      if (top < 0) delta = top - 60
+      else if (bottom > height) delta = Math.min(bottom - height + 60, top - 60)
+      else if (coverTop < height / 2) delta = top - coverBottom - 20
+      else delta = Math.max(16, bottom - coverTop + 20)
+      await reader.scroll(delta)
       await reader.settle()
     }
     throw new Error('what should be pressed could not be scrolled into view')
