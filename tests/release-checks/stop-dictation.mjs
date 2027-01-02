@@ -2,10 +2,7 @@ import assert from 'node:assert/strict'
 import { VOCABULARY } from './speech.mjs'
 
 /** The browser refuses two starts, or holds the second input until after Stop. */
-export async function checkFailedMicStop({ page, field, mic, press, speech, hold, stopByStatus = false }) {
-  const draft = 'Keep this draft.'
-  await field.fill(draft)
-  await press(field)
+export async function refuseMicStart(page, hold = false) {
   await page.evaluate(hold => {
     const devices = navigator.mediaDevices
     const open = devices.getUserMedia
@@ -64,6 +61,13 @@ export async function checkFailedMicStop({ page, field, mic, press, speech, hold
       },
     }
   }, hold)
+}
+
+export async function checkFailedMicStop({ page, field, mic, press, speech, hold, stopByStatus = false }) {
+  const draft = 'Keep this draft.'
+  await field.fill(draft)
+  await press(field)
+  await refuseMicStart(page, hold)
   try {
     await press(mic)
     await page.waitForFunction(() => window.__checksStopDictation.read().failures === 1)

@@ -7439,6 +7439,7 @@ function FleetChatInner({
   const convMicListening = convDictating || convLiveVoice
   const canFinish = convDictating && hasSpoken && !convMicNeedsTap
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
+    : convDictating && getVoiceStatusSnapshot().stopAfterRetry ? 'Stop dictation'
     : canFinish ? 'Stop recording'
     : convDictating ? 'Listening' : convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
@@ -7515,14 +7516,14 @@ function FleetChatInner({
     // that Stop would put in the box, including the selection it replaces.
     let { value, selectionStart: from, selectionEnd: to } = field
     const save = (discard = false) => {
-      if (field.dataset.composerDraftKey === composerDraftKey) {
+      if (field.dataset.composerDraftKey === session.key) {
         value = field.value
         from = field.selectionStart
         to = field.selectionEnd
       }
       const before = value.slice(0, from), after = value.slice(to)
       const words = discard ? '' : dictationBetween(before, convDictBufferRef.current, after)
-      flushComposerDraft(composerDraftKey, words ? before + words + after : value)
+      flushComposerDraft(session.key, words ? before + words + after : value)
     }
     const applyEdit = (start: number, end: number, insert: string) => {
       convDictBufferRef.current = applyDeferredDictationEdit(convDictBufferRef.current, start, end, insert)
@@ -7606,6 +7607,17 @@ function FleetChatInner({
     const session = dictation.current
     if (!session) return
     const interrupted = () => finishConversationalDictation(undefined, false, true)
+    // The front page can learn its first recipient while the device is
+    // opening. The untargeted draft follows them. Keep an empty mic with
+    // that draft, never move a pending Send or speech to another recipient.
+    if (session.key !== composerDraftKey && session.key === chatDraftKey(shape.id, []) &&
+        !convDictStoppingRef.current && !session.heard && !convDictBufferRef.current &&
+        !getVoiceStatusSnapshot().soundPending) {
+      session.key = composerDraftKey
+      // ComposerField may have just merged this recipient’s saved text.
+      // Remember it before a switch takes the field away.
+      session.save()
+    }
     if (session.key !== composerDraftKey) {
       // A tap still owns its pending final, even after a switch.
       if (convDictStoppingRef.current?.key === session.key) setConvDictating(false)
@@ -7621,7 +7633,7 @@ function FleetChatInner({
         if (voice.backend === 'none') setConvDictFailure('Voice is off in Settings')
         return
       }
-      if (voice.paused || voice.stopAfterRetry || (voice.retryMic && voice.muted)) {
+      if (voice.paused || voice.stopAfterRetry || voice.retryMic) {
         session.startedAt = Date.now()
         session.retried = true // The device recovery path already owns the retry.
         session.heard = false
@@ -7667,7 +7679,7 @@ function FleetChatInner({
       unsubRecording()
       window.clearInterval(watch)
     }
-  }, [convDictating, composerDraftKey, finishConversationalDictation])
+  }, [convDictating, composerDraftKey, finishConversationalDictation, shape.id])
 
   // Enter sends what you have said along with what is written.
   useEffect(() => {
@@ -9482,9 +9494,9 @@ function FleetChatInner({
                     onClick={() => {
                       setConvAddMenuOpen(false)
                       if (convDictating) {
-                        const { muted, paused, stopAfterRetry } = getVoiceStatusSnapshot()
+                        const { retryMic, paused, stopAfterRetry } = getVoiceStatusSnapshot()
                         const session = dictation.current
-                        if (muted || paused || stopAfterRetry) toggleRecording()
+                        if (retryMic || paused || stopAfterRetry) toggleRecording()
                         else if (convDictRetry && session) {
                           session.startedAt = Date.now()
                           session.retried = false
