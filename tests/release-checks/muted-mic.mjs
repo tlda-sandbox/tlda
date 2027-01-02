@@ -174,7 +174,6 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
       await act('mute')
       await showingMute.waitFor()
       await press(page.locator('[data-checks-mic] .conv-send-btn'))
-      await mic.and(stopped).waitFor({ timeout: 6500 })
       const deadline = Date.now() + 5000
       while (Date.now() < deadline && !(await people.storedFromReader('quinces')).some(row => row.id > start)) {
         await page.waitForTimeout(100)
@@ -184,6 +183,9 @@ export async function checkMutedMicRecovery({ page, field, mic, press, speech, r
       assert.ok(events.some(event => event.id === end))
       assert.deepEqual(events.filter(event => event.id > start && event.id < end).map(event => event.text.toLowerCase()), ['quinces'])
       assert.equal(await field.inputValue(), '')
+      assert.equal(await mic.getAttribute('aria-pressed'), 'true', 'Send keeps the input open during a mute')
+      await press(page.locator('[data-checks-mic]').getByRole('button', { name: 'Cancel dictation' }))
+      await mic.and(stopped).waitFor()
     }
   } finally {
     page.off('console', watch)

@@ -7441,6 +7441,7 @@ function FleetChatInner({
     key: string
     applyEdit: (from: number, to: number, insert: string) => void
     save: (discard?: boolean) => void
+    send: (words: string, submit: () => void) => void
     startedAt: number
     retried: boolean
     heard: boolean
@@ -7452,18 +7453,25 @@ function FleetChatInner({
     convDictatingRef.current = false
     const stopping = { key: session.key, send: then }
     convDictStoppingRef.current = stopping
-    setConvDictating(false)
+    // Send waits for the same final as Stop, but keeps this input open.
+    if (!then) setConvDictating(false)
     setConvDictRetry(false)
     setConvDictFailure(interrupted ? 'Stopped listening' : null)
     const putIn = () => {
       convDictStoppingRef.current = null
       // A different box may have taken the mic while the last words travelled.
       if (dictation.current === session) {
+        const ta = inputRef.current as HTMLTextAreaElement | null
+        const words = convDictBufferRef.current
+        if (then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
+          convDictatingRef.current = true
+          session.send(words, then)
+          return
+        }
+        setConvDictating(false)
         if (ownsVoiceAccumulator(session.applyEdit) && isRecording()) stopRecording()
         clearVoiceAccumulator(session.applyEdit)
         dictation.current = null
-        const ta = inputRef.current as HTMLTextAreaElement | null
-        const words = convDictBufferRef.current
         if (discard && words.trim()) stashClearedComposerDraft(composerClearedKey, { text: words.trim() })
         session.save(discard)
         convDictBufferRef.current = ''
@@ -7504,13 +7512,30 @@ function FleetChatInner({
       setHasSpoken(spoken)
       save()
     }
-    const session = { key: composerDraftKey, applyEdit, save, heard: false, startedAt: Date.now(), retried: false }
+    // Only the composer clears the draft and advances voice after dispatch.
+    // Keep the input, recognizer and recipient for the next message.
+    const send = (words: string, submit: () => void) => {
+      // Insertion fires input synchronously. Its draft listener must see
+      // the words in the field exactly once, not also in the hidden buffer.
+      convDictBufferRef.current = ''
+      insertDictation(field, words, false)
+      setHasSpoken(false)
+      submit()
+    }
+    const session = { key: composerDraftKey, applyEdit, save, send, heard: false, startedAt: Date.now(), retried: false }
     dictation.current = session
     setVoiceAccumulator({
       applyEdit,
       getCursor: () => convDictBufferRef.current.length,
       label: 'conversational-dictation',
-      disableMagicCommands: true,
+      onSend: (words: string, spoken: string) => {
+        const target = composerVoiceTargetSnapshotRef.current?.()
+        if (!target || !convDictatingRef.current || dictation.current !== session ||
+            field.dataset.composerDraftKey !== session.key || !target.getSendTargets().length) return false
+        if (!words && !field.value.trim()) return false
+        send(words, () => target.submitCurrent(spoken))
+        return true
+      },
       field,
       onTaken: () => {
         if (dictation.current !== session) return
@@ -7563,7 +7588,9 @@ function FleetChatInner({
     if (!session) return
     const interrupted = () => finishConversationalDictation(undefined, false, true)
     if (session.key !== composerDraftKey) {
-      interrupted()
+      // A tap still owns its pending final, even after a switch.
+      if (convDictStoppingRef.current?.key === session.key) setConvDictating(false)
+      else interrupted()
       return
     }
     let quietSince: number | null = null
