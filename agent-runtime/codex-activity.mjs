@@ -632,7 +632,8 @@ export function parseCodexRecord(o) {
       if (p.role === 'assistant') {
         const text = (p.content || []).filter(c => c && c.type === 'output_text').map(c => c.text).join('')
         if (!text) return null
-        return { type: 'assistant', timestamp: ts, blocks: [{ type: 'text', text }] }
+        const textPhase = p.phase === 'final_answer' ? 'close' : p.phase === 'commentary' ? 'progress' : null
+        return { type: 'assistant', timestamp: ts, blocks: [{ type: 'text', text }], ...(textPhase ? { textPhase } : {}) }
       }
       // developer (permissions/skills) and user (env-context wrapper) messages
       // are scaffolding, not agent activity — skip. Real user input arrives as
@@ -643,7 +644,7 @@ export function parseCodexRecord(o) {
       const text = outputText(p.content)
       const final = /^Message Type: FINAL_ANSWER\n[\s\S]*?\nPayload:\n([\s\S]*)$/.exec(text)
       if (!final) return null
-      return { type: 'assistant', timestamp: ts, blocks: [{ type: 'text',
+      return { type: 'assistant', timestamp: ts, textPhase: 'progress', blocks: [{ type: 'text',
         text: `${p.author || 'Subagent'}:\n${final[1]}` }] }
     }
     if (typeof p.name === 'string' || p.call_id) {

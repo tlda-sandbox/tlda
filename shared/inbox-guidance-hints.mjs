@@ -46,7 +46,7 @@ export function guidanceSections(markdown) {
 
 // One event can be both a direct message to this reader and a CC to others.
 // Decide from the original address, never from the presence of a CC list alone.
-function directOwnerChat(message, agentId, ownerId) {
+export function directOwnerChat(message, agentId, ownerId) {
   if (message.type !== 'chat' || message.from !== ownerId || typeof message.text !== 'string') return false
   const addressed = message.metadata?.addressed_to || message.recipients
   const cc = message.metadata?.wiretap_cc

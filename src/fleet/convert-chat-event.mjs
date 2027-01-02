@@ -106,6 +106,7 @@ export function convertChatEvent(e) {
     msg._activityLatency = e.metadata?.activityLatency || null
     msg._toolName = tool === '_text' ? null : (tool === '_prettyResult' ? (e.metadata?.origTool || tool) : tool)
     msg._isText = tool === '_text'
+    if (e.metadata?.textPhase === 'progress') msg._isProgressText = true
     msg._text = tool === '_text' ? (e.metadata?.arg || e.text) : null
     msg._toolArg = e.metadata?.arg || ''
     msg._toolInput = e.metadata?.input || null

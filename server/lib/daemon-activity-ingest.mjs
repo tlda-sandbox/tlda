@@ -184,6 +184,9 @@ export function normalizeDaemonActivityEvent(msg, { serverReceivedAtMs = Date.no
 export function buildDaemonActivityRecord(msg, timing = {}) {
   const { agent_id, operation_id } = msg || {}
   const activity = normalizeDaemonActivityEvent(msg, timing)
+  if (msg.tool === '_text' && (msg.textPhase === 'close' || msg.textPhase === 'progress')) {
+    activity.metadata.textPhase = msg.textPhase
+  }
   return {
     type: 'activity',
     from: agent_id,
