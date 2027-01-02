@@ -338,9 +338,12 @@ test('Roomy expanded work keeps its floating Collapse control visible and quietl
     /\.roomy-work\s*>\s*\.fold-collapse-shell[^{]*\{[^}]*display:\s*none/,
     'Roomy must not hide .roomy-work > .fold-collapse-shell',
   )
+  const resetIdx = roomyCss.indexOf('.fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card > .activity-detail')
+  const gutterIdx = roomyCss.indexOf('.fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work:not(.collapsed) > .activity-detail')
+  assert.ok(resetIdx >= 0 && gutterIdx > resetIdx, 'Expanded Roomy work gutter rule must come after the generic .activity-detail padding-inline reset')
   assert.match(
-    roomyCss,
-    /\.fleet-chat-shape--roomy\s+\.roomy-work:not\(\.collapsed\)\s*>\s*\.activity-detail\s*\{[^}]*padding-left:\s*var\(--chat-collapse-gutter\)/,
+    roomyCss.slice(gutterIdx, gutterIdx + 220),
+    /padding-inline:\s*var\(--chat-collapse-gutter\)\s+0/,
     'Expanded Roomy work reserves the collapse gutter on its detail body without shifting its heading',
   )
   assert.doesNotMatch(

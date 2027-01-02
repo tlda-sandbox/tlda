@@ -171,6 +171,12 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     assert.notEqual(await reader.position(closing), null)
     const collapse = work(closing).locator(':scope > .fold-collapse-shell > .semantic-operation-collapse')
     await wait(collapse)
+    const clearance = await work(closing).evaluate(el => {
+      const btn = el.querySelector(':scope > .fold-collapse-shell > .semantic-operation-collapse')
+      const inner = el.querySelector(':scope > .activity-detail > .activity-detail-inner')
+      return btn && inner ? inner.getBoundingClientRect().left - btn.getBoundingClientRect().right : null
+    })
+    assert.ok(clearance !== null && clearance >= -1, `Roomy floating Collapse overlaps expanded detail (${clearance}px)`)
     await press(collapse)
     await reader.settle()
     assert.equal(await reader.position(closing), null)

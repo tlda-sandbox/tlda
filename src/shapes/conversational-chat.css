@@ -658,11 +658,6 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   top: var(--conv-work-line);
 }
 
-.fleet-chat-shape--roomy .roomy-work:not(.collapsed) > .activity-detail {
-  padding-left: var(--chat-collapse-gutter);
-  min-height: 56px;
-}
-
 .fleet-chat-shape--roomy .roomy-work > .fold-collapse-shell > .semantic-operation-collapse {
   color: var(--conv-text-muted);
   opacity: 0.72;
@@ -696,6 +691,11 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
 
 .fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card > .activity-detail {
   padding-inline: 0;
+}
+
+.fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card.roomy-work:not(.collapsed) > .activity-detail {
+  padding-inline: var(--chat-collapse-gutter) 0;
+  min-height: 56px;
 }
 
 .fleet-chat-shape--roomy .fleet-chat-log .chat-activity-card :is(.activity-header, .activity-text-block,
