@@ -1234,8 +1234,9 @@ test('handing in while the canvas is behind has what was erased and drawn here, 
   }
   const strokesIn = svg => svg.match(/<path d="M[^"]* L/g)?.length || 0
   const atServer = async () => {
-    const [path] = pictureIn(await one.saved(), 'exr-one'), files = await one.files()
-    return path ? strokesIn(strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array())) : 0
+    // Both from one download: a stroke that is still arriving gives its picture another name.
+    const files = await one.files(), names = Object.keys(files), [path] = pictureIn(strFromU8(files[names.find(name => name.endsWith('.qmd'))]), 'exr-one')
+    return path ? strokesIn(strFromU8(files[names.find(name => name.endsWith(path))] || new Uint8Array())) : 0
   }
   const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
   const inReview = async () => {
