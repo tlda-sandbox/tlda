@@ -21,8 +21,8 @@ export async function prepare(options) {
   // Enough projects for the page to scroll. With only one, it goes straight to that.
   for (const room of ['kitchen', 'shed', 'cellar', 'attic', 'porch', 'garage', 'pantry', 'study']) await createDocument(options.copy.origin, `${room}-notes`)
   const prepared = await doesWhatYouAsk.prepare(options)
-  // It opens a chat with whoever spoke last.
-  await prepared.people.helperSays(prepared.people.passage().text)
+  // A new device opens on the reader's last recipient.
+  await prepared.people.readerSays(prepared.people.passage().text)
   return prepared
 }
 
@@ -34,6 +34,9 @@ const until = async (check, ms = 5000) => { for (const end = Date.now() + ms; Da
 
 export async function run(options) {
   await topMenus(options)
+  // The menus check sends to beekeeper. The next fresh devices need
+  // the long history with gardener, even if someone else replied last.
+  await options.people.readerSays(options.people.passage().text)
   await doubleTapZoom.run(options)
   await drawnEachWay(options)
   await drawChats(options.origin, READER.id, 'compact')

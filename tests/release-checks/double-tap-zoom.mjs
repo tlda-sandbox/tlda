@@ -16,19 +16,31 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
   try {
     await page.waitForSelector('.phone-toc-btn')
     await page.evaluate(() => {
-      window.__taps = []; window.__clicks = 0
+      window.__taps = []; window.__clicks = []
       // Added after the page's own listener on this element, so it runs after it.
       document.querySelector('.PickerScreen').addEventListener('touchend', event => window.__taps.push(event.defaultPrevented))
-      document.addEventListener('click', () => { window.__clicks++ }, true)
+      document.addEventListener('click', event => {
+        window.__clicks.push(!!event.target.closest('.conv-contact-name[aria-checked="true"]'))
+      }, true)
     })
-    const tapTwice = async (selector, gap) => {
+    const tapTwice = async (selector, gap, intoFind = false) => {
       const box = await page.locator(selector).first().boundingBox()
       const x = box.x + box.width / 2, y = box.y + box.height / 2
-      await page.evaluate(() => { window.__taps = []; window.__clicks = 0 })
-      await page.touchscreen.tap(x, y); await sleep(gap); await page.touchscreen.tap(x, y); await sleep(250)
-      return page.evaluate(() => ({ taps: window.__taps, clicks: window.__clicks }))
+      await page.evaluate(() => { window.__taps = []; window.__clicks = [] })
+      await page.touchscreen.tap(x, y)
+      await sleep(gap)
+      let nextY = y
+      if (intoFind) {
+        // Stay within the guard's 60px radius so the input exception is exercised.
+        const find = await page.locator('.conv-agent-popover input[type="search"]').boundingBox()
+        nextY = find.y + 8
+        if (Math.abs(nextY - y) > 60) throw new Error('Find is too far from the first tap to test the zoom guard')
+      }
+      await page.touchscreen.tap(x, nextY)
+      await sleep(250)
+      return page.evaluate(() => ({ taps: window.__taps, clicks: window.__clicks.length, current: window.__clicks[1] }))
     }
-    const expect = async (where, selector) => {
+    const expect = async (where, selector, current = false) => {
       const problems = []
       const quick = await tapTwice(selector, 150)
       if (quick.taps.length !== 2 || quick.taps[0] || !quick.taps[1]) problems.push(`quick taps: canceled=${JSON.stringify(quick.taps)}, expected [false,true]`)
@@ -37,6 +49,7 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       const slow = await tapTwice(selector, 1000)
       if (slow.taps.length !== 2 || slow.taps.some(Boolean)) problems.push(`slow taps: canceled=${JSON.stringify(slow.taps)}, expected [false,false]`)
       if (slow.clicks !== 2) problems.push(`slow taps: ${slow.clicks} clicks, expected 2`)
+      if (current && (!quick.current || !slow.current)) problems.push('The second tap did not hit the current conversation')
       outcome.places.push({ where, problems, ok: !problems.length })
       await sleep(900)
     }
@@ -50,15 +63,16 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
     if (!await roomy.isVisible()) await page.getByText('Appearance', { exact: true }).first().tap()
     await roomy.tap()
     await page.waitForSelector('.conv-picker-trigger'); await page.touchscreen.tap(8, 300); await sleep(900)
-    // The menu covers the bubble, so the same spot now hits Find. A second
-    // tap must leave the menu open and must never start an agent.
+    // The current conversation covers the bubble. Find is just below it.
+    // Neither second tap may start a new agent.
     const problems = []
     let starts = 0
     page.on('request', request => {
       if (request.method() === 'POST' && request.url().endsWith('/api/agents/mint')) starts++
     })
+    await expect('the current conversation, in Roomy', '.conv-picker-trigger', true)
     for (const gap of [150, 1000]) {
-      const { taps, clicks } = await tapTwice('.conv-picker-trigger', gap)
+      const { taps, clicks } = await tapTwice('.conv-picker-trigger', gap, true)
       if (taps.length !== 2 || taps.some(Boolean) || clicks !== 2) problems.push(`${gap} ms: canceled=${JSON.stringify(taps)}, clicks=${clicks}, expected two native taps`)
       const find = page.locator('.conv-agent-popover input[type="search"]:focus')
       if (starts || !await find.isVisible()) {
@@ -70,10 +84,10 @@ export async function run({ browser, browserOrigin: origin, project, screen, rep
       await page.locator('.conv-agent-popover').waitFor({ state: 'hidden' })
       await sleep(900)
     }
-    outcome.places.push({ where: 'the conversation list, in Roomy', problems, ok: !problems.length })
+    outcome.places.push({ where: 'Find, in Roomy', problems, ok: !problems.length })
     await expect('the add button beside the draft, in Roomy', '.conv-add-btn')
   } catch (error) { outcome.error = error.message.replace(/\s+/g, ' ').slice(0, 600) }
-  outcome.ok = !outcome.error && outcome.places.length === 3 && outcome.places.every(place => place.ok)
+  outcome.ok = !outcome.error && outcome.places.length === 4 && outcome.places.every(place => place.ok)
   if (!outcome.ok) await report.evidence(name, reader, null)
   report.step(outcome)
   await reader.close()
