@@ -705,7 +705,8 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
   }
   await write(other, '')
   for (let line = 0; line < 50; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
-  const caret = () => on(other).locator('.cm-cursor-primary').evaluate(node => {
+  const caret = () => on(other).locator('.cm-content').evaluate(() => {
+    const { focusNode: at } = document.getSelection(), node = (at.nodeType === 3 ? at.parentElement : at).closest('.cm-line')
     const box = window.frameElement.getBoundingClientRect()
     return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
   })

@@ -104,6 +104,7 @@ table.nb-piece::before { content: none; }
 .nb-page .cm-scroller { font: inherit; line-height: inherit; overflow-x: visible; }
 .nb-page .cm-content { padding: 0; caret-color: var(--nb-accent); }
 .nb-page .cm-line { padding: 0; }
+.nb-page .cm-content ::selection { background: color-mix(in srgb, var(--nb-accent) 22%, transparent); }
 .nb-page .cm-cursor { border-left: 2px solid var(--nb-accent); margin-left: -1px; }
 .nb-page .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .nb-page .cm-selectionBackground { background: color-mix(in srgb, var(--nb-accent) 22%, transparent); }
 .nb-caret-off :is(.cm-cursorLayer, .cm-vimCursorLayer) { opacity: 0; }
