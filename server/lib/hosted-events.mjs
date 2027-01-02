@@ -454,7 +454,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
         : isOutsideChat(binding) ? await chatPolicy.readInbox(binding, { limit, view })
         : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
           unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
-      if (messages.length && emailFor(binding)) await emailNotice.tookMail(binding.recipientId)
+      if (messages.length && emailFor(binding)) await emailNotice.tookMail(binding.recipientId, messages.map(row => row.id))
       return { ...publicBinding(binding), messages: messages.map(noted), view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {

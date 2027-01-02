@@ -249,7 +249,7 @@ tlda." It never carries the message, its sender or a key. The task it starts cal
   that, only newer mail sends another, at least two hours after the last one.
 - A chat at work gets no email, since a second run would take the agent away from the
   first. It is at work if it called a tool in the last five minutes, or if it took mail
-  from `inbox` and has not yet called `ack_inbox`, for at most an hour and a half. If
+  from `inbox` and has not acknowledged all of it, for at most an hour and a half. If
   mail is still unread once it has stopped, the email goes then.
 - `emailsPerDay` (1 to 60, default 60) is the most that all chats of the connector
   send in any 24 hours. Past it the sender's receipt says when the next can go, and mail

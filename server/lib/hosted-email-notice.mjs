@@ -68,7 +68,7 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
   let turn = Promise.resolve()
   async function consider(binding, route, { reminders = true } = {}) {
     const id = binding.recipientId
-    const row = await fleetStore.getAgent(id), took = Date.parse(row?.metadata?.hosted_mail_taken_at || '') || -Infinity
+    const row = await fleetStore.getAgent(id), took = Date.parse(row?.metadata?.hosted_mail_taken?.at || '') || -Infinity
     const called = seen.get(id) ?? -Infinity
     if (now() - called < AT_WORK_MS || (took > -Infinity && now() - Math.max(took, called) < ANSWERING_MS)) return { ok: true, status: 'chat-at-work' }
     const mail = await fleetStore.emailNoticeState(id, new Date(now() - RECENT_MS).toISOString())
@@ -100,8 +100,14 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
   }
   return {
     atWork: id => { seen.set(id, now()) },
-    tookMail: id => fleetStore.updateAgentMeta(id, { hosted_mail_taken_at: new Date(now()).toISOString() }),
-    acknowledged: id => fleetStore.updateAgentMeta(id, { hosted_mail_taken_at: null }),
+    tookMail: (id, ids) => fleetStore.updateAgentMeta(id, { hosted_mail_taken: { at: new Date(now()).toISOString(), ids } }),
+    // It is done once nothing it took is left unread. Until then an
+    // acknowledgment is a sign of work, and its time starts again.
+    async acknowledged(id) {
+      const { ids = [] } = (await fleetStore.getAgent(id))?.metadata?.hosted_mail_taken || {}, left = []
+      for (const eventId of ids) if (await fleetStore.isUnreadPending(eventId, id)) left.push(eventId)
+      await fleetStore.updateAgentMeta(id, { hosted_mail_taken: left.length ? { at: new Date(now()).toISOString(), ids: left } : null })
+    },
     // Messages that arrive together share one email.
     notify(binding, route, options) {
       const id = binding.recipientId

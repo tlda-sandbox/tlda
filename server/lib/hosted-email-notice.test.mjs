@@ -264,3 +264,16 @@ test('mail can be acknowledged after an hour and a half of writing, and not with
   f.clock -= HOUR
   assert.deepEqual((await f.call('ack_inbox', args)).event_ids, args.event_ids)
 })
+
+test('acknowledging a part, or nothing, leaves it writing about the rest', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.mail(id, 'a'); await f.mail(id, 'b')
+  const { messages: [a, b], fetched_receipt } = await f.call('inbox', { session_key: key })
+  const ack = event_ids => f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids })
+  await ack([a.id]); await ack([])
+  f.clock += 28 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 1)
+  await ack([b.id]); await f.mail(id, 'c')
+  f.clock += 6 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2)
+})
