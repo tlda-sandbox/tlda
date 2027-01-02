@@ -39,7 +39,8 @@ Asking is the same. The request is a message in the bot's inbox, so it is kept w
 the bot is down, and the bot answers with a message to whoever asked. `job` is that
 message's ID, and only whoever asked can follow it. Its state is what the bot last
 said; when the bot has not been heard for two minutes, a check that had not ended shows
-as `queued` with `waits_for: bot`. An agent or a person has to ask, not a bare operator
+as `queued` with `waits_for: bot`. A day after it ended the state is `expired`, and the
+result is in the bot's message. An agent or a person has to ask, not a bare operator
 token, since somebody has to get the answer.
 
 ## Operator setup

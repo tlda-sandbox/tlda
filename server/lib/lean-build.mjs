@@ -1,7 +1,7 @@
 import { validateLeanBuild } from '../../shared/lean-build.mjs'
 
 // It reports twice a minute while it runs.
-const BOT_QUIET_MS = 2 * 60_000
+const BOT_QUIET_MS = 2 * 60_000, BOT_LISTS_MS = 24 * 3600_000
 
 // A timeout may mean a build is running. Never retry on a different machine.
 //
@@ -21,7 +21,12 @@ export function createLeanBuildRequest({ bindingsFor, repository, send, bot = nu
   async function botStatus({ project, job }, requester) {
     const event = await fleetStore.getEventById(Number(job)), ask = event?.metadata?.lean_build
     if (!ask || ask.project !== project || event.from !== requester) throw new Error(`No Lean build ${job} for this workspace and project`)
-    const agent = await fleetStore.getAgent(bot.agent), { request: _request, ...row } = agent?.metadata?.lean_jobs?.find(row => String(row.request) === job) || { state: 'queued', since: event.timestamp }
+    const agent = await fleetStore.getAgent(bot.agent), listed = agent?.metadata?.lean_jobs?.find(row => String(row.request) === job)
+    // The bot lists what has not ended, and what ended in the last day.
+    if (!listed && now() - Date.parse(event.timestamp) > BOT_LISTS_MS && !await fleetStore.isUnreadPending(Number(job), bot.agent)) {
+      return { job, ...ask, state: 'expired', text: 'This check ended more than a day ago. Its result is in the message that the Lean bot sent you.' }
+    }
+    const { request: _request, ...row } = listed || { state: 'queued', since: event.timestamp }
     const quiet = now() - (Date.parse(agent?.last_seen) || 0) > BOT_QUIET_MS
     const known = { job, ...ask, ...row }
     return !quiet || ['accepted', 'failed'].includes(known.state) ? known

@@ -103,12 +103,12 @@ test('overlapping requests serialize through return and one failure releases the
 
 test('a paper on the Lean bot\'s list goes to its inbox from whoever asked, and only they can follow it', async () => {
   const sent = [], events = new Map(), agent = { last_seen: '2027-01-02T12:00:00Z', metadata: {} }
-  let now = Date.parse('2027-01-02T12:00:30Z')
+  let now = Date.parse('2027-01-02T12:00:30Z'), unread = true
   const request = createLeanBuildRequest({
     bindingsFor: () => assert.fail('no checkout is needed'), send: () => assert.fail('unexpected dispatch'),
     repository: async () => ({ head: () => sourceRevision, readManifest: () => [{ path: file }] }),
     bot: { agent: 'fleet:lean-bot', projects: [project] }, now: () => now,
-    fleetStore: { getEventById: async id => events.get(id), getAgent: async () => agent },
+    fleetStore: { getEventById: async id => events.get(id), getAgent: async () => agent, isUnreadPending: async () => unread },
     sendChat: async payload => { sent.push(payload); events.set(7, { from: payload.from, timestamp: '2027-01-02T11:59:00Z', metadata: payload.metadata }); return { event_ids: [7] } },
   })
   assert.deepEqual(await request({ project, file }, 'fleet:a'), { state: 'source', ...args })
@@ -124,4 +124,8 @@ test('a paper on the Lean bot\'s list goes to its inbox from whoever asked, and 
   now += 5 * 60_000
   assert.equal((await status()).state, 'queued'); assert.match((await status()).text, /isn't running; it was last heard at 2027-01-02T12:00:00Z/)
   agent.metadata.lean_jobs = [{ request: 7, state: 'accepted', revision: 'c' }]; assert.equal((await status()).state, 'accepted')
+  // Off the bot's list after a day: ended, and not waiting. One it never read still waits.
+  agent.metadata.lean_jobs = []; now += 25 * 3600_000
+  assert.equal((await status()).state, 'queued')
+  unread = false; assert.equal((await status()).state, 'expired'); assert.match((await status()).text, /in the message/)
 })
