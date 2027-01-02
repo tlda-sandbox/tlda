@@ -556,6 +556,10 @@ function previewYamlFacts(text) {
 function previewClassroomEntry() {
   return previewYamlFacts(readFileSync(join(role, 'config/deployments/imac-preview/server.yaml'), 'utf8')).serverEntry === 'classroom'
 }
+function entryModules(html) {
+  return [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/g)].map(match => match[1])
+    .filter(path => /\/assets\/.+\.js(?:\?|$)/.test(path))
+}
 async function verifyOnce(sha, cfg, requireNewProcesses = false, expectedDirty = false) {
   const plan = verifyPlan(cfg)
   const classroom = plan.listeners.includes('preview') && previewClassroomEntry()
@@ -591,9 +595,12 @@ async function verifyOnce(sha, cfg, requireNewProcesses = false, expectedDirty =
   for (const broker of brokersAt(checkout)) await verifyBroker(requireNewProcesses, broker)
   if (!plan.assets) return
   const html = await (await response(`${cfg.testingOrigin}/`)).text()
-  const scripts = [...html.matchAll(/<script\b[^>]*\bsrc=["']([^"']+)["']/g)].map(match => match[1])
-  const modules = scripts.filter(path => /\/assets\/.+\.js(?:\?|$)/.test(path))
+  const modules = entryModules(html)
   if (!modules.length) throw new Error(`${cfg.testingOrigin}/ has no built client module`)
+  // The previous build's files stay beside this one's for open tabs, so a page
+  // that still names them would find them all.
+  const built = entryModules(readFileSync(join(checkout, 'dist/index.html'), 'utf8'))
+  if (JSON.stringify(modules) !== JSON.stringify(built)) throw new Error(`${cfg.testingOrigin}/ loads ${modules.join(', ')}; this release's page loads ${built.join(', ') || 'none'}`)
   for (const path of modules) {
     const url = new URL(path, cfg.testingOrigin)
     if (url.origin !== cfg.testingOrigin) throw new Error(`unexpected client asset origin ${url.origin}`)

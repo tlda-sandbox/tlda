@@ -430,3 +430,23 @@ test('a deploy refuses before the clone while a live worktree is registered to t
   assert.equal(c.events.includes('stop role'), false, 'nothing was stopped')
   assert.equal(fs.existsSync(review), true, 'the worktree is untouched')
 })
+
+test('a served page that still loads the previous build does not verify, although its files are all there', async t => {
+  const h = fixture(t), c = controls(h)
+  t.after(() => c.close())
+  vm.runInContext(functions, c.context)
+  const page = name => `<html><head><script>window.__TLDA_CONFIG__={}</script><script type="module" src="/assets/${name}.js"></script></head></html>`
+  fs.mkdirSync(join(h.checkout, 'dist/assets'), { recursive: true })
+  for (const name of ['index-old00001', 'index-new00001']) fs.writeFileSync(join(h.checkout, 'dist/assets', `${name}.js`), name)
+  fs.writeFileSync(join(h.checkout, 'dist/index.html'), page('index-new00001').replace('<script>window.__TLDA_CONFIG__={}</script>', ''))
+  let served = 'index-new00001'
+  Object.assign(c.context, {
+    verifyPlan: () => ({ listeners: [], origins: [], executor: false, voice: false, assets: true }), brokersAt: () => [], Buffer,
+    response: async url => String(url).endsWith('/') ? { text: async () => page(served) }
+      : { arrayBuffer: async () => fs.readFileSync(join(h.checkout, 'dist', new URL(url).pathname)) },
+  })
+  const verify = () => c.context.verifyOnce('a'.repeat(40), { testingOrigin: 'https://testing.example.invalid' })
+  await verify()
+  served = 'index-old00001'
+  await assert.rejects(verify, /loads \/assets\/index-old00001\.js; this release's page loads \/assets\/index-new00001\.js/)
+})
