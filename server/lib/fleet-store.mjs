@@ -2416,7 +2416,7 @@ export class FleetStore {
     // the agent's MCP reconnecting (every daemon restart re-logs everyone in)
     // and a synthetic event (spawn of an existing agent) is recorded on the
     // agent's behalf; neither is the agent doing anything.
-    if (event.from && isActualFleetActivity(event.type, metadata, event.text)) {
+    if (event.from && isActualFleetActivity(event.type, metadata, event.text, event.from)) {
       this._wAwait(this._updateAgentLastActive, [ts, ts, JSON.stringify([event.from])]);
       this._noteLastActive(event.from, ts);
     } else if (event.from && isUsageLimitRefusal(event.type, metadata, event.text)) {

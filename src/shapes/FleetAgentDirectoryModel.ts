@@ -14,7 +14,7 @@ import { pretty_name_plain_text } from '../../shared/pretty_name.mjs'
 import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
 // @ts-ignore - vanilla JS module
 import { resolveModelAlias } from '../../shared/model-alias-history.mjs'
-import { agentPanelColumnOrder, compareFleetAgentActivityBins, fleetAgentActivityBin, type AgentPanelActivitySort, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
+import { agentPanelColumnOrder, compareFleetAgentActivityBins, fleetAgentActivityBin, updateActivityOrder, type AgentPanelActivitySort, type AgentPanelSortKeys, type AgentPanelView } from './fleet-agent-panel-order.ts'
 
 import { agentNickColor as getFleetAgentNickColor } from '../fleet/agent-palette.mjs'
 export { getFleetAgentNickColor }
@@ -536,7 +536,9 @@ export function orderFleetAgentDirectory<T extends { id: string }>(
   options: FleetAgentParentOptions & { activity?: AgentPanelActivitySort } = {},
 ): T[] {
   const activity = options.activity ?? { now: Date.now() }
-  const sorted = [...agents].sort((a, b) => agentPanelColumnOrder(a, b, view, keys, activity))
+  const sorted = view.sort === 'active' && activity.prevOrder && activity.previousTimes
+    ? updateActivityOrder(agents, view.asc, activity)
+    : [...agents].sort((a, b) => agentPanelColumnOrder(a, b, view, keys, activity))
   // Active retains its family order; an explicit column sort must stay in
   // that column's order even when a child sorts before its parent.
   return view.sort === 'active' ? orderFleetAgentsByParent(sorted, options) : sorted
