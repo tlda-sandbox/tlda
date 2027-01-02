@@ -212,7 +212,9 @@ newkey() {
   touch "$CLASS_ROOT/config/key-private" && [ -f "$CLASS_ROOT/config/key-private" ] || stop "could not record that real people have started; nothing changed"
   (umask 077; openssl rand -hex 32 > "$CLASS_ROOT/config/token.new") && chown "$CLASS_USER:staff" "$CLASS_ROOT/config/token.new" && mv -f "$CLASS_ROOT/config/token.new" "$CLASS_ROOT/config/token" || stop "could not write the new key"
   if [ -n "${SUDO_USER:-}" ]; then
-    copy=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')/.config/tlda/class-server.token
+    home=$(dscl . -read "/Users/$SUDO_USER" NFSHomeDirectory | awk '{print $2}')
+    [ -n "$home" ] && [ -d "$home" ] || stop "could not find $SUDO_USER's folder, so the agents' copy of the key was not removed"
+    copy=$home/.config/tlda/class-server.token
     rm -f "$copy"; [ ! -e "$copy" ] || stop "could not remove the agents' copy of the key"
   fi
   # The instructor credentials, browser sessions and unused sign-in links the agents made stop working, all at once.
