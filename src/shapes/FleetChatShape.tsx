@@ -8985,6 +8985,26 @@ function FleetChatInner({
     activateComposerRailAction(action, value)
   }
 
+  const pressRoomyMic = () => {
+    setConvAddMenuOpen(false)
+    if (convDictating) {
+      const { retryMic, paused, stopAfterRetry, micOpening } = getVoiceStatusSnapshot()
+      const session = dictation.current
+      if (retryMic || paused || stopAfterRetry) toggleRecording()
+      else if (convDictRetry && session) {
+        session.startedAt = Date.now()
+        session.retried = false
+        setConvDictRetry(false)
+        setConvDictFailure(null)
+        retryQuietMicrophone(session.applyEdit)
+      } else if (session && !micOpening && Date.now() - session.startedAt >= 500) {
+        finishConversationalDictation()
+      }
+    }
+    else if (convLiveVoice) toggleComposerVoice()
+    else startConversationalDictation()
+  }
+
   return (
     <HTMLContainer
       style={{
@@ -9367,7 +9387,13 @@ function FleetChatInner({
               else if (!session && !convDictating) setConvDictFailure(null)
             }}>
               {voiceStatus && !convDictating && !convDictFailure ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
-                <span className="conv-mic-failure" role="status">{convMicFailure}</span>
+                <span className="conv-mic-failure" role="status">
+                  {convDictRetry ? (
+                    <button type="button" onMouseDown={e => e.preventDefault()} onClick={pressRoomyMic}>
+                      {convMicFailure}
+                    </button>
+                  ) : convMicFailure}
+                </span>
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
@@ -9481,25 +9507,7 @@ function FleetChatInner({
                   <button
                     type="button"
                     className={`conv-slot-btn conv-mic-btn${convMicListening ? ' is-listening' : ''}`}
-                    onClick={() => {
-                      setConvAddMenuOpen(false)
-                      if (convDictating) {
-                        const { retryMic, paused, stopAfterRetry, micOpening } = getVoiceStatusSnapshot()
-                        const session = dictation.current
-                        if (retryMic || paused || stopAfterRetry) toggleRecording()
-                        else if (convDictRetry && session) {
-                          session.startedAt = Date.now()
-                          session.retried = false
-                          setConvDictRetry(false)
-                          setConvDictFailure(null)
-                          retryQuietMicrophone(session.applyEdit)
-                        } else if (session && !micOpening && Date.now() - session.startedAt >= 500) {
-                          finishConversationalDictation()
-                        }
-                      }
-                      else if (convLiveVoice) toggleComposerVoice()
-                      else startConversationalDictation()
-                    }}
+                    onClick={pressRoomyMic}
                     aria-pressed={convMicListening}
                     aria-label={convMicLabel}
                     title={convMicLabel}

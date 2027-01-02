@@ -1063,33 +1063,65 @@ body.conv-chat-active #voice-hud {
   .conv-wave, .conv-wave > span { transition: none; }
 }
 
-/* In the space under the row, so it moves nothing. */
+/* Float in the gap below the last message. No change to the scroll area
+   or to the composer's dimensions when a warning comes and goes. */
 .conv-mic-failure,
 .conv-composer-capsule > .fleet-voice-strip {
   position: absolute;
-  left: 52px;
-  right: 92px;
-  bottom: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  font-size: 10.5px;
-  line-height: 12px;
+  bottom: calc(100% + 3px);
+  right: 14px;
+  width: max-content;
+  max-width: calc(100% - 28px);
+  overflow: visible;
+  white-space: normal;
+  text-align: right;
+  font-size: 11px;
+  line-height: 14px;
   color: var(--conv-text-faint);
   pointer-events: none;
 }
 
-.conv-mic-failure {
-  left: 4px;
-  right: 4px;
-  text-align: center;
+/* While reading earlier messages, the log extends right to the box.
+   Keep the letters of a warning clear of the text scrolling behind it. */
+.fleet-chat-shape--roomy:has(.conv-to-bottom) :is(.conv-mic-failure, .conv-composer-capsule > .fleet-voice-strip) {
+  background: var(--tlda-canvas-background);
+  box-shadow: 0 0 0 2px var(--tlda-canvas-background);
+  opacity: 1;
 }
 
+.conv-mic-failure > button {
+  display: block;
+  padding: 0;
+  border: 0;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  background: transparent;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+
+.conv-mic-failure > button,
 .conv-composer-capsule > button.fleet-voice-strip {
   pointer-events: auto;
 }
 
+/* Extend the tap upward, away from the mic and Send. */
+.conv-mic-failure > button::before,
+.conv-composer-capsule > button.fleet-voice-strip::before {
+  content: '';
+  position: absolute;
+  inset: auto 0 0 auto;
+  width: max(100%, 44px);
+  height: 44px;
+}
+
 @media (max-width: 520px) {
+  /* On a phone the down arrow sits in the middle, above the box. */
+  .fleet-chat-shape--roomy:has(.conv-to-bottom) :is(.conv-mic-failure, .conv-composer-capsule > .fleet-voice-strip) {
+    max-width: calc(50% - 40px);
+  }
+
   .conv-index-below-fold {
     padding: 16px 1rem 36px;
   }
