@@ -108,9 +108,10 @@ import {
   decideTerminalWatchExit,
   unlinkPidfileIfOwnPid,
 } from '../agent-runtime/daemon-guards.mjs'
-import { createGitSyncManager, syncRefusalIsCritical } from '../daemon/git-sync-manager.mjs'
+import { syncRefusalIsCritical } from '../daemon/git-sync-manager.mjs'
+import { createPapers } from '../daemon/papers-client.mjs'
 import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem, auditServerSourceHead } from '../daemon/completed-book-item.mjs'
-import { createGitProjectSync, proposalNeedsRebase } from '../daemon/git-project-sync.mjs'
+import { proposalNeedsRebase } from '../daemon/git-project-sync.mjs'
 import { createDaemonGitExecutor } from '../daemon/git-executor.mjs'
 import { setProgramRunner } from '../shared/run-program.mjs'
 import { rebuildLinkedProject } from '../daemon/project-rebuild.mjs'
@@ -734,146 +735,142 @@ const museServeIngest = createMuseServeIngest({
 })
 
 // ---------- source watching ----------
-// tmux, ps and the sandbox's Git setup run on a worker of their own, so that a
-// long source operation never stands before them (shared/run-program.mjs).
+// Programs are started on a worker thread, because starting one holds up the
+// thread that does it (shared/run-program.mjs).
 const daemonProgramExecutor = createDaemonGitExecutor({ niced: false })
 setProgramRunner(daemonProgramExecutor.execFile)
-const daemonGitExecutor = createDaemonGitExecutor({
-  onSlowCommand: detail => recordSourceTiming('source-command-latency', detail),
-})
 const droppedDocumentsNotice = createDroppedDocumentsNoticeGate({
   statePath: path.join(CONFIG_DIR, `dropped-documents-notified.${ACTIVE_ENV}.json`),
   log: message => log.warn(message),
 })
 const fetchSourceViewing = (signal = null) => daemonApi('GET', '/api/fleet/viewing', null, { signal })
 
-const sourceSync = createGitSyncManager({
-  bindingsFile: SOURCE_BINDINGS_FILE,
-  daemonId: `${MACHINE_ID}:${ACTIVE_ENV}`,
-  server: SERVER,
-  token: TOKEN,
+// Papers have a process of their own (daemon/papers-process.mjs): watching the
+// linked folders, saving, Git and recovery. Everything here that an agent does
+// would otherwise stand between a save and its next step.
+const sourceSync = createPapers({
   log,
-  execFile: daemonGitExecutor.execFile,
-  createProjectSync: options => createGitProjectSync({ ...options, execFileImpl: daemonGitExecutor.execFile }),
-  // Worlds ownership, read fresh per check: sync() starts every locally-bound
-  // record, and this is the gate that keeps another environment's checkouts
-  // stopped. Unmapped directories belong everywhere, as before.
-  ownsSourceDir: sourceDir => projectBelongsToEnvironment(
-    { sourceDir },
-    ACTIVE_ENV,
-    readProjectSourceEnvironmentOwners(PROJECT_WORLDS_FILE),
-  ),
-  // Missed-watch recovery scoping: the live viewing map, read over the
-  // existing authenticated daemon API, so the sweep only stats trees someone
-  // is looking at instead of polling every binding.
-  fetchViewing: fetchSourceViewing,
-  // Commit-time actor stamp, answered from the ingester's edit records: the
-  // newest unconsumed record whose content this commit carries
-  // (`resolveCommittedEditor`). This also selects what to consume on admission.
-  resolveProposalActor: ({ sourceDir, members, readContent }) =>
-    jsonlIngestor.resolveCommittedEditor(sourceDir, members, readContent),
-  // The admission names the actor the revision's own trailer names, so the
-  // chat message and the commit cannot disagree.
-  onProposalSubmitted: async ({ project, revision, proposalRef, forceRebuild = false, explicitOperation, teaching, actor = null }) => {
-    const editedBy = actor || null
-    // Measured on a real deck, 144 confirmations that timed out at the 15 s
-    // default: 136 were processed by the server AFTER the deadline (median 44
-    // s late, max 369 s) and 0 were lost; the handler itself takes about 70
-    // ms, and the lateness sits where the server's event loop stalls for a
-    // minute or more while a build finishes. A deadline inside that lateness
-    // turns an admitted save into a reported failure. This bound is for a
-    // server that never answers, not one that answers late.
-    const startedAt = new Date().toISOString()
-    const startedMono = performance.now()
-    let outcome = 'error'
-    let errorText = null
-    try {
-      recordSourceTiming('source-proposal-confirmation', { phase: 'start', project, revision, proposalRef, startedAt })
-      const admitted = await sendMsgWithReply({ type: 'source-proposal-admit', project, revision, ref: proposalRef, retry_terminal: forceRebuild, ...(editedBy ? { editedBy } : {}), ...(explicitOperation ? { explicitOperation, teaching } : {}) }, { timeoutMs: PROPOSAL_ADMIT_CONFIRM_TIMEOUT_MS })
-      if (!admitted?.ok) throw new Error(`${project}: server did not confirm proposal admission`)
-      outcome = proposalNeedsRebase(admitted) ? 'refused' : 'confirmed'
-      log.info(`${project}: proposal admission ${outcome} id=${admitted.submissionId} state=${admitted.state} started_once=${admitted.startedOnce} lifecycle_present=${admitted.lifecyclePresent} reason=${admitted.terminalReason || 'none'}`)
-      return admitted
-    } catch (error) {
-      outcome = error?.name === 'AbortError' || error?.code === 'ABORT_ERR' || error?.code === 'ERR_SOURCE_START_CANCELLED' ? 'cancelled' : 'error'
-      errorText = redactUrlCredentials(error?.message || String(error))
-      throw error
-    } finally {
-      recordSourceTiming('source-proposal-confirmation', { phase: 'end', project, revision, proposalRef, startedAt, endedAt: new Date().toISOString(), durationMs: performance.now() - startedMono, outcome, error: errorText })
-    }
+  settings: {
+    bindingsFile: SOURCE_BINDINGS_FILE,
+    daemonId: `${MACHINE_ID}:${ACTIVE_ENV}`,
+    server: SERVER,
+    token: TOKEN,
+    envName: ACTIVE_ENV,
+    projectWorldsFile: PROJECT_WORLDS_FILE,
+    lockFile: path.join(CONFIG_DIR, `fleet-papers${DAEMON_STATE_SUFFIX}.lock`),
+    profilesDir: path.join(CONFIG_DIR, `profiles-papers${DAEMON_STATE_SUFFIX}`),
   },
-  // A settle that leaves a tracked document out of the revision still reports
-  // success, and on the watcher path there is no command output for it to
-  // report into. `daemon-warning` is the one path from here to a person: the
-  // server turns it into a chat message. Severity stays default so this does
-  // not raise the per-document sync-error sentinel — nothing is broken, a file
-  // is simply not in the project.
-  onDocumentsDropped: ({ project, dropped }) => {
-    const decision = droppedDocumentsNotice.evaluate(project, dropped)
-    if (!decision.emit) return
-    log.warn(`${project}: ${decision.message}`)
-    sendMsg({ type: 'daemon-warning', project, warning: 'document-not-in-revision', message: decision.message, dropped: decision.files })
-  },
-  // A REFUSED settle, said where a person is. Same path and the same reasoning
-  // as the callback above: the watcher has no command output to report into,
-  // and `daemon-warning` is the one route from here to somebody.
-  //
-  // What this is for: a checkout standing on a branch the daemon does not
-  // manage is refused `not-on-work-branch`, and until now the only trace was a
-  // line in this daemon's own log file. The person's edit commits, their tree
-  // goes clean, nothing errors, and the project never receives a revision — so
-  // sync looks like it worked.
-  //
-  // The branch rule itself is unchanged and deliberately so. With a
-  // daemon-managed branch checked out the daemon commits and pushes; otherwise
-  // it does not. Nothing here pushes a branch the daemon does not manage; the
-  // refusal stands, it just stops being silent.
-  //
-  // `not-on-work-branch` ALSO raises the per-document sync-error sentinel, and
-  // that is a change from the first version of this callback, which said the
-  // badge "would be a product decision nobody asked for". Somebody asked.
-  //
-  // Someone sitting down to work has to be able to see at a glance whether
-  // everything is in order. The chat this already sends goes to
-  // `SERVER_OWNER_ID`, which on a deployed box is the container's OS user and
-  // not a person — measured on pic-dev, where ten of ten daemon warnings were
-  // addressed to `fleet:root` and no such person exists at all. The sentinel is
-  // the surface that does not depend on who anybody is: whoever opens the
-  // project sees it.
-  //
-  // `not-on-work-branch` and `WrongHead` raise the badge: both eat an edit in
-  // silence — the tree goes clean, nothing errors, and the project never
-  // receives a revision. The first version stopped at the branch rule. It was
-  // widened after every save of a deck was refused WrongHead for a night, and
-  // the one chat line about it went to an owner identity nobody was logged in
-  // as: the problem was the lack of information. `conflict-held` still tells
-  // its own story through the conflict pill.
-  onSyncRefused: ({ project, status, reason, head, revision, workBranch, actor }) => {
-    log.warn(`${project}: ${reason}`)
-    sendMsg({
-      type: 'daemon-warning', project, warning: `sync-refused:${status}`, message: reason, head, revision, workBranch, actor,
-      ...(syncRefusalIsCritical(status) ? { severity: 'critical' } : {}),
-    })
-  },
-  onSourceStartupWarning: ({ project, sourceDir, reason, observedAt }) => {
-    sendMsg({ type: 'daemon-warning', project, warning: 'source-startup-warning',
-      message: reason, sourceDir, observedAt })
-  },
-  // The server's record is the authority for a project's documents, so a
-  // root the daemon adds (the in-app adopt click) is written there first.
-  addDocumentRoot: async ({ project, path }) => {
-    const record = await daemonApi('POST', `/api/projects/${encodeURIComponent(project)}/document-roots`, { path })
-    return record?.documentRoots || null
-  },
-  // A notice with no state: this checkout's sync state may have changed, so
-  // the server's readers ask again. The server computes the state itself.
-  onSyncChanged: ({ project }) => {
-    sendMsg({ type: 'daemon-sync-ok', project })
-  },
-  onRemotePublishFailed: ({ project, revision, error }) => {
-    const message = `${project}: preview reflection of ${String(revision).slice(0, 12)} failed: ${error?.message || error}`
-    log.warn(message)
-    sendMsg({ type: 'daemon-warning', project, warning: 'preview-reflection-failed', message, revision })
+  // A new process knows no projects yet.
+  onRestarted: () => { if (_serverReady && !shutdownStarted) applyProjectWorldOwnership('papers-restarted') },
+  callbacks: {
+    // Commit-time actor stamp, answered from the ingester's edit records: the
+    // newest unconsumed record whose content this commit carries
+    // (`resolveCommittedEditor`). This also selects what to consume on admission.
+    resolveProposalActor: ({ sourceDir, members, readContent }) =>
+      jsonlIngestor.resolveCommittedEditor(sourceDir, members, readContent),
+    // The admission names the actor the revision's own trailer names, so the
+    // chat message and the commit cannot disagree.
+    onProposalSubmitted: async ({ project, revision, proposalRef, forceRebuild = false, explicitOperation, teaching, actor = null }) => {
+      const editedBy = actor || null
+      // Measured on a real deck, 144 confirmations that timed out at the 15 s
+      // default: 136 were processed by the server AFTER the deadline (median 44
+      // s late, max 369 s) and 0 were lost; the handler itself takes about 70
+      // ms, and the lateness sits where the server's event loop stalls for a
+      // minute or more while a build finishes. A deadline inside that lateness
+      // turns an admitted save into a reported failure. This bound is for a
+      // server that never answers, not one that answers late.
+      const startedAt = new Date().toISOString()
+      const startedMono = performance.now()
+      let outcome = 'error'
+      let errorText = null
+      try {
+        recordSourceTiming('source-proposal-confirmation', { phase: 'start', project, revision, proposalRef, startedAt })
+        const admitted = await sendMsgWithReply({ type: 'source-proposal-admit', project, revision, ref: proposalRef, retry_terminal: forceRebuild, ...(editedBy ? { editedBy } : {}), ...(explicitOperation ? { explicitOperation, teaching } : {}) }, { timeoutMs: PROPOSAL_ADMIT_CONFIRM_TIMEOUT_MS })
+        if (!admitted?.ok) throw new Error(`${project}: server did not confirm proposal admission`)
+        outcome = proposalNeedsRebase(admitted) ? 'refused' : 'confirmed'
+        log.info(`${project}: proposal admission ${outcome} id=${admitted.submissionId} state=${admitted.state} started_once=${admitted.startedOnce} lifecycle_present=${admitted.lifecyclePresent} reason=${admitted.terminalReason || 'none'}`)
+        return admitted
+      } catch (error) {
+        outcome = error?.name === 'AbortError' || error?.code === 'ABORT_ERR' || error?.code === 'ERR_SOURCE_START_CANCELLED' ? 'cancelled' : 'error'
+        errorText = redactUrlCredentials(error?.message || String(error))
+        throw error
+      } finally {
+        recordSourceTiming('source-proposal-confirmation', { phase: 'end', project, revision, proposalRef, startedAt, endedAt: new Date().toISOString(), durationMs: performance.now() - startedMono, outcome, error: errorText })
+      }
+    },
+    // A settle that leaves a tracked document out of the revision still reports
+    // success, and on the watcher path there is no command output for it to
+    // report into. `daemon-warning` is the one path from here to a person: the
+    // server turns it into a chat message. Severity stays default so this does
+    // not raise the per-document sync-error sentinel — nothing is broken, a file
+    // is simply not in the project.
+    onDocumentsDropped: ({ project, dropped }) => {
+      const decision = droppedDocumentsNotice.evaluate(project, dropped)
+      if (!decision.emit) return
+      log.warn(`${project}: ${decision.message}`)
+      sendMsg({ type: 'daemon-warning', project, warning: 'document-not-in-revision', message: decision.message, dropped: decision.files })
+    },
+    // A REFUSED settle, said where a person is. Same path and the same reasoning
+    // as the callback above: the watcher has no command output to report into,
+    // and `daemon-warning` is the one route from here to somebody.
+    //
+    // What this is for: a checkout standing on a branch the daemon does not
+    // manage is refused `not-on-work-branch`, and until now the only trace was a
+    // line in this daemon's own log file. The person's edit commits, their tree
+    // goes clean, nothing errors, and the project never receives a revision — so
+    // sync looks like it worked.
+    //
+    // The branch rule itself is unchanged and deliberately so. With a
+    // daemon-managed branch checked out the daemon commits and pushes; otherwise
+    // it does not. Nothing here pushes a branch the daemon does not manage; the
+    // refusal stands, it just stops being silent.
+    //
+    // `not-on-work-branch` ALSO raises the per-document sync-error sentinel, and
+    // that is a change from the first version of this callback, which said the
+    // badge "would be a product decision nobody asked for". Somebody asked.
+    //
+    // Someone sitting down to work has to be able to see at a glance whether
+    // everything is in order. The chat this already sends goes to
+    // `SERVER_OWNER_ID`, which on a deployed box is the container's OS user and
+    // not a person — measured on pic-dev, where ten of ten daemon warnings were
+    // addressed to `fleet:root` and no such person exists at all. The sentinel is
+    // the surface that does not depend on who anybody is: whoever opens the
+    // project sees it.
+    //
+    // `not-on-work-branch` and `WrongHead` raise the badge: both eat an edit in
+    // silence — the tree goes clean, nothing errors, and the project never
+    // receives a revision. The first version stopped at the branch rule. It was
+    // widened after every save of a deck was refused WrongHead for a night, and
+    // the one chat line about it went to an owner identity nobody was logged in
+    // as: the problem was the lack of information. `conflict-held` still tells
+    // its own story through the conflict pill.
+    onSyncRefused: ({ project, status, reason, head, revision, workBranch, actor }) => {
+      log.warn(`${project}: ${reason}`)
+      sendMsg({
+        type: 'daemon-warning', project, warning: `sync-refused:${status}`, message: reason, head, revision, workBranch, actor,
+        ...(syncRefusalIsCritical(status) ? { severity: 'critical' } : {}),
+      })
+    },
+    onSourceStartupWarning: ({ project, sourceDir, reason, observedAt }) => {
+      sendMsg({ type: 'daemon-warning', project, warning: 'source-startup-warning',
+        message: reason, sourceDir, observedAt })
+    },
+    // The server's record is the authority for a project's documents, so a
+    // root the daemon adds (the in-app adopt click) is written there first.
+    addDocumentRoot: async ({ project, path }) => {
+      const record = await daemonApi('POST', `/api/projects/${encodeURIComponent(project)}/document-roots`, { path })
+      return record?.documentRoots || null
+    },
+    // A notice with no state: this checkout's sync state may have changed, so
+    // the server's readers ask again. The server computes the state itself.
+    onSyncChanged: ({ project }) => {
+      sendMsg({ type: 'daemon-sync-ok', project })
+    },
+    onRemotePublishFailed: ({ project, revision, error }) => {
+      const message = `${project}: preview reflection of ${String(revision).slice(0, 12)} failed: ${error?.message || error}`
+      log.warn(message)
+      sendMsg({ type: 'daemon-warning', project, warning: 'preview-reflection-failed', message, revision })
+    },
   },
 })
 
@@ -1164,7 +1161,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
       throw new Error(`${project} was not linked: ${linkHead !== auditedHeads.linkHead ? `the checkout's HEAD moved from ${auditedHeads.linkHead} to ${linkHead}` : `the server's accepted source head moved from ${auditedHeads.serverHead} to ${serverHead}`} after the audit; link again to audit the new state`)
     }
   }
-  const result = fromAcceptedHead && status.alreadyLinked ? { ...status.binding, linked: false } : sourceSync.bindSource(project, sourceDir, {
+  const result = fromAcceptedHead && status.alreadyLinked ? { ...status.binding, linked: false } : await sourceSync.bindSource(project, sourceDir, {
     // `branch` is the remote branch the poller follows; without it the
     // binding falls back to `main` whatever branch the link pushed.
     ...(!restore ? { kind, remote, branch: branch || undefined, mirrorMode, sourceOwner } : {}),
@@ -1181,7 +1178,7 @@ async function rpcLinkProjectSource({ project, sourceDir, projectMetadata = null
     }, { linkTiming: { kind: 'source-link-binding-registration', project } })
     if (!registration?.ok) throw new Error('server did not confirm source binding registration')
   } catch (error) {
-    if (result.linked) sourceSync.unbindSource(project, sourceDir)
+    if (result.linked) await sourceSync.unbindSource(project, sourceDir)
     if (restore) throw new Error(`${project}: document roots were declared, but checkout registration was not confirmed (${error.message}); ${result.linked ? 'the new local binding was removed' : 'the existing local binding remains'}`)
     throw new Error(`${project} was not linked: its source binding could not be registered (${error.message})`)
   }
@@ -1243,7 +1240,7 @@ async function rpcFollowDocumentRoots({ project, submit = false, teaching = {} }
   const metadata = await daemonApi('GET', `/api/projects/${encodeURIComponent(project)}`)
   if (!Array.isArray(metadata?.documentRoots) || !metadata.documentRoots.length) throw new Error(`${project}: the server lists no documents`)
   serverProjects = [...serverProjects.filter(item => item.name !== project), metadata]
-  sourceSync.bindSource(project, sourceDir, { documentRoots: metadata.documentRoots })
+  await sourceSync.bindSource(project, sourceDir, { documentRoots: metadata.documentRoots })
   // The files are the same, so only a forced submission builds the new list.
   const submission = submit ? await sourceSync.submit(project, { forceRebuild: true, explicitOperation: 'relink', teaching }) : null
   applyProjectWorldOwnership('document-roots')
@@ -1259,7 +1256,7 @@ async function rpcRelineProjectSource({ project, onto, apply = false, teaching =
 
 async function rpcUnlinkProjectSource({ project, sourceDir }) {
   if (!project) throw new Error('project is required')
-  const result = sourceSync.unbindSource(project, sourceDir)
+  const result = await sourceSync.unbindSource(project, sourceDir)
   const registration = await sendMsgWithReply({
     type: 'source-bindings-set',
     source_bindings: sourceSync.bindingRecords(),
@@ -3605,7 +3602,7 @@ async function handleServerMessage(msg) {
     } catch (error) {
       // The executor closes before the broker during planned shutdown. An
       // interrupted head notification is not a Git failure to report.
-      if (error?.code === 'ERR_DAEMON_GIT_EXECUTOR_UNAVAILABLE' && error.reason === 'closed') return
+      if (shutdownStarted && (error?.code === 'ERR_PROCESS_GONE' || (error?.code === 'ERR_DAEMON_GIT_EXECUTOR_UNAVAILABLE' && error.reason === 'closed'))) return
       throw error
     }
     return
@@ -3758,7 +3755,6 @@ async function shutdown(signal, exitCode = 0) {
     exitCode = exitCode || 1
     log.warn(`source shutdown failed: ${error?.message || error}`)
   })
-  void daemonGitExecutor.close(signal || 'shutdown')
   // A program under way may finish and give its result within the time exit has;
   // later ones start directly.
   setProgramRunner(null)
