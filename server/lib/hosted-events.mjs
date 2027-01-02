@@ -6,6 +6,7 @@ import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, o
 import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-event-webhook.mjs'
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
+import { WEB_CHAT_MODELS, isWebChatModel } from '../../shared/web-chat.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-output.mjs'
 import { leanBuildTool } from '../../shared/lean-build.mjs'
@@ -208,7 +209,10 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (method !== 'tools/call' || ['login', 'reattach'].includes(params.name) || (explicit && params.name === 'hosted_binding')) return discovery
       const sessionKey = params.arguments?.session_key
       const chat = chatSession(login, sessionKey)
-      if (chat && await allowed(chat)) return { binding: chat, discoveryBindings: [chat], fingerprint: null }
+      if (chat && await allowed(chat)) {
+        await chatCalled(chat)
+        return { binding: chat, discoveryBindings: [chat], fingerprint: null }
+      }
       // Recorded as a denial, but answered as a tool result (toolResultBody):
       // the chat can act on it, and a 403 would read as a broken connector.
       deny(sessionKey === undefined ? 'missing-chat-session' : 'unknown-chat-session')
@@ -381,8 +385,10 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     const id = subscriptionIdentity(binding, params)
     return await mutate(binding.key, async () => { await fleetStore.removeHostedEventSubscription(id, binding.key); return {} })
   }
+  // A web chat acknowledges its mail after answering it, and can write for half
+  // an hour and more without a call.
   function receipt(binding, ids) {
-    const encoded = Buffer.from(JSON.stringify({ binding: binding.key, ids, expires: now() + 900000 })).toString('base64url')
+    const encoded = Buffer.from(JSON.stringify({ binding: binding.key, ids, expires: now() + (binding.chatSession ? 2 * 60 * 60 * 1000 : 900000) })).toString('base64url')
     return encoded + '.' + createHmac('sha256', receiptKey).update('inbox:' + encoded).digest('base64url')
   }
   async function tool(binding, name, args = {}) {
@@ -448,6 +454,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
         : isOutsideChat(binding) ? await chatPolicy.readInbox(binding, { limit, view })
         : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
           unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
+      if (messages.length && binding.chatSession) await mutate(`mail-taken:${binding.recipientId}`, () => tookMail(binding.recipientId, messages.map(row => row.id)))
       return { ...publicBinding(binding), messages: messages.map(noted), view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {
@@ -460,10 +467,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (parts.length !== 2 || !equal(expected, signature)) throw rpcError(-32602, 'Invalid fetched receipt')
       let fetched
       try { fetched = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) } catch { throw rpcError(-32602, 'Invalid fetched receipt') }
-      if (fetched.binding !== binding.key || fetched.expires <= now() || !Array.isArray(args.event_ids) || args.event_ids.length > 100 || args.event_ids.some(id => !Number.isSafeInteger(id) || !fetched.ids.includes(id))) throw rpcError(-32602, 'Acknowledgment must name only items in this unexpired fetched receipt')
+      if (fetched.binding !== binding.key || fetched.expires <= now() || !Array.isArray(args.event_ids) || args.event_ids.length > 100 || args.event_ids.some(id => !Number.isSafeInteger(id) || !fetched.ids.includes(id))) throw rpcError(-32602, 'Acknowledgment must name only items in this unexpired fetched receipt. Call inbox again for a new receipt')
       const readIds = await fleetStore.markEventsRead(binding.recipientId, args.event_ids)
       const agent = await fleetStore.getAgent(binding.recipientId)
       if (!binding.paperAssistant && agent?.parent_agent_id) await fleetStore.acknowledgeNativeSubagentNotifications(agent.parent_agent_id, binding.recipientId, args.event_ids)
+      if (binding.chatSession) await mutate(`mail-taken:${binding.recipientId}`, () => tookMail(binding.recipientId, []))
+      if (binding.chatSession) await mailArrived(binding.recipientId)
       if (readIds.length) await onRead(binding.recipientId, readIds)
       return { event_ids: readIds }
     }
@@ -695,9 +704,71 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     renewalTimer = null
   }
 
+  // What the server knows of a web chat, kept on its agent: when it last called,
+  // what mail it took and has not acknowledged, and since when mail waits for it.
+  // Nothing here can start one. Whatever does (a bot that emails its owner) asks
+  // webChats, and the agent's row shows the same facts.
+  const calledAt = new Map()
+  async function chatCalled(chat) {
+    const id = chat.recipientId
+    if (now() - (calledAt.get(id) ?? -Infinity) < 60_000) return
+    calledAt.set(id, now())
+    await fleetStore.updateAgentMeta(id, { web_chat_called_at: new Date(now()).toISOString() })
+    await onClaim(id)
+  }
+  // Looks again at what is unread: the same mail can be fetched twice and
+  // acknowledged in between. An acknowledgment of a part is a sign of work, and
+  // the time starts again.
+  async function tookMail(id, ids) {
+    const before = (await fleetStore.getAgent(id))?.metadata?.web_chat_mail_taken?.ids || [], left = []
+    for (const eventId of new Set([...before, ...ids])) if (await fleetStore.isUnreadPending(eventId, id)) left.push(eventId)
+    await fleetStore.updateAgentMeta(id, { web_chat_mail_taken: left.length ? { at: new Date(now()).toISOString(), ids: left } : null })
+  }
+  async function mailArrived(id) {
+    const chat = bindings.get(id)
+    if (!chat?.chatSession) return
+    const since = (await chatPolicy.readableUnread(chat))[0]?.at ?? null
+    if (since === ((await fleetStore.getAgent(id))?.metadata?.web_chat_unread_since ?? null)) return
+    await fleetStore.updateAgentMeta(id, { web_chat_unread_since: since })
+    await onClaim(id)
+  }
+  async function webChats() {
+    const chats = []
+    for (const chat of [...bindings.values()].filter(binding => binding.chatSession)) {
+      if (!await allowed(chat)) continue
+      const { friendly_name: name, metadata } = await fleetStore.getAgent(chat.recipientId)
+      chats.push({ agent_id: chat.recipientId, name: name || chat.recipientId, connector: chat.loginRecipientId, unread: await chatPolicy.readableUnread(chat),
+        called_at: metadata?.web_chat_called_at || null, mail_taken: metadata?.web_chat_mail_taken || null })
+    }
+    return chats
+  }
+  // The connector whose chats are of this kind.
+  const webChatLogin = model => config.bindings.map(entry => bindings.get(entry.recipientId))
+    .find(entry => entry.chatLogin && chatLoginPrefix(entry) === WEB_CHAT_MODELS[model].prefix)
+  const webChatModels = () => Object.keys(WEB_CHAT_MODELS).filter(webChatLogin)
+  // tlda makes the agent before any chat exists, so its mail can wait for it. The
+  // chat is told the name and takes the agent over with `reattach`. Nobody holds
+  // the first key.
+  async function startWebChat({ model, name, launchedBy }) {
+    const entry = isWebChatModel(model) && webChatLogin(model)
+    if (!entry) throw new Error(`refused: this server has no connector for ${model}`)
+    // The chat has to copy the name from wherever it is told.
+    if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) throw new Error('refused: a name here is one word of letters, digits, - and _, starting with a letter or digit, at most 64 characters')
+    const selectorHash = digest(`chat_${randomBytes(32).toString('base64url')}`), owner = chatLoginOwner(entry)
+    const chat = chatBinding(entry, chatRecipientId(config.namespace, owner, selectorHash, chatLoginPrefix(entry)), selectorHash)
+    const maxAgents = entry.chatLogin.maxAgents ?? 50
+    const enrolled = await fleetStore.enrollHostedChat({ namespace: config.namespace, owner, selectorHash, recipientId: chat.recipientId, name, template: chatScope(entry), maxAgents })
+    if (enrolled.refused === 'capacity') throw new Error(`refused: ${enrolled.live} of these chats are living agents and the connector allows ${maxAgents}; retire one first`)
+    if (enrolled.refused) throw new Error(`refused: ${enrolled.message}`)
+    await fleetStore.updateAgentMeta(chat.recipientId, { model, launched_by: launchedBy, web_chat: { started_at: new Date(now()).toISOString() } })
+    bindings.set(chat.recipientId, chat)
+    return { agent_id: chat.recipientId, model }
+  }
+
   async function notify(recipientId, source = {}) {
     const binding = bindings.get(recipientId)
     if (!binding) return { ok: false, delivered: false, reason: 'not-a-hosted-recipient' }
+    if (binding.chatSession) await mailArrived(recipientId)
     if (binding.claudeCloud) return await allowed(binding) ? await notifyCloud(binding, source) : { ok: false, delivered: false, reason: 'recipient-not-allowed' }
     const ids = [...new Set(source.sourceEventIds || [source.sourceEventId])].filter(Number.isSafeInteger)
     const subscriptions = await active(binding)
@@ -765,7 +836,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     if (!moved.recipientId) return refusal(`Nothing was changed. This connector has no living chat agent "${args.agent}". ${moved.names.length ? `It has: ${moved.names.join(', ')}.` : 'It has none.'}`)
     const chat = chatBinding(entry, moved.recipientId, digest(sessionKey))
     bindings.set(chat.recipientId, chat)
-    return loggedIn(chat, sessionKey, true)
+    // The old key is gone already, so a failure here must not cost the new one.
+    const resume = await fleetReader.resume(chat).catch(error => {
+      log?.warn?.(`[hosted-events] what ${chat.recipientId} was doing could not be read: ${error?.message || error}`)
+      return { note: 'Your open tasks and earlier messages could not be read just now. Use tasks and thread.' }
+    })
+    return loggedIn(chat, sessionKey, true, resume)
   }
   // Mail this chat may not read does not end the wait, and says nothing. Only a
   // change in the plain count is worth asking the policy about again.
@@ -779,10 +855,14 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       await wait(Math.min(INBOX_LOOK_MS, until - now()))
     }
   }
-  async function loggedIn(chat, sessionKey, resumed) {
+  async function loggedIn(chat, sessionKey, resumed, extra = null) {
+    await chatCalled(chat)
     const agent = await fleetStore.getAgent(chat.recipientId)
+    // How long a start takes, for telling people.
+    const started = agent?.metadata?.web_chat
+    if (started && !started.first_login_at) await fleetStore.updateAgentMeta(chat.recipientId, { web_chat: { ...started, first_login_at: new Date(now()).toISOString() } })
     const value = { recipient_id: chat.recipientId, name: agent?.friendly_name ?? null, session_key: sessionKey, resumed,
-      unread_count: await chatPolicy.countReadableUnread(chat) }
+      unread_count: await chatPolicy.countReadableUnread(chat), ...extra }
     return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false }
   }
   async function toolResultBody(binding, name, args, { fingerprint, chatRefused } = {}) {
@@ -814,7 +894,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   const messageHostedTools = new Set(['inbox', 'ack_inbox', 'attachment', 'reply'])
-  return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep,
+  return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep, mailArrived, webChats, webChatModels, startWebChat,
     tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => (tool.name !== 'reply' || !binding.fleetChat) && (chatPolicy.mode(binding) !== 'none' || !messageHostedTools.has(tool.name))), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
       .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
       .map(tool => {

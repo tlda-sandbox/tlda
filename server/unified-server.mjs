@@ -197,6 +197,7 @@ import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
 import { createHostedWorkers, hostedWorkerOwner } from './lib/hosted-workers.mjs'
 import { createCloudMint } from './lib/cloud-mint.mjs'
+import { WEB_CHAT_MODELS, isWebChatModel } from '../shared/web-chat.mjs'
 import { createCloudTitle } from './lib/cloud-title.mjs'
 import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
 import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
@@ -2791,7 +2792,7 @@ function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
   const offer = cloudOffer()
   if (!offer) return ''
-  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${[...offer.models, ...(offer.gemini?.models || []).map(model => model.alias)].join(', ')}).`
+  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${[...offer.models, ...(offer.gemini?.models || []).map(model => model.alias), ...(offer.web || [])].join(', ')}).`
 }
 
 const chatMintProgress = createMintProgressNotice({
@@ -4762,6 +4763,7 @@ const requestLeanBuild = createLeanBuildRequest({
   bindingsFor: sourceBindingsForProject,
   repository: async name => (await sourceLifecycleStore(name)).gitRepository(),
   send: (key, op, params) => sendDaemonEphemeral(key, op, params, { timeoutMs: 30000 }),
+  bot: serverRuntimeConfig.leanBot || null, fleetStore, sendChat: payload => dispatchInternalChat(payload),
 })
 const startAgy = agyProcessStart(sendDaemonEphemeral, (agentId, { workspaceId, conversationId }) => {
   // A resume may take minutes. Ignore receipts for a retired or rebound worker.
@@ -4834,14 +4836,15 @@ const watchCloudLaunch = createCloudLaunchWatch({
   notify: (to, text, metadata) => fleetStore.chat('fleet:tlda', to, text, metadata),
 })
 const cloudMint = createCloudMint({ machines: serverRuntimeConfig.cloudMachines || {}, launch: cloudLaunch, fleetStore, performDelegate,
-  mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch })
+  mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch, startWebChat: hostedEvents?.startWebChat })
 // What the machine "cloud" offers a mint now, or null (delegate's help, the
 // start form, and a daemon's cap refusal).
 function cloudOffer() {
   const machines = serverRuntimeConfig.cloudMachines || {}
   const claude = cloudMintOffer(machines, process.env)
   const gemini = geminiCloudOffer(machines, daemonKey => daemonConnections.get(daemonKey)?.readyState === 1)
-  return claude || gemini ? { machine: null, models: [], defaultModel: null, ...claude, gemini } : null
+  const web = hostedEvents?.webChatModels() || []
+  return claude || gemini || web.length ? { machine: null, models: [], defaultModel: null, ...claude, gemini, ...(web.length ? { web } : {}) } : null
 }
 // A cloud session's bearer names its binding; the binding's account context
 // names the cloud machine; the machine names the daemon holding the surface.
@@ -5800,6 +5803,7 @@ app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
             accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })),
             models: (offer.gemini?.models || []).map(({ alias, efforts }) => ({ alias,
             options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })) },
+          ...(offer.web ? { web: { kind: 'web', available: true, models: offer.web.map(alias => ({ alias, description: WEB_CHAT_MODELS[alias].label })) } } : {}),
         } } }
       : { ok: false, error: 'No cloud machine can start an agent now' }) })
     return
@@ -6588,7 +6592,10 @@ app.post('/api/projects/:name/rename', requireOperatorWrite, express.json(), asy
 app.post('/api/projects/:name/lean-build', requireOperatorWrite, express.json(), async (req, res) => {
   if (await refuseOffloadedProject(req, res, req.params.name)) return
   try {
-    res.json(await requestLeanBuild({ ...req.body, project: req.params.name }, 'operator'))
+    // The Lean bot answers whoever asks; the linked machine's queue has only ever
+    // known them as the operator.
+    const { requester, ...body } = req.body || {}
+    res.json(await requestLeanBuild({ ...body, project: req.params.name }, serverRuntimeConfig.leanBot?.projects.includes(req.params.name) ? requester : 'operator'))
   } catch (error) {
     res.status(409).json({ error: error.message })
   }
@@ -10140,8 +10147,9 @@ async function dispatchFleetWsMessage(ws, msg) {
       const target = typeof msg.machine === 'string' ? msg.machine : msg.machine?.name
       const minting = target === 'cloud' || !!msg.delegate
       const machines = serverRuntimeConfig.cloudMachines || {}
-      const machine = resolveCloudMachine(machines, target, msg.model)
-      const mint = machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
+      const web = isWebChatModel(msg.model)
+      const machine = web ? null : resolveCloudMachine(machines, target, msg.model)
+      const mint = web || machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
       if (!mint && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude or Gemini cloud machine')
       launched = await coalesceInflight(_cloudLaunchInflight, clientOperationId, () => mint
         ? cloudMint({ ...request, machine: target, account: typeof msg.machine === 'string' ? undefined : msg.machine.account, effort: msg.effort, project: msg.project, delegate: msg.delegate })
@@ -11895,6 +11903,7 @@ async function dispatchFleetWsMessage(ws, msg) {
       const daemonRoute = await fleetStore.getAgentDaemonRoute?.(to)
       const hostedConfigured = hostedEvents?.configured(to) || false
       const hostedRoute = hostedConfigured && await hostedEvents.hasRoute(to)
+      if (hostedConfigured) await hostedEvents.mailArrived(to)
       // Its notice is queued into a cloud session, like a hosted Claude one.
       // Any route on a cloud machine, including one that answers with a
       // `problem` it cannot start a turn for: this has to match the transport
@@ -12618,6 +12627,15 @@ async function dispatchFleetWsMessage(ws, msg) {
     }
     const count = await fleetStore.getInboxDeliveryCount?.(agentId, since ? { since } : undefined) ?? 0
     reply({ agent: agentId, count, window_days: windowDays, since })
+    return
+  }
+
+  // What a bot needs to get a web chat started when it has mail. Names, ids and
+  // times, never text. For bots only.
+  if (type === 'web-chats') {
+    const asker = await fleetStore.getAgent?.(ws._tldaAgentId)
+    if (!asker || asker.dead || asker.human || !asker.labels?.includes('bot')) { error('web-chats is for a bot logged in on this connection'); return }
+    reply({ chats: hostedEvents ? await hostedEvents.webChats() : [] })
     return
   }
 

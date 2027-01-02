@@ -763,7 +763,7 @@ export function formatSpawnMachinesSummary(result) {
   if (result?.unknown === 'unreachable') return 'Machines: (unknown — server unreachable)'
   if (result?.unknown === 'unreported') return 'Machines: (connected daemons not reported by this server build)'
   const machines = result?.machines || []
-  const cloud = result?.cloud ? [`cloud (${[...result.cloud.models, ...(result.cloud.gemini?.models || []).map(({ alias, efforts }) => `${alias} [effort ${efforts.join('|')}]`)].join(', ')})`] : []
+  const cloud = result?.cloud ? [`cloud (${[...result.cloud.models, ...(result.cloud.gemini?.models || []).map(({ alias, efforts }) => `${alias} [effort ${efforts.join('|')}]`), ...(result.cloud.web || [])].join(', ')})`] : []
   if (!machines.length && !cloud.length) return 'Machines: (none connected)'
   return `Machines: ${[...machines, ...cloud].join(', ')}`
 }
@@ -4382,7 +4382,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             delegate: await buildDelegateBody(null, args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`, { allowPendingAgent: true }) });
           const name = launched.assigned_name;
           if (!launched.agent_id || !launched.task_id) throw new Error(`the server started ${name || requested}${launched.agent_id ? ` (${launched.agent_id})` : ''} but returned no task id, so the task did not attach. Delegate to it by name; do not start another`);
-          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}\nmint_mailbox_id: ${launched.mailbox_id}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}${launched.session_url ? `\nsession: ${launched.session_url}` : ''}\nThe task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` }] };
+          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}${launched.mailbox_id ? `\nmint_mailbox_id: ${launched.mailbox_id}` : ''}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}${launched.session_url ? `\nsession: ${launched.session_url}` : ''}\n${launched.mailbox_id ? `The task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` : 'The task is attached now. The chat starts once its account is emailed, usually within about ten minutes. There is no launch to wait on: its row says since when it has had unread mail.'}` }] };
         } catch (e) {
           return { content: [{ type: 'text', text: `cloud mint failed: ${e.message}` }], isError: true };
         }

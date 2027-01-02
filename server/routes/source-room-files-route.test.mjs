@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import projectRoutes from './projects.mjs'
-import { closeProjectStore, initProjectStore } from '../lib/project-store.mjs'
+import { closeProjectStore, createProject, initProjectStore } from '../lib/project-store.mjs'
 
 test('public source-room files route hands edits and deletions to the Git-backed room daemon', async () => {
   const calls = []
@@ -20,8 +20,11 @@ test('public source-room files route hands edits and deletions to the Git-backed
   }
   app.use('/api/projects', projectRoutes)
   const server = createServer(app)
-  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const root = mkdtempSync(join(tmpdir(), 'tlda-source-room-files-'))
   try {
+    await initProjectStore(join(root, 'projects'))
+    createProject({ name: 'paper', documentRoots: [{ path: 'main.md', format: 'markdown' }] })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/projects/paper/source-room/files`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -37,7 +40,9 @@ test('public source-room files route hands edits and deletions to the Git-backed
       payload: { files: [{ path: 'main.md', content: '# edit' }], deletedFiles: ['old.md'] },
     }])
   } finally {
-    await new Promise(resolve => server.close(resolve))
+    if (server.listening) await new Promise(resolve => server.close(resolve))
+    await closeProjectStore()
+    rmSync(root, { recursive: true, force: true })
   }
 })
 
@@ -54,7 +59,7 @@ test('project creation initializes its Git remote before the first source push',
     const response = await fetch(`http://127.0.0.1:${server.address().port}/api/projects`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'fresh-paper', mainFile: 'main.tex', format: 'svg' }),
+      body: JSON.stringify({ name: 'fresh-paper', documentRoots: [{ path: 'main.tex', format: 'svg' }] }),
     })
     assert.equal(response.status, 201)
     assert.equal(existsSync(join(projectsDir, 'fresh-paper', '.source-lifecycle', 'git', 'HEAD')), true)

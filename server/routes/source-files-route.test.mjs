@@ -18,7 +18,7 @@ test('readable source files are the current accepted revision, not a file an old
     await initProjectStore(join(root, 'projects'))
     await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
     const url = `http://127.0.0.1:${server.address().port}/api/projects`
-    const created = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'guidance', mainFile: 'CLAUDE.md', format: 'markdown' }) })
+    const created = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'guidance', documentRoots: [{ path: 'CLAUDE.md', format: 'markdown' }] }) })
     assert.equal(created.status, 201)
     const git = await (await sourceLifecycleStore('guidance')).gitRepository()
     // The branch once tracked a private file; the next accepted revision does not.

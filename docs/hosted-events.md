@@ -190,8 +190,9 @@ files are present and forwards the matching bearer token to `/mcp/hosted`.
   Changing them applies to existing chats at the next restart.
 - Marking an agent dead ends its key permanently and frees its place.
 
-A chat has no event subscription, so a message cannot start a turn in it. Every
-tool result other than `inbox` says when the chat has unread mail.
+A chat has no event subscription, so a message cannot start a turn in it, unless
+[an email does](#web-chats). Every tool result other than `inbox` says
+when the chat has unread mail.
 
 The key appears in the chat's transcript. It keeps chats apart; it is not a
 security boundary, because anyone holding the bearer token can log in or
@@ -202,6 +203,42 @@ On a Mac role, `tlda config apply --only imac-role` adds this binding alone,
 installs `TLDA_CHAT_LOGIN_TOKEN` (64 lowercase hex digits, from the apply's
 environment) for the testing server only, edits the binding's permissions and
 limit in place, and removes the binding and token together.
+
+### Web chats
+
+Nothing in tlda can start a chat on a web account. Gemini can start one when an email
+arrives, so a bot outside tlda emails the chat's owner. tlda says what it knows:
+
+- The fleet socket's `web-chats` request returns, for each living chat that logged in
+  through a `chatLogin`: `agent_id`, `name`, `connector`, `unread` (the ids and times of
+  the unread messages it may read), `called_at` (its last call, noted at most once a
+  minute), and `mail_taken` (when it last fetched mail, and which of it is not
+  acknowledged yet). No text. Only a bot may ask.
+- The same facts are kept on the agent, and its row shows them: since when it has had
+  unread mail, or that it took its mail and then made no call for ten minutes.
+
+A chat's inbox receipt lasts two hours, since it can write for half an hour and more
+without a call.
+
+#### Starting one from tlda
+
+A connector with `prefix: gemini` is offered as one more model of the machine
+`cloud`: "Gemini on the web" in the start form, `gemini-web` in
+`delegate({ mint: { machine: "cloud", model: "gemini-web", name }, ... })`. tlda makes
+the agent at once, with its name, inbox and task. The name is one word, and a taken one
+gets a variant. Whatever starts the chat tells it that name, and the chat calls
+`reattach` with it, reads `inbox`, answers with `chat` and then calls `ack_inbox`.
+
+Each start is a new chat, which knows nothing of the last one. So `reattach` also
+returns the agent's open tasks, and the last ten messages with each of up to three
+people whose mail is waiting, within about 24,000 characters, the newest first to be
+kept. They are records that the chat could read with `tasks` and `thread` anyway. The
+new mail is not among them; it is in `inbox`.
+
+**A tool added for these chats can stop every run.** Gemini asks its owner to allow
+each tool the first time, also in a run that an email started, and nobody is there to
+answer. tlda cannot see the question. So tell the owner the names first, and have them
+set each one to "Always allow" before a job needs it.
 
 ### Public front door
 
@@ -631,7 +668,7 @@ leaving a batch unread can make subsequent fetches return the same page.
 Use `view: "recent"` to inspect new messages without acknowledging older context.
 Both views share canonical read state, and each receipt authorizes only its own
 fetched batch. A receipt
-lasts 15 minutes and is bound to one recipient/thread/credential configuration.
+lasts 15 minutes (two hours for a web chat) and is bound to one recipient/thread/credential configuration.
 Its HMAC key is held only by the server, so a bearer holder cannot mint receipts
 for unfetched mail. Restarting the server invalidates outstanding receipts:
 fetch again. A network error after acknowledgment can leave mail already read;

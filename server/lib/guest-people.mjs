@@ -9,7 +9,7 @@ const LOOKING = new Set([
   'login', 'register', 'logout',
   'heartbeat', 'viewing', 'prefs-get-all', 'prefs-set',
   'agents-page', 'agent-contacts', 'agent-accounts', 'agent-move-options', 'store-agents-by-ids', 'resolve-agent', 'fleet-roster-truth',
-  'tasks-page', 'task-by-id', 'task-events', 'event-by-id', 'items', 'suggestions-get', 'unread-count', 'chat-plan',
+  'tasks-page', 'task-by-id', 'task-events', 'event-by-id', 'items', 'suggestions-get', 'unread-count', 'chat-plan', 'web-chats',
   'subscribe-filter', 'unsubscribe-filter', 'fleet-search', 'fleet-search-stats', 'shared-docs-get',
 ])
 

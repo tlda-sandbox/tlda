@@ -228,6 +228,9 @@ attached as soon as the routine answers with the session, and retracted if the
 session fails to start. A project chosen in the form is a label only, since the
 box starts with only the tlda checkout.
 
+The model `gemini-web` starts no box: see [Starting one from
+tlda](hosted-events.md#starting-one-from-tlda).
+
 The `cloud_launch` MCP tool starts one with a written first turn instead of a
 task: `machine`, `name` and `prompt`, and an optional `model`; a taken name is
 refused. Both are the one `cloud-launch` request, which travels on the caller's own logged-in fleet socket; the server refuses a
