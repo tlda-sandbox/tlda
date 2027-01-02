@@ -394,6 +394,18 @@ test('somebody who had begun a homework is told which exercise was corrected, an
     down = false
     await notice.filter({ hasText: 'Your work is saved.' }).getByRole('button', { name: 'Reload' }).waitFor({ timeout: 20_000 })
     assert.ok((await before.saved()).includes('and after it'))
+    // Typed after the button came, and not taken by the server: pressing it keeps the page, and says why.
+    down = true
+    await write(page, ' and at the last moment')
+    await page.evaluate(() => { window.stillThisPage = true })
+    await notice.getByRole('button', { name: 'Reload' }).click()
+    await notice.filter({ hasText: 'The class server isn’t answering.' }).waitFor({ timeout: 20_000 })
+    assert.equal(await notice.getByRole('button', { name: 'Reload' }).count(), 0)
+    assert.equal(await page.evaluate(() => window.stillThisPage), true, 'it reloaded with work that was not saved')
+    assert.match(await on(page).locator('#ans-exr-one').innerText(), /and at the last moment/)
+    down = false
+    await notice.filter({ hasText: 'Your work is saved.' }).waitFor({ timeout: 20_000 })
+    assert.ok((await before.saved()).includes('and at the last moment'))
     // Code they were given to start from is theirs, so the posted one is a page of its own.
     correct(['Compute.', 'Compute the mean.'], ['double(mean(beds$size))', 'double(median(beds$size))'])
     await open(page)

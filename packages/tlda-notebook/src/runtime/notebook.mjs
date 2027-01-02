@@ -105,7 +105,7 @@ export async function mountNotebook({
     const settled = () => Promise.resolve(draft.settle?.()).then(() => true, () => false)
     for (let said = say('Saving your work…'); said.isConnected;) {
       if (await settled()) {
-        if (said.isConnected) say('Your work is saved.', { label: 'Reload', retry: () => void settled().then(() => window.top.location.reload()) })
+        if (said.isConnected) say('Your work is saved.', { label: 'Reload', retry: () => void settled().then(saved => saved ? window.top.location.reload() : offerReload()) })
         return
       }
       if (!said.isConnected) return
