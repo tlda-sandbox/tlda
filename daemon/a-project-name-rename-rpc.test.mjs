@@ -26,7 +26,7 @@ import { courseItemLinkRefusal } from '../shared/course-book-spec.mjs'
 
 const execFile = promisify(callbackExecFile)
 const sourceRoot = path.resolve(import.meta.dirname, '..')
-const daemonSource = fs.readFileSync(path.join(sourceRoot, 'bin/fleet-daemon.mjs'), 'utf8')
+const daemonSource = fs.readFileSync(path.join(sourceRoot, 'daemon/papers-process.mjs'), 'utf8')
 const declaration = parse(daemonSource, { ecmaVersion: 'latest', sourceType: 'module', range: true }).body
   .find(node => node.type === 'FunctionDeclaration' && node.id.name === 'rpcRenameProjectName')
 const handlerSource = daemonSource.slice(...declaration.range)
@@ -63,10 +63,10 @@ async function fixture(t) {
   await manager.sync(Object.keys(items).map(name => ({ name, mainFile: `${name}.qmd` })), { prepareOnly: true })
   const sent = []
   let reply = { ok: true }
-  const rename = new Function('sourceSync', 'sendMsgWithReply', 'fs', 'path', 'prepareProjectAgentDirectoryMove', 'ACTIVE_ENV', 'mintStore', 'permissionLedger', 'PROJECT_WORLDS_FILE', `
+  const rename = new Function('sourceSync', 'sendMsgWithReply', 'fs', 'path', 'daemon', `
     ${handlerSource}
     return rpcRenameProjectName;
-  `)(manager, async message => { sent.push(message); if (reply instanceof Error) throw reply; return reply }, fs, path, () => () => null, 'test', null, null, null)
+  `)(manager, async message => { sent.push(message); if (reply instanceof Error) throw reply; return reply }, fs, path, { ask: async () => () => null })
   const bindingId = name => manager.bindingRecords().find(item => item.project === name).bindingId
   return {
     root, course, manager, items, sent, rename, bindingId,

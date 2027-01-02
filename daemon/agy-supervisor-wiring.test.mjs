@@ -8,7 +8,7 @@ import ts from 'typescript'
 // the permission-ledger projection while the sqlite-tick supervisors were
 // left reading the dead array. An agy supervisor fed `[]` emits no activity
 // events: no cards, nothing searchable, never armed, roster stuck `unknown`.
-const source = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+const source = readFileSync(new URL('../daemon/agents-process.mjs', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('fleet-daemon.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
 
 function findConstruction(name) {

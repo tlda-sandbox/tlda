@@ -1,12 +1,18 @@
-// The process for papers, run for real: its own process, real folders, real Git.
+// The daemon's part for papers, run for real: its own process, real folders,
+// real Git, its records through the real buffer.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, fork } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createPapers } from './papers-client.mjs'
+import { BrokerBuffer } from './broker-transport.mjs'
+import { createGitSyncManager } from './git-sync-manager.mjs'
+import { createPartClient } from './part-client.mjs'
+
+const SCRIPT = fileURLToPath(new URL('./papers-process.mjs', import.meta.url))
 
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -22,18 +28,27 @@ const alive = pid => { try { process.kill(pid, 0); return true } catch { return 
 
 // A linked paper and the server's repository. The address of the one leads to
 // the other through Git's own configuration.
-function paper(t) {
+async function paper(t) {
   const root = mkdtempSync(join(tmpdir(), 'tlda-papers-'))
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
   const remote = join(root, 'paper.git'), checkout = join(root, 'checkout')
+  const metadata = { name: 'paper', mainFile: 'main.tex', documentRoots: ['main.tex'] }
+  const http = createServer((request, response) => {
+    response.setHeader('content-type', 'application/json')
+    response.end(JSON.stringify(request.url === '/api/projects/paper' ? metadata
+      : request.url === '/api/projects/paper/source-head' ? { revision: git(remote, 'for-each-ref', '--format=%(objectname)', 'refs/tlda/source/paper') } : {}))
+  })
+  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
+  t.after(() => http.close())
+  const server = `http://127.0.0.1:${http.address().port}`
   const global = join(root, 'gitconfig')
-  writeFileSync(global, `[user]\n\tname = fixture\n\temail = fixture@example.test\n[init]\n\tdefaultBranch = main\n[url "${remote}"]\n\tinsteadOf = http://unused.test/git/paper\n`)
+  writeFileSync(global, `[user]\n\tname = fixture\n\temail = fixture@example.test\n[init]\n\tdefaultBranch = main\n[url "${remote}"]\n\tinsteadOf = ${server}/git/paper\n`)
   const before = process.env.GIT_CONFIG_GLOBAL
   process.env.GIT_CONFIG_GLOBAL = global
   t.after(() => { if (before === undefined) delete process.env.GIT_CONFIG_GLOBAL; else process.env.GIT_CONFIG_GLOBAL = before })
   git(root, 'init', '-q', '--bare', remote)
   git(root, 'init', '-q', '-b', 'main', checkout)
-  const save = text => writeFileSync(join(checkout, 'main.tex'), text)
+  const save = (text, dir = checkout) => writeFileSync(join(dir, 'main.tex'), text)
   save('first\n')
   git(checkout, 'add', '.'); git(checkout, 'commit', '-qm', 'base'); git(checkout, 'checkout', '-qb', 'tlda/paper')
   writeFileSync(join(root, 'worlds.json'), '{}')
@@ -48,68 +63,87 @@ function paper(t) {
     accepted.push(git(remote, 'show', `${revision}:main.tex`))
     return true
   }
-  const history = () => accepted
-  const settings = { bindingsFile: join(root, 'bindings.json'), daemonId: 'box:test', server: 'http://unused.test', token: null,
-    envName: 'test', projectWorldsFile: join(root, 'worlds.json'), lockFile: join(root, 'papers.lock'), manager: { quietMs: 20 } }
-  return { root, remote, checkout, save, accept, history, settings }
+  const settings = { name: 'papers', daemonKey: 'box:test', machineId: 'box', envName: 'test', environments: ['test'], server, storeUrl: server, token: null,
+    bootId: 1, bindingsFile: join(root, 'bindings.json'), projectWorldsFile: join(root, 'worlds.json'), lockFile: join(root, 'papers.lock'),
+    bufferFile: join(root, 'buffer.sqlite'), executionsFile: join(root, 'executions.sqlite'), localSocket: join(root, 'socket'),
+    droppedDocumentsFile: join(root, 'dropped.json'), manager: { quietMs: 20 } }
+  const links = createGitSyncManager({ bindingsFile: settings.bindingsFile, daemonId: 'box:test', server, log: { info() {}, warn() {}, error() {} } })
+  await links.bindSource('paper', checkout, { documentRoots: ['main.tex'] })
+  return { root, remote, checkout, save, accept, metadata, settings, history: () => accepted,
+    trailers: () => git(remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'),
+    linked: () => links.getSourceDir('paper') }
 }
 
-// The daemon's part, with a server that accepts what is proposed.
-function daemon(t, h, { onSubmitted = async () => {}, resolveProposalActor = () => ({ actor: 'fleet:writer', consume: () => {} }), ...options } = {}) {
-  const lines = []
+// The daemon's place: it starts the part, answers for the agents', and is the
+// server behind the buffer, which accepts what is proposed.
+function daemon(t, h, { onSubmitted = async () => {}, resolveProposalActor = () => ({ actor: 'fleet:writer', consume: () => {} }), prepareDirectoryMove = () => () => null } = {}) {
+  const lines = [], sent = [], replies = new Map()
   const log = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, line => lines.push(`${level}: ${line}`)]))
-  const projects = [{ name: 'paper', mainFile: 'main.tex' }]
-  const papers = createPapers({
-    settings: h.settings, log, restartMs: [50],
-    onRestarted: () => { void papers.sync(projects) },
-    callbacks: {
-      resolveProposalActor,
-      onProposalSubmitted: async event => {
-        if (!h.accept(event.revision)) return { ok: true, submissionId: event.revision, state: 'killed', startedOnce: false, terminalReason: 'needs-rebase' }
-        await onSubmitted(event)
-        return { ok: true, submissionId: event.revision, state: 'accepted' }
-      },
-      onDocumentsDropped: () => {}, onSyncRefused: detail => lines.push(`refused: ${JSON.stringify(detail)}`), onSourceStartupWarning: () => {},
-      addDocumentRoot: () => null, onSyncChanged: () => {}, onRemotePublishFailed: () => {},
+  const buffer = new BrokerBuffer(h.settings.bufferFile)
+  const agents = { resolveProposalActor: request => resolveProposalActor(request), prepareDirectoryMove: move => prepareDirectoryMove(move) }
+  async function admit({ revision }) {
+    if (!h.accept(revision)) return { ok: true, submissionId: revision, state: 'killed', startedOnce: false, terminalReason: 'needs-rebase' }
+    await onSubmitted({ revision })
+    return { ok: true, submissionId: revision, state: 'accepted' }
+  }
+  function receive(payload) {
+    const message = JSON.parse(payload)
+    sent.push(message)
+    if (message.type === 'rpc-reply') replies.get(message.id)?.(message)
+    else if (message.type === 'source-proposal-admit') void admit(message).then(result => part.post({ frame: { type: 'reply', id: message.id, result } }))
+    else if (message.type === 'source-bindings-set') part.post({ frame: { type: 'reply', id: message.id, result: { ok: true } } })
+  }
+  const part = createPartClient({
+    name: 'papers', script: SCRIPT, settings: h.settings, log, restartMs: [50],
+    operations: { ask: (_agents, op, args) => agents[op](...args) },
+    onReady: () => {
+      part.post({ state: { connected: true, maxPayload: null, inspect: { usable: true } }, connection: {} })
+      part.post({ frame: { type: 'daemon-welcome' } })
     },
-    ...options,
+    onMessage: message => {
+      if (message.live) receive(message.live[1])
+      else if (message.buffered) for (const row of buffer.head()) { buffer.remove(row.id); receive(row.payload) }
+    },
   })
-  t.after(() => papers.closeAll())
-  return { papers, lines, start: async () => {
-    const linked = await papers.bindSource('paper', h.checkout, { documentRoots: ['main.tex'] })
-    await papers.sync(projects)
-    return linked
+  t.after(async () => { await part.stop('the test is over'); buffer.close() })
+  let requests = 0
+  const rpc = (op, params) => new Promise((resolve, reject) => {
+    const id = `request-${++requests}`
+    replies.set(id, ({ result, error }) => { replies.delete(id); if (error) reject(new Error(error)); else resolve(result) })
+    part.post({ frame: { type: 'rpc', id, op, ...params } })
+  })
+  const local = (op, params) => part.call('local', op, params, () => {})
+  return { part, lines, sent, rpc, local, start: async () => {
+    part.start()
+    await until('the first version', () => h.history().length === 1)
   } }
 }
 
-test('a save reaches the server through the process, and the daemon answers at once what it reads itself', async t => {
-  const h = paper(t)
-  const { papers, start } = daemon(t, h)
-  assert.deepEqual(papers.boundProjectNames(), [])
-  assert.equal((await start()).linked, true)
-  // The link is written before the call has answered.
-  assert.equal(papers.getSourceDir('paper'), h.checkout)
-  assert.deepEqual(papers.sourceFileForAbsolutePath(join(h.checkout, 'main.tex')), { project: 'paper', file: 'main.tex' })
-  assert.notEqual(papers.pid, process.pid)
+test('a save is accepted through the daemon, with the name of who made it', async t => {
+  const h = await paper(t)
+  const { part, sent, rpc, local, start } = daemon(t, h)
+  await start()
+  assert.notEqual(part.pid, process.pid)
   h.save('second\n')
   await until('the save', () => h.history().at(-1) === 'second')
-  assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /fleet:writer/)
-  // An operation here may hold the project and have that process work on it.
-  const rebuilt = await papers.runInteractive(['paper'], () => papers.submit('paper', { forceRebuild: true }))
-  assert.ok(rebuilt)
-  await assert.rejects(papers.submit('unknown', {}), /unknown/)
-  const { pid } = papers
-  await papers.closeAll()
+  assert.match(h.trailers(), /fleet:writer/)
+  const admission = sent.findLast(message => message.type === 'source-proposal-admit')
+  assert.equal(admission.editedBy, 'fleet:writer')
+  assert.equal(admission.fleet_operation.sender, 'box:test')
+  assert.equal((await rpc('project-source-directory', { project: 'paper' })).sourceDir, h.checkout)
+  await assert.rejects(rpc('project-source-directory', { project: 'unknown' }), /no linked checkout/)
+  assert.deepEqual((await local('project-source-status', {})).map(({ project }) => project), ['paper'])
+  const { pid } = part
+  await part.stop('enough')
   assert.equal(alive(pid), false)
-  await assert.rejects(papers.submit('paper'), error => error.code === 'ERR_PROCESS_GONE' && error.outcomeUnknown === false)
+  await assert.rejects(part.call('bindingRecords'), error => error.code === 'ERR_PROCESS_GONE' && error.outcomeUnknown === false)
 })
 
 test('a save waits one second for the name of who made it, and then goes out without', async t => {
-  const h = paper(t)
+  const h = await paper(t)
   let answer = () => ({ actor: 'fleet:writer', consume: () => {} })
   const { start } = daemon(t, h, { resolveProposalActor: request => answer(request) })
   await start()
-  await until('the first version', () => h.history().length === 1)
   let asked = 0
   let reply
   answer = () => { asked++; return new Promise(resolve => { reply = resolve }) }
@@ -118,7 +152,7 @@ test('a save waits one second for the name of who made it, and then goes out wit
   await until('the save', () => h.history().at(-1) === 'second')
   const took = Date.now() - startedAt
   assert.ok(took >= 1000 && took < 5000, `took ${took} ms`)
-  const message = git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper')
+  const message = h.trailers()
   assert.match(message, /no-answer-from-daemon/)
   assert.doesNotMatch(message, /fleet:writer/)
   assert.equal(asked, 1)
@@ -127,11 +161,11 @@ test('a save waits one second for the name of who made it, and then goes out wit
   await sleep(100)
   h.save('third\n')
   await until('the next', () => h.history().at(-1) === 'third')
-  assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /fleet:writer/)
+  assert.match(h.trailers(), /fleet:writer/)
 })
 
 test('a save asks for each of its commits within one second, and settles only what was accepted', async t => {
-  const h = paper(t)
+  const h = await paper(t)
   const settled = []
   let asked = 0
   const { start } = daemon(t, h, { resolveProposalActor: async () => {
@@ -140,7 +174,6 @@ test('a save asks for each of its commits within one second, and settles only wh
     return { actor: 'fleet:writer', consume: revision => { settled.push([question, revision]) } }
   } })
   await start()
-  await until('the first version', () => h.history().length === 1)
   await sleep(900)
   asked = 0
   settled.length = 0
@@ -154,13 +187,13 @@ test('a save asks for each of its commits within one second, and settles only wh
   // and settles nothing.
   await sleep(600)
   assert.deepEqual(settled, [])
-  assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /no-answer-from-daemon/)
+  assert.match(h.trailers(), /no-answer-from-daemon/)
 })
 
 test('two saves across a restart of the process arrive, in order, and once', async t => {
-  const h = paper(t)
+  const h = await paper(t)
   let hold = null
-  const { papers, lines, start } = daemon(t, h, { onSubmitted: event => hold?.(event) })
+  const { part, lines, start } = daemon(t, h, { onSubmitted: event => hold?.(event) })
   await start()
   // The server has taken A; the process dies before it hears so.
   let accepted
@@ -169,12 +202,12 @@ test('two saves across a restart of the process arrive, in order, and once', asy
   h.save('A\n')
   await taken
   hold = null
-  const first = papers.pid
+  const first = part.pid
   process.kill(first, 'SIGKILL')
   await until('its end', () => !alive(first))
   h.save('B\n')
   await until('B', () => h.history().at(-1) === 'B')
-  assert.notEqual(papers.pid, first)
+  assert.notEqual(part.pid, first)
   assert.deepEqual(h.history(), ['first', 'A', 'B'])
   assert.equal(readFileSync(join(h.checkout, 'main.tex'), 'utf8'), 'B\n')
   assert.equal(git(h.checkout, 'status', '--porcelain'), '')
@@ -185,26 +218,27 @@ test('two saves across a restart of the process arrive, in order, and once', asy
 })
 
 test('a call under way when the process dies is unknown and not repeated; one made meanwhile waits for the next process', async t => {
-  const h = paper(t)
-  const { papers, start } = daemon(t, h)
+  const h = await paper(t)
+  const { part, start } = daemon(t, h)
   await start()
   let entered
   const inside = new Promise(resolve => { entered = resolve })
   let runs = 0
-  const held = papers.runInteractive(['paper'], () => { runs++; entered(); return new Promise(() => {}) })
+  const held = part.call('runInteractive', ['paper'], () => { runs++; entered(); return new Promise(() => {}) })
   await inside
-  process.kill(papers.pid, 'SIGKILL')
+  process.kill(part.pid, 'SIGKILL')
   const error = await held.catch(e => e)
   assert.deepEqual([error.code, error.outcomeUnknown, runs], ['ERR_PROCESS_GONE', true, 1])
-  assert.deepEqual(await papers.runInteractive(['paper'], () => 'done'), 'done')
+  assert.equal(await part.call('runInteractive', ['paper'], () => 'done'), 'done')
 })
 
 test('a folder renamed, and a paper unlinked and linked again, while a save is on its way', async t => {
-  const h = paper(t)
+  const h = await paper(t)
   let hold = null
-  const { papers, start } = daemon(t, h, { onSubmitted: event => hold?.(event) })
+  const { rpc, local, part, start } = daemon(t, h, { onSubmitted: event => hold?.(event) })
   await start()
-  await until('the first version', () => h.history().length === 1)
+  const rename = async () => rpc('project-source-rename-directory', { project: 'paper', directoryName: 'elsewhere', expectedSourceDir: h.linked(),
+    bindingId: (await part.call('bindingRecords'))[0].bindingId })
   const held = () => {
     let accepted, release
     const taken = new Promise(resolve => { accepted = resolve })
@@ -218,17 +252,17 @@ test('a folder renamed, and a paper unlinked and linked again, while a save is o
   const first = held()
   h.save('A\n')
   await first.taken
-  const moving = papers.renameDirectory('paper', 'elsewhere').then(result => ({ result }), error => ({ error }))
+  const moving = rename().then(result => ({ result }), error => ({ error }))
   await sleep(200)
   first.release()
   let moved = await moving
   if (moved.error) {
     assert.match(moved.error.message, /busy/)
-    assert.equal(papers.getSourceDir('paper'), h.checkout)
-    moved = await until('the rename', () => papers.renameDirectory('paper', 'elsewhere').then(result => ({ result }), () => null))
+    assert.equal(h.linked(), h.checkout)
+    moved = await until('the rename', () => rename().then(result => ({ result }), () => null))
   }
   const there = join(h.root, 'elsewhere')
-  assert.equal(papers.getSourceDir('paper'), there)
+  assert.equal(h.linked(), there)
   writeFileSync(join(there, 'main.tex'), 'B\n')
   await until('B', () => h.history().at(-1) === 'B')
   assert.deepEqual(h.history(), ['first', 'A', 'B'])
@@ -237,36 +271,39 @@ test('a folder renamed, and a paper unlinked and linked again, while a save is o
   const second = held()
   writeFileSync(join(there, 'main.tex'), 'C\n')
   await second.taken
-  const unlinked = papers.runInteractive(['paper'], () => papers.unbindSource('paper', there))
+  const unlinked = local('project-source-unlink', { project: 'paper', sourceDir: there })
   await sleep(200)
   second.release()
   assert.equal((await unlinked).unlinked, true)
-  assert.equal(papers.getSourceDir('paper'), null)
+  assert.equal(h.linked(), null)
   // A pass that was already waiting still runs once, as it always has.
   await sleep(1000)
   writeFileSync(join(there, 'main.tex'), 'D\n')
   await sleep(500)
-  assert.equal(papers.getSourceDir('paper'), null)
+  assert.equal(h.linked(), null)
   assert.deepEqual(h.history(), ['first', 'A', 'B', 'C'])
-  await papers.bindSource('paper', there, { documentRoots: ['main.tex'] })
-  await papers.sync([{ name: 'paper', mainFile: 'main.tex' }])
+  await local('project-source-link', { project: 'paper', sourceDir: there, documentRoots: ['main.tex'], projectMetadata: h.metadata, continueServerSourceHead: true })
   await until('D', () => h.history().at(-1) === 'D')
   assert.deepEqual(h.history(), ['first', 'A', 'B', 'C', 'D'])
   assert.equal(readFileSync(join(there, 'main.tex'), 'utf8'), 'D\n')
 })
 
 test('a rename waits for what the daemon does with it, and has it undone when the rename fails', async t => {
-  const h = paper(t)
-  const { papers, start } = daemon(t, h)
+  const h = await paper(t)
+  let onMoved
+  const { part, rpc, start } = daemon(t, h, { prepareDirectoryMove: () => onMoved })
   await start()
-  await until('the first version', () => h.history().length === 1)
   const to = join(h.root, 'elsewhere')
-  const rename = onMoved => until('an idle checkout', () => papers.renameDirectory('paper', 'elsewhere', { onMoved })
-    .then(result => ({ result }), error => /busy/.test(error.message) ? null : { error }))
+  const rename = moved => {
+    onMoved = moved
+    return until('an idle checkout', async () => rpc('project-source-rename-directory', { project: 'paper', directoryName: 'elsewhere', expectedSourceDir: h.checkout,
+      bindingId: (await part.call('bindingRecords')).find(({ project }) => project === 'paper').bindingId })
+      .then(result => ({ result }), error => /busy/.test(error.message) ? null : { error }))
+  }
 
   const refused = await rename(async () => { await sleep(50); throw new Error('no room for the agents') })
   assert.match(refused.error.message, /no room for the agents/)
-  assert.equal(papers.getSourceDir('paper'), h.checkout)
+  assert.equal(h.linked(), h.checkout)
   assert.ok(existsSync(h.checkout) && !existsSync(to))
 
   let undone = 0
@@ -282,30 +319,31 @@ test('a rename waits for what the daemon does with it, and has it undone when th
   writeFileSync(h.settings.bindingsFile, links)
 
   let seen = null
-  const done = await rename(async () => { await sleep(50); seen = [existsSync(to), papers.getSourceDir('paper')]; return () => {} })
+  const done = await rename(async () => { await sleep(50); seen = [existsSync(to), h.linked()]; return () => {} })
   assert.equal(done.result.sourceDir, to)
   assert.deepEqual(seen, [true, h.checkout])
-  assert.equal(papers.getSourceDir('paper'), to)
+  assert.equal(h.linked(), to)
 })
 
 if (process.argv[2] === 'daemon') {
   // Run by the test below: a daemon that is then killed.
-  const papers = createPapers({ settings: JSON.parse(process.argv[3]), callbacks: {}, log: { info() {}, warn() {}, error() {} } })
-  await papers.watchedProjects()
-  process.send({ pid: papers.pid })
+  const part = createPartClient({ name: 'papers', script: SCRIPT, settings: JSON.parse(process.argv[3]), log: { info() {}, warn() {}, error() {} } })
+  part.start()
+  await part.call('bindingRecords')
+  process.send({ pid: part.pid })
   setInterval(() => {}, 1000)
 } else test('the process ends with its daemon, and the next one waits until it has', async t => {
-  const h = paper(t)
+  const h = await paper(t)
   const killed = fork(fileURLToPath(import.meta.url), ['daemon', JSON.stringify(h.settings)], { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] })
   const { pid } = await new Promise(resolve => killed.once('message', resolve))
   assert.ok(alive(pid))
-  const { papers, start } = daemon(t, h)
-  const waiting = papers.watchedProjects()
-  assert.equal(await Promise.race([waiting.then(() => 'answered'), sleep(700).then(() => 'waiting')]), 'waiting', 'two processes never have the same folders')
+  const { part, start } = daemon(t, h)
+  const started = start()
+  await sleep(700)
+  assert.equal(part.ready, false, 'two processes never have the same folders')
   killed.kill('SIGKILL')
   await until('the orphan to end', () => !alive(pid), 5000)
-  assert.deepEqual(await waiting, [])
-  await start()
+  await started
   h.save('after\n')
   await until('the save', () => h.history().at(-1) === 'after')
 })

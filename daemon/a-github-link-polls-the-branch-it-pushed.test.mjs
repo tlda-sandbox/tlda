@@ -21,7 +21,7 @@ import { parse } from 'espree'
 import { createGitSyncManager } from './git-sync-manager.mjs'
 
 const sourceRoot = path.resolve(import.meta.dirname, '..')
-const daemonSource = fs.readFileSync(path.join(sourceRoot, 'bin/fleet-daemon.mjs'), 'utf8')
+const daemonSource = fs.readFileSync(path.join(sourceRoot, 'daemon/papers-process.mjs'), 'utf8')
 const declaration = parse(daemonSource, { ecmaVersion: 'latest', sourceType: 'module', range: true }).body
   .find(node => node.type === 'FunctionDeclaration' && node.id.name === 'rpcLinkProjectSource')
 const linkSource = daemonSource.slice(...declaration.range)

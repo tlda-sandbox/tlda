@@ -15,8 +15,8 @@ const { createJsonlIngestor } = await load('daemon/jsonl-ingestor.mjs')
 const { createLocalArtifacts } = await load('daemon/local-artifacts.mjs')
 const { resolveActivityFileLinks, buildDaemonActivityRecord } = await load('server/lib/daemon-activity-ingest.mjs')
 const { daemonEventFailureIncident } = await load('server/lib/daemon-event-failures.mjs')
-const daemon = fs.readFileSync(path.join(sourceRoot, 'bin/fleet-daemon.mjs'), 'utf8')
-const wiring = daemon.slice(daemon.indexOf('const localArtifacts ='), daemon.indexOf('const shadowMirror ='))
+const daemon = fs.readFileSync(path.join(sourceRoot, 'daemon/agents-process.mjs'), 'utf8')
+const wiring = daemon.slice(daemon.indexOf('const localArtifacts ='), daemon.indexOf('// ---------- terminal RPC facades'))
 
 test('native report upload resolves the observed child cwd, preserves authorship and ignores event cwd', async t => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'native-artifacts-'))

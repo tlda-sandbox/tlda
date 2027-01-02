@@ -47,7 +47,7 @@ test('a daemon mint records an undelivered kickoff with its pane, without changi
 })
 
 test('the daemon gives every mint and wake launch a kickoff log path', () => {
-  const source = fs.readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const source = fs.readFileSync(new URL('../daemon/agents-process.mjs', import.meta.url), 'utf8')
   const calls = source.split('await launchMintProcess({').slice(1)
   assert.equal(calls.length, 2)
   for (const call of calls) assert.match(call.slice(0, 2500), /kickoffLogPath: kickoffLogPath\(/)

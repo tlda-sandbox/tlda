@@ -132,6 +132,45 @@ export class BrokerBuffer {
   close() { this.db.close() }
 }
 
+/**
+ * Where a daemon's process puts what it sends. Durable and state records go
+ * into the buffer on disk here and now, whichever process holds the
+ * connection, so a record is as safe as its sender needs it to be before it
+ * goes on; `onBuffered` then tells the connection there is something to
+ * publish. Live frames go to `publishLive`, which says whether it took them.
+ */
+export function createBrokerOutbox({ daemonKey, buffer, publishLive, onBuffered, maxPayload = () => null, log = console }) {
+  function subjectFor(message) {
+    const route = daemonRoute(message)
+    if (route.kind === 'durable') return { durable: true, subject: upSubject(daemonKey, route.cls) }
+    if (route.kind === 'state') return { durable: true, state: true, subject: statusSubject(daemonKey, route.key, message.type) }
+    return { durable: false, subject: liveSubject(daemonKey) }
+  }
+  return {
+    /**
+     * True when the message was buffered (durable) or published (live). A
+     * durable record over the broker's limit is refused with an error whose
+     * code is RECORD_TOO_LARGE, and nothing is buffered.
+     */
+    send(message) {
+      const { durable, state, subject } = subjectFor(message)
+      const payload = JSON.stringify(message)
+      if (!durable) return publishLive(subject, payload)
+      const bytes = Buffer.byteLength(payload)
+      const limit = (maxPayload() || DEFAULT_BROKER_MAX_PAYLOAD) - HEADER_ALLOWANCE_BYTES
+      if (bytes > limit) {
+        const error = new Error(`${message?.type || 'record'} of ${bytes} bytes on ${subject} exceeds the ${limit} bytes the broker's limit leaves for one record; not sent`)
+        error.code = RECORD_TOO_LARGE
+        log.warn?.(`[broker] refused: ${error.message}`)
+        throw error
+      }
+      buffer.add(subject, message.operation_id || null, payload, { state })
+      onBuffered()
+      return true
+    },
+  }
+}
+
 export function createDaemonBrokerTransport({
   serverUrl,
   token,
@@ -181,12 +220,14 @@ export function createDaemonBrokerTransport({
   // told apart from a refusal by type, never by the wording of its message.
   let timeoutError = null
 
-  function subjectFor(message) {
-    const route = daemonRoute(message)
-    if (route.kind === 'durable') return { durable: true, subject: upSubject(daemonKey, route.cls) }
-    if (route.kind === 'state') return { durable: true, state: true, subject: statusSubject(daemonKey, route.key, message.type) }
-    return { durable: false, subject: liveSubject(daemonKey) }
+  // Publish a live frame now, or not at all.
+  function publishLive(subject, payload) {
+    if (!connected) return false
+    nc.publish(subject, payload)
+    return true
   }
+  const maxPayload = () => nc?.info?.max_payload || null
+  const outbox = createBrokerOutbox({ daemonKey, buffer, publishLive, onBuffered: () => void flush(), maxPayload, log })
 
   // The broker's duplicate check id for a row. A record with an operation id
   // keeps it; any other is named by its row, which is fixed once written. A row
@@ -356,31 +397,11 @@ export function createDaemonBrokerTransport({
   }
 
   return {
-    /**
-     * True when the message was buffered (durable) or published (live). A
-     * durable record over the broker's limit is refused with an error whose
-     * code is RECORD_TOO_LARGE, and nothing is buffered.
-     */
-    send(message) {
-      const { durable, state, subject } = subjectFor(message)
-      const payload = JSON.stringify(message)
-      if (durable) {
-        const bytes = Buffer.byteLength(payload)
-        const limit = (nc?.info?.max_payload || DEFAULT_BROKER_MAX_PAYLOAD) - HEADER_ALLOWANCE_BYTES
-        if (bytes > limit) {
-          const error = new Error(`${message?.type || 'record'} of ${bytes} bytes on ${subject} exceeds the ${limit} bytes the broker's limit leaves for one record; not sent`)
-          error.code = RECORD_TOO_LARGE
-          log.warn?.(`[broker] refused: ${error.message}`)
-          throw error
-        }
-        buffer.add(subject, message.operation_id || null, payload, { state })
-        void flush()
-        return true
-      }
-      if (!connected) return false
-      nc.publish(subject, payload)
-      return true
-    },
+    send: outbox.send,
+    /** A live frame another of the daemon's processes has made ready to send. */
+    publishLive,
+    /** The most one message may carry, once a broker has said so. */
+    get maxPayload() { return maxPayload() },
     get connected() { return connected },
     // Whether the link can carry what the daemon sends now. Quiet is healthy;
     // records held behind a failing publish are not.
