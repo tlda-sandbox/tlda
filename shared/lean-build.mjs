@@ -2,7 +2,7 @@
 // cannot supply a checkout, Lake command, dependency directory or SSH host.
 export const leanBuildTool = {
   name: 'lean_build',
-  description: 'Build a Lean companion with project, file and the full sourceRevision from ref. For a project of the Lean bot, file may be a package\'s lakefile.toml instead: that builds the whole package, saves no record, and says which files have a sorry. Omit sourceRevision to look up the accepted revision without starting a build. Read the result with project and the returned job. The accepted state confirms the new record reached accepted source.',
+  description: 'Build a Lean companion with project, file and the full sourceRevision from ref. For a project of the Lean bot, file may be a package\'s lakefile.toml instead: that builds the whole package, saves no record, and says which files have a sorry, which were not built (skipped), and whether the sorry list is complete (sorries_complete). Omit sourceRevision to look up the accepted revision without starting a build. Read the result with project and the returned job. For a companion, the accepted state confirms the new record reached accepted source.',
   inputSchema: {
     type: 'object', additionalProperties: false, required: ['project'],
     properties: {
