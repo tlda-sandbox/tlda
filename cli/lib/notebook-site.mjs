@@ -5,7 +5,9 @@
 //
 // `notebook.json` at the repository root holds what the published index says
 // about the papers: the author and page title, each paper's title and labels,
-// and the label key. It is seeded once from the hand-written index, so the
+// and the label key. Optional groupBy ("series" or "group") lets the reader
+// switch from newest edits to sections named by that field on each paper.
+// It is seeded once from the hand-written index, so the
 // approved wording survives the generated index replacing that page.
 //
 // `site/notebook-index.json` is what the index page reads. It is written from
@@ -19,6 +21,7 @@ import { cp, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from 'no
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { PAPER_SNAPSHOT_FILE, readerClosure, snapshotInventory, stageReaderAssets } from './publish-paper-snapshot.mjs'
+import { notebookTags, readNotebookTags } from './notebook-tags.mjs'
 
 const execFileAsync = promisify(execFile)
 
@@ -86,6 +89,14 @@ export function validateConfig(config) {
   const fail = message => { throw new Error(`Notebook index: ${CONFIG_FILE}: ${message}`) }
   if (config?.version !== 1) fail('version must be 1')
   for (const key of ['author', 'title']) if (typeof config[key] !== 'string' || !config[key].trim()) fail(`${key} must be nonempty text`)
+  if (config.intro !== undefined && (typeof config.intro !== 'string' || !config.intro.trim())) fail('intro must be nonempty text when supplied')
+  if (config.bylineLink !== undefined) {
+    const { label, href, icon } = config.bylineLink ?? {}
+    if (typeof label !== 'string' || !label.trim()) fail('bylineLink.label must be nonempty text')
+    if (typeof href !== 'string' || !URL.canParse(href) || new URL(href).protocol !== 'https:') fail('bylineLink.href must be an HTTPS URL')
+    if (icon !== undefined && (typeof icon !== 'string' || !/^[\w-]+\.svg$/.test(icon))) fail('bylineLink.icon must name an SVG file at the site root')
+  }
+  if (config.groupBy !== undefined && !['group', 'series'].includes(config.groupBy)) fail('groupBy must be "group" or "series" when supplied')
   if (!Array.isArray(config.labels) || !Array.isArray(config.papers)) fail('labels and papers must be lists')
   const names = new Set()
   for (const label of config.labels) {
@@ -100,7 +111,10 @@ export function validateConfig(config) {
     if (paths.has(paper.path)) fail(`the paper folder "${paper.path}" is listed twice`)
     paths.add(paper.path)
     if (typeof paper.title !== 'string' || !paper.title.trim()) fail(`"${paper.path}" needs a title`)
+    if (paper.coauthors !== undefined && (typeof paper.coauthors !== 'string' || !paper.coauthors.trim())) fail(`"${paper.path}" needs nonempty text for coauthors when supplied`)
+    if (paper.arxiv !== undefined && (typeof paper.arxiv !== 'string' || !paper.arxiv.trim())) fail(`"${paper.path}" needs nonempty text for arxiv when supplied`)
     if (paper.series !== undefined && (typeof paper.series !== 'string' || !paper.series.trim())) fail(`"${paper.path}" has an empty series; leave it out instead`)
+    if (paper.group !== undefined && (typeof paper.group !== 'string' || !paper.group.trim())) fail(`"${paper.path}" needs nonempty text for group when supplied`)
     if (!Array.isArray(paper.labels)) fail(`"${paper.path}" needs a labels list`)
     for (const label of paper.labels) if (!names.has(label)) fail(`"${paper.path}" has the label "${label}", which the label list does not define`)
   }
@@ -208,7 +222,9 @@ export async function readEditHistory({ fetchJson, project, revision, targets, v
   const nextRevisionAt = at > 0 ? versions[at - 1].timestamp : Infinity
   const newer = new Set(versions.slice(0, at).map(version => version.hash))
 
-  const { projects } = await fetchJson('/api/projects/history/shadow/changelog/batch', { method: 'POST', body: { projects: [project] }, timeoutMs: 60000 })
+  const { projects } = await fetchJson('/api/projects/history/shadow/changelog/batch', {
+    method: 'POST', body: { projects: [project], texBases: targets.map(t => t.texBase) }, timeoutMs: 60000,
+  })
   const changelog = projects?.[project]
   if (!changelog || changelog.error) throw new Error(`${project}: the edit history is unavailable: ${changelog?.error || 'the server returned no changelog'}`)
   const kept = changelog.commits.filter(commit => commit.timestamp < nextRevisionAt).sort((a, b) => a.timestamp - b.timestamp)
@@ -270,6 +286,26 @@ export async function readEditHistory({ fetchJson, project, revision, targets, v
 
 // ── The index data ───────────────────────────────────────────────────────
 
+// The grouped view follows the editor's order, independently of last edit.
+// Keep just the paths here so both views use the same papers and editions.
+export function notebookGrouping({ groupBy, papers }) {
+  if (!groupBy) return
+  const groups = new Map()
+  const other = []
+  for (const paper of papers) {
+    const name = paper[groupBy]?.trim()
+    if (!name) {
+      other.push(paper.path)
+      continue
+    }
+    if (!groups.has(name)) groups.set(name, [])
+    groups.get(name).push(paper.path)
+  }
+  if (!groups.size) return
+  if (other.length) groups.set('Other papers', [...(groups.get('Other papers') ?? []), ...other])
+  return { by: groupBy, sections: Array.from(groups, ([name, paths]) => ({ name, paths })) }
+}
+
 /**
  * Everything the index page shows, from the configuration, the editions on
  * disk, the pushed record and the server's edit history.
@@ -287,12 +323,15 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
   const siteDir = join(repo, SITE_DIR)
   const pushed = await pushedRevisions(repo, ref)
   const report = { unpushed: [], notKept: [], editHistory: [] }
+  const tags = await readNotebookTags(repo)
+  const paths = new Map()
   const papers = []
   for (const paper of config.papers) {
     const live = await readEdition(siteDir, paper.path).catch(error => {
       if (error.code === 'ENOENT') throw new Error(`Notebook index: ${CONFIG_FILE} lists "${paper.path}", but ${SITE_DIR}/${paper.path} holds no staged paper`)
       throw error
     })
+    paths.set(live.project, paper.path)
     const frozen = []
     for (const folder of await frozenFolders(siteDir, paper.path)) {
       const edition = await readEdition(siteDir, folder)
@@ -342,6 +381,8 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
     papers.push({
       path: paper.path,
       title: paper.title,
+      ...(paper.coauthors ? { coauthors: paper.coauthors } : {}),
+      ...(paper.arxiv ? { arxiv: paper.arxiv } : {}),
       ...(paper.series ? { series: paper.series } : {}),
       labels: paper.labels,
       lastEdit: history.lastEdit,
@@ -354,7 +395,13 @@ export async function buildIndexData({ repo, ref = 'origin/main', fetchJson, pub
     name,
     description: description ?? config.papers.filter(p => p.labels.includes(name)).map(p => p.title).join(' · '),
   }))
-  const data = { version: 1, author: config.author, title: config.title, labels, papers }
+  const data = {
+    version: 1, author: config.author, title: config.title, intro: config.intro, bylineLink: config.bylineLink,
+    labels, papers, grouping: notebookGrouping(config),
+  }
+  // Published readers use "reading" to enable their own navigation bar.
+  // Index-only tags belong to the existing label filter instead.
+  if (tags) data[tags.index_only ? 'labelTags' : 'reading'] = notebookTags(tags, paths)
   return { data, report }
 }
 

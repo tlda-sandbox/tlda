@@ -22,6 +22,8 @@ export interface NotebookEdition {
 export interface NotebookPaper {
   path: string
   title: string
+  coauthors?: string
+  arxiv?: string
   series?: string
   labels: string[]
   /** The last edit as of the newest published version (ms). */
@@ -31,12 +33,42 @@ export interface NotebookPaper {
   edits: { totalPages: number; commits: Array<{ timestamp: number; changedPages: number[] }> } | null
 }
 
+export type Step = { suite: string; position: number }
+export type ReadingTags = {
+  steps: Step[]
+  themes: string[]
+  earlier?: string
+  pair?: { short: string; long: string }
+}
+export type ExternalPaper = ReadingTags & {
+  id: string
+  title: string
+  authors: string
+  venue?: string
+  year?: number
+  arxiv: string
+}
+export type NotebookReading = {
+  suites: Record<string, { label: string; description?: string }>
+  themes: Record<string, string>
+  published: ExternalPaper[]
+  byPath: Record<string, ReadingTags>
+}
+
 export interface NotebookIndexData {
   version: 1
   author: string
   title: string
+  intro?: string
+  bylineLink?: { label: string; href: string; icon?: string }
   labels: NotebookLabel[]
   papers: NotebookPaper[]
+  labelTags?: NotebookReading
+  reading?: NotebookReading
+  grouping?: {
+    by: 'series' | 'group'
+    sections: { name: string; paths: string[] }[]
+  }
 }
 
 export async function loadNotebookIndex(base = document.baseURI): Promise<NotebookIndexData> {
@@ -49,6 +81,20 @@ export async function loadNotebookIndex(base = document.baseURI): Promise<Notebo
 }
 
 export const keptEditions = (paper: NotebookPaper) => paper.editions.filter(edition => edition.href)
+
+export const arxivHref = (id: string) => `https://arxiv.org/abs/${id}`
+
+// Both the index rail and the reader navigate exactly these available steps.
+// Position zero is a real entry, and a paper can appear in several sequences.
+export function sequence(data: NotebookIndexData, suite: string, reading = data.reading) {
+  if (!reading) return []
+  const entries: (NotebookPaper | ExternalPaper)[] = [...data.papers, ...reading.published]
+  return entries.flatMap(entry => {
+    const tags = 'path' in entry ? reading.byPath[entry.path] : entry
+    const step = tags?.steps.find(s => s.suite === suite)
+    return step ? [{ entry, position: step.position }] : []
+  }).sort((a, b) => a.position - b.position)
+}
 
 /** The short form a compare link names an edition by. */
 export const editionId = (edition: NotebookEdition) => edition.revision.slice(0, 12)

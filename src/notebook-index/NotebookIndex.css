@@ -34,6 +34,30 @@ body {
   font-size: 0.9rem;
 }
 
+.notebook-byline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3em;
+  color: inherit;
+  text-decoration: none;
+}
+
+.notebook-byline-link img {
+  width: 1em;
+  height: 1em;
+}
+
+.notebook-byline-link:is(:hover, :focus-visible) {
+  text-decoration: underline;
+  text-underline-offset: 0.16em;
+}
+
+.notebook-index-header p {
+  margin: 0.65rem 0 0;
+  font-size: 0.95rem;
+  line-height: 1.45;
+}
+
 .notebook-index-search-row {
   display: flex;
   flex-wrap: wrap;
@@ -77,6 +101,18 @@ body {
   gap: 6px;
 }
 
+@media (min-width: 900px) {
+  .notebook-label-key .notebook-labels {
+    column-gap: 4px;
+  }
+}
+
+#notebook-area-filter {
+  color: #475569;
+  font-size: 0.8rem;
+  font-weight: 500;
+}
+
 .notebook-label {
   overflow-wrap: anywhere;
   padding: 2px 8px;
@@ -98,6 +134,104 @@ body {
   border-color: #3b82f6;
   background: #eff6ff;
   color: #1d4ed8;
+}
+
+.notebook-filter {
+  width: 100%;
+  font-size: 0.85rem;
+}
+
+.notebook-filter a,
+.notebook-card a.notebook-label,
+.notebook-published {
+  text-decoration: none;
+}
+
+.notebook-filter > .notebook-labels {
+  gap: 8px 18px;
+}
+
+.notebook-filter > .notebook-labels a {
+  color: #475569;
+  padding: 5px 0;
+}
+
+.notebook-filter a[aria-current],
+.notebook-filter a:hover,
+.notebook-published:hover > span {
+  text-decoration: underline;
+  text-underline-offset: 4px;
+}
+
+.notebook-suite h2 {
+  margin: 12px 0 4px;
+  font-size: 1.1rem;
+}
+
+.notebook-step {
+  background: #eaf2fb;
+  border-color: transparent;
+  color: #255888;
+  font-weight: 500;
+}
+
+.notebook-step.is-prequel {
+  background: transparent;
+  border-color: #cbd5e1;
+  color: #64748b;
+}
+
+.notebook-card {
+  padding-top: 10px;
+  border-bottom: 1px solid #e2e8f0;
+}
+
+.notebook-card .project-index-row {
+  border: 0;
+}
+
+.notebook-rail .notebook-card {
+  border-left: 2px solid #cbdcec;
+}
+
+.notebook-rail .notebook-row-labels {
+  align-items: center;
+}
+
+.notebook-card .notebook-row-labels {
+  margin: 0 10px;
+}
+
+.notebook-hinge {
+  width: 100%;
+  margin-bottom: 4px;
+  font-size: 0.8rem;
+  color: #64748b;
+}
+
+.notebook-published {
+  display: grid;
+  gap: 4px;
+  padding: 12px 10px 16px;
+  color: inherit;
+}
+
+.notebook-published small {
+  color: #475569;
+}
+
+.notebook-venue {
+  justify-self: start;
+  background: #f1f5f9;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+
+.notebook-card .notebook-arxiv {
+  font-size: 0.8rem;
+  color: #255888;
+  margin-top: 5px;
 }
 
 .notebook-key-anchor {
@@ -172,6 +306,13 @@ body {
   cursor: default;
 }
 
+.notebook-index .project-index-rows h2 {
+  margin: 1.4rem 10px 0.3rem;
+  font-size: 1rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
 /* A row is its own stacking context; the one with a version's menu open goes
    above the rows after it, so the menu is not painted under them. */
 .notebook-index .notebook-paper-row.has-open-mark {
@@ -180,6 +321,12 @@ body {
 
 .notebook-index .project-index-name a {
   white-space: normal;
+}
+
+.notebook-coauthors {
+  display: block;
+  margin-top: 2px;
+  color: var(--text-muted);
 }
 
 .notebook-series {
@@ -196,8 +343,21 @@ body {
   margin-top: 6px;
 }
 
+.notebook-paper-links {
+  white-space: nowrap;
+}
+
+.notebook-external .project-index-name {
+  grid-column: 1 / -1;
+}
+
+.notebook-external .notebook-paper-links {
+  text-decoration: underline;
+}
+
 .notebook-index .picker-date .notebook-pdf {
   display: inline;
+  white-space: inherit;
   color: inherit;
   text-decoration: underline;
 }
@@ -205,6 +365,16 @@ body {
 /* The pushed versions sit on the same strip as the dots, labelled below it. */
 .notebook-history {
   padding-bottom: 22px;
+}
+
+/* Let taps through the field to the date lines, except on an edit dot. */
+.notebook-history .project-index-spacetime.spacetime-panel {
+  pointer-events: none;
+}
+
+.notebook-history .spacetime-dot {
+  pointer-events: auto;
+  z-index: 2;
 }
 
 .notebook-marks {
@@ -238,6 +408,8 @@ body {
 
 .notebook-mark-label {
   position: absolute;
+  /* A shifted date can sit over the transparent end of a later button. */
+  z-index: 1;
   bottom: 2px;
   left: 50%;
   transform: translateX(-50%);

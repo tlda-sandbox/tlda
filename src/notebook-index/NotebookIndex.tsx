@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { SpaceTimeDots, logAgeDateTicks, timeAxisProgress, type ChangelogCommit, type TimeRange } from '../overlays/SpaceTimeDots'
-import { matchesProjectSearchText, parseProjectSearchQuery } from '../projectSearch'
+import { parseProjectSearchQuery } from '../projectSearch'
 import { timeShort } from '../../shared/time-short.mjs'
+import { labelEntries, ReadingFilters, readingCards, readingView } from './ReadingList'
 import {
-  compareHref, editionLabel, keptEditions, loadNotebookIndex,
+  arxivHref, compareHref, editionLabel, keptEditions, loadNotebookIndex,
   type NotebookEdition, type NotebookIndexData, type NotebookLabel, type NotebookPaper,
 } from './notebookData'
 
@@ -19,6 +20,7 @@ export function NotebookIndex() {
   const [data, setData] = useState<NotebookIndexData | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [search, setSearch] = useState('')
+  const [grouped, setGrouped] = useState(false)
   const [activeLabels, setActiveLabels] = useState<Set<string>>(() => new Set())
   const [keyOpen, setKeyOpen] = useState(false)
   const [openMark, setOpenMark] = useState<OpenMark | null>(null)
@@ -61,10 +63,8 @@ export function NotebookIndex() {
     return times.length ? { oldest: Math.min(...times), newest: Math.max(now, ...times) } : null
   }, [data, now])
 
-  const rows = (data?.papers || []).filter(paper =>
-    [...activeLabels].every(label => paper.labels.includes(label))
-    && (parsedSearch.clauses.length === 0 || parsedSearch.clauses.some(clause =>
-      matchesProjectSearchText(paper.path, paper.title, clause.text, [paper.series, ...paper.labels].filter(Boolean).join(' ')))))
+  const tagged = data?.reading && { ...data, reading: data.reading }
+  const view = readingView(window.location.search)
 
   const toggleLabel = (name: string) => setActiveLabels(previous => {
     const next = new Set(previous)
@@ -74,12 +74,65 @@ export function NotebookIndex() {
   })
 
   const described = (data?.labels || []).filter(label => label.description)
+  const renderPaper = (paper: NotebookPaper, pdfLabel?: string, chips?: React.ReactNode) => (
+    <PaperRow
+      key={paper.path}
+      paper={paper}
+      pdfLabel={pdfLabel}
+      earlier={data?.reading?.byPath[paper.path]?.earlier}
+      showLabels={!tagged}
+      chips={chips}
+      timeRange={timeRange}
+      openMark={openMark?.path === paper.path ? openMark.revision : null}
+      onOpenMark={revision => setOpenMark(revision ? { path: paper.path, revision } : null)}
+    />
+  )
+  const paperRows = tagged ? readingCards(tagged, view, parsedSearch, renderPaper) : new Map<string, React.ReactElement>()
+  if (data && !tagged) {
+    for (const { entry, labels, steps } of labelEntries(data, activeLabels, parsedSearch)) {
+      const chips = labels.length > 0 && <span className="notebook-row-labels">
+        {labels.map(name => (
+          <LabelChip key={name} label={labelsByName.get(name) || { name }} position={steps.get(name)}
+            active={activeLabels.has(name)} onToggle={toggleLabel} />
+        ))}
+      </span>
+      if ('path' in entry) paperRows.set(entry.path, renderPaper(entry, undefined, chips))
+      else {
+        const key = `external:${entry.id}`
+        paperRows.set(key, <div key={key} className="project-index-row notebook-external">
+          <div className="project-index-name">
+            <a href={arxivHref(entry.arxiv)} target="_blank" rel="noopener">
+              {entry.title}
+              <small className="notebook-coauthors">{entry.authors}</small>
+              <span className="picker-date">
+                {entry.venue && <><i>{entry.venue}</i> ({entry.year}) · </>}
+                <span className="notebook-paper-links">arXiv:{entry.arxiv} ↗</span>
+              </span>
+            </a>
+            {chips}
+          </div>
+        </div>)
+      }
+    }
+  }
 
   return (
     <div className="notebook-index">
       <header className="notebook-index-header">
         <h1>{data?.title ?? ' '}</h1>
-        <span>{data?.author ?? ' '}</span>
+        <span>
+          {data?.author ?? ' '}
+          {data?.bylineLink && <>
+            <span aria-hidden="true"> · </span>
+            <a className="notebook-byline-link" href={data.bylineLink.href} target="_blank" rel="noopener noreferrer">
+              {data.bylineLink.icon
+                ? <img src={data.bylineLink.icon} alt="" />
+                : <span aria-hidden="true">↗</span>}
+              {data.bylineLink.label}
+            </a>
+          </>}
+        </span>
+        {data?.intro && <p>{data.intro}</p>}
       </header>
 
       <div className="project-index-search-row notebook-index-search-row">
@@ -91,9 +144,19 @@ export function NotebookIndex() {
           value={search}
           onChange={event => setSearch(event.target.value)}
         />
-        {data && data.labels.length > 0 && (
-          <div className="notebook-label-key" role="group" aria-label="Labels">
+        {data?.grouping && !(tagged && (view.suite || view.tag)) && (
+          <button
+            type="button"
+            className={`notebook-label${grouped ? ' is-active' : ''}`}
+            aria-pressed={grouped}
+            onClick={() => setGrouped(value => !value)}
+          >Group by {data.grouping.by === 'series' ? 'series' : 'role'}</button>
+        )}
+        {tagged && <ReadingFilters reading={tagged.reading} view={view} />}
+        {!tagged && data && data.labels.length > 0 && (
+          <div className="notebook-label-key" role="group" aria-labelledby="notebook-area-filter">
             <div className="notebook-labels">
+              <span id="notebook-area-filter">Filter</span>
               {data.labels.map(label => (
                 <LabelChip key={label.name} label={label} active={activeLabels.has(label.name)} onToggle={toggleLabel} />
               ))}
@@ -133,22 +196,16 @@ export function NotebookIndex() {
               ))}
             </div>
           </div>
-          <div className="project-index-rows">
+          <div className={tagged && view.suite ? 'project-index-rows notebook-rail' : 'project-index-rows'}>
             {error && <div className="project-index-loading project-index-loading-error" role="alert">The notebook index could not load: {error}</div>}
             {!data && !error && <div className="project-index-loading">Loading…</div>}
-            {data && rows.length === 0 && <div className="project-index-loading">No papers match.</div>}
-            {data && rows.map(paper => (
-              <PaperRow
-                key={paper.path}
-                paper={paper}
-                labelsByName={labelsByName}
-                activeLabels={activeLabels}
-                onToggleLabel={toggleLabel}
-                timeRange={timeRange}
-                openMark={openMark?.path === paper.path ? openMark.revision : null}
-                onOpenMark={revision => setOpenMark(revision ? { path: paper.path, revision } : null)}
-              />
-            ))}
+            {data && paperRows.size === 0 && <div className="project-index-loading">No papers match.</div>}
+            {grouped && data?.grouping
+              ? data.grouping.sections.flatMap(({ name, paths }) => {
+                  const visible = paths.map(path => paperRows.get(path)).filter(Boolean)
+                  return visible.length ? [<h2 key={`group:${name}`}>{name}</h2>, ...visible] : []
+                })
+              : Array.from(paperRows.values())}
           </div>
         </div>
       </main>
@@ -156,7 +213,7 @@ export function NotebookIndex() {
   )
 }
 
-function LabelChip({ label, active, onToggle }: { label: NotebookLabel; active: boolean; onToggle: (name: string) => void }) {
+function LabelChip({ label, position, active, onToggle }: { label: NotebookLabel; position?: number; active: boolean; onToggle: (name: string) => void }) {
   return (
     <button
       type="button"
@@ -164,21 +221,54 @@ function LabelChip({ label, active, onToggle }: { label: NotebookLabel; active: 
       aria-pressed={active}
       title={label.description}
       onClick={event => { event.stopPropagation(); onToggle(label.name) }}
-    >{label.name}</button>
+    >{label.name}{position !== undefined && ` · ${position}`}</button>
   )
 }
 
-function PaperRow({ paper, labelsByName, activeLabels, onToggleLabel, timeRange, openMark, onOpenMark }: {
+function PaperRow({ paper, pdfLabel, earlier, showLabels, chips, timeRange, openMark, onOpenMark }: {
   paper: NotebookPaper
-  labelsByName: Map<string, NotebookLabel>
-  activeLabels: Set<string>
-  onToggleLabel: (name: string) => void
+  pdfLabel?: string
+  earlier?: string
+  showLabels: boolean
+  chips?: React.ReactNode
   timeRange: TimeRange | null
   openMark: string | null
   onOpenMark: (revision: string | null) => void
 }) {
   const kept = keptEditions(paper)
   const latest = kept.at(-1) || null
+  const marks = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const strip = marks.current
+    if (!strip || paper.editions.length < 2) return
+    // Keep the ticks at their dates. Move only overlapping labels, making
+    // room from the right if the last one reaches the end of the strip.
+    const arrange = () => {
+      const labels = Array.from(strip.querySelectorAll<HTMLElement>('.notebook-mark-label'))
+      for (const label of labels) label.style.translate = ''
+      const bounds = strip.getBoundingClientRect()
+      const boxes = labels.map(label => label.getBoundingClientRect())
+      const gap = 4
+      // Never push early dates offscreen if the whole row cannot fit.
+      if (boxes.reduce((sum, box) => sum + box.width + gap, -gap) > bounds.width) return
+      let edge = bounds.left
+      const positions = boxes.map(box => {
+        const x = Math.max(edge, box.left)
+        edge = x + box.width + gap
+        return x
+      })
+      edge = bounds.right
+      for (let i = labels.length - 1; i >= 0; i--) {
+        const x = Math.min(positions[i], edge - boxes[i].width)
+        labels[i].style.translate = `${x - boxes[i].left}px`
+        edge = x - gap
+      }
+    }
+    arrange()
+    const observer = new ResizeObserver(arrange)
+    observer.observe(strip)
+    return () => observer.disconnect()
+  }, [paper.editions])
   const changelog = useMemo(() => paper.edits && {
     totalPages: paper.edits.totalPages,
     commits: paper.edits.commits.map((commit, index): ChangelogCommit => ({ hash: String(index), ...commit })),
@@ -197,33 +287,23 @@ function PaperRow({ paper, labelsByName, activeLabels, onToggleLabel, timeRange,
         {latest?.href
           ? <a href={latest.href}>{paper.title}</a>
           : <span className="notebook-title">{paper.title}</span>}
+        {paper.coauthors && <small className="notebook-coauthors">with {paper.coauthors}</small>}
         <span className="picker-date">
           Last edit {timeShort(paper.lastEdit)}
           {latest?.pages ? ` · ${latest.pages} pages` : ''}
-          {latest?.pdf && <> · <a className="notebook-pdf" href={latest.pdf}>PDF</a></>}
-        </span>
-        {paper.labels.length > 0 && (
-          <span className="notebook-row-labels">
-            {paper.labels.map(name => (
-              <LabelChip key={name} label={labelsByName.get(name) || { name }} active={activeLabels.has(name)} onToggle={onToggleLabel} />
-            ))}
+          {' '}
+          <span className="notebook-paper-links">
+            {latest?.pdf && <>· <a className="notebook-pdf" href={latest.pdf}>{pdfLabel ?? 'PDF'}</a></>}
+            {showLabels && paper.arxiv && <> · <a className="notebook-pdf" href={arxivHref(paper.arxiv)} target="_blank" rel="noopener noreferrer">arXiv:{paper.arxiv} ↗</a></>}
           </span>
-        )}
+        </span>
+        {earlier && <a className="notebook-arxiv" href={arxivHref(earlier)} target="_blank" rel="noopener">Earlier preprint: arXiv:{earlier} ↗</a>}
+        {chips}
       </div>
       <div className="project-index-history notebook-history">
-        {changelog && timeRange && (
-          <SpaceTimeDots
-            changelog={changelog}
-            timeRange={timeRange}
-            timeScale="log-age"
-            editLabel={editLabel}
-            className="project-index-spacetime"
-            onSelect={openEdit}
-          />
-        )}
-        {!changelog && <span className="project-index-history-loading">Edit positions unavailable for this version</span>}
+        {/* Keep pushed editions ahead of the individual edits in keyboard order. */}
         {timeRange && (
-          <div className="notebook-marks">
+          <div ref={marks} className="notebook-marks">
             {paper.editions.map(edition => (
               <EditionMark
                 key={edition.revision}
@@ -236,6 +316,17 @@ function PaperRow({ paper, labelsByName, activeLabels, onToggleLabel, timeRange,
             ))}
           </div>
         )}
+        {changelog && timeRange && (
+          <SpaceTimeDots
+            changelog={changelog}
+            timeRange={timeRange}
+            timeScale="log-age"
+            editLabel={editLabel}
+            className="project-index-spacetime"
+            onSelect={openEdit}
+          />
+        )}
+        {!changelog && <span className="project-index-history-loading">Edit positions unavailable for this version</span>}
       </div>
     </div>
   )
@@ -250,6 +341,26 @@ function EditionMark({ paper, edition, left, open, onToggle }: {
 }) {
   const label = editionLabel(paper, edition)
   const others = keptEditions(paper).filter(other => other.revision !== edition.revision)
+  const menuRef = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const menu = menuRef.current
+    if (!open || !menu) return
+    // The mark's position on the timeline doesn't tell us how much screen
+    // is left for the menu, especially when the index switches to two columns.
+    const fit = () => {
+      menu.style.left = ''
+      menu.style.right = ''
+      const { left, right } = menu.getBoundingClientRect()
+      const shift = Math.max(8 - left, Math.min(0, document.documentElement.clientWidth - 8 - right))
+      if (shift) {
+        menu.style.left = `${menu.offsetLeft + shift}px`
+        menu.style.right = 'auto'
+      }
+    }
+    fit()
+    window.addEventListener('resize', fit)
+    return () => window.removeEventListener('resize', fit)
+  }, [open, left])
   return (
     <div className={`notebook-mark-slot${left > 70 ? ' is-right' : ''}`} style={{ left: `${left}%` }}>
       <button
@@ -262,7 +373,7 @@ function EditionMark({ paper, edition, left, open, onToggle }: {
         <span className="notebook-mark-label">{label}</span>
       </button>
       {open && (
-        <div className="notebook-popover notebook-mark-popover">
+        <div ref={menuRef} className="notebook-popover notebook-mark-popover">
           <div className="notebook-popover-title">Pushed {timeShort(Date.parse(edition.publishedAt))}</div>
           {edition.href ? (
             <>
