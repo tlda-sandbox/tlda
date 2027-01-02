@@ -6,6 +6,9 @@ import { rpcRequestFingerprint } from './machine-rpc.mjs'
 import { createSwitchboard } from './switchboard.mjs'
 
 const turn = () => new Promise(resolve => setTimeout(resolve, 5))
+async function until(what, check) {
+  for (const end = Date.now() + 5000; !check(); await turn()) if (Date.now() > end) throw new Error(`no ${what}`)
+}
 
 function setup(t, options = {}) {
   const sent = [], evicted = [], ready = []
@@ -71,7 +74,7 @@ test('a part that comes back is introduced again without the other being told', 
   const s = setup(t)
   s.papers.begin([]); s.agents.begin([])
   s.connect()
-  await turn()
+  await until('hello', () => s.hellos().length === 1)
   assert.deepEqual(s.hellos().map(h => [h.machine_id, h.boot_id, h.source_bindings]), [['box', 7, [{ project: 'paper' }]]])
   const welcome = n => s.receive({ type: 'daemon-welcome', connection_attempt_id: s.hellos()[n].connection_attempt_id })
   welcome(0)
@@ -79,19 +82,19 @@ test('a part that comes back is introduced again without the other being told', 
   s.papers.say({ welcomed: true }); assert.equal(s.ready.length, 0)
   s.agents.say({ welcomed: true }); assert.equal(s.ready.length, 1)
   s.agents.die(); s.agents.begin([])
-  await turn()
+  await until('hello', () => s.hellos().length === 2)
   assert.equal(s.hellos().length, 2)
   welcome(1)
   welcome(0)
   assert.equal(s.papers.frames().length, 1); assert.equal(s.agents.frames().length, 2)
   // A server that has just started asks, and both are told.
   s.receive({ type: 'daemon-hello-please' })
-  await turn()
+  await until('hello', () => s.hellos().length === 3)
   welcome(2)
   assert.equal(s.papers.frames().length, 2); assert.equal(s.agents.frames().length, 3)
   // A welcome from before the connection was lost is for nobody.
   s.receive({ type: 'daemon-hello-please' })
-  await turn()
+  await until('hello', () => s.hellos().length === 4)
   s.disconnect()
   welcome(3)
   assert.equal(s.papers.frames().length, 2)
@@ -105,7 +108,7 @@ test('the server is not told that no folder is linked because the papers\' part 
   await turn()
   assert.equal(s.hellos().length, 0)
   s.papers.begin([])
-  await turn()
+  await until('hello', () => s.hellos().length > 0)
   assert.ok(s.hellos().length)
   for (const hello of s.hellos()) assert.deepEqual(hello.source_bindings, [{ project: 'paper' }])
 })
