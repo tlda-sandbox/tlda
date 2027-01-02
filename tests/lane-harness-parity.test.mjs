@@ -436,6 +436,22 @@ test('Codex buildCmd enables hooks and installs agent-mode-hook + lane-hook-brid
     assert.match(cmd, /features\.hooks=true/)
     assert.match(cmd, /hooks\.PreToolUse=\[.*agent-mode-hook\.mjs.*lane-hook-bridge\.mjs.*PreToolUse codex --codex-complement/)
     assert.match(cmd, /hooks\.PostToolUse=\[.*lane-hook-bridge\.mjs.*PostToolUse codex --codex-complement/)
+
+    // A lane with nothing to run after a tool starts no program after each one,
+    // and keeps the checks that run before it.
+    const claudeSettings = path.join(path.dirname(codexDir), 'claude', 'settings.json')
+    for (const file of [claudeSettings, path.join(codexDir, 'hooks.json')]) {
+      const parsed = JSON.parse(fs.readFileSync(file, 'utf8'))
+      delete parsed.hooks.PostToolUse
+      fs.writeFileSync(file, JSON.stringify(parsed))
+    }
+    const without = buildCodexCmd({
+      model: 'gpt-5.4', fleetId: 'fleet:codex-class-1', localAgentId: 'local-codex-class-1', name: 'codex-class-writer', cwd: tmp,
+      env: { HOME: fakeHome, TMPDIR: tmp, TLDA_AGENT_CONFIG_DIR: codexDir },
+      harnessOptions: { env: { HOME: fakeHome, TMPDIR: tmp, TLDA_AGENT_CONFIG_DIR: codexDir } },
+    })
+    assert.match(without, /hooks\.PreToolUse=\[.*lane-hook-bridge\.mjs.*PreToolUse codex --codex-complement/)
+    assert.doesNotMatch(without, /PostToolUse/)
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }

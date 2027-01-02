@@ -19,7 +19,7 @@ import {
 } from '../models.mjs'
 import { HOOK_TIMEOUT_SECONDS, PROMPT_HOOK_TIMEOUT_SECONDS, loginPrompt } from './claude.mjs'
 import { agentHookCommand, writeHookAuthHeader } from './agent-hook-command.mjs'
-import { agentModeHookCommand, laneHookBridgeCommand, nativeSpawnHookCommand } from './lane-hooks.mjs'
+import { agentModeHookCommand, laneHasPostToolHooks, laneHookBridgeCommand, nativeSpawnHookCommand } from './lane-hooks.mjs'
 import { dnsAliasPreloadPath } from './dns-alias-preload.mjs'
 import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
@@ -309,7 +309,7 @@ export function buildCmd({
   if (preToolEntries.length > 0) {
     parts.push(`-c ${sq(`hooks.PreToolUse=[${preToolEntries.join(',')}]`)}`)
   }
-  if (agentConfigDir) {
+  if (agentConfigDir && laneHasPostToolHooks(agentConfigDir)) {
     const lanePost = tomlBasicString(laneHookBridgeCommand({ event: 'PostToolUse', harness: 'codex', agentConfigDir, codexComplementOnly: true }))
     parts.push(`-c ${sq(`hooks.PostToolUse=[{hooks=[{type="command",command=${lanePost},timeout=15}]}]`)}`)
   }
