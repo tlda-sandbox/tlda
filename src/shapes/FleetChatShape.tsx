@@ -32,7 +32,7 @@ import { composerMicAppearance } from '../composerMicAppearance'
 import { isPhoneViewport } from '../phoneViewport'
 import { composerFontSize, focusSilencesTickers, getChatLook, getReadabilityProfile, readabilityStyleVars, type FocusSalience } from '../readabilityProfile'
 // @ts-ignore — vanilla JS module
-import { buildFailureRetentionText } from '../fleet/build-failure-retention.mjs'
+import { buildFailureRetentionText } from '../../shared/build-failure-retention.mjs'
 
 // @ts-ignore — vanilla JS module
 import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLine, renderChatText, reconcileTaskAndReportCards, resolveInlineAttachments, esc, chatLineAttachmentRenderSignature, agentNameTitle, agentLaunchWarningIcon } from '../fleet/chat-render.mjs'

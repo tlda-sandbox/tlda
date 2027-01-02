@@ -2,15 +2,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import { buildFailureRetentionText } from '../src/fleet/build-failure-retention.mjs'
+import { buildCardMetadata } from '../server/lib/build-timings.mjs'
+import { buildFailureRetentionText } from '../shared/build-failure-retention.mjs'
 
-// The card renderer is inline in the chat shape and draws HTML strings, so this
-// reads the source the way the repo's other renderer tests do. What it pins is
-// not the markup but the fields: the server sends seven things on a build card
-// and the renderer read five of them, so a build that produced only warnings
-// drew a header and an empty body.
+// The inline renderer once omitted warnings and source files. Compare it with
+// the metadata builder used by the server, including fields sent on cancellation.
 const chat = readFileSync(new URL('../src/shapes/FleetChatShape.tsx', import.meta.url), 'utf8')
-const server = readFileSync(new URL('../server/unified-server.mjs', import.meta.url), 'utf8')
 const css = readFileSync(new URL('../src/shapes/fleet-chat.css', import.meta.url), 'utf8')
 
 const card = chat.slice(
@@ -18,22 +15,15 @@ const card = chat.slice(
   chat.indexOf(":build`, html })"),
 )
 
-test('the renderer reads every field the server puts on a build card', () => {
-  const sent = server
-    .slice(server.indexOf("if (event?.type === 'build-card'"), server.indexOf("const subs = buildCardRecipients("))
-    .match(/^\s{6}(\w+)[,:]/gm)
-    .map(line => line.trim().replace(/[,:]$/, ''))
-  // Both spellings: the metadata object writes some fields `name: value` and
-  // some as shorthand, and a pattern that only saw the colon form missed
-  // `errors`, `warnings` and `lintFindings` — three of the five things a reader
-  // opens the card for. A check that cannot see the field it is checking for
-  // passes for the wrong reason.
-  // Addressing and staleness, not content: these name who the card goes to and
-  // which build preceded it, and the card is not the place to draw them.
-  const notContent = new Set(['type', 'name', 'lastMirrorSuccess', 'lastBuildSuccess'])
+test('the chat renderer reads each browser-facing field from build card metadata', () => {
+  const sent = Object.keys(buildCardMetadata({ buildCancelled: true }))
+  const otherConsumers = new Set([
+    'type', 'sourceRevision', 'acceptSeq', 'lastMirrorSuccess',
+    'unresolved', 'documents', 'timings',
+  ])
   for (const field of sent) {
-    if (notContent.has(field)) continue
-    assert.ok(card.includes(field), `the build card renderer drops "${field}", which the server sends`)
+    if (otherConsumers.has(field)) continue
+    assert.match(card, new RegExp(`\\b${field}\\b`), `the build card renderer drops "${field}", which the server sends`)
   }
 })
 

@@ -39,7 +39,7 @@ import { comparePrinted, levelPrinted, locatePrintedPassages } from '../lib/prin
 import { markFromAgent, ribbonAgainst, ribbonReport, ribbonRows, ribbonSentences } from '../lib/ribbon.mjs'
 import { retainedBuildFile } from '../lib/retained-build-file.mjs'
 import { tellAppLaneSafely } from '../lib/build-card-recipients.mjs'
-import { isTemporaryIdentityName } from '../../src/fleet/identity-persistence.mjs'
+import { isTemporaryIdentityName } from '../../shared/identity-persistence.mjs'
 
 async function pathExists(path) {
   try {

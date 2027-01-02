@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs'
+import { chatCardMarkdown } from '../shared/chat-card-markdown.mjs'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 
 const kill = { type: 'kill-session', from: 'fleet:dan', recipients: ['fleet:a4f62a43'], text: 'Killed prec-scribe' }

@@ -23,7 +23,7 @@ import { dispatchFleetHudReset, dispatchFleetHudToggle } from '../wm/editor-host
 import { isFirstLanding, subscribeFirstLanding } from '../firstLanding'
 import { isFleetHudHidden, writeFleetHudExpanded } from '../wm/fleet-hud-state'
 import { log } from '../logger'
-import { isUsableIdentityName, sanitizeIdentityName } from '../fleet/identity-persistence.mjs'
+import { isUsableIdentityName, sanitizeIdentityName } from '../../shared/identity-persistence.mjs'
 import { CornerButtonSlider, pickCornerSliderIndex } from '../CornerButtonSlider'
 import { isPhoneFleetDefaultViewport, selectAutoFleetDefaultLayout } from './fleet-phone-default'
 import { chromeConditionClass, useChromeConditionSeverity } from '../chrome/useChromeConditions'

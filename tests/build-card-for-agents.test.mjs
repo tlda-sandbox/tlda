@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs'
+import { chatCardMarkdown } from '../shared/chat-card-markdown.mjs'
 import { buildCardMetadata } from '../server/lib/build-timings.mjs'
 import { unresolvedReferences } from '../server/lib/build-runner.mjs'
 

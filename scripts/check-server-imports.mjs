@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { builtinModules } from 'module'
+import { isBuiltin } from 'node:module'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
@@ -35,6 +35,12 @@ const ENTRYPOINTS = [
   'bin/build-worker.mjs',
   'scripts/install-fly-config.mjs',
 ]
+const SELFHOST_ENTRYPOINTS = [
+  'scripts/configure-selfhost-fly.mjs',
+  'cli/tlda.mjs',
+  'server/unified-server.mjs',
+  'bin/fleet-daemon.mjs',
+]
 
 // The COPY lines in `Dockerfile.live`. A relative import that leaves these
 // resolves locally and is absent in the image, which fails the same way. Those
@@ -54,12 +60,10 @@ const SHIPPED_PATHS = [
   'mcp-server/lib/view-result.mjs', 'mcp-server/lib/deck-capture.mjs', 'mcp-server/lib/deck-annotation-overlay.mjs', 'mcp-server/lib/document-view.mjs',
   'mcp-server/lib/thread-filter-normalize.mjs', 'mcp-server/lib/capture-failure.mjs',
   'mcp-server/lib/tool-output.mjs', 'mcp-server/lib/harness-adapters.mjs', 'mcp-server/format-annotation.mjs', 'mcp-server/viewing-hint.mjs',
-  'src/fleet/thread-markdown.mjs', 'src/fleet/chat-card-markdown.mjs', 'src/fleet/build-failure-retention.mjs', 'src/fleet/identity-persistence.mjs',
   'extensions/tlda-classroom-positron/src/classroom-upload.js',
   'extensions/tlda-classroom-positron/src/merge-answers.cjs',
 ]
 
-const BUILTINS = new Set([...builtinModules, ...builtinModules.map(name => `node:${name}`)])
 const RESOLVE_EXTENSIONS = ['', '.mjs', '.js', '.ts', '.mts', '.cjs', '/index.mjs', '/index.js', '/index.ts']
 
 // Anchored at a line-start `import`/`export`, which is what a static import
@@ -94,7 +98,7 @@ export function specifiersIn(source) {
 // `@scope/name/sub` -> `@scope/name`; `name/sub` -> `name`; relative -> null.
 export function packageOfSpecifier(specifier) {
   if (!specifier || specifier.startsWith('.') || specifier.startsWith('/')) return null
-  if (BUILTINS.has(specifier)) return null
+  if (isBuiltin(specifier)) return null
   const segments = specifier.split('/')
   return specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0]
 }
@@ -108,10 +112,10 @@ function resolveRelative(fromFile, specifier, exists) {
   return null
 }
 
-function isShipped(repoRoot, absolute) {
+function isShipped(repoRoot, absolute, shippedPaths) {
   const relative = path.relative(repoRoot, absolute)
   if (relative.startsWith('..')) return false
-  return SHIPPED_PATHS.some(shipped => relative === shipped || relative.startsWith(`${shipped}/`))
+  return shippedPaths.some(shipped => relative === shipped || relative.startsWith(`${shipped}/`))
 }
 
 // Which manifest ships is a fact stated in the Dockerfile -- `COPY <path>
@@ -128,18 +132,35 @@ export function shippedManifestPath(dockerfileSource) {
 
 export function checkServerImports({
   repoRoot,
+  selfhost = false,
   readFile = (file) => fs.readFileSync(file, 'utf8'),
   exists = (file) => { try { return fs.statSync(file).isFile() } catch { return false } },
 } = {}) {
-  const dockerfilePath = path.join(repoRoot, 'Dockerfile.live')
-  let manifestRelative
+  const dockerfilePath = path.join(repoRoot, selfhost ? 'Dockerfile.selfhost' : 'Dockerfile.live')
+  let dockerfile
   try {
-    manifestRelative = shippedManifestPath(readFile(dockerfilePath))
+    dockerfile = readFile(dockerfilePath)
   } catch (e) {
     throw new Error(`cannot read ${dockerfilePath}: ${e.message}`)
   }
+  // The self-host runtime copies the builder's files explicitly. Read the
+  // source and destination together so a file moved to a different path does
+  // not accidentally count as shipped at its original import location.
+  const shippedPaths = selfhost ? [...dockerfile.matchAll(/^COPY --from=builder ([^\n]+)$/gm)].flatMap(([, args]) => {
+    const words = args.trim().split(/\s+/)
+    const destination = words.pop()
+    if (!destination?.startsWith('./')) return []
+    return words.filter(source => source.startsWith('/app/')).flatMap(source => {
+      const relative = source.slice('/app/'.length)
+      const target = destination.endsWith('/') ? `${destination}${path.posix.basename(relative)}` : destination
+      return target.slice(2) === relative ? [relative] : []
+    })
+  }) : SHIPPED_PATHS
+  const manifestRelative = selfhost
+    ? shippedPaths.includes('package.json') ? 'package.json' : null
+    : shippedManifestPath(dockerfile)
   if (!manifestRelative) {
-    throw new Error(`${dockerfilePath} has no \`COPY <path> ./package.json\` line, so the shipped dependency manifest cannot be determined`)
+    throw new Error(`the shipped dependency manifest cannot be determined from ${dockerfilePath}`)
   }
   const manifestPath = path.join(repoRoot, manifestRelative)
   let manifest
@@ -151,13 +172,16 @@ export function checkServerImports({
   const declared = new Set([
     ...Object.keys(manifest.dependencies || {}),
     ...Object.keys(manifest.optionalDependencies || {}),
+    // Self-host copies the builder's entire node_modules, including dev dependencies.
+    ...(selfhost ? Object.keys(manifest.devDependencies || {}) : []),
   ])
 
   const missing = []
   const unshipped = []
   const unresolved = []
   const visited = new Set()
-  const queue = ENTRYPOINTS.map(entry => path.join(repoRoot, entry)).filter(exists)
+  const entrypoints = selfhost ? SELFHOST_ENTRYPOINTS : ENTRYPOINTS
+  const queue = entrypoints.map(entry => path.join(repoRoot, entry)).filter(exists)
 
   while (queue.length) {
     const file = queue.pop()
@@ -181,7 +205,7 @@ export function checkServerImports({
         unresolved.push({ file: path.relative(repoRoot, file), specifier })
         continue
       }
-      if (!isShipped(repoRoot, target)) {
+      if (!isShipped(repoRoot, target, shippedPaths)) {
         unshipped.push({ file: path.relative(repoRoot, file), specifier, target: path.relative(repoRoot, target) })
         continue
       }
