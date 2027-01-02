@@ -7,6 +7,7 @@ import { mkdir, readFile, readdir, rename, stat, writeFile } from 'node:fs/promi
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { unzipSync, strFromU8 } from 'fflate'
+import { sendFileCompressed } from './app-assets.mjs'
 import { assertCleanStudentPage } from './student-companions.mjs'
 import { lastBodyCloseIndex } from './html-body.mjs'
 import { resolveContainedPath } from './path-containment.mjs'
@@ -1072,10 +1073,12 @@ export function createClassroomDraftPageRouter({
 
   // Optional direct bundle serving when running an isolated server without dist/ static middleware.
   if (bundleFilePath) {
-    router.get('/assignments/:assignmentId/draft/classroom-notebook.js', (_req, res) => {
-      if (!existsSync(bundleFilePath)) return res.status(404).type('text/plain').send('Notebook client bundle is not built yet.')
-      res.set('Cache-Control', 'no-cache')
-      return res.sendFile(bundleFilePath)
+    router.get('/assignments/:assignmentId/draft/classroom-notebook.js', async (req, res, next) => {
+      try {
+        if (!existsSync(bundleFilePath)) return res.status(404).type('text/plain').send('Notebook client bundle is not built yet.')
+        res.set('Cache-Control', 'no-cache')
+        return await sendFileCompressed(req, res, bundleFilePath)
+      } catch (error) { next(error) }
     })
   }
 
@@ -1202,7 +1205,7 @@ export function createClassroomDraftPageRouter({
       }
       // Kept by the browser, which asks each time whether it is still the same: R's packages are 20 MB.
       res.set('Cache-Control', 'private, no-cache')
-      return res.sendFile(target, { dotfiles: 'allow' })
+      return await sendFileCompressed(req, res, target, { dotfiles: 'allow' })
     } catch (error) { next(error) }
   })
 

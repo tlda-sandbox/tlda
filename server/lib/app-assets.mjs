@@ -1,5 +1,8 @@
 import { closeSync, existsSync, openSync, readSync, statSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { extname, join, resolve, sep } from 'node:path'
+import { promisify } from 'node:util'
+import { gzip } from 'node:zlib'
 
 // How the app's own built files reach a browser. The bundle is megabytes of
 // JavaScript, so a cold first load is dominated by moving and running it.
@@ -56,4 +59,36 @@ export function precompressedAssets(distDir) {
     if (cacheControl) res.set('Cache-Control', cacheControl)
     return res.sendFile(copy, error => { if (error) next(error) })
   }
+}
+
+const TEXT_FILE = /\.(?:m?js|css|svg|json|txt|wasm)$/i
+const KEPT_COPIES = 200
+const gzipCopies = new Map()
+
+// The gzip copy of a file that no build compressed, such as a published homework's
+// scripts. It is made once for each version of the file, however many ask for it
+// together, and the copies used longest ago are let go.
+function gzipCopy(file, { mtimeMs, size }) {
+  const version = `${mtimeMs}:${size}`
+  let kept = gzipCopies.get(file)
+  if (kept?.version !== version) {
+    kept = { version, bytes: readFile(file).then(bytes => promisify(gzip)(bytes)) }
+    kept.bytes.catch(() => { if (gzipCopies.get(file) === kept) gzipCopies.delete(file) })
+  }
+  gzipCopies.delete(file)
+  gzipCopies.set(file, kept)
+  if (gzipCopies.size > KEPT_COPIES) gzipCopies.delete(gzipCopies.keys().next().value)
+  return kept.bytes
+}
+
+/** Send a file as `res.sendFile` does, compressed where it is text and the client accepts that. */
+export async function sendFileCompressed(req, res, file, options) {
+  const info = statSync(file)
+  if (!TEXT_FILE.test(file) || info.size < 1024) return res.sendFile(file, options)
+  res.vary('Accept-Encoding')
+  // Part of a file is counted in its own bytes.
+  if (req.headers.range || !req.acceptsEncodings('gzip')) return res.sendFile(file, options)
+  const bytes = await gzipCopy(file, info)
+  res.set('Content-Encoding', 'gzip')
+  return res.type(extname(file)).send(bytes)
 }
