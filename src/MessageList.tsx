@@ -22,6 +22,7 @@ import {
   classifyRowHeightDelta,
   cssHeightFromRowRect,
   detectCssScale,
+  isReboundFromBottom,
   isScrollInputAttributed,
   measureCssScale,
   resolveRekeyedPassage,
@@ -329,6 +330,7 @@ export function MessageList<T extends MessageListItem>({
   const lastPointerMoveAtRef = useRef<number | null>(null)
   const pointerHeldRef = useRef(false)
   const touchHeldRef = useRef(false)
+  const lastReboundAtRef = useRef<number | null>(null)
   const lastUserScrollAtRef = useRef(0)
   const collapseLandingTopRef = useRef<number | null>(null)
   // Lazily captured visible sub-block anchor for the single row straddling
@@ -1153,6 +1155,7 @@ export function MessageList<T extends MessageListItem>({
       lastPointerAtRef.current = null
       lastPointerMoveAtRef.current = null
       lastUserScrollAtRef.current = 0
+      lastReboundAtRef.current = null
       lastUpScrollRef.current = null
       departureScrollRef.current = null
       collapseLandingTopRef.current = null
@@ -2057,6 +2060,31 @@ export function MessageList<T extends MessageListItem>({
           if (atSensorEdge(nextSensorTop)) recenterSensor(el)
           return
         }
+        // Safari taking the list back while the hand pushes down. Keep
+        // following, hold the content at the end, and end the sensor where the
+        // browser put it, so the next push has nothing to spring back from.
+        if (!fromCollapse && tailModeRef.current && !pendingDepartureRef.current && isReboundFromBottom({
+          now,
+          wheel: lastWheelRef.current,
+          lastTouchAt: lastTouchRef.current?.at ?? null,
+          lastKeyAt: lastKeyRef.current?.at ?? null,
+          touchHeld: touchHeldRef.current,
+          pointerHeld: pointerHeldRef.current,
+          lastReboundAt: lastReboundAtRef.current,
+          wheelWindowMs: ANCHORED_WHEEL_ATTRIBUTION_MS,
+          continuationMs: ANCHORED_MOMENTUM_CONTINUATION_MS,
+        })) {
+          if (lastReboundAtRef.current === null || now - lastReboundAtRef.current >= ANCHORED_MOMENTUM_CONTINUATION_MS) {
+            emitChatScrollDetector('bottom-rebound-held', {
+              from: prevSensorTop, to: nextSensorTop, nativeMax, wheelAgeMs: lastWheelRef.current ? now - lastWheelRef.current.at : null,
+            })
+          }
+          lastReboundAtRef.current = now
+          syncSlice()
+          syncSensorExtent()
+          if (atSensorEdge(nextSensorTop)) recenterSensor(el)
+          return
+        }
       }
       const previousTop = modelTopRef.current
       // On an upward scroll, never clamp down to a shrunk tailTop (which can
@@ -2149,7 +2177,7 @@ export function MessageList<T extends MessageListItem>({
       syncSensorExtent()
     }
     if (atSensorEdge(nextSensorTop)) recenterSensor(el)
-  }, [initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, recenterWhenPaused, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
+  }, [emitChatScrollDetector, initialHistoryWindow, landReaderShrink, onStartReached, recenterSensor, recenterWhenPaused, scrollSnapshot, setModelTop, setTailMode, syncSensorExtent, syncSlice, tailTop])
 
   function noteRowAction(target: EventTarget | null) {
     const element = target as Element | null
