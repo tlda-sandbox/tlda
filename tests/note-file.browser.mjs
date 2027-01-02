@@ -100,3 +100,93 @@ test('made again from the same words, the page is the one that went out', async 
   })
   assert.equal(again, out)
 })
+
+/** What the page would save, as a file on the disk. */
+async function saves(page, name) {
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save' }).click()])
+  assert.equal(download.suggestedFilename(), 'beds.md.html')
+  await download.saveAs(join(dir, name))
+  return join(dir, name)
+}
+
+for (const [where, options] of [['a laptop', {}], ['a phone', (({ defaultBrowserType, ...phone }) => phone)(playwright.devices['iPhone 13'])]]) {
+  test(`on ${where}, somebody changes the note on its own page, and saves the same file with the change`, async () => {
+    const { page, errors } = await open(path, { acceptDownloads: true, ...options })
+    await page.getByRole('button', { name: 'Edit' }).click()
+    const area = page.getByRole('textbox', { name: 'The note in Markdown' })
+    assert.equal(await area.inputValue(), readNoteFile(file).markdown, 'it shows something else than is in the file')
+    await keepPicture(page, `edit-${where.slice(2)}`)
+    await area.fill((await area.inputValue()).replace('which nobody expected.', 'which **Bo** expected.').replace(/!\[Bars[^\n]*\n/, ''))
+    await page.locator('#page strong', { hasText: 'Bo' }).waitFor({ state: 'attached' })
+    const first = await saves(page, `saved-${where.slice(2)}.md.html`)
+    await page.getByRole('button', { name: 'Done' }).click()
+    assert.ok(await page.locator('#page h1').isVisible())
+
+    // It is the same kind of file: finished without scripts, and nothing of the editor in it.
+    const text = readFileSync(first, 'utf8'), read = readNoteFile(text)
+    assert.match(read.markdown, /which \*\*Bo\*\* expected/)
+    assert.equal(read.start, readNoteFile(file).markdown)
+    assert.ok(read.pictures.has('beds-by-light.svg'), 'a picture that was taken out of the text is gone')
+    assert.doesNotMatch(text.slice(0, text.indexOf('<script id="opener">')), /note-open|note-edit|<textarea/)
+    assert.ok(Math.abs(text.length - file.length) < 3000, `${text.length - file.length} characters were added`)
+    const still = (await open(first, { javaScriptEnabled: false })).page
+    assert.equal(await still.locator('#page strong', { hasText: 'Bo' }).count(), 1)
+    await reads(still)
+
+    // And it can be changed again, the picture put back with its line.
+    const again = (await open(first, { acceptDownloads: true })).page
+    await again.getByRole('button', { name: 'Edit' }).click()
+    await again.getByRole('textbox', { name: 'The note in Markdown' }).fill(read.markdown.replace('With $', '![Bars](beds-by-light.svg)\n\nWith $'))
+    await again.waitForFunction(() => document.querySelector('#page img')?.naturalWidth === 320)
+    assert.deepEqual(errors, [])
+  })
+}
+
+test('what comes back from a chat shows what it changes before it does, and keeps the ID and the pictures', async () => {
+  const { page, errors } = await open(path)
+  const markdown = readNoteFile(file).markdown
+  // As chats hand it back: in a fence, without the front matter, and with other signs around the formulas.
+  const answer = '```markdown\n' + markdown.replace(/^---[^]*?---\n\n/, '').replace('ten beds', 'twelve beds').replace('$\\hat\\mu$ the', '\\(\\hat\\mu\\) the').replace('## Next', 'A new paragraph, from a chat.\n\n## Next').trimEnd() + '\n```\n'
+  const drop = text => page.evaluate(text => {
+    const transfer = new DataTransfer()
+    transfer.setData('text/plain', text)
+    for (const type of ['dragover', 'drop']) document.getElementById('page').dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, text)
+  await drop(answer)
+  const dialog = page.getByRole('dialog')
+  await dialog.waitFor()
+  assert.deepEqual(await dialog.locator('ins').allInnerTexts(), ['twelve', '\\(\\hat\\mu\\)', 'A new paragraph, from a chat.'])
+  assert.deepEqual(await dialog.locator('del').allInnerTexts(), ['ten', '$\\hat\\mu$'])
+  await keepPicture(page, 'changes')
+  const area = page.getByRole('textbox', { name: 'The note in Markdown' })
+  await dialog.getByRole('button', { name: 'Leave as it was' }).click()
+  assert.equal(await area.inputValue(), markdown)
+  await drop(answer)
+  await dialog.getByRole('button', { name: 'Make these changes' }).click()
+  assert.match(await area.inputValue(), /^---\ntitle: How many beds to dig\nnote: k3f9-2mq8\n---\n\n# How/)
+  await page.locator('#page p', { hasText: 'A new paragraph' }).waitFor()
+  await reads(page)
+  assert.equal(await page.locator('#page .katex').count(), 3)
+  // Dragged out, it is the whole note and none of the pictures' data.
+  const out = await page.evaluate(() => {
+    const transfer = new DataTransfer()
+    document.querySelector('#note-edit [draggable=true]').dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }))
+    return transfer.getData('text/plain')
+  })
+  assert.equal(out, await area.inputValue())
+  assert.doesNotMatch(out, /data:/)
+  // Without leave to read the clipboard, there is a place to paste.
+  await page.getByRole('button', { name: 'Paste' }).click()
+  await page.getByRole('textbox', { name: 'Paste the text here' }).fill(out)
+  await dialog.getByText('It says the same as this one.').waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('where somebody ended the note early by what they typed, the page says so and doesn’t save half of it', async () => {
+  const cut = join(dir, 'beds-cut.md.html')
+  writeFileSync(cut, file.replace('which nobody expected.', 'which </script> nobody expected.'))
+  const { page } = await open(cut)
+  await page.getByText('which ends it there for a browser').waitFor()
+  assert.equal(await page.getByRole('button', { name: 'Edit' }).count(), 0)
+  assert.match(readNoteFile(readFileSync(cut, 'utf8')).markdown, /which <\/script> nobody[^]*The seed packet/)
+})

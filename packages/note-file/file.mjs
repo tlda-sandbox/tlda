@@ -6,7 +6,7 @@
 // that is given the file may, has the whole note.
 import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import { renderNote } from './render.mjs'
-import { AFTER, BEFORE, escapeHtml, hide, nameOf, noteOf } from './text.mjs'
+import { fileText, noteOf } from './text.mjs'
 
 export function toBase64(bytes) {
   let binary = ''
@@ -31,21 +31,12 @@ export function writeNoteFile({ markdown, start = markdown, pictures = new Map()
   const plain = renderNote(markdown, { pictures, diagrams, mathFonts: false })
   const math = /<math\b/.test(plain.html)
   const { title, html } = math ? renderNote(markdown, { pictures, diagrams }) : plain
-  return `${BEFORE}
-${hide(markdown)}
-${AFTER}
-<title>${escapeHtml(title)}</title>
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<style>${parts.style}</style>
-<main id="page" data-of="${nameOf(markdown)}">
-${tidy(html)}</main>
-${math ? `<style id="math">${parts.math(html)}</style>\n` : ''}<script type="text/plain" id="start">${toBase64(deflateSync(strToU8(start), { level: 9 }))}</script>
-<script type="text/plain" id="maker">${parts.maker}</script>
-<script>${parts.opener}</script>
-`
+  return fileText({ markdown, title, style: parts.style, page: tidy(html), math: math && parts.math(html),
+    start: toBase64(deflateSync(strToU8(start), { level: 9 })), maker: parts.maker, opener: parts.opener })
 }
 
-const BLOCK = /<script type="text\/markdown" id="note">([\s\S]*?)<\/script/i
+// Up to its last line, where somebody wrote the end of a script in it themselves.
+const BLOCK = /<script type="text\/markdown" id="note">((?:(?!<main id="page")[\s\S])*)<\/script>\s*<!-- End of the note|<script type="text\/markdown" id="note">([\s\S]*?)<\/script/i
 /** Whether this is one of these files: its block is there, whatever was done above it. */
 export const isNoteFile = text => BLOCK.test(text) && /<main id="page"/.test(text)
 
@@ -53,12 +44,12 @@ export const isNoteFile = text => BLOCK.test(text) && /<main id="page"/.test(tex
 export function readNoteFile(text) {
   if (!isNoteFile(text)) throw new Error('This is not a note that was downloaded from tlda.')
   const unescape = value => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
-  const markdown = noteOf(BLOCK.exec(text)[1]), pictures = new Map()
+  const [, whole, begun] = BLOCK.exec(text), markdown = noteOf(whole ?? begun), pictures = new Map()
   for (const [image] of text.matchAll(/<img\b[^>]*\bdata-name="[^>]*>/gi)) {
     const name = / data-name="([^"]*)"/.exec(image)?.[1], address = / src="(data:[^"]*)"/.exec(image)?.[1]
     if (name && address) pictures.set(unescape(name), address)
   }
-  const begun = /<script type="text\/plain" id="start">([^<]*)<\/script>/.exec(text)
-  const start = begun ? strFromU8(inflateSync(fromBase64(begun[1].trim()))) : null
+  const packed = /<script type="text\/plain" id="start">([^<]*)<\/script>/.exec(text)
+  const start = packed ? strFromU8(inflateSync(fromBase64(packed[1].trim()))) : null
   return { markdown: start === null ? markdown : markdown.replace(/\r\n/g, start.includes('\r\n') ? '\r\n' : '\n'), pictures, start }
 }

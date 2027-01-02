@@ -158,7 +158,7 @@ test('a note goes out of the app as one file, and dropped in a chat it is the no
     const transfer = new DataTransfer()
     transfer.items.add(new File([text], 'beds.md (1).html', { type: 'text/html' }))
     for (const type of ['dragenter', 'dragover', 'drop']) area.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }))
-  }, file.replace('Half shade did best', 'Half shade did best by far, says my friend'))
+  }, file.replace('Half shade did best', 'Half shade did best by far, says my friend').replace('![Bars', '<script>parent.ran = window.ran = 1</script><img src="x" onerror="parent.ran = window.ran = 2">\n\n![Bars'))
   await page.waitForFunction(() => /\]\(/.test(document.querySelector('.fleet-chat-shape textarea').value))
   const [, name, address] = /\[([^\]]*)\]\(([^)]+)\)/.exec(await composer.inputValue())
   assert.match(name, /^\d+-beds\.md$/)
@@ -170,6 +170,8 @@ test('a note goes out of the app as one file, and dropped in a chat it is the no
   const part = await apiJson(base, 'POST', '/api/projects/beds/parts/transient', { sourceUrl: address, title: 'beds', clicked: true })
   await opened.goto(`${base}/docs/beds/${part.json.outputFile}`)
   await opened.getByText('says my friend').waitFor()
-  assert.deepEqual(await opened.locator('img').evaluateAll(images => images.map(image => image.naturalWidth)), [320])
+  assert.deepEqual(await opened.locator('img').evaluateAll(images => images.map(image => image.naturalWidth)), [0, 320])
+  // What somebody else put into it to run has not.
+  assert.equal(await opened.evaluate(() => window.ran), undefined)
   await shot(opened, 'back')
 })

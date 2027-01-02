@@ -3,7 +3,7 @@ import { DATABASE_HTTP } from '../activeConfig'
 import { bytesToBase64 } from './standaloneHtmlExport'
 import { writeNoteFile } from '../../packages/note-file/file.mjs'
 import { withMath } from '../../packages/note-file/fonts.mjs'
-import { leftOver, noteId, outgoing } from '../../packages/note-file/outgoing.mjs'
+import { leftOver, noteId, outgoing, withoutPictures } from '../../packages/note-file/outgoing.mjs'
 
 /**
  * A Markdown note as one file for somebody who isn't on tlda. `from` is where
@@ -14,13 +14,18 @@ import { leftOver, noteId, outgoing } from '../../packages/note-file/outgoing.mj
 export async function makeNoteFile({ note, from, shownAt }: { note: string; from: string; shownAt: string }): Promise<{ file: string; left: string[] }> {
   const { default: parts } = await import('virtual:note-file-parts')
   const hosts = [window.location.href, DATABASE_HTTP].flatMap(address => { try { return [new URL(address).hostname] } catch { return [] } })
-  const { markdown, pictures } = outgoing(note, { id: await noteId(from), own: hosts })
+  const { markdown: written, pictures } = outgoing(note, { id: await noteId(from), own: hosts })
+  // What another website doesn't let this page read is left out, with its description in its place.
+  const left = new Set<string>()
   const read = await Promise.all([...pictures].map(async ([name, address]) => {
-    const response = await fetch(appendToken(new URL(address, shownAt).href)).catch(() => null)
+    const place = new URL(address, shownAt), ours = hosts.includes(place.hostname)
+    const response = await fetch(appendToken(place.href), ours ? {} : { credentials: 'omit', referrerPolicy: 'no-referrer' }).catch(() => null)
     const type = response?.headers.get('content-type')?.split(';')[0].trim() || ''
+    if (!ours && (!response?.ok || !type.startsWith('image/'))) { left.add(name); return null }
     if (!response?.ok || !type.startsWith('image/')) throw new Error(`The picture ${name} could not be read${response && !response.ok ? ` (HTTP ${response.status})` : ''}, so the file was not made.`)
     return [name, `data:${type};base64,${bytesToBase64(new Uint8Array(await response.arrayBuffer()))}`] as [string, string]
   }))
   const tidy = (html: string) => { const box = document.createElement('template'); box.innerHTML = html; return box.innerHTML }
-  return { file: writeNoteFile({ markdown, pictures: new Map(read), parts: withMath(parts), tidy }), left: leftOver(markdown) }
+  const markdown = withoutPictures(written, left)
+  return { file: writeNoteFile({ markdown, pictures: new Map(read.filter(picture => picture !== null)), parts: withMath(parts), tidy }), left: leftOver(markdown) }
 }

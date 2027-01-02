@@ -4,7 +4,7 @@
 // Said to whoever opens it in an editor, and to an AI that is given it.
 export const BEFORE = `<!DOCTYPE html><meta charset="utf-8"><!--
 This file is a note in Markdown that also opens as a web page. The note is everything from here down to "End of the note".
-Any of it can be changed. What follows it is the finished page with its pictures, which a browser makes again from the note.
+Any of it can be changed; open the file in a browser to see it. What follows the note is the finished page with its pictures, which the browser makes again.
 --><script type="text/markdown" id="note">`
 export const AFTER = '</script><!-- End of the note. -->'
 
@@ -28,3 +28,17 @@ export function nameOf(text) {
   b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
   return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0')
 }
+
+/** The file, from its parts: the same whether tlda writes it or the page saves itself. */
+export const fileText = ({ markdown, title, style, page, math, start, maker, opener }) => `${BEFORE}
+${hide(markdown)}
+${AFTER}
+<title>${escapeHtml(title)}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>${style}</style>
+<main id="page" data-of="${nameOf(markdown)}">
+${page}</main>
+${math ? `<style id="math">${math}</style>\n` : ''}<script type="text/plain" id="start">${start}</script>
+<script type="text/plain" id="maker">${maker}</script>
+<script id="opener">${opener}</script>
+`

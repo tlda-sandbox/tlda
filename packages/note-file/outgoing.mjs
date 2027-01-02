@@ -51,8 +51,9 @@ export function outgoing(note, { id, own = [] } = {}) {
   // Of the front matter only what a reader has a use for.
   const kept = front.split(/\r?\n/).filter(line => /^(?:title|subtitle|date):/i.test(line))
   const pictures = new Map(), names = new Map(), taken = new Set()
+  // One on the web too: who has the file shouldn't need a connection, nor be seen opening it.
   const named = address => {
-    if (/^data:/i.test(address) || worksAnywhere(address, own)) return address
+    if (/^data:/i.test(address)) return address
     if (!names.has(address)) { names.set(address, shortName(address, taken)); pictures.set(names.get(address), address) }
     return names.get(address)
   }
@@ -84,6 +85,11 @@ export function outgoing(note, { id, own = [] } = {}) {
 export const withPictures = (markdown, addresses) => aroundCode(markdown, text => text
   .replace(/(!\[[^\]]*\]\(\s*<?)([^\s<>)]+)/g, (all, before, name) => addresses.has(name) ? before + addresses.get(name) : all)
   .replace(/(<img\b[^>]*?\bsrc=)(["'])(.*?)\2/gi, (all, before, quote, name) => addresses.has(name) ? before + quote + addresses.get(name) + quote : all))
+
+/** `markdown` with what is said about those pictures, in place of them. */
+export const withoutPictures = (markdown, names) => aroundCode(markdown, text => text
+  .replace(/!\[([^\]]*)\]\(\s*<?([^\s<>)]+)>?[^)]*\)/g, (all, words, name) => names.has(name) ? words : all)
+  .replace(/<img\b[^>]*?\bsrc=(["'])(.*?)\1[^>]*>/gi, (all, _quote, name) => names.has(name) ? /\balt=(["'])(.*?)\1/i.exec(all)?.[2] || '' : all))
 
 /** A note's ID, from where its source is: the same each time, and no telling where that is from it. */
 export async function noteId(address) {

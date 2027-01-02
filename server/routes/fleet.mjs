@@ -16,6 +16,7 @@ import { missingLiteralLeanReference } from '../../shared/lean-line-reference.mj
 import { sendLeanSourcePage } from '../lib/lean-source-page.mjs'
 import { storeUpload } from '../lib/upload-store.mjs'
 import { isNoteFile, readNoteFile } from '../../packages/note-file/file.mjs'
+import { incoming } from '../../packages/note-file/incoming.mjs'
 import { withPictures } from '../../packages/note-file/outgoing.mjs'
 import { readMarkdownHover, renderMarkdownHover } from '../lib/markdown-hover-preview.mjs'
 import path from 'path'
@@ -213,6 +214,7 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
     if (isNoteFile(text)) {
       const stem = fileName.replace(/(?:\.md)?(?:[ (]+\d+\)?)?\.html?$/i, '')
       const { markdown, pictures } = readNoteFile(text)
+      // It was shown as somebody else's page, with nothing in it running. As a note it is shown as ours.
       const addresses = new Map([...pictures].flatMap(([name, address]) => {
         const [, type, data] = /^data:image\/(png|jpeg|gif|webp|svg\+xml|avif)(?:;[\w=-]+)*;base64,(.*)$/.exec(address) || []
         if (!type) return []
@@ -220,7 +222,7 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
         return [[name, `/api/file?path=${encodeURIComponent(picture.path)}`]]
       }))
       fileName = `${stem}.md`
-      body = Buffer.from(withPictures(markdown, addresses))
+      body = Buffer.from(withPictures(incoming(markdown), addresses))
     }
   }
   const { name, path: filePath } = storeUpload({ uploadDir, fileName, body })
@@ -874,6 +876,8 @@ export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = mes
         if (!req.aborted && !res.destroyed) res.set('Cache-Control', 'no-store').json({ html })
         return
       }
+      // A drawing opened by itself is a page, and could have a script in it.
+      if (/\.svg$/i.test(resolved)) res.set('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; sandbox")
       res.sendFile(resolved, { dotfiles: 'allow' })
     }
     catch (e) { res.status(e.status || 404).type('text').send(e.message) }

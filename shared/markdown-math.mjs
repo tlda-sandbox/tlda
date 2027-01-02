@@ -132,7 +132,7 @@ export function mathPlugin(md, { macros = {}, output = 'htmlAndMathml' } = {}) {
     try {
       return katex.renderToString(tokens[idx].content, { throwOnError: false, strict: false, displayMode: false, output, macros: { ...macros } })
     } catch (e) {
-      return `<span class="math-error">${tokens[idx].content}</span>`
+      return `<span class="math-error">${md.utils.escapeHtml(tokens[idx].content)}</span>`
     }
   }
 
@@ -149,7 +149,7 @@ export function mathPlugin(md, { macros = {}, output = 'htmlAndMathml' } = {}) {
     try {
       return `<p${anchor}>` + katex.renderToString(content, { throwOnError: false, strict: false, displayMode: true, output, macros: { ...macros } }) + '</p>\n'
     } catch (e) {
-      return `<p${anchor} class="math-error">${tokens[idx].content}</p>\n`
+      return `<p${anchor} class="math-error">${md.utils.escapeHtml(tokens[idx].content)}</p>\n`
     }
   }
 }
