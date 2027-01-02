@@ -1320,14 +1320,9 @@ initVoice()
 
 // --- Markdown renderer using markdown-it + KaTeX ---
 
-// Thin wrapper: delegate to the canonical renderMarkdown in utils.mjs.
-// Input may be esc()'d (from chat-render) or raw (from delegation cards).
-// renderMarkdown expects esc()'d input and un-escapes internally.
-function tldaRenderMarkdown(input: string, macros?: Record<string, string>, proposals = false): string {
-  // If input looks raw (not escaped), escape it first so renderMarkdown
-  // can un-escape and process normally.
-  const looksEscaped = input.includes('&amp;') || input.includes('&lt;') || input.includes('&gt;')
-  const escapedInput = looksEscaped ? input : esc(input)
+// Chat and delegation cards pass esc()'d Markdown. The shared renderer
+// decodes it once, including in the source used by Copy.
+function tldaRenderMarkdown(escapedInput: string, macros?: Record<string, string>, proposals = false): string {
   // Extract «...» chip tokens before KaTeX rendering — math inside tokens
   // (e.g. «highlight:text $x^2$#shape:ID») would otherwise be converted to
   // HTML spans, breaking the postProcess regex.

@@ -743,7 +743,7 @@ export function renderChatLine(m, ctx) {
     // The event carries the text it was sent with, and a brief can grow after
     // that. When the task here has no text of its own, the card reads the brief
     // by id once it is opened, with the event's text standing in until then.
-    const bodyHtml = message ? linkifyCodeUrls(renderMarkdown(message)) : ''
+    const bodyHtml = message ? linkifyCodeUrls(renderMarkdown(esc(message))) : ''
     const messageHtml = taskId && !taskMessage
       ? `<div class="lc-message"><div class="semantic-operation-body task-brief-body" data-semantic-operation="${esc(JSON.stringify({ kind: 'task', task_id: taskId, sentLength: message.length }))}">${bodyHtml}</div></div>`
       : bodyHtml ? `<div class="lc-message">${bodyHtml}</div>` : ''

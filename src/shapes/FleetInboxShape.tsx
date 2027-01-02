@@ -55,7 +55,7 @@ import { esc, timeShort } from '../fleet/chat-render.mjs'
 import { fleetDurable } from '../fleet/fleet-data.mjs'
 import { answerChoiceTask, dismissChoiceTask, markAllUnreadRead } from '../fleet-data-adapter'
 // @ts-ignore — vanilla JS module
-import { highlightSyntax, langFromFilePath, loadPanelState, savePanelState } from '../fleet/utils.mjs'
+import { copySourceTemplate, decodeMarkdownInput, highlightSyntax, langFromFilePath, loadPanelState, savePanelState } from '../fleet/utils.mjs'
 // @ts-ignore — vanilla JS module
 import { getHumanId } from '../fleet/fleet-data.mjs'
 import { FleetHudRenderGate, useIsInViewport } from './useIsInViewport'
@@ -71,9 +71,6 @@ import './fleet-inbox.css'
 
 const DEFAULT_W = 360
 const DEFAULT_H = 560
-function copySourceTemplate(text: string): string {
-  return `<template class="code-block-copy-source">${esc(text)}</template>`
-}
 
 // --- Markdown renderer (same shape as FleetSearchShape's) ---
 const md = new MarkdownIt({ html: true, breaks: true, linkify: true })
@@ -87,8 +84,7 @@ md.renderer.rules.fence = (tokens: any[], idx: number) => {
 }
 
 function inboxRenderMarkdown(escapedHtml: string): string {
-  let text = escapedHtml
-    .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"')
+  let text: string = decodeMarkdownInput(escapedHtml)
   text = text.replace(/<(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)[^>]*>[\s\S]*?<\/(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)>/g, '')
   const macros = getActiveMacros()
   text = text.replace(/\$\$([\s\S]*?)\$\$/g, (_, tex: string) => {

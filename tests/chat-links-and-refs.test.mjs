@@ -13,6 +13,7 @@ import { normalizeChatDisplayMathDelimiters } from '../shared/chat-math-normaliz
 import { renderChatMath, replaceChatMath } from '../shared/chat-math-render.mjs'
 import { rewriteBareLocalPaths } from '../shared/chat-local-link-safety.mjs'
 import { attachmentTokenHtml, renderChatLine, esc, timeShort } from '../src/fleet/chat-render.mjs'
+import { foldsPast } from '../shared/chat-fold.mjs'
 import { groupFleetSearchResults } from '../shared/fleet-search-query.mjs'
 import { autoDereferenceChatHtml, documentPreviewTarget, loadDocumentLinkPreview, slidePreviewTarget } from '../src/fleet/reference-preview.mjs'
 import { renderActivityGroup } from '../src/fleet/activity-render.mjs'
@@ -494,6 +495,27 @@ function searchMarkdownHarness(html) {
   } }
 }
 
+test('task and chat copy sources retain quotes, literal entities, indentation and repeated spaces', () => {
+  const { ctx, renderChatMarkdown } = renderedSearchHarness([])
+  const base = { from: 'fleet:helper', to: ['fleet:reader'], timestamp: '2026-01-01T12:00:00Z' }
+  const notice = { ...base, _evType: 'delegate', text: 'Check the command' }
+  for (const command of ['printf "%s" "red  blue"', '  echo "&lt; &gt; &quot;"\n  echo "a  b" > file', 'echo "beekeeper"']) {
+    const body = '```sh\n' + command + '\n```'
+    for (const message of [
+      { ...base, text: body },
+      { ...notice, _message: body },
+      { ...notice, _taskId: 'task-id' },
+      { ...notice, text: notice.text + '\n\n' + body },
+    ]) {
+      const html = renderChatLine(message, {
+        ...ctx, getTasks: () => [{ id: 'task-id', message: body }], renderMarkdown: renderChatMarkdown,
+      })
+      const doc = JSDOM.fragment(autoDereferenceChatHtml(html, { agents: [{ id: 'fleet:helper', friendly_name: 'beekeeper' }] }))
+      assert.equal(doc.querySelector('template.code-block-copy-source')?.content.textContent, command)
+    }
+  }
+})
+
 // Render the actual Search result component, its Markdown function and Chat's
 // document-link decorator. Only canvas/transport boundaries are replaced.
 function renderedSearchHarness(results) {
@@ -502,12 +524,13 @@ function renderedSearchHarness(results) {
   const utilityAst = ts.createSourceFile('utils.mjs', utilitySource, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   const utilityBody = utilityAst.statements.filter(node => !ts.isImportDeclaration(node)).map(node => node.getText(utilityAst)).join('\n')
   const utility = {}
-  runInNewContext(compile(utilityBody), { exports: utility, URL, window: h.dom.window, parseDocPlace,
+  runInNewContext(compile(utilityBody), { exports: utility, URL, window: h.dom.window, parseDocPlace, foldsPast,
     _markedFallback: marked, getActiveMacros: () => ({}), normalizeChatDisplayMathDelimiters, renderChatMath, replaceChatMath, rewriteBareLocalPaths,
     isTldaUrl: href => new URL(href, h.dom.window.location.href).origin === h.dom.window.location.origin,
   })
   const renderMarkdown = evaluateFunction('FleetSearchShape.tsx', 'searchRenderMarkdown', {
     md: new MarkdownIt({ html: true, breaks: true, linkify: true }), getActiveMacros: () => ({}), esc,
+    decodeMarkdownInput: utility.decodeMarkdownInput,
   })
   const renderChatMarkdown = evaluateFunction('FleetChatShape.tsx', 'tldaRenderMarkdown', { esc, renderMarkdownUtil: utility.renderMarkdown })
   const ctx = { agentLabel: id => id, getNickClass: () => '', getAgentColor: () => '',
