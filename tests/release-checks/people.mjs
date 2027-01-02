@@ -165,6 +165,7 @@ export async function openPeople({ origin, appDir, dir }) {
       return id
     },
     appendTask: (task_id, message) => helperLine.ask('task-append', { from: HELPER.id, task_id, message }),
+    taskOwner: async task_id => (await helperLine.ask('task-by-id', { task_id })).task?.agent,
     /** What the agent writes in its own terminal, between tool calls. */
     helperWrites: text => activity({ tool: '_text', arg: text }),
     helperStatus: activity => daemon.socket.send(JSON.stringify({

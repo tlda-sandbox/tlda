@@ -1438,7 +1438,7 @@ export function useChatMessageLinks(
       return
     }
   }, [followChatLink])
-  return { followChatLink, handleDocLinkClick, openRecord: openTask }
+  return { followChatLink, handleDocLinkClick }
 }
 
 export function useChatMessagePresses(chatLogEl: HTMLDivElement | null, handleDocLinkClick: (e: MouseEvent) => void) {

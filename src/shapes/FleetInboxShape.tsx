@@ -1128,13 +1128,21 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenAgent }: 
   const macros = useProjectPreambleMacros(doc?.projectName)
   const { startDrag, grabbing } = usePillDrag()
   const links = useMemo(() => ({ openAgent: onOpenAgent }), [onOpenAgent])
-  const { handleDocLinkClick, openRecord } = useChatMessageLinks(inboxId, targetRef, links)
+  const { handleDocLinkClick } = useChatMessageLinks(inboxId, targetRef, links)
   const parts = useMemo(() => taskMessages(task.message || task.description, task.delegatedBy, task.delegatedAt),
     [task.message, task.description, task.delegatedBy, task.delegatedAt])
   useWheelScroll(targetRef, 'pre, .katex-display')
+  const openMessage = useCallback((reference: string) => {
+    window.open('/?message=' + encodeURIComponent(reference), '_blank', 'noopener')
+  }, [])
   const press = (e: React.PointerEvent) => {
     const target = e.target as HTMLElement
     e.stopPropagation()
+    const record = chatRecordReference(target)
+    if (record?.pillType === 'msg' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
+      startDrag(e, 'msg', record.value, record.element.innerText, '#8888a0', () => openMessage(record.value))
+      return
+    }
     const name = target.closest<HTMLElement>('.agent-nick[data-agent-id]')
     const id = name?.dataset.agentId
     if (!name || !id) return
@@ -1144,14 +1152,14 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenAgent }: 
   const [taskLogEl, setTaskLogEl] = useState<HTMLDivElement | null>(null)
   const click = useCallback((e: MouseEvent) => {
     const target = e.target as HTMLElement
-    // A pointer tap on a name was already handled by the drag gesture.
+    // A pointer tap on a draggable reference is handled by its drag gesture.
     if ((e.type === 'pointerup' || e.detail) && target.closest('.agent-nick')) return
     const record = chatRecordReference(target)
     if (record && record.pillType === 'msg' && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey) {
       e.preventDefault()
-      openRecord(record.value, record.element)
+      if (e.type === 'click' && !e.detail) openMessage(record.value)
     } else handleDocLinkClick(e)
-  }, [handleDocLinkClick, openRecord])
+  }, [handleDocLinkClick, openMessage])
   useChatMessagePresses(taskLogEl, click)
 
   useEffect(() => {

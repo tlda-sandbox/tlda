@@ -718,7 +718,11 @@ body.power-light-mode :is(.fleet-inbox-sort-btn.active, .fleet-inbox-filter-btn.
   -webkit-user-select: none !important;
   user-select: none !important;
 }
-.fleet-inbox-task-ledger .agent-nick {
+/* touch-action is ignored on inline text. Give only the draggable words
+   their own boxes so the browser keeps sending pointer moves after a hold. */
+.fleet-inbox-task-ledger.fleet-chat-shape :is(.agent-nick, .ref-chip[data-canonical-event-ref]) {
+  display: inline-block;
+  max-width: 100%;
   cursor: grab;
   touch-action: none;
 }
