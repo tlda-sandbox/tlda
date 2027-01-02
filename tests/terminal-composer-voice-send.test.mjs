@@ -44,7 +44,7 @@ test('terminal voice target uses the same submission boundary as Enter', () => {
   // Voice registers the field with the ref-backed submitCurrent, so saying
   // "send" runs the same boundary as Enter; terminal kind marks the HUD glyph.
   assert.match(field, /setVoiceTarget\(e\.currentTarget, voiceTargetRef\.current\)/)
-  assert.match(field, /submitCurrent\(submittedText\) \{ return submitCurrentRef\.current\(submittedText\) \}/)
+  assert.match(field, /submitCurrent\(submittedText, extraDictation\) \{ return submitCurrentRef\.current\(submittedText, undefined, extraDictation\) \}/)
   assert.match(field, /getTargetKind = \(\) => 'terminal'/)
   assert.doesNotMatch(field, /sendVoice/)
 })
