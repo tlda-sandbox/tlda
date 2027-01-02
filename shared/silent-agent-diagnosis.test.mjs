@@ -3,7 +3,7 @@
 // `machine unreachable`), stood-down skipping, and daemon prompt detection.
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { detectPrompt } from '../daemon/prompt-plan.mjs'
+import { detectPrompt } from '../daemon/prompt-monitor.mjs'
 import {
   classifyPaneBlockReason,
   diagnoseSilentAgent,
