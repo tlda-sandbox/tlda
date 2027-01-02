@@ -363,7 +363,7 @@ export class FleetAgentsShapeUtil extends BaseBoxShapeUtil<any> {
 interface DragState {
   pointerId: number
   pillId: string | null
-  pillType: 'agent' | 'label' | 'team'
+  pillType: FleetPillDropData['pillType'] | 'msg'
   value: string
   displayName: string
   color: string
@@ -536,7 +536,7 @@ export function usePillDrag() {
 
   const startDrag = useCallback((
     e: React.PointerEvent,
-    pillType: 'agent' | 'label' | 'team',
+    pillType: DragState['pillType'],
     value: string,
     displayName: string,
     color: string,

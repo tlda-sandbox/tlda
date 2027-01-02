@@ -12,7 +12,8 @@ import { texRanges } from '../core/tex.mjs'
 import { classroomImageAttributes } from '../core/image-width.mjs'
 import { createCell, engineName, scrollWindow } from './cell.mjs'
 import { element, icon, iconButton } from './icons.mjs'
-import { buildHandIn } from './hand-in.mjs'
+import { buildHandIn, HAND_IN_STYLE } from './hand-in.mjs'
+import { answersHere, answersIn } from './review.mjs'
 import { createLibrary } from './library.mjs'
 import { createRenderer, loadKatex, readInlineValues } from './render.mjs'
 import { attachPage, findPageBody, markWide } from './page.mjs'
@@ -20,14 +21,18 @@ import { classroomNotebookR } from './notebook-r.mjs'
 import { openClassroomRunCache } from './server-draft.mjs'
 import { waveformFile } from './waveform.mjs'
 import { NOTEBOOK_STYLES } from './styles.mjs'
-import { joinCanvas, onCanvas, scrollPage } from './canvas.mjs'
+import { joinCanvas, onCanvas, pageIsMoving, scrollPage } from './canvas.mjs'
 import { copyButton } from './copy.mjs'
+import { findWords, wordKeys } from '../core/drawing-words.mjs'
+import { readWords, touches } from './ink-words.mjs'
+import { firstDrawingPath, isDrawing, placeDrawings, placedDrawings } from '../core/drawings.mjs'
 import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
 
 const CONTROLS = 'a, button, input, select, textarea, summary, label, audio, video, iframe, canvas, [role="button"], [role="tab"], '
   + '[contenteditable="true"], dt, .nb-ui, .cm-editor, .html-widget, .observablehq, .code-annotation-anchor, .nb-note, .pagedtable-wrapper'
 
+const NO_PICTURE_YET = 'data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%221%22 height=%221%22/%3E'
 const VIM_KEY = 'tlda-classroom-notebook-vim'
 const HIDDEN_KEY = 'tlda-notebook-show-hidden'
 const readFlag = key => { try { return localStorage.getItem(key) === 'true' } catch { return false } }
@@ -117,7 +122,7 @@ export async function mountNotebook({
     status.value = endStatus.textContent = message
     retry.hidden = !failed
     for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
-  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text), onPosted })
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive) inkArrived(text); if (receive && review && !review.sent) void openReview() }, onPosted })
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
@@ -127,7 +132,7 @@ export async function mountNotebook({
   const renderer = createRenderer({
     body, html: !lockedByDefault, katex: window.katex || null,
     macros: () => window.__tldaKatexMacros || {},
-    resolveImage: path => library?.find(path)?.url || null,
+    resolveImage: path => /-drawing-new\.svg$/.test(path) ? NO_PICTURE_YET : library?.find(path)?.url || null,
   })
 
   // ---- Pieces: each block of the source and what stands for it on the page.
@@ -138,14 +143,19 @@ export async function mountNotebook({
   const retired = new Map()
   let active = null
   let last = null
-  let handInPressed = false
-  const handInButtons = [], handInReceipts = []
+  let handInPressed = false, handingIn = false
+  const handInButtons = [], handInReceipts = [], reviewButtons = []
+  let review = null
+  // Which look at the hand-in is the newest: one that took longer does not take its place.
+  let looks = 0
   let library = null
   let vimOn = readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
   let editorModule = null
   const vimButtons = []
 
+  /** On the canvas an answer's strokes are written on the canvas itself, and not as text. */
+  const isInk = block => onCanvas && block?.kind !== 'cell' && typeof block?.raw === 'string' && isDrawing(block.raw)
   const scopeOf = block => {
     for (const [div, container] of containers) {
       if (container.answer && block.start >= div.start && block.end <= div.end) return container.answer
@@ -303,11 +313,14 @@ export async function mountNotebook({
     connectNotes()
     for (const [block, entry] of containers) {
       if (!entry.answer) continue
-      const visible = block.children.some(child => { const node = nodeOf(child); return node && !pieces.get(child)?.hidden })
+      const visible = block.children.some(child => { const node = nodeOf(child); return node && !pieces.get(child)?.hidden && !isInk(child) })
       entry.empty.hidden = visible || active?.home === entry.body
-      if (!entry.empty.isConnected) entry.body.append(entry.empty)
+      // Words go above the strokes, which keep to their own place.
+      const ink = nodeOf(block.children.find(isInk))
+      if (ink ? entry.empty.nextElementSibling !== ink : !entry.empty.isConnected) ink ? ink.before(entry.empty) : entry.body.append(entry.empty)
     }
     undoButton.disabled = !doc.canUndo
+    window.tldaNotebook?.drawing?.onLayout?.()
   }
 
   // ---- Chunk controls.
@@ -507,7 +520,7 @@ export async function mountNotebook({
   if (typeof adapter.handIn === 'function') {
     const receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
     const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn() }, 'Hand in')
-    tools.append(button)
+    tools.append(reviewButton(), button)
     bar.append(receipt)
     handInButtons.push(button)
     handInReceipts.push(receipt)
@@ -852,7 +865,7 @@ export async function mountNotebook({
     const seen = new Map([[handInButtons[0], false]])
     if (lastAnswer) {
       const button = element('button', press, 'Hand in'), receipt = element('span', { className: 'nb-status nb-receipt', role: 'status' })
-      lastAnswer.after(element('div', { className: 'nb-bar nb-ui nb-end-bar' }, endStatus, element('div', { className: 'nb-bar-tools' }, button), receipt))
+      lastAnswer.after(element('div', { className: 'nb-bar nb-ui nb-end-bar' }, endStatus, element('div', { className: 'nb-bar-tools' }, reviewButton(), button), receipt))
       handInButtons.push(button)
       handInReceipts.push(receipt)
       seen.set(button, false)
@@ -883,10 +896,24 @@ export async function mountNotebook({
     }
   }
 
-  /** Each answer as it reads, with the results of the code as it is now. */
-  async function readAnswers(source) {
+  /** Each answer as the homework came, and the code in all of it, without what the website adds or blank lines. */
+  const bare = text => text.split('\n').filter(line => line.trim() && !/^\s*#\|\s*(?:label:\s*cell-|autorun:)/.test(line)).map(line => line.trim()).join('\n')
+  let came = null
+  function asItCame() {
+    if (came) return came
+    const source = draft.metadata?.handedOut, blocks = source ? [...walkBlocks(parseBlocks((lockedByDefault ? stripClassroomAnswerPlaceholders(source) : source).replaceAll('\r\n', '\n')).children)] : []
+    return came = { answers: new Map(blocks.filter(({ kind, id }) => kind === 'div' && id).map(box => [box.id, bare(box.children.map(({ raw }) => raw).join('\n'))])),
+      code: new Set(blocks.filter(({ kind }) => kind === 'cell').map(({ code }) => bare(code))) }
+  }
+
+  /** The homework as it goes in, with the handwriting the class server does not have yet. */
+  const withLate = (source, late) => placeDrawings(source.replaceAll('\r\n', '\n'), new Map([...late].map(([id, made]) => [id, made && made.path])))
+
+  /** Each answer as it reads, with the results of the code as it is now. `undrawn` have strokes that are in no picture. */
+  async function readAnswers(source, undrawn = []) {
     const found = new Map()
-    let unrun = 0, empty = 0, twice = 0
+    const given = asItCame(), ran = new Set()
+    const unrun = new Set(), empty = new Set(), twice = new Set()
     const footnotes = []
     async function draw(children, scope) {
       const nodes = []
@@ -894,9 +921,10 @@ export async function mountNotebook({
         if (block.kind === 'cell') {
           nodes.push(renderer.draw(block))
           const saved = await lastRun(scope, block.label || runKeyOf(block.code), block.code)
-          if (saved?.source === block.code) nodes.push(...drawResults(scope, saved.results, { buttons: false }))
+          if (saved?.source === block.code) { ran.add(scope); nodes.push(...drawResults(scope, saved.results, { buttons: false })) }
           else if (block.code.trim()) {
-            unrun++
+            // What came with the homework is not the student's to have run.
+            if (!given.code.has(bare(block.code))) unrun.add(scope)
             nodes.push(element('p', { className: 'tlda-hand-in-note' }, 'This code was not run on the website before it was handed in.'))
           }
         } else if (block.kind === 'footnote') {
@@ -913,52 +941,170 @@ export async function mountNotebook({
       if (!box) throw new Error(`The homework has no answer box for ${id}. Reload the page and try again.`)
       const answer = element('div', {}, ...await draw(box.children, id))
       for (const { number, text } of footnotes.splice(0)) answer.append(element('p', { innerHTML: `<sup>${number}</sup> ${renderer.inline(text.replace(/\s*\n\s*/g, ' '))}` }))
-      if (!box.children.length) empty++
-      if (box.raw.includes('**This answer was changed in two places.')) twice++
+      const written = bare(box.children.map(({ raw }) => raw).join('\n'))
+      if (!written || (written === given.answers.get(box.id) && !ran.has(id))) empty.add(id)
+      if (box.raw.includes('**This answer was changed in two places.')) twice.add(id)
       found.set(id, answer)
     }
-    const look = []
-    if (empty) look.push(`${empty} of the ${questions.length} questions ${empty === 1 ? 'has' : 'have'} no answer yet.`)
-    if (twice) look.push(`${twice} ${twice === 1 ? 'answer still holds' : 'answers still hold'} two versions. Keep the one you want and delete the other.`)
-    if (unrun) look.push(unrun === 1 ? 'One piece of code has not been run on this device, so its result will be missing. Run it first if you want it shown.'
-      : `${unrun} pieces of code have not been run on this device, so their results will be missing. Run them first if you want them shown.`)
+    const look = [
+      [empty, 'without an answer'],
+      [unrun, 'not run'],
+      [twice, 'with two versions'],
+      [new Set(undrawn), 'with handwriting left out'],
+    ].filter(([ids]) => ids.size).map(([ids, words]) => ({ words, ids: [...ids] }))
     return { answers: found, look }
   }
 
-  function askFirst(look) {
-    if (!look.length) return Promise.resolve(true)
+  // ---- Review: the page with what goes in where the answers are written.
+  function reviewButton() {
+    const button = element('button', { type: 'button', className: 'nb-button nb-text-button nb-review', onclick: () => void openReview() }, 'Review')
+    reviewButtons.push(button)
+    return button
+  }
+  /** How far down the screen a question begins. */
+  const topOf = id => {
+    const { question, entry } = questions.find(other => other.id === id) || { entry: { element: body } }
+    return (question || entry.element).getBoundingClientRect().top - visiblePart().top
+  }
+
+  const titleOf = ({ question } = {}) => (question?.querySelector('.theorem-title') || question?.querySelector('.callout-title-container'))?.textContent.trim() || ''
+  /** What a question is called in the homework, by its number where it has one. */
+  function numberOf(id) {
+    const index = questions.findIndex(other => other.id === id)
+    const title = titleOf(questions[index])
+    return /\d+(?:\.\d+)*[a-z]?$/.exec(title)?.[0] || title || `question ${index + 1}`
+  }
+  /** The exercise the reader is at. */
+  const reading = () => { const { top } = visiblePart(); return (questions.find(({ entry }) => entry.element.getBoundingClientRect().bottom > top + 60) || questions.at(-1))?.id }
+  /** Change something above what is being looked at, and leave that where it is. */
+  function still(change) {
+    if (!review) return change()
+    const here = reading(), top = topOf(here)
+    change()
+    scrollPage(topOf(here) - top)
+  }
+
+  /** Show `view` in place of the answers as they are written, with the reader at the same exercise. */
+  function showReview(view, look) {
+    const here = reading(), top = topOf(here)
+    const old = review?.urls || []
+    if (!review) {
+      close()
+      library.close()
+      const own = { doc: host.ownerDocument }
+      const title = element('span', { ...own, className: 'nb-status nb-receipt', role: 'status' }, 'What you’ll hand in')
+      const press = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button nb-hand-in', onclick: () => void handIn(), disabled: handingIn }, 'Hand in')
+      const back = element('button', { ...own, type: 'button', className: 'nb-button nb-text-button', onclick: closeReview }, 'Back')
+      const notes = element('details', { ...own, className: 'nb-review-notes' })
+      review = { here, top, title, press, notes, urls: [], bar: element('div', { ...own, className: 'nb-ui nb-review-bar' }, back, title, press, notes) }
+      const link = body.querySelector('.callout-exercise a[href], p a[href]')
+      if (link) review.bar.style.setProperty('--nb-link', getComputedStyle(link).color)
+      host.append(review.bar)
+      handInButtons.push(press)
+      handInReceipts.push(title)
+      // A page that gets shorter would not stay where it is.
+      if (!onCanvas) document.body.style.minHeight = `${document.documentElement.scrollHeight}px`
+      for (const place of new Set([document.documentElement, host])) place.classList.add('nb-reviewing')
+      if (!document.getElementById('nb-hand-in-style')) document.head.append(element('style', { id: 'nb-hand-in-style' }, HAND_IN_STYLE))
+      drawing.review?.(true)
+    }
+    for (const { id, entry } of questions) {
+      entry.body.querySelectorAll(':scope > .nb-reviewed').forEach(node => node.remove())
+      const answer = view.answers.get(id)
+      if (!answer.textContent.trim() && !answer.querySelector('img, embed, svg, video, audio, iframe')) answer.append(element('p', { className: 'nb-no-answer' }, 'No answer'))
+      entry.body.append(answer)
+    }
     const own = { doc: host.ownerDocument }
-    const choice = (label, value) => element('button', { ...own, value, className: 'nb-button nb-text-button' }, label)
-    const dialog = element('dialog', { ...own, className: 'nb-ui nb-dialog' },
-      element('p', own, 'Before you hand in:'),
-      element('ul', own, ...look.map(line => element('li', own, line))),
-      element('form', { ...own, method: 'dialog' }, choice('Go back', ''), choice('Hand in anyway', 'yes')))
-    host.append(dialog)
-    return new Promise(resolve => {
-      dialog.addEventListener('close', () => { dialog.remove(); resolve(dialog.returnValue === 'yes') }, { once: true })
-      dialog.showModal()
-    })
+    // A phone has room for the counts, and has the numbers at a tap.
+    const small = screenWindow.innerWidth <= 600, go = id => event => {
+      event.preventDefault()
+      if (small) review.notes.open = false
+      scrollPage(topOf(id) - (review.bar.offsetHeight + 12) / drawnAt())
+    }
+    review.notes.hidden = !look.length
+    review.notes.open = !small
+    review.notes.replaceChildren(element('summary', own, look.map(({ words, ids }) => `${ids.length} ${words}`).join(' · ')),
+      ...look.map(({ words, ids }) => element('p', own, `${ids.length} ${words}: `, ...ids.flatMap((id, at) => [...(at ? [', '] : []), element('a', { ...own, href: `#${id}`, onclick: go(id) }, numberOf(id))]))))
+    review.urls = view.urls
+    old.forEach(url => view.urls.includes(url) || URL.revokeObjectURL(url))
+    scrollPage(topOf(here) - top)
+  }
+
+  function closeReview() {
+    if (!review) return
+    looks++
+    const { here, top, title, press, bar: reviewBar, urls } = review
+    review = null
+    handInButtons.splice(handInButtons.indexOf(press), 1)
+    handInReceipts.splice(handInReceipts.indexOf(title), 1)
+    reviewBar.remove()
+    for (const place of new Set([document.documentElement, host])) place.classList.remove('nb-reviewing')
+    body.querySelectorAll('.nb-reviewed').forEach(node => node.remove())
+    urls.forEach(url => URL.revokeObjectURL(url))
+    drawing.review?.(false)
+    scrollPage(topOf(here) - top)
+    document.body.style.minHeight = ''
+  }
+  // There is nothing to write on in what goes in.
+  for (const type of ['mousedown', 'click', 'dblclick', 'keydown', 'paste', 'drop']) {
+    window.addEventListener(type, event => {
+      if (review && event.target.closest?.('.nb-answer, .nb-cell') && !event.target.closest('a[href]')) event.stopImmediatePropagation()
+    }, true)
+  }
+
+  async function openReview() {
+    const mine = ++looks
+    for (const button of reviewButtons) button.disabled = true
+    try {
+      close()
+      const ids = questions.map(({ id }) => id)
+      let view, look, words = 'What you’ll hand in'
+      try {
+        await draft.settle()
+        const { late, failed } = await lateDrawings(), { revision } = draft
+        const { answers: found, look: seen } = await readAnswers(withLate(draft.document, late), failed)
+        view = answersIn(await buildHandIn({ answers: found, own: await adapter.ownFiles(revision), late, answersOnly: true }), ids)
+        look = seen
+      } catch (error) {
+        // Out of reach of the class server it is what this device has, and says where that is.
+        console.warn(`The review is from this device: ${error.message}`)
+        const made = [...drawing.drawn?.() || []], drawn = made.filter(([, { path }]) => path)
+        const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map([...[...drawing.changed].map(id => [id, null]), ...made.map(([id, { path }]) => [id, path])].filter(([, path]) => path !== undefined)))
+        const read = await readAnswers(source, made.filter(([, { error }]) => error).map(([id]) => id))
+        look = read.look
+        view = answersHere(read.answers, new Map(drawn.map(([, { path, svg }]) => [path, svg])))
+        words = `What you’ll hand in. Saved on this ${onPhone() ? 'phone' : 'device'}.`
+      }
+      // Somebody went back to work, handed in, or looked again while this was read.
+      if (mine !== looks) { view.urls.forEach(url => URL.revokeObjectURL(url)); return }
+      showReview(view, look)
+      review.title.textContent = words
+      review.press.textContent = 'Hand in'
+      review.sent = false
+    } finally { for (const button of reviewButtons) button.disabled = false }
   }
 
   async function handIn() {
+    // One at a time, whichever button it is.
+    if (handingIn) return
+    handingIn = true
     const buttons = handInButtons, receipts = handInReceipts
     handInPressed = true
     const busy = is => buttons.forEach(button => { button.disabled = is })
     busy(true)
-    const before = receipts.map(receipt => [...receipt.childNodes])
-    const say = text => receipts.forEach(receipt => { receipt.textContent = text })
+    const say = text => still(() => receipts.forEach(receipt => { receipt.textContent = text }))
     let built = null, lost = false
     try {
       close()
       say('Saving…')
       await draft.settle()
+      const { late, failed } = await lateDrawings()
       const { revision } = draft
-      const { answers: found, look } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
-      if (!await askFirst(look)) { receipts.forEach((receipt, at) => receipt.replaceChildren(...before[at])); return }
+      const { answers: found, look } = await readAnswers(withLate(draft.document, late), failed)
       say('Handing in…')
       // Refused if anything was typed since, here or on another device.
       const own = await adapter.ownFiles(revision)
-      built = { ...await buildHandIn({ answers: found, own }), press: [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('') }
+      built = { ...await buildHandIn({ answers: found, own, late }), press: [...crypto.getRandomValues(new Uint8Array(16))].map(byte => byte.toString(16).padStart(2, '0')).join('') }
       let sent
       try { sent = await adapter.handIn(built) }
       catch (error) {
@@ -967,13 +1113,23 @@ export async function mountNotebook({
         lost = true
         sent = await adapter.handIn(built)
       }
-      showReceipt(receipts, sent)
+      // What went in is there to see, in the same place.
+      looks++
+      // It is in, whether or not it can be shown.
+      try { showReview(answersIn(built, questions.map(({ id }) => id)), look) }
+      catch (error) { console.error('What was handed in could not be shown here.', error); closeReview() }
+      still(() => showReceipt(receipts, sent))
+      if (!review) return
+      const at = new Date(sent.submittedAt), today = at.toDateString() === new Date().toDateString()
+      review.sent = true
+      review.title.textContent = `Handed in ${at.toLocaleString([], { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' })}`
+      review.press.textContent = 'Hand in again'
     } catch (error) {
       say(built && (lost || !error.refused)
         ? 'The class server did not answer, so this may not have been handed in. Your work is saved. Press Hand in again when you are online.'
         : error.unreachable ? 'Not handed in. The class server isn’t answering. Your work is saved; press Hand in again when it’s back.'
           : `Not handed in. ${error.message}`)
-    } finally { busy(false) }
+    } finally { handingIn = false; busy(false) }
   }
 
   // ---- Opening and closing pieces.
@@ -1055,7 +1211,9 @@ export async function mountNotebook({
     const preview = element('div', { className: 'nb-tex-preview nb-blank', 'aria-hidden': 'true' })
     const foot = spareLine(preview)
     foot.style.setProperty('--nb-tall', `${Math.max(0, ...[...model?.querySelectorAll('.katex-display, .katex') || []].map(node => node.offsetHeight + 4))}px`)
+    const entry = [...containers.values()].find(({ body: inside }) => inside === home)
     if (after) after.after(holder)
+    else if (entry?.answer && inkIn(entry.answer) && onCanvas) inkIn(entry.answer).closest('.nb-piece').before(holder)
     else home.append(holder)
     holder.append(foot)
     if (piece) piece.element.classList.add('nb-away')
@@ -1102,15 +1260,20 @@ export async function mountNotebook({
     reveal(box.top, box.bottom, options)
   }
   // The canvas does not know about the caret, so what is being typed keeps
-  // itself on screen. The canvas moves a moment after it is asked to, so the
-  // next look waits for that.
+  // itself on screen. The canvas moves a moment after it is asked to, and not
+  // while somebody types very fast, so the next look waits for that: asked twice
+  // it would move twice. Where it could not move yet, as when it does not know
+  // how long the page has become, it is asked again.
   let looking = false
   let lookAgain = false
+  let wroteAt = -Infinity
   function showCaret() {
     if (!onCanvas || !active) return
+    wroteAt = performance.now()
     lookAgain = true
     if (looking) return
     looking = true
+    let tries = 0
     const placed = () => window.frameElement.getBoundingClientRect().top
     const look = () => {
       lookAgain = false
@@ -1123,8 +1286,10 @@ export async function mountNotebook({
       const asked = at && reveal(at.top, foot && foot - at.top < (seen.bottom - seen.top) * 0.6 ? Math.max(foot, at.bottom) : at.bottom)
       const since = performance.now()
       const wait = () => {
-        if (asked && placed() === before && performance.now() - since < 2000) requestAnimationFrame(wait)
-        else if (lookAgain || asked) requestAnimationFrame(look)
+        if (!asked) { if (lookAgain) requestAnimationFrame(look); else looking = false; return }
+        if (placed() !== before) { tries = 0; requestAnimationFrame(look) }
+        else if (pageIsMoving()) setTimeout(wait, performance.now() - since < 500 ? 16 : 100)
+        else if (tries++ < 20) setTimeout(look, 100)
         else looking = false
       }
       requestAnimationFrame(wait)
@@ -1132,6 +1297,10 @@ export async function mountNotebook({
     requestAnimationFrame(look)
   }
   if (onCanvas) {
+    // Until the canvas has made room for new lines, the browser scrolls inside
+    // this frame to show them. Once it has, the caret is where it belongs, and
+    // that can be off the screen.
+    window.addEventListener('resize', () => { if (performance.now() - wroteAt < 3000) { const at = wroteAt; showCaret(); wroteAt = at } })
     screenWindow.visualViewport?.addEventListener('resize', showCaret)
     window.addEventListener('pagehide', () => screenWindow.visualViewport?.removeEventListener('resize', showCaret), { once: true })
   }
@@ -1182,7 +1351,7 @@ export async function mountNotebook({
     else void editor().then(go)
   }
 
-  const editable = () => doc.all().map(block => pieces.get(block)).filter(piece => piece && !piece.locked && (!piece.hidden || showHidden))
+  const editable = () => doc.all().map(block => pieces.get(block)).filter(piece => piece && !piece.locked && !isInk(piece.block) && (!piece.hidden || showHidden))
   function step(direction, { wrap = true } = {}) {
     const from = active
     const list = editable()
@@ -1299,10 +1468,188 @@ export async function mountNotebook({
     const added = doc.all().find(other => pieces.has(other) && other.start >= at)
     if (added) last = pieces.get(added)
     const index = questions.findIndex(({ id }) => id === scope)
-    const title = questions[index]?.question?.querySelector('.callout-title-container')?.textContent.trim()
+    const title = titleOf(questions[index])
     const where = index < 0 ? `${name} is on the page.` : `${name} is in your answer to ${title || `question ${index + 1}`}.`
     if (there) notices.say(where)
     else notices.tell(where)
+  }
+
+  // ---- Handwriting. The canvas around the page has the strokes, and asks here
+  // which answer they are in and where that is; here they have a place of their
+  // own among the words, which the picture of them fills wherever the page is read.
+  const rooms = element('style')
+  document.head.append(rooms)
+  const answerAt = (x, y) => {
+    const under = document.elementFromPoint(x, y)
+    return under && [...containers.values()].find(({ answer, element: box }) => answer && box.contains(under)) || null
+  }
+  const inkIn = id => [...containers.values()].find(({ answer }) => answer === id)?.element.querySelector('.nb-image > img[data-nb-image*="-drawing-"]')
+  /** The answer a point is beside: between the top of its question and its own end, or nearest to that. */
+  function nearestAnswer(y) {
+    const away = ({ question, entry }) => Math.max((question || entry.element).getBoundingClientRect().top - y, y - entry.element.getBoundingClientRect().bottom, 0)
+    return questions.reduce((best, next) => away(next) < away(best) ? next : best).id
+  }
+  /** Take in a change the strokes make to the text, around whatever is being typed. */
+  function takeIn(paths) {
+    const now = currentText().replaceAll('\r\n', '\n'), next = placeDrawings(now, paths)
+    if (next === now) return
+    if (active) receive(next)
+    else {
+      const old = doc.blocks
+      if (doc.set(next, { undoable: false })) reconcile(old, doc.blocks, body)
+    }
+    draft.update(currentText())
+    refresh()
+  }
+  /** An answer's paragraphs and plots as they stand on the page, without its code and its ink. */
+  function paragraphs(id) {
+    const [box] = [...containers].find(([, { answer }]) => answer === id) || []
+    let waiting = false
+    const found = (box?.children || []).filter(child => !isInk(child) && !pieces.get(child)?.hidden).flatMap(block => {
+      const node = nodeOf(block)
+      if (!node?.isConnected) return []
+      if (block.kind !== 'cell') return [{ said: block.raw, node }]
+      const plots = [...node.querySelectorAll('.nb-result-plot')]
+      waiting ||= !plots.length
+      return plots.map((plot, index) => ({ said: `${block.code}\nplot ${index}`, node: plot }))
+    })
+    return { nodes: found.map(({ node }) => node), keys: wordKeys(found.map(({ said }) => said)), waiting }
+  }
+  const pinned = new Set(), inPicture = new Map()
+  const drawing = {
+    /** Set by the canvas: each answer's strokes as a picture, as they are now, and what to do when the page has moved about. */
+    drawn: null,
+    /** And the answers whose strokes changed on this device, until the class server has them that way. */
+    changed: new Set(),
+    onLayout: null,
+    /** Set by the canvas too: take the ink and the pens away while what goes in is looked at, and bring them back. */
+    review: null,
+    answerAt: (x, y) => answerAt(x, y)?.answer || null,
+    /** Show which answer something held over the page would go into, if any. */
+    over(id = null) { for (const { answer, element: box } of containers.values()) box.classList.toggle('nb-drop', Boolean(answer) && answer === id) },
+    /** Where an answer's strokes are laid out from; with `make`, an answer without any gets a place for them. */
+    place(id, make = false) {
+      if (make && !inkIn(id)) takeIn(new Map([[id, firstDrawingPath(id)]]))
+      const box = inkIn(id)?.parentElement.getBoundingClientRect()
+      return box ? { x: box.left, y: box.top } : null
+    },
+    /** The typed words that ink at `box` is on, if any, for a stroke from `start` to carry with it. */
+    words(id, box, start, scale) {
+      if (active) close()
+      const { nodes, keys } = paragraphs(id)
+      const on = nodes.flatMap((node, index) => touches(box, node) ? [index] : [])
+      if (!on.length) return null
+      const [first, end] = [on[0], on.at(-1) + 1], corner = nodes[first].getBoundingClientRect()
+      return { key: keys[first], n: first, all: keys, x: (start.x - corner.left) * scale, y: (start.y - corner.top) * scale,
+        at: Date.now(), words: readWords(nodes.slice(first, end), keys.slice(first, end), scale) }
+    },
+    /**
+     * Where the words a stroke is on are now: `{ x, y }`, with `on` when they
+     * read differently since; null when they are gone, and undefined while
+     * somebody is writing in them.
+     */
+    follow(id, on, scale) {
+      const { nodes, keys, waiting } = paragraphs(id)
+      const said = on.words.runs.map(({ t = '' }) => t).join(' ')
+      const index = findWords(on.all, on.all.indexOf(on.key), keys, said, nodes.map(node => node.matches('.nb-result-plot') ? '' : node.textContent))
+      // A plot is not there before its result has been brought back.
+      if (index < 0) return waiting && on.words.runs.some(({ a }) => a) ? undefined : null
+      const span = Math.min(on.words.keys.length, nodes.length - index)
+      if (nodes.slice(index, index + span).some(node => node.classList.contains('nb-away'))) return undefined
+      // Wider than there is room for here.
+      if (on.words.w / scale > nodes[index].parentElement.clientWidth + 8) return { wide: true }
+      // The same width as where it was drawn, so that the lines break in the same places.
+      for (const node of nodes.slice(index, index + span)) {
+        const width = `${on.words.w / scale}px`
+        if (!node.style.width && Math.abs(node.offsetWidth - on.words.w / scale) < 1) continue
+        if (node.style.width !== width) node.style.width = width
+        pinned.add(node)
+      }
+      const { left, top } = nodes[index].getBoundingClientRect()
+      const same = on.words.keys.every(([key], at) => keys[index + at] === key)
+      return { x: left, y: top, nodes: nodes.slice(index, index + span), ...(same ? {} : { on: { ...on, key: keys[index], n: index, all: keys, at: Date.now(),
+        words: readWords(nodes.slice(index, index + span), keys.slice(index, index + span), scale) } }) }
+    },
+    /**
+     * Answers whose ink is wider than this screen show its picture instead, made
+     * to fit. Returns the strokes that are in the pictures shown.
+     */
+    pictures(wide) {
+      const shown = []
+      const placed = wide.length ? placedDrawings(currentText()) : null, made = wide.length ? drawing.drawn() : null
+      for (const { answer, element: box } of containers.values()) {
+        if (!answer) continue
+        const path = wide.includes(answer) ? placed.get(answer) : null
+        const ready = Boolean(path) && path !== firstDrawingPath(answer)
+        box.classList.toggle('nb-ink-picture', ready)
+        // One that was drawn since stays as it is until the picture has it.
+        if (ready && made.get(answer)?.path === path) inPicture.set(answer, made.get(answer).shapes)
+        if (ready) shown.push(...inPicture.get(answer) || [])
+      }
+      return shown
+    },
+    /** Words nothing is written on any more go back to the page's own width. */
+    unpin(held) { for (const node of pinned) if (!held.has(node)) { node.style.width = ''; pinned.delete(node) } },
+    /** How tall each answer's strokes are. An answer that is not named has none, and a place nobody has drawn in goes. */
+    room(heights) {
+      const css = Object.entries(heights).map(([id, height]) => `#${CSS.escape(`ans-${id}`)} .nb-image { --nb-ink: ${Math.ceil(height)}px; }`).join('\n')
+      if (rooms.textContent !== css) rooms.textContent = css
+      const unused = [...placedDrawings(currentText())].filter(([id, path]) => !(id in heights) && path === firstDrawingPath(id))
+      if (unused.length) takeIn(new Map(unused.map(([id]) => [id, null])))
+    },
+    /**
+     * Keep a drawing from outside the answers in the Library. The same strokes
+     * saved before, or some of them, are the same drawing: the new picture takes
+     * the old one's place wherever it is used.
+     */
+    async save({ svg, shapes, y }) {
+      const drawings = library.drawings()
+      const earlier = drawings.find(({ meta }) => meta.ink.shapes.some(id => shapes.includes(id)))
+      const number = earlier?.meta.ink.number ?? Math.max(0, ...drawings.map(({ meta }) => meta.ink.number)) + 1
+      const data = `data:image/svg+xml;base64,${btoa(Array.from(new TextEncoder().encode(svg), byte => String.fromCharCode(byte)).join(''))}`
+      const saved = await library.addDrawing(earlier?.scope || nearestAnswer(y), data, { number, shapes })
+      if (!saved) return false
+      if (earlier && currentText().includes(`](${earlier.path})`)) {
+        close()
+        apply(doc.text.replaceAll(`](${earlier.path})`, `](${saved.path})`))
+      }
+      notices.tell(earlier ? `${saved.name} is saved again.` : `${saved.name} is in the Library, under +.`)
+      if (earlier) void Promise.resolve(draft.settle?.()).then(() => library.retire(earlier)).catch(error => console.warn(error.message))
+      return true
+    },
+  }
+  if (onCanvas && adapter.hasDrawing) document.documentElement.classList.add('nb-canvas')
+  new ResizeObserver(() => drawing.onLayout?.()).observe(body)
+
+  /** Answers that `text`, from the class server, has with the strokes this device shows are no longer waited for. */
+  function inkArrived(text) {
+    if (!drawing.changed.size) return
+    const wanted = drawing.drawn(), held = placedDrawings(text)
+    for (const id of drawing.changed) if (!wanted.get(id)?.error && wanted.get(id)?.path === held.get(id)) drawing.changed.delete(id)
+  }
+
+  /**
+   * Wait until the homework on the server has the strokes that were drawn and
+   * erased on this device, and answer with what it still lacks: `late` has the
+   * picture for each of those answers, or null where the last stroke is gone.
+   * What another device drew is the server's to know, which may be ahead of this
+   * canvas. `failed` are the answers whose strokes no picture could be made of.
+   */
+  async function lateDrawings() {
+    // Another device may have saved since this page last asked.
+    await draft.refresh()
+    await draft.settle()
+    if (!drawing.drawn) return { late: new Map(), failed: [] }
+    for (const end = Date.now() + 8000; ;) {
+      inkArrived(draft.document)
+      const wanted = drawing.drawn()
+      const failed = [...wanted].filter(([, { error }]) => error).map(([id]) => id)
+      const late = new Map([...drawing.changed].filter(id => !failed.includes(id)).map(id => [id, wanted.get(id) || null]))
+      if (!late.size || Date.now() > end) return { late, failed }
+      await new Promise(resolve => setTimeout(resolve, 250))
+      await draft.refresh()
+      await draft.settle()
+    }
   }
 
   library = createLibrary({
@@ -1394,7 +1741,8 @@ export async function mountNotebook({
   document.addEventListener('pointerdown', event => {
     if (!editorModule) void editor()
     selecting = !getSelection().isCollapsed && !event.target.closest?.('.cm-editor')
-    press = { x: event.clientX, y: event.clientY, at: event.timeStamp, touch: event.pointerType !== 'mouse' }
+    // On the screen: the page itself may be moving under the finger.
+    press = { x: event.screenX, y: event.screenY, at: event.timeStamp, touch: event.pointerType !== 'mouse' }
   }, true)
   if ('requestIdleCallback' in window) requestIdleCallback(() => { if (coarse) void editor() })
   document.addEventListener('pointerover', () => { if (!editorModule) void editor() }, { once: true })
@@ -1407,7 +1755,7 @@ export async function mountNotebook({
     if (target.closest(CONTROLS)) return
     const photo = target.closest('.nb-image > img')
     if (selecting || !getSelection().isCollapsed) return
-    if (press && event.detail && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 6) return
+    if (press && event.detail && Math.hypot(event.screenX - press.x, event.screenY - press.y) > 6) return
     // A held finger is asking for a selection, whether or not it got one.
     if (press?.touch && event.detail && event.timeStamp - press.at > 400) return
     library.close()
@@ -1417,6 +1765,12 @@ export async function mountNotebook({
     let node = target
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
     const piece = node && node !== body ? pieceOf.get(node) : null
+    if (piece && isInk(piece.block)) {
+      close()
+      const above = siblings(piece)[0]
+      if (pieces.has(above)) open(pieces.get(above), above.raw.length)
+      return
+    }
     if (piece && photo) { close(); showPhoto(piece, photo); return }
     if (piece && pieces.get(piece.block) === piece && !piece.locked) {
       if (piece.cell && !target.closest('.nb-code')) { close(); touch(piece); return }
@@ -1459,7 +1813,7 @@ export async function mountNotebook({
     const found = [...containers].find(([, entry]) => entry.empty === node)
     if (!found) return
     node.hidden = true
-    write(found[0].end - 1, { home: found[1].body })
+    write(found[0].children.find(isInk)?.start ?? found[0].end - 1, { home: found[1].body })
   }
 
   /** Below the last piece of an answer, or beside a chunk, a click starts new text. */
@@ -1599,7 +1953,7 @@ export async function mountNotebook({
   })
   if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy() }, { once: true })
 
-  return { adapter, engine, doc, pieces, items, close, undo, redo, library, get active() { return active }, currentText }
+  return { adapter, engine, doc, pieces, items, close, undo, redo, library, drawing, get active() { return active }, currentText }
 }
 
 const between = (low, value, high) => Math.max(low, Math.min(high, value))

@@ -148,6 +148,23 @@ test('the send word keeps dictation that sits right of the caret', async () => {
   } finally { done() }
 })
 
+test('consecutive spoken sends keep the command without a speech_started event and ignore an old final', async () => {
+  const { sent, dg, __test, done } = await setup()
+  try {
+    const final = (text, start) => dg({ text, is_final: true, speech_final: true, start, duration: 1 })
+    const firstEpoch = __test.state().speechEpoch
+    final('First bed, send.', 0)
+    dg({ text: 'First bed, send.', is_final: true, from_finalize: true, epoch: firstEpoch, start: 0, duration: 1 })
+    final('Second bed, send.', 1)
+    assert.deepEqual(sent, ['First bed,', 'Second bed,'])
+    __test.deepgramMessage({ type: 'utterance_end', epoch: __test.state().speechEpoch })
+    dg({ text: 'Third bed', is_final: false, start: 2, duration: 0.5 })
+    final('Third bed, send.', 2)
+    final('Fourth row, send.', 3)
+    assert.deepEqual(sent, ['First bed,', 'Second bed,', 'Third bed,', 'Fourth row,'])
+  } finally { done() }
+})
+
 test('a send produces one voice-utterance record: the finals with start/duration, and the composer text', async () => {
   const { sent, dg, evidence, __test, done } = await setup()
   try {

@@ -371,13 +371,18 @@ export function bindChatProposal(block, signal) {
   }
 }
 
-export function renderMarkdown(html, extraMacros, { proposals = false, breaks = true } = {}) {
-  // Input arrives esc()'d — unescape back to raw markdown for marked
-  let text = html
-    .replace(/&amp;/g, '&')
+// Undo exactly one esc() call. Decode ampersands last so a literal &quot;
+// written in a code block stays intact in the text handed to Copy.
+export function decodeMarkdownInput(html) {
+  return html
     .replace(/&lt;/g, '<')
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, '&')
+}
+
+export function renderMarkdown(html, extraMacros, { proposals = false, breaks = true } = {}) {
+  let text = decodeMarkdownInput(html)
 
   // Strip system metadata tags that shouldn't render as HTML
   text = text.replace(/<(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)[^>]*>[\s\S]*?<\/(?:task-notification|system-reminder|local-command-caveat|command-name|command-message|command-args|local-command-stdout)>/g, '')

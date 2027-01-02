@@ -163,12 +163,7 @@ try {
   // Pressed again now that it is back, as the page says to.
   await Promise.all(students.map(async ({ name, first: { page } }) => {
     await press(homework(page).getByRole('button', { name: 'Hand in', exact: true }).first())
-    await until(async () => {
-      // A homework with other questions in it says first that they have no answers yet.
-      const anyway = page.getByRole('button', { name: 'Hand in anyway' })
-      if (await anyway.isVisible()) { await shot(page, `${name}-4-asked`); await anyway.click() }
-      return /^Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText())
-    }, `there is a receipt for ${name}`, 60_000)
+    await until(async () => /^Handed in/.test(await homework(page).locator('.nb-receipt').first().innerText()), `there is a receipt for ${name}`, 60_000)
     await shot(page, `${name}-4-handed-in`)
   }))
   const receipt = ({ email }) => backend.store.getSubmission(named, `garden:${email}`)

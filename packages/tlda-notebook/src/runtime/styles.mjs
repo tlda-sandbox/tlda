@@ -33,10 +33,13 @@ export const NOTEBOOK_STYLES = `
 .nb-icon, .nb-icon svg { display: block; }
 .nb-text-button { padding: 0 8px; white-space: nowrap; color: inherit; }
 .nb-hand-in { opacity: .85; border: 1px solid var(--nb-line); border-radius: 999px; padding: 0 12px; margin-left: .4rem; }
-.nb-dialog { box-sizing: border-box; inline-size: min(28rem, calc(100vw - 2rem)); padding: 1rem 1.25rem; border: 1px solid var(--nb-line); border-radius: 6px; background: var(--nb-canvas); font-size: 14px; }
-.nb-dialog ul { padding-inline-start: 1.25rem; }
-.nb-dialog form { display: flex; justify-content: flex-end; gap: .5rem; }
-.nb-dialog .nb-button { font-size: 14px; opacity: 1; }
+/* On the canvas the strokes themselves are shown, over the room this leaves for them. */
+.nb-canvas .callout-answer:not(.nb-ink-picture) .nb-image:has(> img[data-nb-image*="-drawing-"]) { display: block; height: max(1px, var(--nb-ink, 0px)); pointer-events: none; }
+.nb-canvas .callout-answer:not(.nb-ink-picture) .nb-image:has(> img[data-nb-image*="-drawing-"]) > * { display: none; }
+/* Handwriting is as tall as it was written. */
+.nb-image > img[data-nb-image*="-drawing-"] { max-height: none !important; }
+/* Ink held over an answer that it would go into. */
+.nb-drop { outline: 2px solid var(--nb-accent); outline-offset: 2px; }
 /* A posted homework that is done on the class server. */
 .nb-place { margin: .6rem 0 1.4rem; font-size: 15px; }
 .nb-place .nb-hand-in { margin: 0; height: 34px; padding: 0 16px; font-size: 15px; opacity: 1; }
@@ -74,6 +77,19 @@ export const NOTEBOOK_STYLES = `
 .callout .nb-corrected { margin: 0 0 .4rem; color: var(--nb-muted); font-size: .8em; }
 .nb-end-bar { margin: 1.2rem 0 2rem; }
 @media (max-width: 600px) { .nb-hand-in-corner { display: none; } }
+/* What goes in, in the place of what it is written with. */
+.nb-reviewing .nb-answer .callout-body > :not(.nb-reviewed) { display: none !important; }
+.nb-reviewing :is(.nb-bar-tools, .nb-transfer) { visibility: hidden; }
+.nb-reviewing :is(.nb-cell-bar, .nb-over, .nb-insert, .nb-hand-in-corner) { display: none !important; }
+.nb-review-bar { position: fixed; z-index: 11002; inset: 0 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; padding: calc(6px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left)); background: var(--nb-canvas); border-bottom: 1px solid var(--nb-line); pointer-events: auto; }
+.nb-review-bar > .nb-button { flex: none; min-height: 36px; padding: 0 14px; font-size: 15px; }
+.nb-review-bar > .nb-receipt { flex: 1; text-align: center; font-size: 14px; }
+.nb-review-bar a { color: var(--nb-link, var(--nb-accent)); }
+.nb-review-notes { flex-basis: 100%; font-size: 13px; line-height: 1.5; text-align: center; color: var(--nb-muted); }
+.nb-review-notes > summary { padding: 2px 0 4px; cursor: pointer; }
+@media (min-width: 601px) { .nb-review-notes > summary { display: none; } }
+.nb-review-notes p { margin: 0; }
+.nb-no-answer { margin: 0; color: var(--nb-muted); }
 
 /* Text */
 .nb-piece { position: relative; cursor: text; }
@@ -88,8 +104,10 @@ table.nb-piece::before { content: none; }
 .nb-page .cm-scroller { font: inherit; line-height: inherit; overflow-x: visible; }
 .nb-page .cm-content { padding: 0; caret-color: var(--nb-accent); }
 .nb-page .cm-line { padding: 0; }
+.nb-page .cm-content ::selection { background: color-mix(in srgb, var(--nb-accent) 22%, transparent); }
 .nb-page .cm-cursor { border-left: 2px solid var(--nb-accent); margin-left: -1px; }
 .nb-page .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground, .nb-page .cm-selectionBackground { background: color-mix(in srgb, var(--nb-accent) 22%, transparent); }
+.nb-caret-off :is(.cm-cursorLayer, .cm-vimCursorLayer) { opacity: 0; }
 .nb-page .cm-fat-cursor { background: color-mix(in srgb, var(--nb-accent) 55%, transparent) !important; }
 .nb-page .cm-panels { background: transparent; color: var(--nb-muted); border: 0; font: 12px/1.35 ui-monospace, monospace; }
 .nb-page .cm-tooltip { border: 0; background: transparent; }
@@ -116,6 +134,9 @@ table.nb-piece::before { content: none; }
 .nb-group > :last-child, .nb-group > p:last-child { margin-bottom: 0; }
 .nb-group { margin-bottom: 1rem; }
 .nb-answer:has(.nb-empty:not([hidden])) { cursor: text; }
+.nb-empty::before { content: 'Click to answer'; color: var(--nb-muted); opacity: .6; }
+@media (pointer: coarse) { .nb-empty::before { content: 'Tap to answer'; } }
+.nb-answer:has(img[data-nb-image*="-drawing-"]) .nb-empty::before { content: none; }
 .nb-empty { height: 4.6rem; cursor: text; border-radius: 6px; }
 .nb-empty:focus-visible { outline: 2px solid var(--nb-accent); }
 .nb-insert-here { position: relative; }

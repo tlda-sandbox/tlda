@@ -36,6 +36,13 @@ test('keeps a corrected carried word without repeating the submitted suffix', ()
   )
 })
 
+test('keeping a command ending still removes an old prefix or a pure echo', () => {
+  const trim = text => trimSubmittedPrefixFromDeepgramText(text, 'First bed, send.', { keepRepeatedEnding: true })
+  assert.deepEqual(trim('Second bed, send.'), { text: 'Second bed, send.', droppedWords: 0 })
+  assert.deepEqual(trim('Bed, send. Second bed, send.'), { text: 'Second bed, send.', droppedWords: 2 })
+  assert.deepEqual(trim('Bed, send.'), { text: '', droppedWords: 2 })
+})
+
 test('removes a submitted prefix from a carried continuation', () => {
   assert.deepEqual(
     trimSubmittedPrefixFromDeepgramText('world, new words', 'hello world'),

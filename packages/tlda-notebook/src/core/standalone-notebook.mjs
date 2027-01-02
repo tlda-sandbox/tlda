@@ -319,7 +319,7 @@ export function formatStandaloneQuestionLibrary(items = []) {
         ? `Plot ${++plotCount}`
         : item.kind === 'pdf'
           ? (item.name || `PDF ${++pdfCount}`)
-          : `Photo ${++photoCount}`
+          : item.meta?.ink ? `Drawing ${item.meta.ink.number}` : `Photo ${++photoCount}`
       photos.push({
         id: item.id,
         kind: item.kind,

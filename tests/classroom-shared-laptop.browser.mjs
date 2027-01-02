@@ -93,7 +93,6 @@ try {
   await until(async () => (await source(bosToken)).includes('Bos own words.'), 'the second student’s work is saved')
   assert.doesNotMatch(await source(bosToken), /Adas/)
   await homework.getByRole('button', { name: 'Hand in', exact: true }).first().click()
-  await page.getByRole('button', { name: 'Hand in anyway' }).click()
   await until(async () => /Handed in/.test(await homework.locator('.nb-receipt').first().innerText()), 'it is handed in')
   const mine = store.getSubmission('hw', 'garden:bo@school.example')
   const files = unzipSync(fs.readFileSync(path.join(dir, 'files', mine.contentRef, 'received', mine.archiveFile)))

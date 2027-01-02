@@ -56,6 +56,29 @@ cp -R extensions/tlda-notebook/_extensions my-project/
 
 Then `quarto render analysis.qmd` in your project.
 
+## Published from GitHub, and by whoever copies it
+
+Copy what is in `github/` to the top of the repository, hidden files included,
+and set `execute: cache: true` in the notebook. Each time the notebook or its
+data change on `main`, GitHub renders it and publishes the page.
+
+- A chunk runs again when its own code, a file it names or something it uses
+  from an earlier chunk has changed. Everything else keeps its saved results,
+  which are in the repository, so they go along with a copy.
+- When a chunk fails, nothing is published and the page stays as it was. The
+  run on the Actions tab says which chunk it was.
+
+Somebody else's own version takes four steps:
+
+1. Press **Make a copy** on the page, then **Create fork**.
+2. In the copy, open **Actions** and press **I understand my workflows, go ahead
+   and enable them**.
+3. Open **Settings → Pages** and choose **GitHub Actions** as the source.
+4. Open the `.qmd`, press the pencil, change it and press **Commit changes**. Or
+   paste in what **Download** gave you on the page.
+
+A few minutes later it is at `https://their-name.github.io/the-repository/`.
+
 ## Code the browser cannot run
 
 On notebooks that include non-R cells (for example, precomputed Julia simulations whose CSV results feed downstream R figures), use a knitr-safe `{.julia}` fenced block with `#| saved-*` metadata so ordinary forks re-render with **Quarto + R only** (note that knitr's `{julia}` engine tries to load `JuliaCall` even under `#| eval: false`, whereas `{.julia}` requires zero Julia or `JuliaCall`):
