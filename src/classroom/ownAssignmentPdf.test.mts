@@ -1,9 +1,5 @@
-import { registerHooks } from 'node:module'
+import '../../tests/helpers/without-vite.mjs'
 import { zipSync, strToU8 } from 'fflate'
-
-// Vite gathers the stylesheets and fonts that these modules import. Node can't, and nothing here draws.
-registerHooks({ load: (url, context, next) => /\.css(\?|$)|\/bundledKatexCss\.ts/.test(url)
-  ? { format: 'module', source: "export const bundledKatex = '';", shortCircuit: true } : next(url, context) })
 
 // The student's own download and the instructor's per-student download read one
 // archive format. This pins what each loader asks the server for, and what each
