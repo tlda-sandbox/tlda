@@ -299,12 +299,12 @@ const BINDER_HEAD = /\(\s*(?:[^\s:()]+\s+)*[^\s:()]+\s*:\s*(?:∀[^,]*,\s*)?\(*\
 const PREMISE_HEAD = /(?:→\s*|,\s*|^\s*)\(*\s*([A-Za-z_][A-Za-z0-9_'.₀-₉]*)/gmu
 const SECTION_MEMBERS = new Set(['assumption', 'definition'])
 
-// A remark can state a result as a Prop definition with a named proof.
+// A remark or an equation can be stated as a Prop definition with a named proof.
 // An ordinary theorem under the same label is a result about the item.
 export function paperLeanStatementBlocks(kind, blocks) {
   if (kind === 'claim') return blocks.filter(b => b.kind === 'theorem')
   return blocks.filter(b => b.kind === 'structure' || b.kind === 'def'
-    || (kind === 'remark' && b.kind === 'theorem' && b.provedBy))
+    || ((kind === 'remark' || kind === 'equation') && b.kind === 'theorem' && b.provedBy))
 }
 
 /**

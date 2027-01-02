@@ -295,6 +295,43 @@ test('an equation nothing cites, with only a theorem about it, shows that theore
   assert.equal(item(column(checked, {}, { kind: 'remark', envName: 'Eq.', number: '(S4)' })), '')
 })
 
+test('an equation with a theorem of its own is shown where it is printed, and the proof that uses it points there', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { paperLeanCorrespondence } = await import('../../shared/paper-lean-correspondence.mjs')
+  const tex = String.raw`\begin{equation}\label{eq:plain} x = x \end{equation}
+\begin{equation}\label{eq:side} a = b \end{equation}
+\begin{equation}\label{eq:stated} c = d \end{equation}
+\begin{corollary}\label{cor:five} It holds. \end{corollary}
+\begin{proof} By \eqref{eq:plain}, \eqref{eq:side} and \eqref{eq:stated}. \end{proof}
+`
+  const lean = String.raw`-- ---- \ref{eq:side} ----
+-- > a = b
+theorem side_identity : 1 = 1 := rfl
+-- ---- \ref{eq:stated} ----
+-- > c = d
+-- proved by: stated_holds
+def Stated : Prop := 2 = 2
+-- ---- \ref{cor:five} ----
+-- > It holds.
+theorem five : True := trivial
+`
+  const { rows, reached } = paperLeanCorrespondence({ targets: [{ target: 'main', root: 'main.tex', read: () => tex, body: true }], companions: [{ file: 'checks/G.lean', content: lean }] })
+  const pages = { 'eq:plain': 11, 'eq:side': 11, 'eq:stated': 11, 'cor:five': 15 }
+  for (const row of rows) if (!row.repeat) { row.page = pages[row.label]; row.clip = { page: row.page, yTop: 0, yBottom: 5 }; if (row.kind === 'equation') row.number = { 'eq:plain': '15', 'eq:side': '17', 'eq:stated': '18' }[row.label] }
+  assert.deepEqual(rows.filter(r => r.kind === 'equation').map(r => r.via), ['proof', 'proof', 'proof'], 'only the proof cites them')
+  const sections = paperLeanSections({ revision: 'a'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], rows, reached })
+  const plain = page => sections.find(s => s.page === page).markdown.replace(/<[^>]+>/g, '')
+  assert.match(plain(11), /Eq\. \(17\) · p\. 11 · used in the proof of [^\n]*[^]*side_identity[^]*theorem side_identity/)
+  assert.match(plain(11), /Eq\. \(18\)[^]*def Stated/)
+  assert.match(plain(15), /Used in the proof of [^\n]* · 3 items[^]*Eq\. \(17\) · p\. 11/)
+  assert.doesNotMatch(plain(15), /theorem side_identity|def Stated/, 'shown once, where it stands')
+  for (const page of [11, 15]) assert.doesNotMatch(plain(page), /kind mismatch/)
+  // The one without Lean stays in the list under the proof only.
+  assert.doesNotMatch(plain(11), /\(15\)/); assert.match(plain(15), /Eq\. \(15\)[^]*no Lean counterpart/)
+  const anchors = sections.flatMap(s => [...s.markdown.matchAll(/<span id="(lean-label-[^"]+)"/g)].map(m => m[1]))
+  assert.equal(new Set(anchors).size, anchors.length, 'each label has one place')
+})
+
 test("a project identifier in a block's Lean opens its declaration's card and goes to its definition", async () => {
   const { paperLeanSections, estimateSectionHeight } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')

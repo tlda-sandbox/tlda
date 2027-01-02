@@ -1364,8 +1364,8 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
   return out
 }
 
-// An equation whose only Lean is ordinary theorems: each is a result about it,
-// and none is its statement, so the equation itself has no status.
+// An equation whose only Lean is ordinary theorems: each is a result about it, such
+// as an identity that Lean proves, with a status of its own. Nothing is mismatched.
 const onlyResultsAbout = row => row.kind === 'equation' && row.lean?.pairing === 'kind-mismatch'
   && row.lean.blocks.every(b => b.kind === 'theorem' && b.qualified && !b.provedBy)
 
@@ -1387,12 +1387,16 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
   }
   const folded = new Map()
   const shown = []
+  // An equation with a theorem of its own is shown where it is printed, also when
+  // only a proof cites it; the list under that proof points to it.
+  const provedInPlace = new Map()
   for (const row of reached) {
     if (row.kind === 'section') continue
     const by = owner(row)
     if (by === null) { shown.push(row); continue }
     if (!folded.has(by)) folded.set(by, [])
     folded.get(by).push(row)
+    if (row.clip && row.kind === 'equation' && row.lean?.blocks?.some(b => b.kind === 'theorem')) { provedInPlace.set(row.key, by); shown.push(row) }
   }
   // A result Lean states that no body result reaches (a supplement headline)
   // is shown beside its page too, never left out of the column; so is any
@@ -1435,7 +1439,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
   // One line for the whole paper: how many mapped theorems' edges match the
   // paper's, differ, or have no check record that says.
   // Counted over what the column shows, so every theorem counted has a place.
-  const withEdges = [...shown, ...[...folded.values()].flat()].filter(r => r.lean?.edges)
+  const withEdges = [...new Set([...shown, ...[...folded.values()].flat()])].filter(r => r.lean?.edges)
   const differ = withEdges.filter(r => edgesDiffer(r.lean.edges, k => rowByKey.get(k)))
   const unmeasured = withEdges.filter(r => !r.lean.edges.measured).length
   const explainedCount = withEdges.filter(r => !edgesDiffer(r.lean.edges, k => rowByKey.get(k)) && Object.keys(r.lean.edges.explained || {}).length).length
@@ -1541,11 +1545,13 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
       flushEqStubs()
       if (canvas) canvas.referrer = `row:${row.key}`
       if (local.has(row.key)) out.push(...localPreamble(defs, local.get(row.key), itemName(row)))
-      out.push(...itemMarkdown(row, { resultsAbout: standalone.has(row.key) && onlyResultsAbout(row), note: standalone.has(row.key) ? 'outside the main theorems’ closure' : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, printedAt, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
+      out.push(...itemMarkdown(row, { resultsAbout: onlyResultsAbout(row), note: standalone.has(row.key) ? 'outside the main theorems’ closure' : provedInPlace.has(row.key) ? `used in the proof of ${nameOf(provedInPlace.get(row.key))}` : '', rootNamespace, uses: usesForClaim(row), nameOf, rowOf, nextLink, defs, printedAt, chip: k => drawn.has(k) ? useChip(row, rowOf(k)) : escapeHtml(nameOf(k)) }))
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push(...unfolded(`Used in the proof of ${itemName(row)} · ${proof.length} items`, 'lean-proof-uses'))
-      for (const used of proof) out.push(...itemMarkdown(used, { note: 'used in proof', rootNamespace, nameOf, defs, printedAt }))
+      for (const used of proof) out.push(...(provedInPlace.has(used.key)
+        ? [`<div class="lean-uses">${useChip(row, used)}</div>`, '']
+        : itemMarkdown(used, { resultsAbout: onlyResultsAbout(used), note: 'used in proof', rootNamespace, nameOf, defs, printedAt })))
       out.push(close, '')
     }
     if (canvas) canvas.referrer = null
