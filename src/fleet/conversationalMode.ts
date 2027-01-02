@@ -367,6 +367,69 @@ export function workLineAt(start: string, item: any, prior: WorkLine | undefined
 // A turn runs to the next message addressed to that speaker. History has
 // no idle events. Only the open end of each speaker's conversation needs
 // the live status or a short wait for more words.
+export type RoomyWaitingQuestion = {
+  agentId: string
+  reason: string
+  snippet: string
+  timestamp: string
+  key: string
+}
+
+// The questions agents are blocked on right now, latest per agent. A scrape
+// of the terminal is all that says so today: the event already exists, and
+// the agent moving again — any later activity or words of its own — is what
+// says the terminal was answered. Words from the reader, or another agent's
+// work, prove nothing about this agent's prompt, and a response recorded on
+// the event itself settles it directly. A start-screen wait is the one
+// exception: reaching the composer can still leave the agent idle, so its
+// pane watcher reports an explicit clear mark for that stable reason.
+export function roomyWaitingQuestions(
+  events: readonly any[],
+  { startupWaitClearedAtByAgent }: {
+    startupWaitClearedAtByAgent?: ReadonlyMap<string, string | number | null | undefined>
+  } = {},
+): RoomyWaitingQuestion[] {
+  const resumedAt = new Map<string, number>()
+  const waiting = new Map<string, RoomyWaitingQuestion>()
+  for (const event of events) {
+    const from = String(event?.from || event?.from_id || '')
+    if (!from) continue
+    const at = Date.parse(event?.timestamp || '') || 0
+    const type = String(event?.type || event?.event_type || '')
+    if (type === 'terminal_attention') {
+      let metadata = event?.metadata
+      if (typeof metadata === 'string') {
+        try { metadata = JSON.parse(metadata) } catch { metadata = null }
+      }
+      // A reviewed action rides this type but has its own lifecycle and card;
+      // it is not an agent stopped at a question in its terminal.
+      if (event?._reviewedAction || metadata?.reviewedAction) continue
+      if (event?._promptResponse || metadata?.approvedAt || metadata?.rejectedAt) continue
+      if (at < (resumedAt.get(from) ?? 0)) continue
+      const reason = String(event?._reason || metadata?.reason || event?.text || 'needs attention')
+      if (reason === 'waiting at its start screen') {
+        const cleared = startupWaitClearedAtByAgent?.get(from)
+        const clearedAt = typeof cleared === 'number' ? cleared : Date.parse(String(cleared || '')) || 0
+        if (at > 0 && clearedAt >= at) continue
+      }
+      waiting.set(from, {
+        agentId: from,
+        reason,
+        snippet: String(event?._snippet || metadata?.snippet || ''),
+        timestamp: String(event?.timestamp || ''),
+        key: String(event?._dbId ?? event?.id ?? event?.timestamp ?? from),
+      })
+      continue
+    }
+    if (type === 'activity' || type === 'chat' || type === 'report' || type === 'task_done' || type === 'delegate') {
+      if (at >= (resumedAt.get(from) ?? 0)) resumedAt.set(from, at)
+      const live = waiting.get(from)
+      if (live && at >= (Date.parse(live.timestamp) || 0)) waiting.delete(from)
+    }
+  }
+  return [...waiting.values()].sort((a, b) => (Date.parse(a.timestamp) || 0) - (Date.parse(b.timestamp) || 0))
+}
+
 export function roomyConversation(events: any[], focus: FocusSalience, {
   reader, working = new Map(), ended = new Set(), shown = new Set(), repliesWithoutWork: seen, previousLines, now = Date.now(),
 }: {
@@ -436,7 +499,12 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
 
   for (const event of events) {
     const { from, recipients, type } = event
+    // A waiting question is not a transcript line in Roomy: the live one is
+    // the tail row (roomyWaitingQuestions), and an answered one is work that
+    // already happened. Compact still renders its card from the same event.
+    // A reviewed action on this type keeps its own transcript card.
     if (type === 'timer' || type === 'terminal_card') continue
+    if (type === 'terminal_attention' && !event._reviewedAction) continue
     if (type === 'chat' || type === 'delegate' || type === 'interrupt' || type === 'kill-session') {
       for (const id of recipients || []) if (id !== from) finish(id)
     }
