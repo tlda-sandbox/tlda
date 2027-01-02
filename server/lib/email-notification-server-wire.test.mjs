@@ -9,7 +9,8 @@ const server = readFileSync(join(import.meta.dirname, '..', 'unified-server.mjs'
 
 test('canonical chat policy branch invokes email with its existing delivery decision', () => {
   const chatStart = server.indexOf("if (type === 'chat')")
-  const chatEnd = server.indexOf('// Plan mode approval routing', chatStart)
+  const chatEnd = server.indexOf("if (type === 'heartbeat')", chatStart)
+  assert.ok(chatStart >= 0 && chatEnd > chatStart)
   const branch = server.slice(chatStart, chatEnd)
   assert.match(branch, /applyEmailPolicyDelivery\(\{ service: emailNotifications, decision: r\.deliveryDecision, eventId, recipientId: r\.to, senderId: from \}\)/)
   assert.match(branch, /reserveSubscriptionBatch\(deliveryDecision\)/)

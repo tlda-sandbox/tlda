@@ -278,8 +278,6 @@ import {
   spawnMailboxExpiryLine,
 } from './lib/spawn-launch-rpc.mjs'
 import { createFleetOperationTransport } from '../shared/fleet-operation-transport.mjs'
-import { parsePermissionMode, permissionModeKeypresses } from '../agent-runtime/status-classifier.mjs'
-import { isPlanModeResponse, planModeResponseKey } from './lib/plan-mode-response.mjs'
 import { SpawnBounceError, SpawnLibrarian, resolveSpawnCollision } from '../shared/spawn-librarian.ts'
 import { MailboxLibrarian } from '../shared/mailbox-librarian.ts'
 import { trimTerminalSeedBlankRows } from '../shared/terminal-seed.mjs'
@@ -1290,16 +1288,6 @@ const pendingRpcs = new Map()
 const DAEMON_RPC_RECONNECT_GRACE_MS = Number(process.env.TLDA_DAEMON_RPC_RECONNECT_GRACE_MS || 15_000)
 const pendingRpcFailureTimers = new Map()
 
-// ---------- Plan mode approval tracking ----------
-//
-// When a terminal frame shows the Claude Code plan mode approval prompt
-// ("Would you like to proceed?"), we fire a plan_approval fleet event and
-// track the pending approval so the person's voice response can be routed
-// back as a keystroke to the correct agent's tmux pane.
-//
-// keyed by agent_id -> { agent_id, eventId }
-const pendingPlanApprovals = new Map()
-
 // Chat idempotency cache: _tempId → { eventIds, recipients, receipts, ts }
 // Prevents duplicate DB rows when the browser retries a timed-out send.
 const _chatTempIds = new Map()
@@ -1605,18 +1593,6 @@ async function taskInboxStatusFor(agentId) {
 async function taskDelegateWakeText(description, agentId, from) {
   const name = from ? (await fleetStore.getAgent?.(from))?.friendly_name || from : 'someone'
   return `${NOTIFICATION_MARKER} Check your inbox(). You have a task from ${name}: ${quotedPreview(description)}`
-}
-
-// detectPlanApproval removed — plan detection is handled by the daemon
-
-// Fuzzy match the person's reply to an affirmative or negative. Returns '1'
-// (approve) or '3' (reject) — matching Claude Code's numbered menu.
-function matchApprovalResponse(text) {
-  const t = text.trim().toLowerCase()
-  // Negative — check first so "no go ahead" isn't misread as affirmative
-  if (/\b(no|nope|stop|cancel|wait|hold on|don'?t|not yet|abort|reject|denied)\b/.test(t)) return '3'
-  if (/\b(yes|yeah|yep|yup|go ahead|do it|approve|proceed|proceed|sounds good|let'?s go|sure|absolutely|okay|ok)\b/.test(t)) return '1'
-  return null
 }
 
 /**
@@ -6476,33 +6452,6 @@ app.post('/api/kill-session', requireRead, async (req, res) => {
     await fleetStore.share(killEvent)
     broadcastState(agent.id)
     res.json({ ok: true, agent: agent.friendly_name || agent.id, ...result })
-  } catch (e) { res.status(500).json({ error: e.message }) }
-})
-
-app.post('/api/plan-mode-respond', requireRead, async (req, res) => {
-  const { agent: agentQuery, response } = req.body || {}
-  if (!agentQuery) return res.status(400).json({ error: 'Missing agent' })
-  if (!fleetStore) return res.status(503).json({ error: 'Fleet not initialized' })
-  const agent = await fleetStore.findAgent(agentQuery)
-  if (!agent) return res.status(404).json({ error: 'agent not found' })
-  if (!isPlanModeResponse(response)) return res.status(400).json({ error: 'response must be approve, supervised, or reject' })
-  const seat = await agentRouteOrHttpError(res, agent)
-  if (!seat) return
-  try {
-    const result = await sendDaemonDurable(seat.daemon_key, 'send-text', terminalRpcPayload(agent, seat, { text: planModeResponseKey(response), enter: false }))
-    await fleetStore.updateAgentMeta?.(agent.id, { permission_mode: null, inPlanMode: false, planModeType: null })
-    const pending = pendingPlanApprovals.get(agent.id)
-    if (pending?.eventId) {
-      const now = new Date().toISOString()
-      const patch = response === 'reject' ? { rejectedAt: now } : { approvedAt: now, mode: response }
-      try {
-        await fleetStore.updateEventMetadata(pending.eventId, patch)
-        broadcastEvent('event-update', { id: pending.eventId, metadata_patch: patch })
-      } catch (e) { console.warn(`[server] failed to update plan approval event: ${e.message}`) }
-      pendingPlanApprovals.delete(agent.id)
-    }
-    broadcastState(agent.id)
-    res.json(result || { ok: true })
   } catch (e) { res.status(500).json({ error: e.message }) }
 })
 
@@ -12284,30 +12233,6 @@ async function dispatchFleetWsMessage(ws, msg) {
       if (updated) broadcastEvent('event-update', { id: eventId, metadata_patch: updated })
     }
 
-    // Plan mode approval routing: if the owner sends an affirmative/negative
-    // and there's a pending plan approval for the targeted agent (or any
-    // agent), route the keystroke to the agent's tmux pane.
-    if (type === 'chat' && from === SERVER_OWNER_ID && pendingPlanApprovals.size > 0) {
-      const key = matchApprovalResponse(text)
-      if (key) {
-        let approval = null
-        for (const r of recipients) {
-          if (pendingPlanApprovals.has(r)) { approval = pendingPlanApprovals.get(r); pendingPlanApprovals.delete(r); break }
-        }
-        if (!approval && pendingPlanApprovals.size === 1) {
-          const [aid, a] = [...pendingPlanApprovals.entries()][0]
-          approval = a; pendingPlanApprovals.delete(aid)
-        }
-        if (approval?.agent_id) {
-          const agent = await fleetStore.findAgent?.(approval.agent_id)
-          const { seat } = await agentRouteOrError(agent)
-          if (seat) sendDaemonDurable(seat.daemon_key, 'send-text', terminalRpcPayload(agent, seat, {
-            text: key,
-            enter: false,
-          })).catch(e => console.error(`[plan-approval] keystroke failed: ${e.message}`))
-        }
-      }
-    }
     return result
   }
 
@@ -13232,59 +13157,6 @@ async function dispatchFleetWsMessage(ws, msg) {
       const liveness = livenessFromCheckAliveResult(agent.id, result)
       recordExplicitCheckAliveLiveness(liveness)
       reply(liveness)
-    } catch (e) { error(e.message) }
-    return
-  }
-
-  // ---- plan-mode-respond ----
-  if (type === 'plan-mode-respond') {
-    const { agent: agentQuery, response } = msg
-    const agent = await fleetStore.findAgent(agentQuery)
-    if (!agent) { error('agent not found'); return }
-    if (!isPlanModeResponse(response)) { error('response must be approve, supervised, or reject'); return }
-    const { seat, error: seatError } = await agentRouteOrError(agent)
-    if (!seat) { error(seatError); return }
-    try {
-      let result = await sendDaemonDurable(seat.daemon_key, 'send-text', terminalRpcPayload(agent, seat, { text: planModeResponseKey(response), enter: false }))
-      await fleetStore.updateAgentMeta?.(agent.id, { permission_mode: null, inPlanMode: false, planModeType: null })
-      // Persist response on the plan_approval event
-      const pending = pendingPlanApprovals.get(agent.id)
-      if (pending?.eventId) {
-        const now = new Date().toISOString()
-        const patch = response === 'reject' ? { rejectedAt: now } : { approvedAt: now, mode: response }
-        try {
-          await fleetStore.updateEventMetadata(pending.eventId, patch)
-          broadcastEvent('event-update', { id: pending.eventId, metadata_patch: patch })
-        } catch {}
-        pendingPlanApprovals.delete(agent.id)
-      }
-      broadcastState(agent.id)
-      reply(result)
-    } catch (e) { error(e.message) }
-    return
-  }
-
-  // ---- plan-mode-toggle ----
-  if (type === 'plan-mode-toggle') {
-    const { agent: agentQuery } = msg
-    const agent = await fleetStore.findAgent(agentQuery)
-    if (!agent) { error('agent not found'); return }
-    const { seat, error: seatError } = await agentRouteOrError(agent)
-    if (!seat) { error(seatError); return }
-    try {
-      const cap1 = await sendDaemonEphemeral(seat.daemon_key, 'capture-pane', terminalRpcPayload(agent, seat, { lines: 5 }))
-      const currentMode = parsePermissionMode(cap1?.pane)
-      const btabs = permissionModeKeypresses(currentMode)
-      for (let i = 0; i < btabs; i++) {
-        await sendDaemonEphemeral(seat.daemon_key, 'send-key', terminalRpcPayload(agent, seat, { key: 'BTab' }))
-        if (i < btabs - 1) await new Promise(r => setTimeout(r, 150))
-      }
-      if (btabs > 0) await new Promise(r => setTimeout(r, 300))
-      const cap2 = await sendDaemonEphemeral(seat.daemon_key, 'capture-pane', terminalRpcPayload(agent, seat, { lines: 5 }))
-      const finalMode = parsePermissionMode(cap2?.pane)
-      await fleetStore.updateAgentMeta?.(agent.id, { permission_mode: finalMode === 'default' ? null : finalMode })
-      broadcastState(agent.id)
-      reply({ ok: true, mode: finalMode, was: currentMode })
     } catch (e) { error(e.message) }
     return
   }
@@ -14750,34 +14622,6 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     return
   }
 
-  if (type === 'plan-mode-prompt') {
-    if (!fleetStore) return
-    const { agent_id, plan_text } = msg
-    if (!agent_id || !plan_text) return
-    try {
-      const event = await fleetStore.share({
-        type: 'plan_approval',
-        from: agent_id,
-        to: SERVER_OWNER_ID,
-        text: plan_text,
-        metadata: { daemon_key: ws._daemonKey || null },
-        unread: true,
-        timestamp: new Date().toISOString(),
-      })
-      pendingPlanApprovals.set(agent_id, {
-        agent_id,
-        eventId: event?.id,
-      })
-      const existing = await fleetStore.getAgent(agent_id)
-      const planModeType = existing?.metadata?.planModeType || 'plan'
-      await fleetStore.updateAgentMeta?.(agent_id, { inPlanMode: true, planModeType })
-      broadcastState(agent_id)
-    } catch (e) {
-      console.error(`[fleet-daemon] plan-mode-prompt write: ${e.message}`)
-    }
-    return
-  }
-
   if (type === 'mint-pressure') {
     const entry = mailboxLibrarian.get(msg.mailbox_id)
     const hold = recordMintPressure(entry, ws._daemonKey, msg, spawnLibrarian)
@@ -14800,9 +14644,13 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     return
   }
 
-  if (type === 'terminal_attention') {
+  // Older daemons can still report a native plan prompt during the rollout.
+  if (type === 'terminal_attention' || type === 'plan-mode-prompt') {
     if (!fleetStore) return
-    const { agent_id, text, reason, snippet } = msg
+    const nativePlanReason = 'Claude is waiting at its plan prompt'
+    const { agent_id, text, reason, snippet } = type === 'plan-mode-prompt'
+      ? { agent_id: msg.agent_id, reason: nativePlanReason, text: nativePlanReason, snippet: null }
+      : msg
     if (!agent_id) return
     const dedupKey = `${agent_id}:${reason || text}`
     const now = Date.now()
@@ -14812,10 +14660,13 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     globalThis._termAttentionDedup.set(dedupKey, now)
     const agent = await fleetStore.getAgent(agent_id)
     const label = agent?.friendly_name || agent_id.slice(0, 12)
+    const to = reason === nativePlanReason
+      ? await whoStarted(agent, { getAgent: id => fleetStore.getAgent(id), fallback: SERVER_OWNER_ID })
+      : SERVER_OWNER_ID
     await fleetStore.share({
       type: 'terminal_attention',
       from: agent_id,
-      to: SERVER_OWNER_ID,
+      to,
       text: text || `${label}: needs attention`,
       metadata: { agentId: agent_id, agentLabel: label, reason: reason || null, snippet: snippet || null },
     })

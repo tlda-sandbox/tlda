@@ -1,7 +1,24 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 
-import { createPromptPlan } from '../daemon/prompt-plan.mjs'
+import { createPromptPlan, detectPrompt } from '../daemon/prompt-plan.mjs'
+
+test('a native plan prompt asks for terminal attention without accepting a choice', () => {
+  const plan = [
+    'Would you like to proceed?',
+    '  1. Yes, auto-accept edits',
+    '❯ 2. Yes, manually approve edits',
+    '  3. No, keep planning',
+  ].join('\n')
+  assert.deepEqual(detectPrompt(plan), {
+    type: 'surface',
+    reason: 'Claude is waiting at its plan prompt',
+    snippet: plan,
+  })
+  assert.equal(detectPrompt('plan mode on (shift+tab to cycle)').type, 'none')
+  assert.equal(detectPrompt('Would you like to proceed?').type, 'none')
+  assert.equal(detectPrompt('Allow this action? (y/n)').type, 'surface')
+})
 
 test('prompt auto-accept sweep does not overlap fleet-wide captures', async () => {
   let captureCalls = 0

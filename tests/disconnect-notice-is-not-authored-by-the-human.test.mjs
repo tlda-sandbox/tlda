@@ -15,7 +15,6 @@ function emitterPasteText() {
     thinkingScanLines: 5, terminalSizePollMs: 1000,
     decideTerminalWatchExit: () => ({ terminalDead: false }),
     onArmAgent() {}, onArmBySession() {}, onSessionInventoryChanged() {},
-    onPlanModeSeen() {}, onPlanModeGone() {}, hasPlanMode: () => false,
     resolveAgentRoute: () => ({ tmux_session: 'agent-session', agent_id: 'fleet:test' }),
     validateTmuxOwner: () => true,
     resolveTerminalAgent: () => ({ id: 'fleet:test', tmuxSession: 'agent-session', sessionId: 'session-1' }),

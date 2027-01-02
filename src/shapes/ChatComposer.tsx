@@ -4,7 +4,7 @@
  * A thin wrapper around the shared ComposerField primitive (keyPolicy='chat'):
  * textarea + voice registration + recording-gated touch inputMode + draft
  * persistence + sent-history. The host owns everything chat-specific (viewer
- * context, ref attachments, plan-mode, the /terminal command, file-drop,
+ * context, ref attachments, the /terminal command, file-drop,
  * escalation reset) and passes it in via callbacks.
  *
  * Voice owns text entry. Enter and the voice "send" command submit through the
