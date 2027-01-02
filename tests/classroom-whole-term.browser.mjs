@@ -143,6 +143,22 @@ try {
   }))
   console.log('ok: each works on both devices, and both show it')
 
+  // A real homework's R, with its packages and data: a plot from code that a student types.
+  if (flag('publication')) {
+    await Promise.all(students.map(async ({ name, first: { page } }) => {
+      const cell = homework(page).locator('.nb-cell').last()
+      await press(cell.locator('.nb-code').last())
+      await cell.locator('.cm-content').waitFor()
+      await page.keyboard.press('Control+End')
+      await page.keyboard.insertText('\nlibrary(tidyverse)\ntibble(W, Y) |> summarize(n = n())\nggplot(tibble(W, Y), aes(W, Y)) + geom_point()')
+      await cell.locator('button[aria-label="Run"]').first().evaluate(button => button.click())
+      await until(async () => await cell.locator('img').count() || /Error|could not/.test(await cell.innerText()), 'R answers', 120_000)
+      await shot(page, `${name}-1-plot`)
+      assert.equal(await cell.locator('img').count(), 1, `${name} has no plot: ${await cell.innerText()}`)
+    }))
+    console.log('ok: each drew a plot with the homework’s own packages and data')
+  }
+
   // The class server goes down in the middle of an answer. What is typed stays on
   // the page, Hand in does not claim anything, and it is all saved afterwards.
   await backend.close()

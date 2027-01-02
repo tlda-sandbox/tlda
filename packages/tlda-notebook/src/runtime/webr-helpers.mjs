@@ -41,6 +41,23 @@ async function runVoidR(session, code) {
   }
 }
 
+const sha256Of = async bytes => [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('')
+
+/**
+ * The public copy of the packages, if it is the very file that `index` lists: a
+ * whole room fetches it at once. Null if the class server's own are newer.
+ */
+async function postedPackages({ dataFile, posted, sha256, metadataSha256 }, index) {
+  if (!posted || !sha256) return null
+  try {
+    if (await sha256Of(index) !== metadataSha256) return null
+    const response = await fetch(new URL(dataFile, posted).href)
+    if (!response.ok) return null
+    const bytes = await response.arrayBuffer()
+    return await sha256Of(bytes) === sha256 ? bytes : null
+  } catch { return null }
+}
+
 export async function mountSharedPackageImage(session, scriptUrl, sharedImage, required = false) {
   if (mountedPackageSessions.has(session)) return
   if (
@@ -57,14 +74,14 @@ export async function mountSharedPackageImage(session, scriptUrl, sharedImage, r
   try {
     const dataUrl = new URL(sharedImage.dataFile, scriptUrl).href
     const metaUrl = new URL(sharedImage.metadataFile, scriptUrl).href
-    const [dataRes, metaRes] = await Promise.all([fetch(dataUrl), fetch(metaUrl)])
-    for (const response of [dataRes, metaRes]) {
+    const load = async url => {
+      const response = await fetch(url)
       if (!response.ok) throw new Error(`Could not load ${response.url} (HTTP ${response.status}).`)
+      return response
     }
-    const [compressed, metadata] = await Promise.all([
-      dataRes.arrayBuffer(),
-      metaRes.json(),
-    ])
+    const index = await (await load(metaUrl)).arrayBuffer()
+    const metadata = JSON.parse(new TextDecoder().decode(index))
+    const compressed = await postedPackages(sharedImage, index) || await (await load(dataUrl)).arrayBuffer()
     const bytes = metadata.gzip
       ? await new Response(
           new Blob([compressed]).stream().pipeThrough(new DecompressionStream('gzip')),
@@ -80,7 +97,8 @@ export async function mountSharedPackageImage(session, scriptUrl, sharedImage, r
       { packages: [{ blob: new Uint8Array(bytes), metadata }] },
       '/qimg',
     )
-    await runVoidR(session, '.libPaths(c("/qimg", .libPaths()))')
+    // Last, since it can't be written to: whatever else is installed goes into the first.
+    await runVoidR(session, '.libPaths(c(.libPaths(), "/qimg"))')
     mountedPackageSessions.add(session)
   } catch (error) {
     if (required) throw error
