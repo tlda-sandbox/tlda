@@ -905,6 +905,8 @@ export async function reloadPages(
     recordMarkSlides(editor)
     const skippedDeckClusters = await captureDeckClusterAnchorPositions(editor, document)
     const reconciled = await reconcileHtmlPageLayout(editor, document, gen)
+    // The page's Lean is listed by itself: a build can add a claim, or take one out.
+    void refreshSvgProjectParts(editor, document)
     if (editor.isDisposed || htmlLayoutGeneration.get(editor) !== gen) return { failedPages: [] }
     if (beforeHtmlReplacement?.() === false) return { failedPages: [] }
     if (!requestHtmlReload) throw new Error('No local HTML reload handler is mounted')

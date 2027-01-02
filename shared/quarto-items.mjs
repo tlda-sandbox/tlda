@@ -38,13 +38,11 @@ function extent(content, { start, end }) {
   return null
 }
 
-/** What somebody reads there: no link to the Lean, no headings, and spaces as one. */
+/** What somebody reads there: no link to the Lean, no headings, no IDs of something inside it, and spaces as one. */
 const readWords = text => String(text)
   .replace(/\s*\[\([^()[\]]*\)\]\(#[^)\s]*\)/g, '')
-  .replace(/\[([^[\]]*)\]\([^()\s]*\)/g, '$1')
-  .replace(/^#+\s+.*$/gm, '').replace(/\s+/g, ' ').trim()
-/** The same words, whether they are in brackets with an ID or not. */
-const bare = text => readWords(text).replace(/\]\{[^{}]*[#.=][^{}]*\}/g, '').replace(/[[\]]/g, '')
+  .replace(/\[([^[\]]*)\](?:\([^()\s]*\)|\{[^{}\n]*[#.=][^{}\n]*\})/g, '$1')
+  .replace(/^#+\s+.*$/gm, '').replace(/\s+/g, ' ').replace(/ ?\$\$ ?/g, '$$$$').trim()
 
 export function quartoItems({ target, root, read }) {
   const items = [], skipped = []
@@ -60,13 +58,11 @@ export function quartoItems({ target, root, read }) {
       const range = extent(content, place)
       if (!range) { skipped.push(place.id); continue }
       const lineOf = offset => content.slice(0, offset).split('\n').length
-      // The words before it in the same paragraph are quoted with a claim, too, when it can't be read without them.
-      const paragraph = Math.max(content.lastIndexOf('\n\n', range.start) + 2, 0), after = content.indexOf('\n\n', range.end)
       items.push({ target, label: place.id, kind, environment: null, offset: items.length, range: { start: items.length, end: items.length }, labelSource: { file, offset: place.start },
         body: kind === 'claim', envName: NAMES[prefix] || null, number: null, title: null, page: null, anchor: place.id,
         // A claim inside a sentence has no number: its name is its ID's.
         name: prefix === 'clm' ? place.id.slice(4).replace(/[-_]+/g, ' ').replace(/^./, letter => letter.toUpperCase()) : null,
-        words: readWords(content.slice(range.start, range.end)), around: bare(content.slice(paragraph, after < 0 ? undefined : after)),
+        words: readWords(content.slice(range.start, range.end)),
         cites: [...content.slice(range.start, range.end).matchAll(/@((?:thm|lem|prp|cor|cnj|clm|def|rem|eq)-[\w:.-]*\w)/g)].map(match => ({ label: match[1] })).filter(({ label }) => label !== place.id),
         file, line: lineOf(range.start), endLine: lineOf(range.end) })
     }
@@ -75,24 +71,16 @@ export function quartoItems({ target, root, read }) {
   return { target, root, items, prefixes: new Map(), foreignProofs: [], skipped }
 }
 
-/** Whether the page still says what it did when its Lean was matched to it: what a block quotes (`-- >`). Where those words say more than the
- * page, so that they can be read by themselves, the page's own are on lines of their own (`-- page:`), and the column shows the longer ones.
- * A quote can leave out words next to a displayed equation, so what is before, in and after one is looked for by itself. */
+/** Whether the page still says what it did when its Lean was matched to it. All of the claim has to be the same as what a block quotes
+ * (`-- >`): with a part of it, "It is false that …" in front of a claim would still be the claim. Only the capital letter at its start and the
+ * full stop at its end don't count, as a claim inside a sentence has neither. Where a quote says more than the page, so that it can be read by
+ * itself, the page's own words are on lines of their own (`-- page:`), and the column shows the quote. */
 export function quotedWords(item, block) {
   const own = block.text.split('\n').flatMap((line, index) => { const words = /^\s*--\s*page:\s?(.*)$/.exec(line)?.[1]; return words === undefined ? [] : [{ quote: words, line: block.startLine + index }] })
   const read = lines => readWords(lines.map(({ quote }) => quote).join('\n'))
-  const quotes = own.length ? own : block.quotes, said = read(quotes), words = own.length ? { words: read(block.quotes) } : {}
-  const parts = bare(said).split('$$').map(part => part.trim().replace(/[.,:]$/, '').trim()).filter(Boolean)
-  if (!parts.length) return { status: 'commentary', reason: 'This block quotes nothing.', changes: [] }
-  const page = item.around.replace(/\$\$\s*/g, '$$$$')
-  let at = 0
-  const found = parts.every(part => {
-    // Quoted alone, a claim starts with a capital letter that it may not have in its sentence.
-    const other = part[0] === part[0].toUpperCase() ? part[0].toLowerCase() : part[0].toUpperCase()
-    const places = [part, other + part.slice(1)].map(text => page.indexOf(text, at)).filter(place => place >= 0)
-    at = Math.min(...places) + part.length
-    return places.length > 0
-  })
-  return found ? { status: 'matched', reason: null, ...words, changes: [] }
+  const quotes = own.length ? own : block.quotes, said = read(quotes), words = own.length && block.quotes.length ? { words: read(block.quotes) } : {}
+  if (!said) return { status: 'commentary', reason: 'This block quotes nothing.', changes: [] }
+  const alone = text => text.replace(/[.,:;]$/, '').replace(/^\p{L}/u, letter => letter.toLowerCase())
+  return alone(said) === alone(item.words) ? { status: 'matched', reason: null, ...words, changes: [] }
     : { status: 'differs', reason: 'The page says something else than the Lean quotes.', ...words, changes: [{ quote: said, line: quotes[0].line, paperText: item.words, sourceLine: item.line, quoteChanges: [], paperChanges: [] }] }
 }

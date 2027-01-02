@@ -23,7 +23,7 @@ format: html
 ${filler}
 :::
 
-[More beds never hurt, so $n\le n+1$ [(Why)](#why)]{#clm-more}.
+[More beds never hurt, so $n\le n+1$ [(Lean)](#why)]{#clm-more}.
 
 ${filler}
 
@@ -81,8 +81,14 @@ test('a claim’s Lean is level with the claim, and stays so', { timeout: 200_00
   const section = id => tab.frameLocator(`iframe[src*="-${id}.html"]`).locator('main')
   await tab.evaluate(() => { const editor = window.__tldraw_editor__, { x, y } = editor.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-more.html')); editor.setCamera({ x: 1000 - x, y: 200 - y, z: 1 }) })
   await section('clm-more').getByText('✓ checked').waitFor()
-  assert.match(await section('clm-more').innerText(), /^\s*More\s+More beds never hurt/)
+  assert.match(await section('clm-more').innerText(), /^\s*More beds never hurt/)
   if (process.env.KEEP) await tab.screenshot({ path: join(process.env.KEEP, `${engine}-quarto-lean.png`) })
+  // "(Lean)" in the text goes to the claim's theorem in the column, and shows which it is.
+  const marked = tab.waitForFunction(() => { const heading = [...document.querySelectorAll('iframe')].find(frame => frame.src.includes('-clm-more.html'))?.contentDocument.querySelector('h3'); return heading && heading.getAnimations({ subtree: true }).length + (heading.style.outline ? 1 : 0) + (heading.style.backgroundColor ? 1 : 0) + (heading.style.boxShadow ? 1 : 0) }, null, { timeout: 8000, polling: 'raf' })
+  await tab.locator('iframe[src*="beds.html"]').first().evaluate(frame => frame.contentDocument.querySelector('#clm-more a').click())
+  await marked
+  await tab.waitForTimeout(600)
+  await level('after “(Lean)”')
   const closed = await tab.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-more.html')).y)
   await tab.locator('iframe[src*="beds.html"]').first().evaluate(frame => frame.contentDocument.querySelector('.callout-header').click())
   await tab.waitForTimeout(800)
@@ -92,5 +98,19 @@ test('a claim’s Lean is level with the claim, and stays so', { timeout: 200_00
   await section('clm-water').getByText('⚠').first().waitFor()
   assert.equal(await section('clm-water').locator('.katex-display').count(), 1)
   assert.doesNotMatch(await section('clm-water').locator('.lean-words').evaluate(words => { const copy = words.cloneNode(true); copy.querySelectorAll('.katex').forEach(node => node.remove()); return copy.textContent }), /\$/)
+  // In the tab that is open: a claim that is added gets its Lean, and one that is taken out has none anymore.
+  const sections = () => tab.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().flatMap(({ props }) => /-(clm-\w+)\.html/.exec(props?.url || '')?.[1] || []).sort())
+  const change = async (from, to) => {
+    const { sourceRevision } = await (await fetch(`${app.base}/api/projects/beds`)).json()
+    const sent = await fetch(`${app.base}/api/projects/beds/source-room/files`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ expectedRevision: sourceRevision, editedBy: 'browser-test',
+      files: [{ path: 'beds.qmd', encoding: 'utf8', content: page.replace(from, to) }] }) })
+    assert.equal(sent.status, 202, await sent.text())
+  }
+  const have = async (wanted, message) => { let now; for (let i = 0; i < 100; i++) { now = await sections(); if (String(now) === String(wanted)) return; await tab.waitForTimeout(300) } assert.fail(`${message}: ${now}`) }
+  await have(['clm-more', 'clm-water'], 'at first')
+  await change('So we do.', '[So we do]{#clm-new}.')
+  await have(['clm-more', 'clm-new', 'clm-water'], 'a claim was added')
+  await change('So we do.', 'So we do!')
+  await have(['clm-more', 'clm-water'], 'a claim was taken out')
   assert.deepEqual(faults, [])
 })

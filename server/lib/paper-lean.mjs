@@ -1035,7 +1035,8 @@ function definitionCard(defs, nameOf, { primary, original, checkedAt }) {
 const ANCHORED_STYLE = `<style>
 .tlda-chapter-title { display: none; }
 body { padding-top: 0 !important; margin-top: 0 !important; }
-.lean-item > h3 { margin-top: 0; }
+.lean-item > h3 { font-size: 1em; font-weight: normal; margin: 0 0 8px; }
+.lean-words > :first-child { margin-top: 0; }
 </style>`
 const SECTION_STYLE = `<style>
 .lean-bp { opacity: 0.42; transition: opacity 0.15s ease; }
@@ -1283,15 +1284,16 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
   // Every item is a block, so a highlight inside it says which item it is
   // on; the empty mark is where your highlighter judgment of it is shown.
   out.push('<div class="lean-item">', '')
-  out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
+  if (!row.anchor) out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
   if (row.words) {
     const words = (pairs.find(block => block.print?.words)?.print.words || row.words).replace(/^\p{Ll}/u, letter => letter.toUpperCase()).replace(/\s*\$\$\s*([\s\S]+?)\s*\$\$\s*/g, (_all, tex) => `\n\n$$\n${tex}\n$$\n\n`).trim()
     out.push('<div class="lean-words">', '', words, '', '</div>', '')
   }
   // Beside a claim of a Quarto page, Lean that nobody has checked says no more than that.
-  if (row.anchor && !pairs.some(block => block.check && block.check.status !== 'not-checked')) return [...out, '**○ not checked here yet**', '', '</div>', '']
-  if (plainMarks.length) out.push(plainMarks.join(' · '), '')
-  for (const block of compared.filter(printStale)) out.push(...printChangesHtml(block, row.label))
+  if (row.anchor && !pairs.some(block => block.check && block.check.status !== 'not-checked')) return [...out, `### ${anchor}**○ not checked here yet** <span class="lean-accept"></span>`, '', '</div>', '']
+  if (plainMarks.length && !row.anchor) out.push(plainMarks.join(' · '), '')
+  const changes = compared.filter(printStale).flatMap(block => printChangesHtml(block, row.label))
+  if (!row.anchor) out.push(...changes)
   if (uses.length && !story) {
     const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
@@ -1305,7 +1307,10 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
     const nameHtml = displayName !== block.name && block.name
       ? `<strong title="${escapeHtml(block.name)}">${escapeHtml(displayName)}</strong>`
       : `**${escapeHtml(displayName)}**`
-    out.push(`${nameHtml} · ${block.kind}${block.part ? ` · ${block.part}` : ''} · ${fileLine(block.path, block.startLine)}`, '')
+    // Beside a claim there is no title above its words: the line with the theorem is the entry's heading, and says what the check found.
+    const entry = row.anchor && block === pairs[0]
+    out.push(`${entry ? `### ${anchor}${plainMarks.map(mark => `${mark} · `).join('')}` : ''}${nameHtml} · ${block.kind}${block.part ? ` · ${block.part}` : ''} · ${fileLine(block.path, block.startLine)}${entry ? ' <span class="lean-accept"></span>' : ''}`, '')
+    if (entry) out.push(...changes)
     if (resultsAbout || (separate && block.provedBy)) {
       const marks = statementMarks(block, [block])
       if (marks.length) out.push(marks.join(' · '), '')

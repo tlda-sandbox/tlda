@@ -6,6 +6,7 @@ import { ColumnHandle, columnHandleTop, isColumnHandleDragging, RAIL_GAP } from 
 import { isHiddenPageColumnShape } from './hooks/usePageColumn'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface, type ManagedSurfaceOwner } from './wm/managed-surfaces'
+import { jumpToPaperLeanEntry } from './paperLeanJump'
 import { getPaperLeanLaneX, isPaperLeanShownOnCanvas, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
 
 // The paper's Lean sections, kept beside their pages. They grow to their
@@ -73,17 +74,33 @@ const anchorTopInFrame = (editor: Editor) => (page: SvgPage, anchor: string) => 
   return (element.getBoundingClientRect().top + scrollY) * ((shape.props as { w: number }).w / innerWidth)
 }
 
-/** Says when something in these pages may have moved: their frame was loaded, also again after a build, or their text has another height. */
-function watchAnchors(pages: SvgPage[], moved: () => void): () => void {
+/** Says when something in these pages may have moved: their frame was loaded, also again after a build, or their text has another height.
+ * `toLean` is asked first when a claim's own "(Lean)" is pressed, and says whether it went there. */
+function watchAnchors(pages: SvgPage[], moved: () => void, toLean: (page: SvgPage, claim: Element) => boolean): () => void {
   const sizes = new ResizeObserver(moved)
+  const seen = new Map<string, Window>()
+  const pressed = (event: MouseEvent) => {
+    const link = (event.target as Element | null)?.closest?.('a[href^="#"]')
+    if (!link || event.button || event.metaKey || event.ctrlKey || !/^\(?Lean\)?$/.test(link.textContent?.trim() ?? '')) return
+    const page = pages.find(({ shapeId }) => seen.get(shapeId) === event.currentTarget)
+    const claim = link.closest('[id]:not(a)')
+    if (!page || !claim || !toLean(page, claim)) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
   const look = (frame?: HTMLIFrameElement) => {
-    if (!frame?.contentDocument?.body) return
+    const page = frame && pages.find(({ shapeId }) => htmlIframeElements.get(shapeId) === frame)
+    if (!page || !frame.contentDocument?.body) return
+    const view = frame.contentWindow!
+    seen.set(page.shapeId, view)
+    // Before the page's own, which goes to the box at the end of it.
+    view.addEventListener('click', pressed, true)
     sizes.observe(frame.contentDocument.body)
     moved()
   }
   for (const page of pages) look(htmlIframeElements.get(page.shapeId))
   const stop = onHtmlIframeLoaded((shapeId, frame) => { if (pages.some(page => page.shapeId === shapeId)) look(frame) })
-  return () => { stop(); sizes.disconnect() }
+  return () => { stop(); sizes.disconnect(); for (const view of seen.values()) view.removeEventListener('click', pressed, true) }
 }
 
 export const paperLeanHandleId = (project: string) => createShapeId(`paper-lean-handle-${project}`)
@@ -254,7 +271,12 @@ export function watchBesidePaper(
   }
   watched.set(editor, { project, readingOffset, railSide: () => railSide, stop })
   editor.disposables.add(detach)
-  if (anchored) stops.push(watchAnchors(paper.filter(page => sections.some(part => part.paperPage?.file === page.file)), scheduleRestack))
+  if (anchored) stops.push(watchAnchors(paper.filter(page => sections.some(part => part.paperPage?.file === page.file)), scheduleRestack, (page, claim) => {
+    const label = claim.id, target = sections.find(part => part.paperPage?.anchor === label)?.paperPage?.target
+    if (!target || !isPaperLeanShownOnCanvas(project)) return false
+    void jumpToPaperLeanEntry(editor, { target, label, paperShapeId: page.shapeId as TLShapeId, paperOffsetY: anchorTopInFrame(editor)(page, label) ?? 0 })
+    return true
+  }))
   restack()
   return stop
 }
