@@ -1,9 +1,10 @@
 import fs from 'fs'
 import path from 'path'
+import { fileExists } from '../../shared/file-facts.mjs'
 import { listMarkdownSectionIds, markdownSelectionSelector, selectMarkdown } from '../../shared/markdown-selector.mjs'
 export { markdownSelectionSelector }
 
-export function resolveMarkdownSelectorBody(args, {
+export async function resolveMarkdownSelectorBody(args, {
   cwd = process.env.PWD || process.cwd(),
   bodyField = 'text',
   bodyLabel = 'text',
@@ -27,10 +28,10 @@ export function resolveMarkdownSelectorBody(args, {
   const abs = args.file.startsWith('~')
     ? path.join(process.env.HOME || '', args.file.slice(1))
     : (path.isAbsolute(args.file) ? args.file : path.resolve(cwd, args.file))
-  if (!fs.existsSync(abs)) return { error: `File not found: ${abs}` }
+  if (!(await fileExists(abs))) return { error: `File not found: ${abs}` }
 
   let content
-  try { content = fs.readFileSync(abs, 'utf8') }
+  try { content = await fs.promises.readFile(abs, 'utf8') }
   catch (e) { return { error: `Could not read ${abs}: ${e.message}` } }
 
   const selector = markdownSelectionSelector(selectorArg)

@@ -31,7 +31,7 @@ Options:
   -h, --help             Show this help message
 `;
 
-export function runPreviewCli(argv = process.argv.slice(3), {
+export async function runPreviewCli(argv = process.argv.slice(3), {
   cwd = process.cwd(),
   stdout = process.stdout,
   stderr = process.stderr,
@@ -57,7 +57,7 @@ export function runPreviewCli(argv = process.argv.slice(3), {
   const outDir = opts.outDir ? path.resolve(cwd, opts.outDir) : path.resolve(cwd, `${stem}-export`);
 
   try {
-    const result = previewLocalArtifact(opts.input, {
+    const result = await previewLocalArtifact(opts.input, {
       ...opts,
       cwd,
       outDir,

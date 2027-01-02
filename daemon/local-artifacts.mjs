@@ -2,6 +2,7 @@ import fs from 'fs'
 import path from 'path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assertChatAttachmentPathAllowed, resolveFilePath, uploadFileToServer } from '../shared/chat-file-processing.mjs'
+import { fileExists, withFileFacts } from '../shared/file-facts.mjs'
 import { checkChatRender } from '../shared/chat-render-check.mjs'
 import { MATERIALIZATION_MAX_BYTES, materializeAttachmentBytes } from '../shared/inbox-reference-materialization.mjs'
 import { processMessageText } from '../shared/message-processing.mjs'
@@ -16,10 +17,10 @@ export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveA
     if (!agent_id && !path.isAbsolute(filePath) && !filePath.startsWith('~/')) {
       throw new Error(`${filePath} is not an absolute path, and a person's path has no working directory to resolve it against`)
     }
-    const abs = resolveFilePath(filePath, cwd)
+    const abs = await withFileFacts(files => resolveFilePath(filePath, cwd, { files }))
     // A path named in chat is read for whoever opens the message, so the
     // credential stores a chat attachment may not carry are refused here too.
-    assertChatAttachmentPathAllowed(abs)
+    await assertChatAttachmentPathAllowed(abs)
     // Uploaded attachments already have bytes. Even a temporary file that
     // has since disappeared can be identified as outside the bound checkouts.
     const checkout = mode && resolveCheckout ? { checkout: resolveCheckout(abs) } : {}
@@ -32,8 +33,8 @@ export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveA
   }
 
   async function resolveFile({ path: filePath, cwd, server_url }) {
-    const abs = resolveFilePath(filePath, cwd)
-    if (!fs.existsSync(abs)) throw new Error(`File not found: ${abs}`)
+    const abs = await withFileFacts(files => resolveFilePath(filePath, cwd, { files }))
+    if (!(await fileExists(abs))) throw new Error(`File not found: ${abs}`)
     const serverBase = server_url || getServerUrl()
     return await uploadFileToServer(abs, serverBase)
   }
@@ -56,7 +57,7 @@ export function createLocalArtifacts({ getServerUrl, getFleetServerUrl, resolveA
       const name = String(att?.name || att?.path || '')
       if (att?.broken || !att?.path || !/\.(?:md|markdown)$/i.test(name)) continue
       try {
-        const body = fs.readFileSync(att.path, 'utf8')
+        const body = await fs.promises.readFile(att.path, 'utf8')
         const { validity } = checkChatRender(body)
         if (validity.length) {
           markdownRenderIssues.push({

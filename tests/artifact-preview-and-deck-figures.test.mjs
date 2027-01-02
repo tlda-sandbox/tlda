@@ -309,7 +309,7 @@ test('tlda preview CLI and MCP view({ path }) share bundle format, enforce crede
   const cliOutDir = path.join(dir, 'cli-bundle');
   let cliStdout = '';
   let cliStderr = '';
-  const exitCode = runPreviewCli([svgFile, '--out', cliOutDir, '--json'], {
+  const exitCode = await runPreviewCli([svgFile, '--out', cliOutDir, '--json'], {
     cwd: dir,
     stdout: { write: s => { cliStdout += s; } },
     stderr: { write: s => { cliStderr += s; } },
@@ -367,7 +367,7 @@ test('tlda preview CLI and MCP view({ path }) share bundle format, enforce crede
   fs.symlinkSync(secretEnv, sneakLink);
 
   for (const forbidden of [secretEnv, sshKey, sneakLink, path.join(dir, 'credentials.json'), path.join(dir, 'tokens.json')]) {
-    assert.throws(
+    await assert.rejects(
       () => previewLocalArtifact(forbidden, { cwd: dir, configDir: path.join(dir, 'cfg') }),
       /Protected credential or secret path/,
     );

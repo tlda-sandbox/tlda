@@ -134,7 +134,7 @@ export function formatBundleForMcp(bundleResult, {
  * Resolve, authorize, and export/preview a local `.tex`, `.pdf`, `.svg`, or
  * raster file using the shared `paper-export` engine and TTL cache.
  */
-export function previewLocalArtifact(targetPath, {
+export async function previewLocalArtifact(targetPath, {
   cwd = process.cwd(),
   configDir = null,
   envName = null,
@@ -149,7 +149,7 @@ export function previewLocalArtifact(targetPath, {
   const effectiveConfigDir = configDir || resolveDefaultConfigDir();
   const resolvedPath = resolveFilePath(targetPath.trim(), cwd, { configDir: effectiveConfigDir, envName });
   // Refuse credential/secret stores BEFORE touching or existence-probing contents
-  assertChatAttachmentPathAllowed(resolvedPath);
+  await assertChatAttachmentPathAllowed(resolvedPath);
   if (!fs.existsSync(resolvedPath)) {
     throw new Error(`File not found: ${targetPath} (resolved to ${resolvedPath})`);
   }

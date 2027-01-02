@@ -71,6 +71,7 @@ function applyThreadTypeFilter(params, types) {
   params.excludeToolActivity = true;
 }
 import { resolveFilePath, uploadFileToServer } from '../shared/chat-file-processing.mjs';
+import { fileExists, withFileFacts } from '../shared/file-facts.mjs';
 import { rewriteMarkdownDepsToUrls } from '../shared/markdown-deps.mjs';
 import { listMarkdownSectionIds, markdownSelectionSelector, selectMarkdown } from '../shared/markdown-selector.mjs';
 import { checkChatRender as checkSharedChatRender } from '../shared/chat-render-check.mjs';
@@ -254,7 +255,7 @@ export function deriveTaskDescription(message) {
 //     the CSS selector engine, and bake its markdown as the body. Bare words are
 //     treated as the common heading-id shorthand.
 // Returns { body, source } on success or { error } with a human-readable message.
-function resolveChatBody(args, agentCwd, { bodyField = 'message', bodyLabel = 'message' } = {}) {
+async function resolveChatBody(args, agentCwd, { bodyField = 'message', bodyLabel = 'message' } = {}) {
   const hasFile = typeof args.file === 'string' && args.file.trim();
   const inlineBody = args[bodyField];
   const hasMessage = typeof inlineBody === 'string' && inlineBody.length > 0;
@@ -262,10 +263,10 @@ function resolveChatBody(args, agentCwd, { bodyField = 'message', bodyLabel = 'm
     if (hasMessage) return { error: `Provide either \`${bodyField}\` or \`file\`+\`selector\`, not both.` };
     const selectorArg = typeof args.selector === 'string' ? args.selector.trim() : '';
     if (!selectorArg) return { error: 'The `file` form needs a `selector`, e.g. "#the-plan", ".app", or "h2".' };
-    const abs = resolveFilePath(args.file, agentCwd);
-    if (!fs.existsSync(abs)) return { error: `File not found: ${abs}` };
+    const abs = await withFileFacts(files => resolveFilePath(args.file, agentCwd, { files }));
+    if (!(await fileExists(abs))) return { error: `File not found: ${abs}` };
     let content;
-    try { content = fs.readFileSync(abs, 'utf8'); }
+    try { content = await fs.promises.readFile(abs, 'utf8'); }
     catch (e) { return { error: `Could not read ${abs}: ${e.message}` }; }
     const selector = markdownSelectionSelector(selectorArg);
     const result = selectMarkdown(content, selector);
@@ -482,13 +483,13 @@ function isMarkdownFileName(name = '') {
 
 // `macros` may be null (could not be loaded) — passed straight through to
 // checkChatRender, which is what distinguishes that from an empty preamble.
-function checkSharedMarkdownAttachments(inlineAttachments = [], macros = null) {
+async function checkSharedMarkdownAttachments(inlineAttachments = [], macros = null) {
   const warnings = [];
   for (const att of inlineAttachments || []) {
     if (att?.broken || !att?.path || !isMarkdownFileName(att.name || att.path)) continue;
     let body = '';
     try {
-      body = fs.readFileSync(att.path, 'utf8');
+      body = await fs.promises.readFile(att.path, 'utf8');
     } catch (e) {
       warnings.push({
         file: att.path,
@@ -3758,14 +3759,15 @@ async function passageRequest(project, suffix, body, endpoint = 'passage-options
   return result;
 }
 
-function comparisonInputs(args) {
+async function comparisonInputs(args) {
   const { project, file, before, after, edited, why, source_file, apply } = args;
   if (typeof project !== 'string' || !project.trim()) throw new Error('project missing.');
   if (apply === true && edited === false) throw new Error('apply: true conflicts with edited: false.');
   if (source_file !== undefined) {
     if (typeof source_file !== 'string' || !source_file.trim()) throw new Error('source_file must be a local Markdown path.');
     if (before !== undefined || after !== undefined) throw new Error('Use source_file or inline before and after, not both.');
-    return parseCompareBatch(fs.readFileSync(resolveFilePath(source_file, getAgentCwd()), 'utf8'), args);
+    const source = await withFileFacts(files => resolveFilePath(source_file, getAgentCwd(), { files }));
+    return parseCompareBatch(await fs.promises.readFile(source, 'utf8'), args);
   }
   if (args.selector !== undefined) throw new Error('selector requires source_file.');
   const missing = ['file', 'before', 'why'].filter(key => typeof args[key] !== 'string' || !args[key].trim());
@@ -3812,7 +3814,7 @@ async function comparisonSource(project, file, edits, read, source) {
 /** Read once per distinct target and prepare all comparisons before registration. */
 async function comparisonWithOpenVersions(args) {
   const { project, to } = args;
-  const edits = comparisonInputs(args);
+  const edits = await comparisonInputs(args);
   const api = `${TLDA_SERVER}/api/projects/${encodeURIComponent(project)}`;
   const get = url => fleetFetch(url, { headers: passageHeaders });
   const read = async (url, what) => {
@@ -4283,7 +4285,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     }
 
     const agentCwd = getAgentCwd();
-    const resolvedBody = resolveChatBody(args, agentCwd, { bodyField: 'message', bodyLabel: 'task message' });
+    const resolvedBody = await resolveChatBody(args, agentCwd, { bodyField: 'message', bodyLabel: 'task message' });
     if (resolvedBody.error) return { content: [{ type: 'text', text: resolvedBody.error }], isError: true };
     const message = resolvedBody.body;
 
@@ -4630,7 +4632,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     // `file`+`selector` markdown reference (extracted agent-side).
     const agentCwd = getAgentCwd();
     const advisories = [];
-    let resolvedBody = resolveChatBody(args, agentCwd);
+    let resolvedBody = await resolveChatBody(args, agentCwd);
     if (resolvedBody.error && typeof args.message === 'string' && args.message.trim()) {
       advisories.push('Both message and file were supplied. Only the inline text was used.');
       resolvedBody = { body: args.message, source: null };
@@ -4662,7 +4664,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
           ({ source, error: sharedFileUploadError } = await withUploadedSourceFile(source, server));
           return { resolvedMessage: body, inlineAttachments: [] };
         }
-        for (const ref of missingLocalReferences(message, agentCwd, server)) {
+        for (const ref of await withFileFacts(files => missingLocalReferences(message, agentCwd, server, files))) {
           advisories.push(`No local file at ${ref.path}. The reference remains as written.`);
         }
         const result = await processMessageText(message, agentCwd, server, { preserveBarePath, keepMissing: true });
@@ -4699,7 +4701,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
       // were posted on the original send and are NOT re-harvested here.
       try {
         const { resolvedMessage, inlineAttachments } = await prepareChat();
-        const inlineMarkdownFileIssues = checkSharedMarkdownAttachments(inlineAttachments, macros);
+        const inlineMarkdownFileIssues = await checkSharedMarkdownAttachments(inlineAttachments, macros);
         const body = { from: activeAgentId(), message: resolvedMessage, event_id: args.amend_id };
         if (args.outline === true) body.outline = true;
         if (inlineAttachments?.length) body.inline_attachments = inlineAttachments;
@@ -4825,7 +4827,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     }
     const preserveBarePath = barePathPreserverForRecipients(agents, recipients, agentCwd);
     const { resolvedMessage, inlineAttachments } = await prepareChat(preserveBarePath);
-    const inlineMarkdownFileIssues = checkSharedMarkdownAttachments(inlineAttachments, macros);
+    const inlineMarkdownFileIssues = await checkSharedMarkdownAttachments(inlineAttachments, macros);
 
     // We don't bounce a message. Ever. Warn, don't bounce: deliver it and at most
     // append a warning so the sender can amend in place. (Here, processMessageText
@@ -5108,7 +5110,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     if (!task_id || typeof task_id !== 'string') {
       return { content: [{ type: 'text', text: 'task-append requires task_id.' }], isError: true };
     }
-    const resolved = resolveChatBody(args, getAgentCwd() || process.env.PWD || null);
+    const resolved = await resolveChatBody(args, getAgentCwd() || process.env.PWD || null);
     if (resolved.error) return { content: [{ type: 'text', text: resolved.error }], isError: true };
     const operationId = crypto.randomUUID();
     let data;
@@ -5300,7 +5302,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     const cwd = getAgentCwd() || process.env.PWD || null;
     let summary = '';
     if (args.summary || (args.file && args.selector)) {
-      const resolvedSummary = resolveChatBody(args, cwd, { bodyField: 'summary', bodyLabel: 'summary' });
+      const resolvedSummary = await resolveChatBody(args, cwd, { bodyField: 'summary', bodyLabel: 'summary' });
       if (resolvedSummary.error) return { content: [{ type: 'text', text: resolvedSummary.error }], isError: true };
       summary = resolvedSummary.body;
     }
