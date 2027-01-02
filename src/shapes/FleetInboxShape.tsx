@@ -870,6 +870,7 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
   const targetRef = useRef<HTMLDivElement>(null)
   const [dropAgent, setDropAgent] = useState<string | null>(null)
   const dismissingRef = useRef(false)
+  const { addToast } = useToasts()
   useEffect(() => {
     const element = targetRef.current
     if (!element) return
@@ -881,12 +882,25 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
       drop: (payload) => onAssign(task, payload.data.value),
     })
   }, [onAssign, task])
-  const handleDismiss = useCallback((e: React.PointerEvent) => {
+  const remove = useCallback(async (e: React.MouseEvent) => {
     stopEventPropagation(e)
-    if (!task.choice || dismissingRef.current) return
+    const agent = getHumanId()
+    if (!agent || dismissingRef.current) return
     dismissingRef.current = true
-    dismissChoiceTask(task.id).catch(() => { dismissingRef.current = false })
-  }, [task.choice, task.id])
+    try {
+      if (task.choice) await dismissChoiceTask(task.id)
+      else await fleetDurable('retract', { agent, from: agent, task_id: task.id })
+    } catch (error) {
+      dismissingRef.current = false
+      addToast({ title: task.choice ? 'Could not close task' : 'Could not delete task',
+        description: error instanceof Error ? error.message : String(error), severity: 'error' })
+    }
+  }, [task.choice, task.id, addToast])
+  const removeButton = (
+    <button type="button" className="fleet-inbox-task-remove"
+      onPointerDown={stopEventPropagation} onPointerUp={stopEventPropagation} onClick={remove}
+    >{task.choice ? 'Close' : 'Delete'}</button>
+  )
   return (
     <div ref={targetRef} className="fleet-inbox-task" style={{ touchAction: 'pan-y' }}
       onPointerUp={onOpen ? (e) => {
@@ -897,16 +911,7 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
       <div className="fleet-inbox-task-row">
         <span className="fleet-inbox-task-icon">●</span>
         <span className="fleet-inbox-task-text">{taskTitle(task)}</span>
-        {task.choice && (
-          <button
-            type="button"
-            className="fleet-inbox-task-dismiss"
-            title="Dismiss without replying"
-            onPointerDown={stopEventPropagation}
-            onClick={stopEventPropagation}
-            onPointerUp={handleDismiss}
-          >dismiss</button>
-        )}
+        {removeButton}
       </div>
       <div className="fleet-inbox-task-sub">
         {dropAgent ? `Assign to ${dropAgent}` : `${task.status}${task.criteria.length ? ` · ${task.criteria.length} ${task.criteria.length === 1 ? 'criterion' : 'criteria'}` : ''} · drop an agent here to assign`}
@@ -1301,7 +1306,7 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, ind
   useEffect(() => { void loadEvents() }, [loadEvents])
 
   const report = useCallback(async (text: string, close: boolean, optionIndex?: number) => {
-    if (!myId || (!text && optionIndex === undefined) || sending) return
+    if (!myId || (!text && optionIndex === undefined) || sending) return false
     setSending(true)
     setError('')
     try {
@@ -1319,17 +1324,19 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, ind
       if (!close) await loadEvents()
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
+      return false
     } finally {
       setSending(false)
     }
   }, [loadEvents, myId, sending, task.id, task.choice])
 
-  const dismiss = useCallback(async () => {
-    if (!myId || !task.choice || sending) return
+  const closeTask = useCallback(async () => {
+    if (!myId || sending) return
     setSending(true)
     setError('')
     try {
-      await dismissChoiceTask(task.id)
+      if (task.choice) await dismissChoiceTask(task.id)
+      else await fleetDurable('task-done', { agent: myId, task_id: task.id })
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -1343,24 +1350,20 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, ind
     <ChatComposer
       sendTargets={sendTargets}
       agentNames={agentNames}
-      onSend={(text) => { void report(text, false) }}
+      onSend={(text) => report(text, false)}
       onAlternateSend={(text) => { void report(text, true) }}
       voiceTargetSnapshotRef={voiceTargetSnapshotRef}
       isTouchDevice={_isTouchDevice}
       draftKey={`inbox-task:${task.id}`}
       className="fleet-inbox-composer-textarea"
-      placeholder={task.choice ? 'Type an answer' : 'report'}
+      placeholder={task.choice ? 'Type an answer' : 'Write something'}
       style={roomy ? { ...COMPOSER_STYLE, maxHeight: 168 } : COMPOSER_STYLE}
     />
   )
-  const close = (e: React.SyntheticEvent) => {
-    stopEventPropagation(e)
-    voiceTargetSnapshotRef.current?.().submitAlternate?.()
-  }
-  const reportClose = (
+  const taskAction = (
     <button type="button" className="fleet-inbox-task-report-close" disabled={sending}
-      onPointerUp={roomy ? undefined : close} onClick={roomy ? close : undefined}
-    >{task.choice ? 'Answer' : 'report + close'}</button>
+      onClick={() => task.choice ? voiceTargetSnapshotRef.current?.().submitCurrent() : void closeTask()}
+    >{task.choice ? 'Answer' : 'Close'}</button>
   )
 
   return (
@@ -1376,8 +1379,8 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, ind
               onPointerDown={stopEventPropagation} onClick={() => void report('', true, index)}>{option.label}</button>
           ))}
           {task.choice && (
-            <button type="button" disabled={sending} title="Dismiss without replying"
-              onPointerDown={stopEventPropagation} onClick={() => void dismiss()}>Dismiss</button>
+            <button type="button" disabled={sending} title="Close without replying"
+              onPointerDown={stopEventPropagation} onClick={() => void closeTask()}>Close</button>
           )}
           {task.criteria.length > 0 && (
             <ul>{task.criteria.map((criterion, index) => <li key={index}>{criterion}</li>)}</ul>
@@ -1400,9 +1403,9 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, ind
             <div className="conv-composer-row">
               <div className="conv-composer-field-slot">{field}</div>
               <div className="conv-composer-right-slot">
-                {reportClose}
+                {taskAction}
                 {!task.choice && (
-                  <button type="button" className="conv-slot-btn conv-send-btn" aria-label="Report" title="Report"
+                  <button type="button" className="conv-slot-btn conv-send-btn" aria-label="Send" title="Send"
                     disabled={sending} onClick={() => voiceTargetSnapshotRef.current?.().submitCurrent()}>
                     <RoomySendArrow />
                   </button>
@@ -1410,7 +1413,7 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, ind
               </div>
             </div>
           </div>
-        ) : <>{field}{reportClose}</>}
+        ) : <>{field}{taskAction}</>}
       </div>
     </>
   )
