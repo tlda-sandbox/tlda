@@ -23,7 +23,7 @@ import { readProject, sourceDir as getSourceDir, outputDir as getOutputDir } fro
 import { listDocumentColumns, markdownColumnFileForSource, pageInfoFromDocumentColumns } from './document-columns.mjs'
 import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
-import { isLeanSource, scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
+import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
 import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../shared/katex-shrink-to-fit.mjs'
 import { stripVolatileMarkdownMarkersForRender } from '../../shared/markdown-volatile.mjs'
 import { baseMacros } from '../../shared/katex-base-macros.mjs'
@@ -990,7 +990,7 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
   const relevantFiles = new Set()
   for (const root of new Set([mainFile, ...markdownRoots])) {
     const closure = scanMarkdownDependencyClosure(root, srcDir)
-    for (const asset of closure.assets) assets.add(asset)
+    for (const asset of closure.assets) if (!closure.leanInputs.includes(asset)) assets.add(asset)
     for (const file of closure.files) relevantFiles.add(file)
   }
   // This document's table of contents is this document's headings. Merging
@@ -1001,9 +1001,9 @@ export async function buildMarkdownDocument(name, addLog = console.log, { view =
 
   for (const rel of assets) {
     // Linked Lean opens through the source reader. Keep it in the version
-    // above without publishing a second, raw copy under output/. The same goes for
-    // the package files and check records that come with it.
-    if (isLeanSource(rel)) continue
+    // above without publishing a second, raw copy under output/. What it brought
+    // along is not among these either, unless a page links to it.
+    if (/\.lean$/i.test(rel)) continue
     const from = join(srcDir, rel)
     const to = join(outDir, rel)
     mkdirSync(dirname(to), { recursive: true })

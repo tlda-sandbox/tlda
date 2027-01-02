@@ -229,8 +229,6 @@ const leanFolders = file => {
   const folders = []
   for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) { folders.push(dir); if (dir === '.') return folders }
 }
-// Source to check, and never a page or a file to publish beside one.
-export const isLeanSource = file => /\.lean(?:\.lean-check\.json)?$/i.test(file) || [...LAKE_CONFIGS, ...LAKE_INPUTS].includes(path.posix.basename(file))
 const inFolder = (dir, name) => dir === '.' ? name : `${dir}/${name}`
 
 // A referenced asset is a member by reference. The junk test in
@@ -356,6 +354,8 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   const walked = new Set()
   const queue = [{ rel: main, base: path.dirname(main) }]
 
+  // What a page links to itself, as against what a linked Lean file brought along.
+  const linked = new Set()
   const leanMembers = new Map()
   const admitLeanMember = rel => {
     if (!leanMembers.has(rel)) {
@@ -436,6 +436,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
         if (!diskCapture && /\.lean$/i.test(targetRel) && !containedTarget(realRoot, fs.realpathSync.native(targetAbs), excluded)) continue
         assets.add(targetRel)
         admitLinkTarget(targetRel)
+        linked.add(targetRel)
         if (/\.lean$/i.test(targetRel)) admitLeanCompanions(targetRel)
         // A sourced script runs where the sourcing chunk runs.
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, base: currentBase })
@@ -450,6 +451,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
     files: [...markdown, ...assets].sort(),
     missing: uniqueMissing(missing),
     warnings: [...warnings],
+    leanInputs: [...leanMembers].filter(([rel, present]) => present && !linked.has(rel)).map(([rel]) => rel).sort(),
     ...(diskCapture ? { captureFiles: [...captureFiles].sort(), watchFiles: [...watchFiles].sort() } : {}),
   }
 }

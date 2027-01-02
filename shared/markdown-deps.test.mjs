@@ -202,6 +202,15 @@ for (const [name, scan] of [['sync', scanMarkdownDependencyClosure], ['async', s
     const closure = await scan('index.md', root)
     assert.deepEqual(closure.files, members)
     assert.deepEqual(closure.missing, [], 'a package without one of them is not a broken link')
+    if (name === 'sync') {
+      const brought = ['lib/Some/A.lean.lean-check.json', 'lib/lake-manifest.json', 'lib/lakefile.toml', 'lib/lean-toolchain']
+      assert.deepEqual(closure.leanInputs, brought)
+      // One that a page offers itself is a file of the page, as it always was.
+      put('offers.md', '[the manifest](lib/lake-manifest.json) [a](lib/Some/A.lean)')
+      assert.deepEqual((await scan('offers.md', root)).leanInputs, brought.filter(file => file !== 'lib/lake-manifest.json'))
+      put('alone.md', '[the manifest](lib/lake-manifest.json)')
+      assert.deepEqual((({ files, leanInputs }) => ({ files, leanInputs }))(await scan('alone.md', root)), { files: ['alone.md', 'lib/lake-manifest.json'], leanInputs: [] })
+    }
     // The package is the nearest one, and a file that leads out of the project is not taken.
     rmSync(join(root, 'lib/lean-toolchain')); writeFileSync(join(dir, 'outside'), ''); symlinkSync('../../outside', join(root, 'lib/lean-toolchain')); put('lakefile.toml')
     const outside = (await scan('index.md', root)).files
