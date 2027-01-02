@@ -157,13 +157,14 @@ export async function openPeople({ origin, appDir, dir }) {
       const result = await helperLine.ask('amend', { from: HELPER.id, event_id: id, message })
       if (!result?.ok) throw new Error(`The copy of tlda did not store the amendment: ${JSON.stringify(result).slice(0, 300)}`)
     },
-    /** One agent gives another a task. Returns the task's id. */
-    delegate: async (description, message) => {
-      const result = await helperLine.ask('delegate', { from: HELPER.id, agent: OTHER_HELPER.id, description, message })
+    /** The helper gives another agent or the reader a task. Returns its id. */
+    delegate: async (description, message, agent = OTHER_HELPER.id) => {
+      const result = await helperLine.ask('delegate', { from: HELPER.id, agent, description, message })
       const id = result?.task_id || result?.task?.id || /fleet:[0-9a-f]{4}-[0-9a-z]{6,}/.exec(JSON.stringify(result))?.[0]
       if (!id) throw new Error(`The copy of tlda did not store a task: ${JSON.stringify(result).slice(0, 300)}`)
       return id
     },
+    appendTask: (task_id, message) => helperLine.ask('task-append', { from: HELPER.id, task_id, message }),
     /** What the agent writes in its own terminal, between tool calls. */
     helperWrites: text => activity({ tool: '_text', arg: text }),
     helperStatus: activity => daemon.socket.send(JSON.stringify({
