@@ -25,8 +25,16 @@ export function stackBesidePaper(tops: (number | null)[], heights: number[], sta
   return ys
 }
 
-/** The top of the paper page a section is read beside, or null. */
-export function paperPageTop(paper: SvgPage[], section: SvgPage['paperPage']): number | null {
+/** How far down its page the element with this ID is, in the canvas's units, or null while the page isn't there. */
+export type AnchorTop = (page: SvgPage, anchor: string) => number | null
+
+/** The top of what a section is read beside, or null: a page of the paper, or an element of a page that is all one piece. */
+export function paperPageTop(paper: SvgPage[], section: SvgPage['paperPage'], anchorTop?: AnchorTop): number | null {
+  if (section?.anchor) {
+    const page = paper.find(p => p.file === section.file)
+    const top = page && anchorTop?.(page, section.anchor)
+    return page && typeof top === 'number' ? page.bounds.y + top : null
+  }
   if (!section || section.page === null) return null
   const primary = paper[0]?.targetName
   const page = paper.find((p, index) => (p.targetName || primary) === section.target && (p.pageInTarget ?? index + 1) === section.page)

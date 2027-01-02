@@ -10,6 +10,7 @@ import { maskLeanNonCode, maskTexComments, matchReadingQuotes, parseSymbolicBloc
 import { leanBlockProvedBy, leanCheckRecordPath, leanCheckStatus, parseLeanCheckRecord } from './lean-check-record.mjs'
 import { readTexArgument } from './tex-outline-parser.mjs'
 import { paperHeading } from './paper-heading.mjs'
+import { quartoItems, quotedWords } from './quarto-items.mjs'
 import { leanDeclarationIndex, leanNotationsUsedBy, leanScopeAt, resolveLeanIdentifier } from './lean-identifiers.mjs'
 
 const digest = text => createHash('sha256').update(text).digest('hex')
@@ -313,7 +314,7 @@ export function paperLeanStatementBlocks(kind, blocks) {
  * @param records Map(companion path → check record text).
  */
 export function paperLeanCorrespondence({ targets, companions, records = new Map() }) {
-  const scanned = targets.map(paperItems)
+  const scanned = targets.map(target => target.format === 'qmd' ? quartoItems(target) : paperItems(target))
   const key = item => `${item.target}\u0000${item.label}`
   const byTarget = new Map(scanned.map(s => [s.target, s]))
   const defined = new Map()
@@ -374,6 +375,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // server/lib/lean-reading.mjs). A Lean check says nothing of this.
   const scopes = new Map()
   const printOf = (item, block) => {
+    if (item.anchor) return quotedWords(item, block.quotes)
     const read = targets.find(t => t.target === item.target)?.read
     if (!read || !item.file) return null
     if (!scopes.has(item.file)) {
@@ -616,6 +618,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     // Each under the structure that declares it, not the block's first declaration.
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: f.structure || b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
     rows.push({ key: k, target: item.target, label: item.label, kind: item.kind, envName: item.envName, number: item.number, title: item.title,
+      ...(item.anchor ? { anchor: item.anchor, name: item.name, words: item.words, order: item.offset } : {}),
       page: item.page, body: item.body, file: item.file, line: item.line, endLine: item.endLine, via, depth, parent,
       ...citesOf(item, k),
       lean: { pairing: pairing(item, lean, fields), blocks: lean, fields, leanOnly, hiddenFields } })

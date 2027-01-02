@@ -715,7 +715,9 @@ async function reconcileHtmlPageLayout(editor: Editor, document: SvgDocument, ge
  * it.
  */
 async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
-  if (document.format && FORMATS_WITH_OWN_PAGE_INFO.has(document.format)) return
+  // A Quarto page can have its Lean beside it, and that is all this lists for it.
+  const ownPages = Boolean(document.format && FORMATS_WITH_OWN_PAGE_INFO.has(document.format))
+  if (ownPages && !HTML_PAGE_FORMATS.has(document.format!)) return
   const basePath = document.basePath || `${import.meta.env.BASE_URL || '/'}docs/${document.name}/`
   // Distinct namespace from the main document's own page/shape ids — the
   // main document already owns `${name}-page-N`; parts must never collide
@@ -723,10 +725,17 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
   // page (reuseDefaultPage: false).
   const partsName = `${document.name}--parts`
   try {
-    const res = await fetch(`${basePath}page-info.json?t=${Date.now()}`)
+    const res = await fetch(ownPages ? appendToken(`/api/projects/${encodeURIComponent(document.name)}/parts`) : `${basePath}page-info.json?t=${Date.now()}`)
     if (!res.ok) return
-    const pageInfos: HtmlPageEntry[] = await res.json()
+    let pageInfos: HtmlPageEntry[] = await res.json()
     if (!Array.isArray(pageInfos)) return
+    if (ownPages) {
+      // Beside the first page that has any.
+      const beside = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && part.paperPage?.file)
+      const first = document.pages.find(page => beside.some(part => part.paperPage!.file === page.file))
+      pageInfos = beside.filter(part => part.paperPage!.file === first?.file)
+      if (!pageInfos.length && !document.partPages?.length) return
+    }
     const unindexed = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && !part.paperLeanEntries)
     if (unindexed.length) {
       // A published column can predate entry metadata. The live parts route

@@ -1,0 +1,94 @@
+// A Quarto page with its Lean beside it, in the real app: each claim's Lean is
+// level with the claim, also after something above it was opened, and a claim
+// that was changed says so. Needs Quarto. TLDA_TEST_BROWSER=webkit does it in
+// Safari's engine, and KEEP=<folder> leaves pictures of it.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import * as playwright from 'playwright'
+import { makeProject, startServer } from './helpers/app-with-projects.mjs'
+
+const filler = Array.from({ length: 12 }, (_, i) => `Bed number ${i + 1} got water twice a day, and nobody counted how much of it there was.`).join('\n\n')
+const page = String.raw`---
+title: "Beds of tomatoes"
+format: html
+---
+
+::: {.callout-note collapse="true"}
+## A closed box
+${filler}
+:::
+
+[More beds never hurt, so $n\le n+1$ [(Why)](#why)]{#clm-more}.
+
+${filler}
+
+[With $D$ the larger of the two,
+$$
+t \le D.
+$$]{#clm-water}
+So we do.
+
+## Why {#why}
+
+Because.
+`
+const lean = String.raw`-- ---- \ref{clm-more} ----
+-- > More beds never hurt, so $n\le n+1$.
+theorem more (n : Nat) : n ≤ n + 1 := Nat.le_succ n
+
+-- ---- \ref{clm-water} ----
+-- > With $D$ the smaller of the two, $$ t \le D. $$
+theorem water (t : Nat) : t ≤ t := Nat.le_refl t
+`
+const record = JSON.stringify({ version: 1, toolchain: 'leanprover/lean4:v4.0.0', file: 'checks/beds/Statements.lean', sha256: createHash('sha256').update(lean).digest('hex'), checkedAt: '2027-01-02T00:00:00.000Z', ok: true,
+  endpoints: [['clm-more', 'more'], ['clm-water', 'water']].map(([label, name]) => ({ label, name, statement: 'True', axioms: [], sorry: false })) })
+const quarto = (() => { try { execFileSync('quarto', ['--version'], { stdio: 'pipe' }); return true } catch { return false } })()
+
+test('a claim’s Lean is level with the claim, and stays so', { timeout: 200_000, skip: !quarto && 'Quarto isn’t here' }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'quarto-lean-column-')), cleanups = []
+  t.after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(dir, { recursive: true, force: true }) })
+  const app = await startServer(dir, cleanups)
+  await makeProject(app, 'beds', new Map([['beds.qmd', page], ['checks/beds/Statements.lean', lean], ['checks/beds/Statements.lean.lean-check.json', record]]), { format: 'qmd' })
+  const engine = process.env.TLDA_TEST_BROWSER || 'chromium', proxy = process.env.HTTPS_PROXY && { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1' }
+  const browser = await playwright[engine].launch(proxy ? { proxy } : {})
+  cleanups.push(() => browser.close())
+  const tab = await (await browser.newContext({ viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: true })).newPage()
+  const faults = []
+  tab.on('pageerror', error => faults.push(error.message))
+  await tab.goto(`${app.base}/?project=beds&name=tester`, { waitUntil: 'domcontentloaded' })
+  // How far below its claim each section starts, on the canvas.
+  const off = () => tab.evaluate(() => {
+    const shapes = window.__tldraw_editor__?.getCurrentPageShapes().filter(({ type }) => type === 'html-page') || []
+    const text = shapes.find(({ props }) => !props.url.includes('-paper-lean/')), frame = [...document.querySelectorAll('iframe')].find(frame => /_tldaShape=/.test(frame.src) && !frame.src.includes('-paper-lean/'))
+    return Object.fromEntries(['clm-more', 'clm-water'].flatMap(id => {
+      const section = shapes.find(({ props }) => props.url.includes(`-${id}.html`)), claim = frame?.contentDocument?.getElementById(id)
+      return section && claim ? [[id, Math.round(section.y - text.y - claim.getBoundingClientRect().top * text.props.w / frame.contentWindow.innerWidth)]] : []
+    }))
+  })
+  const level = async message => {
+    let found
+    for (let i = 0; i < 60; i++) { found = await off(); if (Math.abs(found['clm-more']) < 2 && Math.abs(found['clm-water']) < 2) return; await tab.waitForTimeout(250) }
+    assert.fail(`${message}: ${JSON.stringify(found)}`)
+  }
+  await level('at first')
+  const lay = await tab.evaluate(() => { const [text, section] = ['page-0', 'clm-more'].map(name => window.__tldraw_editor__.getCurrentPageShapes().find(shape => shape.id.endsWith(name) || shape.props.url?.includes(`-${name}.html`))); return section.x - text.x - text.props.w })
+  assert.ok(lay > 0, 'the Lean lies over the page')
+  const section = id => tab.frameLocator(`iframe[src*="-${id}.html"]`).locator('main')
+  await tab.evaluate(() => { const editor = window.__tldraw_editor__, { x, y } = editor.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-more.html')); editor.setCamera({ x: 1000 - x, y: 200 - y, z: 1 }) })
+  await section('clm-more').getByText('✓ checked').waitFor()
+  assert.match(await section('clm-more').innerText(), /^\s*More\s+More beds never hurt/)
+  if (process.env.KEEP) await tab.screenshot({ path: join(process.env.KEEP, `${engine}-quarto-lean.png`) })
+  const closed = await tab.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-more.html')).y)
+  await tab.locator('iframe[src*="beds.html"]').first().evaluate(frame => frame.contentDocument.querySelector('.callout-header').click())
+  await tab.waitForTimeout(800)
+  await level('with the box open')
+  assert.ok(await tab.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-more.html')).y) > closed + 200, 'nothing was opened')
+  await tab.evaluate(() => { const editor = window.__tldraw_editor__, { x, y } = editor.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-water.html')); editor.setCamera({ x: 1000 - x, y: 200 - y, z: 1 }) })
+  await section('clm-water').getByText('⚠').first().waitFor()
+  assert.deepEqual(faults, [])
+})

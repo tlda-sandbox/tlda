@@ -1,5 +1,6 @@
 import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
+import { htmlIframeElements, onHtmlIframeLoaded } from './htmlIframeRegistry'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
 import { ColumnHandle, columnHandleTop, isColumnHandleDragging, RAIL_GAP } from './hooks/columnHandle'
 import { isHiddenPageColumnShape } from './hooks/usePageColumn'
@@ -61,6 +62,30 @@ export function getPaperLeanRailSide(editor: Editor): RailSide {
   return watched.get(editor)?.railSide() ?? 'left'
 }
 
+/** How far down the page its element is, read from the page's own frame. */
+const anchorTopInFrame = (editor: Editor) => (page: SvgPage, anchor: string) => {
+  const frame = htmlIframeElements.get(page.shapeId)
+  const shape = editor.getShape(page.shapeId as TLShapeId)
+  const element = frame?.contentDocument?.getElementById(anchor)
+  if (!frame || !shape || !element || !element.getClientRects().length) return null
+  // The frame is laid out at the shape's width, whatever the zoom.
+  const { scrollY, innerWidth } = frame.contentWindow!
+  return (element.getBoundingClientRect().top + scrollY) * ((shape.props as { w: number }).w / innerWidth)
+}
+
+/** Says when something in these pages may have moved: their frame was loaded, also again after a build, or their text has another height. */
+function watchAnchors(pages: SvgPage[], moved: () => void): () => void {
+  const sizes = new ResizeObserver(moved)
+  const look = (frame?: HTMLIFrameElement) => {
+    if (!frame?.contentDocument?.body) return
+    sizes.observe(frame.contentDocument.body)
+    moved()
+  }
+  for (const page of pages) look(htmlIframeElements.get(page.shapeId))
+  const stop = onHtmlIframeLoaded((shapeId, frame) => { if (pages.some(page => page.shapeId === shapeId)) look(frame) })
+  return () => { stop(); sizes.disconnect() }
+}
+
 export const paperLeanHandleId = (project: string) => createShapeId(`paper-lean-handle-${project}`)
 
 export function watchBesidePaper(
@@ -76,7 +101,10 @@ export function watchBesidePaper(
   previous?.stop(hasColumn)
   if (!hasColumn) return
   const ids = sections.map(part => part.shapeId as TLShapeId)
-  const tops = sections.map(part => paperPageTop(paper, part.paperPage))
+  const pageTops = sections.map(part => paperPageTop(paper, part.paperPage))
+  // Level with a claim in the page, wherever that is now: an opened box moves it.
+  const anchored = sections.some(part => part.paperPage?.anchor)
+  const sectionTops = () => anchored ? sections.map(part => paperPageTop(paper, part.paperPage, anchorTopInFrame(editor))) : pageTops
   const start = paper[0].bounds.y
   const offset = readOffset(project)
   const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
@@ -128,7 +156,7 @@ export function watchBesidePaper(
     const shapes = ids.map(id => editor.getShape(id))
     if (shapes.some(shape => !shape)) return
     const dy = offset.dy + readingOffset.dy
-    const ys = stackBesidePaper(tops.map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
+    const ys = stackBesidePaper(sectionTops().map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
     const x = currentX()
     if (!isColumnHandleDragging(editor, handleId)) {
       columnWidth = Math.max(...shapes.map(shape => (shape!.props as { w: number }).w))
@@ -226,6 +254,7 @@ export function watchBesidePaper(
   }
   watched.set(editor, { project, readingOffset, railSide: () => railSide, stop })
   editor.disposables.add(detach)
+  if (anchored) stops.push(watchAnchors(paper.filter(page => sections.some(part => part.paperPage?.file === page.file)), scheduleRestack))
   restack()
   return stop
 }
