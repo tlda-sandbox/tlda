@@ -15,7 +15,6 @@ export interface RelayAwareConfig {
   database: { http: string; ws: string }
   store: { http: string; ws: string }
   licenseKey: string
-  appAddress?: { primary: string; origin: string; returnAt: number | null }
   pages: 'store' | 'files'
   frontend?: 'tlda' | 'classroom'
   basePath: string
@@ -24,6 +23,7 @@ export interface RelayAwareConfig {
   historyClock?: { stretches: Array<{ from: string; to: string; speed?: number }>; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: Array<{ from: string; project: string; version?: string }> }
   publication?: 'paper'
   allowServerParam?: boolean
+  appAddress?: { primary: string; origin: string; returnAt: number | null }
 }
 
 export interface MinimalStorage {
