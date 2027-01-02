@@ -16,7 +16,7 @@ export default async function check({ browser, project, screen, copy, origin, pe
     const mark = await reader.readNearNewest(350)
     const rest = await reader.position(mark)
     assert.ok(rest != null)
-    for (const trial of ['stable', 'shift', 'missing']) {
+    for (const trial of ['stable', 'shift', 'missing', 'replaced']) {
       const frames = await reader.page.evaluate(async ({ mark, trial }) => {
         const recorder = window.__painted
         const target = recorder.find(mark)
@@ -42,6 +42,21 @@ export default async function check({ browser, project, screen, copy, origin, pe
           row.style.translate = translate
           await frame()
           if (trial === 'missing') hide()
+          if (trial === 'replaced') {
+            // Replace the passage after layout, while reports for that
+            // frame may still be queued. It stays visible in every paint.
+            for (let n = 0; n < 12; n++) {
+              await new Promise(resolve => {
+                const afterLayout = new IntersectionObserver(() => {
+                  afterLayout.disconnect()
+                  const replacement = target.cloneNode(true)
+                  target.replaceWith(replacement)
+                  requestAnimationFrame(() => { replacement.replaceWith(target); resolve() })
+                })
+                afterLayout.observe(row)
+              })
+            }
+          }
           await frame()
           show()
           for (let i = 0; i < 16; ++i) await frame()
@@ -57,7 +72,7 @@ export default async function check({ browser, project, screen, copy, origin, pe
       const result = judge(frames.slice(first), reader)
       console.log(screen, trial, JSON.stringify(result))
       assert.ok(Math.abs(frames[first].top - rest - (trial === 'shift' ? 6 : 0)) < 1)
-      if (trial === 'stable') assert.deepEqual(result.problems, [])
+      if (trial === 'stable' || trial === 'replaced') assert.deepEqual(result.problems, [])
       else if (trial === 'shift') assert.deepEqual(result.problems, ['the text being read moved 6 px up'])
       else {
         assert.equal(result.missing, 1)
