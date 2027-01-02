@@ -223,8 +223,24 @@ function containedTarget(realRoot, real, excluded) {
 }
 
 // The ids a Quarto page gives its own statements: `::: {#thm-bound}`, `{#clm-rate}`.
-const PAGE_ID_RE = /\{[^{}\n]*?#([A-Za-z][\w:.-]*)[^{}\n]*\}/g
-const pageIds = content => [...withoutInlineCode(content.replace(FENCED_CODE_RE, '').replace(/<!--[\s\S]*?-->/g, '')).matchAll(PAGE_ID_RE)].map(match => match[1])
+// Attributes are read one at a time, as Pandoc does, because a `#` in a value is no id.
+// Braces that hold anything else are not attributes. Of two ids, Pandoc keeps the last, and
+// a quoted value ends before a blank line.
+const PAGE_ATTRIBUTE_RE = /\s*(?:#([A-Za-z][\w:.-]*)|\.[\p{L}_][\p{L}\p{N}_:.-]*|-(?=[\s}])|[\p{L}_:][\p{L}\p{N}_:.-]*=(?:"(?:\\[^]|(?!\n[ \t]*\n)[^"\\])*"|'(?:\\[^]|(?!\n[ \t]*\n)[^'\\])*'|[^\s{}"']*))\s*/uy
+const pageIds = content => {
+  const text = withoutInlineCode(content.replace(FENCED_CODE_RE, '').replace(/<!--[\s\S]*?-->/g, ''))
+  const ids = []
+  for (let open = text.indexOf('{'), next; open !== -1; open = text.indexOf('{', next)) {
+    let id = null
+    let end = open + 1
+    PAGE_ATTRIBUTE_RE.lastIndex = end
+    for (let match; (match = PAGE_ATTRIBUTE_RE.exec(text)); end = PAGE_ATTRIBUTE_RE.lastIndex) id = match[1] ?? id
+    const closed = text[end] === '}'
+    if (closed && id) ids.push(id)
+    next = closed ? end : open + 1 // a value may hold braces too
+  }
+  return ids
+}
 
 // What a linked Lean file brings along, as a TeX paper's companion does: its check
 // record, and the inputs of the Lake package it belongs to, the nearest folder above it

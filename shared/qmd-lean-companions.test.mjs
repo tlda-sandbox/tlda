@@ -48,3 +48,13 @@ test('a walk for what the page renders leaves Lean out; Markdown and a page with
   for (const root of ['notes.md', 'plain.qmd']) assert.deepEqual(lean(scanMarkdownDependencyClosure(root, dir)), [])
   assert.deepEqual(lean(scanMarkdownDependencyClosure('chapters/one.qmd', dir, { exclude: ['checks'] })), [])
 })
+test('an id is read as Pandoc reads it, and a # in a value is none', t => {
+  const bring = attributes => {
+    const page = `::: {${attributes}}\nx\n:::\n\nSee [the\nclaim]{${attributes.replaceAll('thm-', 'clm-')}}.\n`
+    const dir = project(t, { 'page.qmd': page, ...Object.fromEntries(['thm-own', 'thm-other', 'clm-own', 'clm-other'].map(id => [`checks/${id}.lean`, block(id, 'x')])) })
+    return lean(scanMarkdownDependencyClosure('page.qmd', dir)).filter(file => /(own|other)\.lean$/.test(file))
+  }
+  const own = ['checks/clm-own.lean', 'checks/thm-own.lean']
+  for (const attributes of ['.callout-note title="See #thm-other" #thm-own', "title='{#thm-other}' #thm-own", 'title="say \\"#thm-other\\" x" #thm-own', 'data-x=#thm-other #thm-own', '#thm-own title="it\'s #thm-other"', '.x\n#thm-own', '.a.b#thm-own', '#thm-other #thm-own']) assert.deepEqual(bring(attributes), own, attributes)
+  for (const attributes of ['.callout-note data-target="#thm-other"', 'data-target=#thm-other', 'data-target=a#thm-other', 'see #thm-other', '\\#thm-other', 'title="#thm-other']) assert.deepEqual(bring(attributes), [], attributes)
+})
