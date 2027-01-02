@@ -1,33 +1,33 @@
-/* A notebook on its own page, in tlda's own colours, light and dark. */
+/* A notebook on its own page, in tlda's own colours: the theme that is chosen in tlda, by itself and on tlda's canvas. */
+/* palettes: made from src/themes.css by packages/tlda-notebook/palettes.mjs */
+:root { --tlda-canvas-background: #e9eaf2; --text-bright: #1c1d2e; --text-muted: #5c6078; --accent: #5b63e6; --red: #d94343; --yellow: #9a7d20; }
+:root[data-tlda-scheme="dark"] { --tlda-canvas-background: #0f0f1a; --text-bright: #c0c0d4; --text-muted: #9999b2; --accent: #9370db; --red: #e55; --yellow: #c8b060; }
+:root[data-tlda-family="fog"] { --tlda-canvas-background: #d2dfe3; --text-bright: #0a2530; --text-muted: #3d5c68; --accent: #1a7888; --red: #e55; --yellow: #807020; }
+:root[data-tlda-family="fog"][data-tlda-scheme="dark"] { --tlda-canvas-background: #1a2024; --text-bright: #c8dade; --text-muted: #6e8890; --accent: #60b8a8; --red: #e55; --yellow: #b8b468; }
+:root[data-tlda-family="warm"] { --tlda-canvas-background: #f1ece4; --text-bright: #211f1c; --text-muted: #6f6962; --accent: #8948c4; --red: #b84b4b; --yellow: #997626; }
+:root[data-tlda-family="warm"][data-tlda-scheme="dark"] { --tlda-canvas-background: #1b191c; --text-bright: #f2ece6; --text-muted: #988e96; --accent: #cc96fa; --red: #d96b6b; --yellow: #d4b46a; }
+:root[data-tlda-family="power"] { --tlda-canvas-background: #ffffff; --text-bright: #000000; --text-muted: #262626; --accent: #008a00; --red: #e6002e; --yellow: #6d7800; }
+:root[data-tlda-family="power"][data-tlda-scheme="dark"] { --tlda-canvas-background: #000000; --text-bright: #ffffff; --text-muted: #a8a8a8; --accent: #00ff00; --red: #ff4f73; --yellow: #eaff00; }
+/* end of palettes */
 :root {
-  --tlda-canvas-background: #e9eaf2;
-  --text-bright: #1c1d2e;
-  --text-muted: #5c6078;
-  --accent: #5b63e6;
-  --red: #d94343;
-  --yellow: #c9a227;
+  --code-keyword: #6e52c8; --code-string: #2b7a5f; --code-number: #b04a3c; --code-operator: #8a5a9e; --code-call: #2f66b8;
   color-scheme: light;
 }
-/* A figure's white paper takes the page's colour. */
-main.content .cell-output-display img, main.content .nb-result-plot img { mix-blend-mode: multiply; }
-@media (prefers-color-scheme: dark) {
-  :root:not([data-bs-theme="light"]) {
-    --tlda-canvas-background: #0f0f1a;
-    --text-bright: #c0c0d4;
-    --text-muted: #9999b2;
-    --accent: #9370db;
-    --red: #ee6a6a;
-    --yellow: #c8b060;
-    color-scheme: dark;
-  }
-  :root:not([data-bs-theme="light"]) :is(.nb-tok-keyword) { color: #a994e6; }
-  :root:not([data-bs-theme="light"]) :is(.nb-tok-string) { color: #7ab8a0; }
-  :root:not([data-bs-theme="light"]) :is(.nb-tok-number) { color: #d99a86; }
-  :root:not([data-bs-theme="light"]) :is(.nb-tok-operator) { color: #b79ac8; }
-  :root:not([data-bs-theme="light"]) :is(.nb-tok-call) { color: #86aede; }
-  /* Plots are drawn dark on light; turn them over the way the app does. */
-  :root:not([data-bs-theme="light"]) :is(.nb-result-plot img, .cell-output-display img, .nb-r-logo) { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
+:root[data-tlda-scheme="dark"] {
+  --code-keyword: #a994e6; --code-string: #7ab8a0; --code-number: #d99a86; --code-operator: #b79ac8; --code-call: #86aede;
+  color-scheme: dark;
 }
+/* Quarto's own code colors are for a white page. */
+:root :is(pre, pre > code.sourceCode, code span) { color: inherit; }
+:root :is(.nb-line-code .nb-tok-keyword, code span:is(.kw, .cf, .im)) { color: var(--code-keyword); }
+:root :is(.nb-line-code .nb-tok-string, code span:is(.st, .ch, .ss, .vs)) { color: var(--code-string); }
+:root :is(.nb-line-code .nb-tok-number, code span:is(.dv, .fl, .bn, .cn)) { color: var(--code-number); }
+:root :is(.nb-line-code .nb-tok-operator, code span:is(.op, .sc, .ot)) { color: var(--code-operator); }
+:root :is(.nb-line-code .nb-tok-call, code span.fu) { color: var(--code-call); }
+:root :is(.nb-line-code .nb-tok-comment, code span:is(.co, .do, .an, .cv, .in, .wa)) { color: var(--text-muted); font-style: italic; }
+/* A figure's white paper takes the page's colour, and in the dark it is turned over, as plots are drawn dark on light. */
+main.content .cell-output-display img, main.content .nb-result-plot img { mix-blend-mode: multiply; }
+:root[data-tlda-scheme="dark"] :is(.nb-result-plot img, .cell-output-display img, .nb-r-logo) { filter: invert(1) hue-rotate(180deg); mix-blend-mode: screen; }
 body, body.fullcontent, #quarto-content, #quarto-content > * {
   background-color: var(--tlda-canvas-background);
 }
@@ -37,7 +37,6 @@ body {
   --bs-body-bg: var(--tlda-canvas-background);
   --bs-heading-color: var(--text-bright);
   --bs-link-color: var(--accent);
-  --bs-link-color-rgb: 91, 99, 230;
   --bs-border-color: color-mix(in srgb, var(--text-bright) 14%, transparent);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   font-size: 17px;
@@ -48,10 +47,27 @@ main.content .katex-display { max-width: 100%; overflow: auto hidden; padding-bl
 main.content a:not(.nb-button) { color: var(--accent); }
 main.content h1, main.content h2, main.content h3, main.content h4 { color: var(--text-bright); font-weight: 650; opacity: 1; border: 0; }
 main.content h1.title { font-weight: 700; }
+/* Not by the width of the window, so that a line breaks at the same word everywhere. */
+main.content h1 { font-size: 32px; }
+main.content h2 { font-size: 27px; }
+main.content h3 { font-size: 23px; }
 .quarto-title-meta, .quarto-title-meta-heading, .figure-caption, figcaption, caption, #TOC a, .sidebar nav[role="doc-toc"] ul > li > a { color: var(--text-muted); }
 .sidebar nav[role="doc-toc"] ul > li > a.active { color: var(--accent); border-left-color: var(--accent); }
 main.content table, main.content .table { color: inherit; --bs-table-bg: transparent; --bs-table-color: inherit; --bs-table-striped-bg: transparent; --bs-table-striped-color: inherit; border-color: color-mix(in srgb, currentColor 14%, transparent); }
+/* A saved result takes the same room as the one that replaces it. */
+.cell-output-stdout pre { margin: 0; padding: 0; font: .845em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.cell-output-stdout pre code { display: block; padding: 0; font: inherit; }
+.cell-output-display :is(figure, p, img) { margin: 0 !important; }
+.cell-output-display img { display: block; }
+.nav-tabs { --bs-nav-tabs-link-active-bg: transparent; --bs-nav-tabs-link-active-color: currentColor; }
 .callout.callout-style-simple { border-color: color-mix(in srgb, currentColor 14%, transparent); border-left-width: 4px; background: transparent; }
 .callout.callout-style-simple > .callout-header, .callout > .callout-body { background: transparent; color: inherit; }
 main.content pre, main.content div.sourceCode { background: transparent; border: 0; }
+/* Quarto draws the arrow of a closed box as a dark picture. */
+:root[data-tlda-scheme="dark"] .callout .callout-toggle::before { filter: invert(1); }
 main.content code:not(pre code):not(.sourceCode) { color: inherit; background: color-mix(in srgb, currentColor 7%, transparent); }
+/* All of the window, also below a short page. */
+:root:not(.in-tlda) { background: var(--tlda-canvas-background) !important; }
+/* On tlda's canvas nothing is painted behind the text, and the page has its dark colours itself. The frame would be opaque with another color-scheme than the canvas gives it. */
+:root.in-tlda { color-scheme: light; filter: none !important; }
+:root.in-tlda, .in-tlda body, .in-tlda body.fullcontent, .in-tlda #quarto-content, .in-tlda #quarto-content > * { background: transparent !important; }

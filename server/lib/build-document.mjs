@@ -8,11 +8,12 @@ import { finalizeDocumentBuild } from './document-build-finalizer.mjs'
 import { withBuildLog } from './format-builders.mjs'
 import { buildAdapterFor } from './build-adapter-registry.mjs'
 import { normalizeBuildTimings } from './build-timings.mjs'
+import { writePaperLean } from './paper-lean.mjs'
 import { buildOtherDocuments, stashOtherDocumentOutputs } from './other-documents.mjs'
 import { compileTexDocument } from './build-runner.mjs'
 import { dviPaperSize } from './paper-size.mjs'
 import { writeRootManifests } from './root-manifests.mjs'
-import { buildFormatOf, rootsOutsideBuild } from '../../shared/document-roots.mjs'
+import { buildFormatOf, normalizeDocumentRoots, rootsOutsideBuild } from '../../shared/document-roots.mjs'
 
 // One manifest per declared root, and their index (root-manifests.mjs).
 function writeProjectRootManifests(name, project, result, { slidesRoots } = {}) {
@@ -103,6 +104,17 @@ export async function buildDocument(project, context, services = {}) {
   // its pages only in its manifests, as before.
   if (FORMATS_WITH_OWN_PAGE_INFO.has(buildFormatOf(project))) {
     writeFileSync(join(outputDir(context.name), 'page-info.json'), `${JSON.stringify(result.manifest.pages, null, 2)}\n`)
+  }
+
+  // A Quarto page beside its Lean, as a TeX paper's own build does it.
+  if (adapter.renderer === 'quarto' && context.sourceRevision && context.readAcceptedReadings) {
+    const qmdRoots = normalizeDocumentRoots(project?.documentRoots, project ?? {}).filter(({ format, path }) => format === 'qmd' && /\.qmd$/i.test(path)).map(({ path }) => path)
+    for (const root of qmdRoots) {
+      try {
+        await writePaperLean({ name: context.name, srcDir: context.projectDir || sourceDir(context.name), outDir: outputDir(context.name), mainFiles: [root], roots: qmdRoots,
+          sourceRevision: context.sourceRevision, readingInput: context.readingInput, readAcceptedReadings: context.readAcceptedReadings, log: context.log ?? console.log })
+      } catch (error) { (context.log ?? console.log)(`${root} ⇄ Lean unavailable: ${error.message}`) }
+    }
   }
 
   const mergedTimings = (context.timings || result?.timings)

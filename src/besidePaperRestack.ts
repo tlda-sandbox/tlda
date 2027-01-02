@@ -1,10 +1,12 @@
 import { createShapeId, type Editor, type TLShape, type TLShapeId } from 'tldraw'
 import type { SvgPage } from './loaders/types'
+import { htmlIframeElements, onHtmlIframeLoaded } from './htmlIframeRegistry'
 import { BESIDE_PAPER_ROLE, besidePaperX, paperPageTop, stackBesidePaper } from './loaders/besidePaper'
 import { ColumnHandle, columnHandleTop, isColumnHandleDragging, RAIL_GAP } from './hooks/columnHandle'
 import { isHiddenPageColumnShape } from './hooks/usePageColumn'
 import { createPageColumnHandleSurfaceRequest, pageColumnHandleShapeMeta } from './wm/page-column-surface'
 import { requestManagedSurface, type ManagedSurfaceOwner } from './wm/managed-surfaces'
+import { jumpToPaperLeanEntry } from './paperLeanJump'
 import { getPaperLeanLaneX, isPaperLeanShownOnCanvas, registerPaperLeanEditor, subscribePaperLeanVisibility } from './paperLeanVisibility'
 
 // The paper's Lean sections, kept beside their pages. They grow to their
@@ -61,11 +63,58 @@ export function getPaperLeanRailSide(editor: Editor): RailSide {
   return watched.get(editor)?.railSide() ?? 'left'
 }
 
+/** How far down the page its element is, read from the page's own frame. */
+const anchorTopInFrame = (editor: Editor) => (page: SvgPage, anchor: string) => {
+  const frame = htmlIframeElements.get(page.shapeId)
+  const shape = editor.getShape(page.shapeId as TLShapeId)
+  const element = frame?.contentDocument?.getElementById(anchor)
+  if (!frame || !shape || !element || !element.getClientRects().length) return null
+  // The frame is laid out at the shape's width, whatever the zoom.
+  const { scrollY, innerWidth } = frame.contentWindow!
+  return (element.getBoundingClientRect().top + scrollY) * ((shape.props as { w: number }).w / innerWidth)
+}
+
+/** Says when something in these pages may have moved: their frame was loaded, also again after a build, or their text has another height.
+ * `toLean` is asked first when a claim's own "(Lean)" is pressed, and says whether it went there. */
+function watchAnchors(pages: SvgPage[], moved: () => void, toLean: (page: SvgPage, claim: Element) => boolean): () => void {
+  const sizes = new ResizeObserver(moved)
+  const seen = new Map<string, Window>()
+  const pressed = (event: MouseEvent) => {
+    const link = (event.target as Element | null)?.closest?.('a[href^="#"]')
+    if (!link || event.button || event.metaKey || event.ctrlKey || !/^\(?Lean\)?$/.test(link.textContent?.trim() ?? '')) return
+    const page = pages.find(({ shapeId }) => seen.get(shapeId) === event.currentTarget)
+    const claim = link.closest('[id]:not(a)')
+    if (!page || !claim || !toLean(page, claim)) return
+    event.preventDefault()
+    event.stopImmediatePropagation()
+  }
+  const look = (frame?: HTMLIFrameElement) => {
+    const page = frame && pages.find(({ shapeId }) => htmlIframeElements.get(shapeId) === frame)
+    if (!page || !frame.contentDocument?.body) return
+    const view = frame.contentWindow!
+    seen.set(page.shapeId, view)
+    // Before the page's own, which goes to the box at the end of it.
+    view.addEventListener('click', pressed, true)
+    sizes.observe(frame.contentDocument.body)
+    moved()
+  }
+  for (const page of pages) look(htmlIframeElements.get(page.shapeId))
+  const stop = onHtmlIframeLoaded((shapeId, frame) => { if (pages.some(page => page.shapeId === shapeId)) look(frame) })
+  return () => { stop(); sizes.disconnect(); for (const view of seen.values()) view.removeEventListener('click', pressed, true) }
+}
+
 export const paperLeanHandleId = (project: string) => createShapeId(`paper-lean-handle-${project}`)
+
+/** Another page is open now: this tab stops following the column, which stays on its own page for whoever reads that. */
+export function leaveBesidePaper(editor: Editor) {
+  watched.get(editor)?.stop(true)
+}
 
 export function watchBesidePaper(
   editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string,
   onOwner: (ready: (owner: ManagedSurfaceOwner) => void) => void | (() => void),
+  // Each chapter of a project has a handle of its own, on its own page of the canvas.
+  handleKey = project,
 ) {
   // A rebuild re-watches the column: the previous watch leaves its handle for
   // this one to take over, so a drag in progress is not cut off, and the
@@ -76,7 +125,10 @@ export function watchBesidePaper(
   previous?.stop(hasColumn)
   if (!hasColumn) return
   const ids = sections.map(part => part.shapeId as TLShapeId)
-  const tops = sections.map(part => paperPageTop(paper, part.paperPage))
+  const pageTops = sections.map(part => paperPageTop(paper, part.paperPage))
+  // Level with a claim in the page, wherever that is now: an opened box moves it.
+  const anchored = sections.some(part => part.paperPage?.anchor)
+  const sectionTops = () => anchored ? sections.map(part => paperPageTop(paper, part.paperPage, anchorTopInFrame(editor))) : pageTops
   const start = paper[0].bounds.y
   const offset = readOffset(project)
   const readingOffset = previous?.project === project ? { ...previous.readingOffset } : { dx: 0, dy: 0 }
@@ -90,7 +142,7 @@ export function watchBesidePaper(
 
   let handle: ColumnHandle | null = null
   let disposed = false
-  const handleId = paperLeanHandleId(project)
+  const handleId = paperLeanHandleId(handleKey)
   const paperMidX = (Math.min(...paper.map(page => page.bounds.minX)) + Math.max(...paper.map(page => page.bounds.maxX))) / 2
   let columnWidth = Math.max(...sections.map(section => section.bounds.w))
   const sideAt = (x: number): RailSide => x + columnWidth / 2 < paperMidX ? 'right' : 'left'
@@ -128,7 +180,7 @@ export function watchBesidePaper(
     const shapes = ids.map(id => editor.getShape(id))
     if (shapes.some(shape => !shape)) return
     const dy = offset.dy + readingOffset.dy
-    const ys = stackBesidePaper(tops.map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
+    const ys = stackBesidePaper(sectionTops().map(top => top === null ? null : top + dy), shapes.map(shape => (shape!.props as { h: number }).h), currentY())
     const x = currentX()
     if (!isColumnHandleDragging(editor, handleId)) {
       columnWidth = Math.max(...shapes.map(shape => (shape!.props as { w: number }).w))
@@ -199,7 +251,7 @@ export function watchBesidePaper(
     const source = `paper-lean:${project}`
     handle = new ColumnHandle(editor, {
       id: handleId,
-      meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${project}`, bounds, owner, source }))),
+      meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${handleKey}`, bounds, owner, source }))),
       onDrag: (dx, dy) => {
         offset.dx += dx
         offset.dy += dy
@@ -226,6 +278,12 @@ export function watchBesidePaper(
   }
   watched.set(editor, { project, readingOffset, railSide: () => railSide, stop })
   editor.disposables.add(detach)
+  if (anchored) stops.push(watchAnchors(paper.filter(page => sections.some(part => part.paperPage?.file === page.file)), scheduleRestack, (page, claim) => {
+    const label = claim.id, target = sections.find(part => part.paperPage?.anchor === label)?.paperPage?.target
+    if (!target || !isPaperLeanShownOnCanvas(project)) return false
+    void jumpToPaperLeanEntry(editor, { target, label, paperShapeId: page.shapeId as TLShapeId, paperOffsetY: anchorTopInFrame(editor)(page, label) ?? 0 })
+    return true
+  }))
   restack()
   return stop
 }

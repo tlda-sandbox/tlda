@@ -405,6 +405,8 @@ export const PREVIEW_EYE_BRIDGE = `
         var link = links[i];
         if (link.parentElement && link.parentElement.closest(selector)) continue;
         if (!accept(link)) continue;
+        // Quarto puts a link that says nothing before each line of code.
+        if (!link.textContent.trim() && !link.querySelector('img, svg')) continue;
         var prev = link.previousElementSibling;
         if (prev && prev.classList.contains(eyeClass)) continue;
         var eye = document.createElement('span');

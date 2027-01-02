@@ -559,6 +559,29 @@ function Meta(meta)
     end
   end
 
+  -- Before anything is painted: the theme that is chosen in tlda, which this page
+  -- can read where tlda serves it, and One with the device's light or dark anywhere else.
+  quarto.doc.include_text("in-header", [[<script>
+(() => {
+  const root = document.documentElement, device = matchMedia('(prefers-color-scheme: dark)')
+  const choose = () => {
+    let family = '', scheme = 'system'
+    try { family = localStorage.getItem('tlda-theme-family') || ''; scheme = localStorage.getItem('tlda-color-scheme') || 'system' } catch { /* not for this page to read */ }
+    root.dataset.tldaFamily = family
+    root.dataset.tldaScheme = scheme === 'dark' || (scheme !== 'light' && device.matches) ? 'dark' : 'light'
+  }
+  choose()
+  device.addEventListener('change', choose)
+  addEventListener('storage', choose)
+  if (window.parent === window || !/[?&]_tldaShape=/.test(location.search)) return
+  // tlda turns a page over that has no dark of its own.
+  const own = () => { if (root.classList.contains('tlda-dark')) root.classList.remove('tlda-dark') }
+  root.classList.add('in-tlda')
+  own()
+  new MutationObserver(own).observe(root, { attributeFilter: ['class'] })
+})()
+</script>]])
+
   -- Inject standalone runtime bundle (`assets/tlda-notebook.js`), keeping PDF.js strictly opt-in.
   local attribs = {
     ["data-tlda-notebook"] = "true",

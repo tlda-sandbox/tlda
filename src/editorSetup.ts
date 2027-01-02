@@ -5,6 +5,7 @@ import {
   getIndicesBetween,
   react,
   sortByIndex,
+  unsafe__withoutCapture,
 } from 'tldraw'
 import type { TLShapePartial, Editor, JsonObject, TLShape, TLShapeId, Box, TLCamera } from 'tldraw'
 import { initialCameraBounds, liveCameraBounds } from './loaders/pageLayout'
@@ -28,7 +29,9 @@ import { snapHtmlHighlightToText } from './htmlSelection'
 import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './highlightVoice'
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
-import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
+import { compareColumnRightEdge, leaveBesidePaper, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
+import type { ManagedSurfaceOwner } from './wm/managed-surfaces'
+import type { SvgPage } from './loaders/types'
 import { getDeviceId, getHumanId, isDeviceReady, savePerson, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
@@ -717,8 +720,13 @@ async function reconcileHtmlPageLayout(editor: Editor, document: SvgDocument, ge
  * check lives here rather than at the call sites so a third caller can't miss
  * it.
  */
+/** Ends following the open chapter, once its project's Lean is listed again. */
+const shownPaper = new WeakMap<Editor, () => void>()
+
 async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
-  if (document.format && FORMATS_WITH_OWN_PAGE_INFO.has(document.format)) return
+  // A Quarto page can have its Lean beside it, and that is all this lists for it.
+  const ownPages = Boolean(document.format && FORMATS_WITH_OWN_PAGE_INFO.has(document.format))
+  if (ownPages && !HTML_PAGE_FORMATS.has(document.format!)) return
   const basePath = document.basePath || `${import.meta.env.BASE_URL || '/'}docs/${document.name}/`
   // Distinct namespace from the main document's own page/shape ids — the
   // main document already owns `${name}-page-N`; parts must never collide
@@ -726,10 +734,15 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
   // page (reuseDefaultPage: false).
   const partsName = `${document.name}--parts`
   try {
-    const res = await fetch(`${basePath}page-info.json?t=${Date.now()}`)
+    const res = await fetch(ownPages ? appendToken(`/api/projects/${encodeURIComponent(document.name)}/parts`) : `${basePath}page-info.json?t=${Date.now()}`)
     if (!res.ok) return
-    const pageInfos: HtmlPageEntry[] = await res.json()
+    let pageInfos: HtmlPageEntry[] = await res.json()
     if (!Array.isArray(pageInfos)) return
+    if (ownPages) {
+      pageInfos = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && document.pages.some(page => page.file === part.paperPage?.file))
+      // One that lost its last claim while nobody was looking still has its column on the canvas.
+      if (!pageInfos.length && !editor.store.allRecords().some(record => record.typeName === 'shape' && (record.id.startsWith(`shape:${partsName}-page-`) || record.id.startsWith(`shape:paper-lean-handle-${document.name}`)))) return
+    }
     const unindexed = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && !part.paperLeanEntries)
     if (unindexed.length) {
       // A published column can predate entry metadata. The live parts route
@@ -742,17 +755,20 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     }
     const partsDoc = createHtmlDocumentFromPageInfo(partsName, basePath, pageInfos, { reuseDefaultPage: false })
     // The paper's Lean is read beside the paper, on the paper's own page.
-    const paperShape = document.pages[0] ? editor.getShape(document.pages[0].shapeId) : undefined
-    partsDoc.pages = placeBesidePaper(partsDoc.pages, document.pages, paperShape ? String(paperShape.parentId) : null, {
-      compareColumnRight: compareColumnRightEdge(editor),
-    })
+    const pageOf = (page?: SvgPage) => { const shape = page && editor.getShape(page.shapeId as TLShapeId); return shape ? String(shape.parentId) : null }
+    // A paper is one, over all its pages. Of a Quarto project every page is, a chapter for example.
+    const papers = ownPages
+      ? document.pages.flatMap(page => { const parts = partsDoc.pages.filter(part => part.paperPage?.file === page.file); return parts.length ? [{ pages: [page], parts }] : [] })
+      : [{ pages: document.pages, parts: partsDoc.pages }]
+    for (const paper of papers) paper.parts = placeBesidePaper(paper.parts, paper.pages, pageOf(paper.pages[0]), { compareColumnRight: compareColumnRightEdge(editor) })
+    partsDoc.pages = papers.flatMap(paper => paper.parts)
     document.partPages = partsDoc.pages
     const formerNames = document.formerNames ?? []
     createHtmlShapes(editor, {
       ...document, name: partsName, formerNames: formerNames.map(name => `${name}--parts`), pages: partsDoc.pages, format: 'html',
     }, { reuseDefaultPage: false })
     removeDocumentPageShapes(editor, formerNames.map(paperLeanHandleId).filter(id => editor.getShape(id)))
-    watchBesidePaper(editor, partsDoc.pages, document.pages, document.name, show => {
+    const onOwner = (show: (owner: ManagedSurfaceOwner) => void) => {
       // The column can be measured before the app learns who owns its drag handle.
       const showWhenReady = () => {
         if (isDeviceReady() && getHumanId() && getDeviceId()) show({ userId: getHumanId(), deviceId: getDeviceId() })
@@ -760,7 +776,36 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
       if (isDeviceReady()) showWhenReady()
       else void whenDeviceReady().then(showWhenReady)
       return subscribe('identity', null, showWhenReady)
-    })
+    }
+    shownPaper.get(editor)?.()
+    shownPaper.delete(editor)
+    if (!ownPages || document.pages.length < 2) {
+      const parts = papers[0]?.parts ?? []
+      watchBesidePaper(editor, parts, document.pages, document.name, onOwner)
+      if (ownPages && !parts.length && editor.getShape(paperLeanHandleId(document.name))) {
+        removeDocumentPageShapes(editor, [paperLeanHandleId(document.name)])
+      }
+    } else {
+      // Of several pages, the column is that of the one that is open, and each has a handle of its own. One that has no Lean anymore loses it.
+      const handleKey = (page: SvgPage) => page === document.pages[0] ? document.name : `${document.name}-${page.file}`
+      leaveBesidePaper(editor)
+      removeDocumentPageShapes(editor, document.pages.filter(page => !papers.some(paper => paper.pages[0] === page)).map(page => paperLeanHandleId(handleKey(page))).filter(id => editor.getShape(id)))
+      let open: string | undefined
+      const stop = react('the open chapter’s Lean', () => {
+        const pageId = editor.getCurrentPageId()
+        if (pageId === open) return
+        open = pageId
+        // At once, as a handle that is still followed comes along to the page that opens.
+        unsafe__withoutCapture(() => leaveBesidePaper(editor))
+        const paper = papers.find(paper => pageOf(paper.pages[0]) === pageId)
+        queueMicrotask(() => {
+          if (editor.isDisposed || open !== pageId) return
+          if (paper) watchBesidePaper(editor, paper.parts, paper.pages, document.name, onOwner, handleKey(paper.pages[0]))
+        })
+      })
+      shownPaper.set(editor, stop)
+      editor.disposables.add(stop)
+    }
     // A paper or Lean end that no longer reads as it did lapses its pair.
     void checkLeanLinks(editor, file => readProjectSource(document.name, file))
   } catch (e) {
@@ -899,6 +944,8 @@ export async function reloadPages(
     recordMarkSlides(editor)
     const skippedDeckClusters = await captureDeckClusterAnchorPositions(editor, document)
     const reconciled = await reconcileHtmlPageLayout(editor, document, gen)
+    // The page's Lean is listed by itself: a build can add a claim, or take one out.
+    void refreshSvgProjectParts(editor, document)
     if (editor.isDisposed || htmlLayoutGeneration.get(editor) !== gen) return { failedPages: [] }
     if (beforeHtmlReplacement?.() === false) return { failedPages: [] }
     if (!requestHtmlReload) throw new Error('No local HTML reload handler is mounted')

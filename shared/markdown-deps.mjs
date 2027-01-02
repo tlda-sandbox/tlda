@@ -228,8 +228,13 @@ function containedTarget(realRoot, real, excluded) {
 // Braces that hold anything else are not attributes. Of two ids, Pandoc keeps the last, and
 // a quoted value ends before a blank line.
 const PAGE_ATTRIBUTE_RE = /\s*(?:#([A-Za-z][\w:.-]*)|\.[\p{L}_][\p{L}\p{N}_:.-]*|-(?=[\s}])|[\p{L}_:][\p{L}\p{N}_:.-]*=(?:"(?:\\[^]|(?!\n[ \t]*\n)[^"\\])*"|'(?:\\[^]|(?!\n[ \t]*\n)[^'\\])*'|[^\s{}"']*))\s*/uy
-const pageIds = content => {
-  const text = withoutInlineCode(content.replace(FENCED_CODE_RE, '').replace(/<!--[\s\S]*?-->/g, ''))
+export const blankMarkdownNonProse = content => {
+  // Blanked and not cut out, so that a place here is the same place in the page.
+  const blank = text => text.replace(/[^\n]/g, ' ')
+  return withoutInlineCode(String(content).replace(FENCED_CODE_RE, blank).replace(/<!--[\s\S]*?-->/g, blank))
+}
+export const pageIdPlaces = content => {
+  const text = blankMarkdownNonProse(content)
   const ids = []
   for (let open = text.indexOf('{'), next; open !== -1; open = text.indexOf('{', next)) {
     let id = null
@@ -237,11 +242,12 @@ const pageIds = content => {
     PAGE_ATTRIBUTE_RE.lastIndex = end
     for (let match; (match = PAGE_ATTRIBUTE_RE.exec(text)); end = PAGE_ATTRIBUTE_RE.lastIndex) id = match[1] ?? id
     const closed = text[end] === '}'
-    if (closed && id) ids.push(id)
+    if (closed && id) ids.push({ id, start: open, end: end + 1 })
     next = closed ? end : open + 1 // a value may hold braces too
   }
   return ids
 }
+const pageIds = content => pageIdPlaces(content).map(({ id }) => id)
 
 // What a linked Lean file brings along, as a TeX paper's companion does: its check
 // record, and the inputs of the Lake package it belongs to, the nearest folder above it

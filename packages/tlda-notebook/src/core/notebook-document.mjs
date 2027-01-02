@@ -5,7 +5,7 @@ import { closeOpenBlocks, parseBlocks, walkBlocks } from './blocks.mjs'
 
 const UNDO_LIMIT = 200
 
-export function createNotebookDocument(initial, { lockedByDefault = false } = {}) {
+export function createNotebookDocument(initial, { lockedByDefault = false, textLocked = false } = {}) {
   const newline = String(initial).includes('\r\n') ? '\r\n' : '\n'
   const normalize = text => String(text ?? '').replaceAll('\r\n', '\n')
   let source = normalize(initial)
@@ -26,7 +26,7 @@ export function createNotebookDocument(initial, { lockedByDefault = false } = {}
       } else if (block.kind === 'run') settleLocks(block.children, here)
       else if (block.kind === 'front') here = true
       else if (block.locked) here = true
-      locks.set(block, here)
+      locks.set(block, here || (textLocked && block.kind !== 'cell'))
     }
   }
   settleLocks(blocks, lockedByDefault)

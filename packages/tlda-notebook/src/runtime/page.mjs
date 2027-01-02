@@ -10,7 +10,7 @@ const LEAVES = { P: 'paragraph', UL: 'list', OL: 'list', DL: 'list', BLOCKQUOTE:
 function readWords(element) {
   const copy = element.cloneNode(true)
   const tex = []
-  for (const drop of copy.querySelectorAll('script, style, .screen-reader-only, .theorem-title, .nb-ui, .footnote-ref')) drop.remove()
+  for (const drop of copy.querySelectorAll('script, style, .screen-reader-only, .theorem-title, .nb-ui, .footnote-ref, a.quarto-xref, .citation')) drop.remove()
   for (const math of copy.querySelectorAll('.math, .katex, mjx-container')) {
     if (!math.isConnected && math.parentNode === null) continue
     tex.push(math.querySelector('annotation[encoding="application/x-tex"]')?.textContent ?? math.textContent)
@@ -32,6 +32,13 @@ function cellLabels(element) {
 function readItems(parent, { sourceIds, sourceClasses }, items = []) {
   for (const element of parent.children) {
     if (element.matches(SKIP)) continue
+    // In a box with an ID, and around figures side by side, the caption is a paragraph of the source.
+    if (element.tagName === 'FIGURE' && (element.querySelector('.quarto-layout-row') || sourceIds.has(element.parentElement?.id))) {
+      readItems(element, { sourceIds, sourceClasses }, items)
+      const caption = element.querySelector(':scope > figcaption')
+      if (caption) items.push({ kind: 'paragraph', element: caption, ...readWords(caption) })
+      continue
+    }
     if (/^H[1-6]$/.test(element.tagName)) { items.push({ kind: 'heading', element, ...readWords(element) }); continue }
     if (element.classList.contains('cell')) {
       const code = [...element.querySelectorAll('.cell-code')].map(node => node.textContent).join('\n')
@@ -57,7 +64,7 @@ function readItems(parent, { sourceIds, sourceClasses }, items = []) {
       })
       continue
     }
-    const known = (element.id && sourceIds.has(element.id)) || [...element.classList].some(name => sourceClasses.has(name))
+    const known = element.classList.contains('quarto-layout-panel') || (element.id && sourceIds.has(element.id)) || [...element.classList].some(name => sourceClasses.has(name))
     if (known) {
       items.push({
         kind: 'container', element, body: element, id: element.id || null, classes: [...element.classList],
@@ -79,7 +86,9 @@ function innerBody(body, classes) {
 
 /** Give each equation and each stretch of text in a paragraph an element of its own. */
 function splitParagraph(paragraph, parts) {
-  const equations = [...paragraph.children].filter(node => node.matches('.math.display'))
+  // One with a number has its ID around it.
+  const equations = [...paragraph.children].filter(node => node.matches('.math.display')
+    || (node.id && node.children.length === 1 && node.firstElementChild.matches('.math.display') && node.textContent.trim() === node.firstElementChild.textContent.trim()))
   if (equations.length !== parts.filter(part => part.kind === 'math').length) return null
   const nodes = []
   let text = null

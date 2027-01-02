@@ -330,11 +330,16 @@ export async function listProjectPartColumns(name, {
 async function addPaperLeanColumn(columns, name, requestedFile) {
   const project = await readProject(name)
   const paper = defaultTexTarget(project)?.mainFile
-  if (!paper) return
+  const qmdRoots = normalizeDocumentRoots(project?.documentRoots, project ?? {}).filter(root => root.format === 'qmd' && /\.qmd$/i.test(root.path)).map(root => root.path)
+  if (paper) await addPaperLeanSections(columns, name, paper, requestedFile)
+  for (const root of qmdRoots) await addPaperLeanSections(columns, name, root, requestedFile, qmdRoots)
+}
+
+async function addPaperLeanSections(columns, name, root, requestedFile, roots = null) {
   const outDir = getOutputDir(name)
   let sections = []
-  try { sections = JSON.parse(await readFile(join(outDir, paperLeanIndexFile(paper)), 'utf8')) } catch { return }
-  for (const { file, target, page, height } of Array.isArray(sections) ? sections : []) {
+  try { sections = JSON.parse(await readFile(join(outDir, paperLeanIndexFile(root, roots)), 'utf8')) } catch { return }
+  for (const { file, target, page, anchor, height } of Array.isArray(sections) ? sections : []) {
     if (typeof file !== 'string' || file.split('/').includes('..')) continue
     // Each frame requests one section. Filter the index before reading,
     // hashing and extracting links from the section text.
@@ -342,7 +347,7 @@ async function addPaperLeanColumn(columns, name, requestedFile) {
     if (requestedFile !== null && outputFile !== requestedFile) continue
     const before = columns.length
     await addMarkdownColumn(columns, { sourceFile: file, outputFile, srcDir: outDir, title: 'Paper ⇄ Lean', paperLeanTarget: target })
-    if (columns.length > before) Object.assign(columns.at(-1), { tldaRole: 'paper-lean', paperPage: { target, page },
+    if (columns.length > before) Object.assign(columns.at(-1), { tldaRole: 'paper-lean', paperPage: { target, page, ...(/\.qmd$/i.test(root) ? { file: root.replace(/\.qmd$/i, '.html') } : {}), ...(anchor ? { anchor } : {}) },
       ...(Number.isFinite(height) && height > 0 ? { height } : {}) })
   }
 }

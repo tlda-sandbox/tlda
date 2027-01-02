@@ -4,8 +4,8 @@
 // companions and their check records are read only from the accepted tree,
 // as the paper's Lean readings are.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, join, relative } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { paperLeanCorrespondence, paperLeanStatementBlocks } from '../../shared/paper-lean-correspondence.mjs'
 import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
@@ -14,7 +14,25 @@ import { leanCheckRecordPath, leanTermsOf, parseLeanCheckRecord } from '../../sh
 import { LEAN_IDENT, LEAN_NAME, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanNotationsUsedBy, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
-export const paperLeanFile = primary => `${basename(primary, '.tex')}-paper-lean.json`
+const normalizeRoot = root => String(root || '').replace(/\\/g, '/').replace(/^\.\/+/, '')
+const stripExt = root => {
+  const clean = normalizeRoot(root)
+  const ext = extname(clean)
+  return ext ? clean.slice(0, -ext.length) : clean
+}
+
+// A paper's TeX root, or a Quarto page. Single-root and top-level projects keep
+// their bare basename stem; multi-root projects with subdirectories use a
+// prefix-free path encoding (`_` -> `__`, `/` -> `_-`) so `ch1/index.qmd` and
+// `ch2/index.qmd` never collide with each other or with `ch1_index.qmd`.
+export function paperLeanStem(primary, roots = null) {
+  const clean = normalizeRoot(primary)
+  const list = Array.isArray(roots) && roots.length ? roots : [clean]
+  const usesSubdir = list.length > 1 && list.some(r => normalizeRoot(r).includes('/'))
+  if (!usesSubdir) return basename(clean, extname(clean))
+  return stripExt(clean).replace(/_/g, '__').replace(/\//g, '_-')
+}
+export const paperLeanFile = (primary, roots = null) => `${paperLeanStem(primary, roots)}-paper-lean.json`
 
 function companionPaths(srcDir) {
   const root = join(srcDir, 'checks')
@@ -43,12 +61,12 @@ function clips(outDir, targets) {
   return out
 }
 
-export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRevision, readingInput, readAcceptedReadings, readLeanTerms = null, log = () => {} }) {
-  const file = join(outDir, paperLeanFile(mainFiles[0]))
+export async function writePaperLean({ name, srcDir, outDir, mainFiles, roots = null, sourceRevision, readingInput, readAcceptedReadings, readLeanTerms = null, log = () => {} }) {
+  const file = join(outDir, paperLeanFile(mainFiles[0], roots))
   const paths = companionPaths(srcDir)
   if (!paths.length || !readAcceptedReadings || !/^[a-f0-9]{40}$/.test(sourceRevision || '') || !/^[a-f0-9]{40}$/.test(readingInput || '')) {
     rmSync(file, { force: true })
-    writePaperLeanSections(outDir, mainFiles[0], [])
+    writePaperLeanSections(outDir, mainFiles[0], [], roots)
     return null
   }
   const admitted = await readAcceptedReadings([...paths, ...paths.map(leanCheckRecordPath)])
@@ -56,13 +74,19 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   const records = new Map(companions.map(c => c.file)
     .filter(path => admitted.has(leanCheckRecordPath(path)) && existsSync(join(srcDir, leanCheckRecordPath(path))))
     .map(path => [path, readFileSync(join(srcDir, leanCheckRecordPath(path)), 'utf8')]))
+  let realRoot = null
+  try { realRoot = realpathSync.native(srcDir) } catch { realRoot = null }
   const read = rel => {
-    const full = join(srcDir, rel)
-    return existsSync(full) ? readFileSync(full, 'utf8') : null
+    if (!realRoot || typeof rel !== 'string' || !rel || rel.startsWith('~/') || isAbsolute(rel)) return null
+    let real
+    try { real = realpathSync.native(resolve(realRoot, rel)) } catch { return null }
+    const inside = relative(realRoot, real).replace(/\\/g, '/')
+    if (!inside || inside === '..' || inside.startsWith('../') || isAbsolute(inside)) return null
+    try { return readFileSync(real, 'utf8') } catch { return null }
   }
   const targets = mainFiles.map((root, index) => {
-    const target = basename(root, '.tex')
-    return { target, root, read, body: index === 0, theoremMap: readJson(join(outDir, `${target}-theorem-map.json`)) || {} }
+    const target = index === 0 ? paperLeanStem(root, roots) : paperLeanStem(root)
+    return { target, root, read, ...(extname(root) === '.qmd' ? { format: 'qmd' } : {}), body: index === 0, theoremMap: readJson(join(outDir, `${target}-theorem-map.json`)) || {} }
   })
   const { rows, reached, skipped } = paperLeanCorrespondence({ targets, companions, records })
   // What Lean resolved each name to, from records that checked these bytes,
@@ -81,21 +105,24 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   }
   const where = clips(outDir, targets)
   for (const row of rows) if (!row.repeat) row.clip = where.get(row.key) || null
-  const record = { project: name, revision: sourceRevision, input: readingInput, targets: targets.map(t => ({ target: t.target, root: t.root })), reached, rows }
+  // A Quarto page is one long page: each statement is a place of its own on it.
+  const anchored = targets[0].format === 'qmd'
+  if (anchored) rows.filter(row => !row.repeat).sort((a, b) => a.order - b.order).forEach((row, index) => { row.place = index + 1 })
+  const record = { project: name, revision: sourceRevision, input: readingInput, targets: targets.map(t => ({ target: t.target, root: t.root })), ...(anchored ? { anchored } : {}), reached, rows }
   const tmp = file + '.tmp'
   writeFileSync(tmp, JSON.stringify(record))
   renameSync(tmp, file)
   // The same record as the document read beside the paper: one section per
   // paper page that has items, each to sit level with its page.
-  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs, printedAt: printedAtPlaces(outDir, targets) }))
+  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs, printedAt: printedAtPlaces(outDir, targets) }), roots)
   log(`Paper ⇄ Lean: ${reached} rows from the body results, ${rows.length - reached} not reached${skipped.length ? `; ${skipped.length} labelled item${skipped.length === 1 ? '' : 's'} with no environment or heading left out: ${skipped.join(', ')}` : ''}`)
   return record
 }
 
 // The sections live in one folder beside the paper's outputs, listed by an
 // index the parts listing reads: `<primary>-paper-lean/<target>-p<page>.md`.
-export const paperLeanSectionsDir = primary => `${basename(primary, '.tex')}-paper-lean`
-export const paperLeanIndexFile = primary => `${basename(primary, '.tex')}-paper-lean-sections.json`
+export const paperLeanSectionsDir = (primary, roots = null) => `${paperLeanStem(primary, roots)}-paper-lean`
+export const paperLeanIndexFile = (primary, roots = null) => `${paperLeanStem(primary, roots)}-paper-lean-sections.json`
 
 // A section's height on the canvas before it has rendered, in the Markdown
 // column's pixels, from its text. It errs short: a rendered section grows to
@@ -128,16 +155,16 @@ export function estimateSectionHeight(markdown) {
   return Math.round(height)
 }
 
-function writePaperLeanSections(outDir, primary, sections) {
-  const dir = join(outDir, paperLeanSectionsDir(primary))
+function writePaperLeanSections(outDir, primary, sections, roots = null) {
+  const dir = join(outDir, paperLeanSectionsDir(primary, roots))
   rmSync(dir, { recursive: true, force: true })
-  const index = join(outDir, paperLeanIndexFile(primary))
+  const index = join(outDir, paperLeanIndexFile(primary, roots))
   if (!sections.length) { rmSync(index, { force: true }); return }
   mkdirSync(dir, { recursive: true })
-  const entries = sections.map(({ target, page, markdown, name }) => {
-    const file = `${paperLeanSectionsDir(primary)}/${name || `${target}-p${page ?? 'none'}`}.md`
+  const entries = sections.map(({ target, page, markdown, name, anchor }) => {
+    const file = `${paperLeanSectionsDir(primary, roots)}/${name || `${target}-${anchor || `p${page ?? 'none'}`}`}.md`
     writeFileSync(join(outDir, file), markdown)
-    return { file, target, page, height: estimateSectionHeight(markdown) }
+    return { file, target, page, ...(anchor ? { anchor } : {}), height: estimateSectionHeight(markdown) }
   })
   writeFileSync(index + '.tmp', JSON.stringify(entries))
   renameSync(index + '.tmp', index)
@@ -184,6 +211,7 @@ const LEAN_CONVENTION = /not printed|lean convention|lean wiring|not an assumpti
 const PAPER_TAG = /(?:^|[\s(,;])((?:[A-Za-z0-9_.\-]+\/)?[A-Za-z][A-Za-z0-9]*:[A-Za-z0-9_.\-]*[A-Za-z0-9_])/
 
 function itemName(row) {
+  if (row.name) return row.name
   const word = row.envName || (row.kind === 'equation' ? 'Eq.' : row.kind === 'section' ? 'Section' : '')
   const number = row.number ? (row.kind === 'equation' ? `(${row.number})` : row.number) : row.label
   return `${word} ${number}`.trim()
@@ -1025,6 +1053,13 @@ function definitionCard(defs, nameOf, { primary, original, checkedAt }) {
   return [out.join('\n'), '']
 }
 
+// Level with a claim, a section starts with the claim, and not with the column's title.
+const ANCHORED_STYLE = `<style>
+.tlda-chapter-title { display: none; }
+body { padding-top: 0 !important; margin-top: 0 !important; }
+.lean-item > h3 { font-size: 1em; font-weight: normal; margin: 0 0 8px; }
+.lean-words > :first-child { margin-top: 0; }
+</style>`
 const SECTION_STYLE = `<style>
 .lean-bp { opacity: 0.42; transition: opacity 0.15s ease; }
 .lean-bp:hover { opacity: 1; }
@@ -1122,10 +1157,32 @@ const STORY = {
   unmapped: ['quiet', 'cited; no Lean counterpart'],
   unmeasured: ['quiet', "○ cited; what Lean's statement assumes is not measured"],
   borrowed: ['differ', '⚠ assumed in Lean, not proved'],
+  stronger: ['differ', '⚠ Lean assumes more than the paper states'],
+  elsewhere: ['differ', '⚠ not in this statement; the paper says elsewhere'],
+  printed: ['agree', 'the paper states it'],
   convention: ['quiet', 'a Lean convention, not an assumption'],
   viaUnused: ['quiet', "cited only via that item; Lean's statement does not name these on their own (that item's Lean may carry them)"],
   explained: ['explained', 'explained in the Lean'],
 }
+
+const QUOTED_MATH_RE = /\\\$|\$\$(?:\\[^]|(?!\$\$)[^\\])+\$\$|\$(?!\$)(?:\\[^]|[^\\$\n])+\$/g
+
+/** What the column says of a hypothesis whose printed words the Lean quotes.
+ * Markdown typesets their math, which HTML's escapes would break. */
+export function quotedHtml(text) {
+  const str = String(text ?? '')
+  let out = '', at = 0
+  for (const match of str.matchAll(QUOTED_MATH_RE)) {
+    if (match[0] === '\\$') continue
+    out += escapeHtml(str.slice(at, match.index)) + match[0].replace(/</g, '\\lt ').replace(/>/g, '\\gt ')
+    at = match.index + match[0].length
+  }
+  return out + escapeHtml(str.slice(at))
+}
+const quotedPlace = ({ words, elsewhere }) => `“${words}”${elsewhere ? ` (${elsewhere.file}:${elsewhere.line})` : ''}`
+const printedNote = ({ printed }) => `the paper states it: ${printed.map(quotedPlace).join(', ')}`
+const strongerNote = ({ printed, adds }) => `${printed.map(quotedPlace).join(', ')}; Lean adds: ${adds.join('; ')}`
+const notPrintedNote = hypothesis => hypothesis?.unquoted ? ` (Lean assumes it of ${hypothesis.unquoted.uses} things, and its quotes are for ${hypothesis.unquoted.quotes}: ${hypothesis.printed.map(quotedPlace).join(', ')})` : hypothesis?.notPrinted ? ` (the Lean quotes words the paper doesn't state here or in its running text: ${hypothesis.notPrinted.map(words => `“${words}”`).join(', ')})` : ''
 
 /**
  * The mapping story of a theorem, told under its Lean statement: one line per
@@ -1174,6 +1231,7 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
     }
   }
   for (const h of row.lean.leanOnly.filter(item => item.role === 'hypothesis')) add(null, 'borrowed', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
+  for (const role of ['stronger', 'elsewhere', 'printed']) for (const h of row.lean.leanOnly.filter(item => item.role === role)) add(null, role, [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
   for (const h of row.lean.leanOnly.filter(item => item.role === 'convention')) add(null, 'convention', [{ shown: h.name, token: h.name.split('.').at(-1) }], { hypothesis: h })
   if (!lines.length) return null
   const links = new Map()
@@ -1184,9 +1242,10 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
   // Compared with the print as this Lean quoted it, when the paper has changed since.
   const staleHead = row.lean.blocks.some(block => block.kind === 'theorem' && printStale(block))
     ? ' · compared with the statement as this Lean quoted it; the paper has changed it since' : ''
+  // Blank lines around quoted TeX let Markdown typeset its math inside the table.
   const cells = lines.map(line => {
     const [tone, base] = STORY[line.story]
-    const text = line.reason ? `≈ differs, explained: ${line.reason}` : base
+    const text = line.reason ? `≈ differs, explained: ${line.reason}` : line.story === 'printed' ? printedNote(line.hypothesis) : line.story === 'stronger' ? `${base}: ${strongerNote(line.hypothesis)}` : line.story === 'elsewhere' ? `${base}: ${line.hypothesis.printed.map(quotedPlace).join(', ')}` : base + notPrintedNote(line.hypothesis)
     // An item cited through another (a cited theorem's conditions, a cited
     // section's assumptions) says which.
     const through = line.key && (edges.via?.[line.key] || row.citeVia?.[line.key])
@@ -1194,11 +1253,11 @@ function mappingStory(row, { rowOf, chip, nextLink, nameOf = k => k.split('\u000
       ? `${line.keys.map(chip).join(' ')}<span class="quiet"> via ${escapeHtml(nameOf(line.through))}</span>`
       : line.key ? `${chip(line.key)}${through ? `<span class="quiet"> via ${escapeHtml(nameOf(through))}</span>` : ''}` : '<span class="quiet">—</span>'
     const lean = line.hypothesis
-      ? placedName(defs, { ...line.hypothesis, name: line.names[0].shown }, itemName(row), line.story === 'convention' ? 'border-bottom: 1px dotted #6a737d;' : 'border-bottom: 1px dotted #9a5b00;')
+      ? placedName(defs, { ...line.hypothesis, name: line.names[0].shown }, itemName(row), /^(convention|printed)$/.test(line.story) ? 'border-bottom: 1px dotted #6a737d;' : 'border-bottom: 1px dotted #9a5b00;')
       : line.names.length ? line.names.map(n => escapeHtml(n.shown.split('.').slice(-2).join('.'))).join(', ') : '<span class="quiet">—</span>'
-    return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${escapeHtml(text)}</td><td class="lean-accept"></td></tr>`
+    return `<tr data-lk="${line.link}"><td>${paper}</td><td class="lean-map-lean">${lean}</td><td class="${tone}">${line.hypothesis && text.includes('$') ? `\n\n${quotedHtml(text)}\n\n` : escapeHtml(text)}</td><td class="lean-accept"></td></tr>`
   })
-  const style = `<style>${lines.map(l => `main:has([data-lk="${l.link}"]:hover) [data-lk="${l.link}"]`).join(',\n')} { background: rgba(37,99,235,0.16); border-radius: 3px; }</style>`
+  const style = `<style>${lines.map(l => `main:has([data-lk="${l.link}"]:hover) [data-lk="${l.link}"]`).join(',\n')} { background: rgba(37,99,235,0.16); border-radius: 3px; }${cells.some(cell => cell.includes('\n\n')) ? ' .lean-map td p { margin: 0; }' : ''}</style>`
   return { links, html: `<div class="lean-map">${style}<div class="lean-map-head">${escapeHtml(head + staleHead)}${edges.truncated ? ' · Lean graph truncated' : ''}</div><table>${cells.join('')}</table></div>` }
 }
 
@@ -1248,31 +1307,46 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
   if (PAIRING[lean.pairing] && !resultsAbout) plainMarks.push(`**${PAIRING[lean.pairing]}**`)
   const externalHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'hypothesis')
   if (externalHyps.length) {
-    const links = externalHyps.map(item => placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')).join(', ')
+    const links = externalHyps.map(item => placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;') + quotedHtml(notPrintedNote(item))).join(', ')
     const label = separate ? (externalHyps.length === 1 ? 'Lean hypothesis' : 'Lean hypotheses') : '⚠ assumed in Lean, not proved'
     plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">${label}:</span> ${links}`)
   }
+  for (const [role, note] of [['stronger', strongerNote], ['elsewhere', item => item.printed.map(quotedPlace).join(', ')]]) {
+    const hyps = story ? [] : lean.leanOnly.filter(item => item.role === role)
+    if (hyps.length) plainMarks.push(`<span style="color: #9a5b00; font-weight: 600;">${STORY[role][1]}:</span> ${hyps.map(item => `${placedName(defs, item, itemName(row), 'color: #9a5b00; font-weight: 600; border-bottom: 1px dotted #9a5b00;')}, ${quotedHtml(note(item))}`).join('. ')}`)
+  }
+  const printedHyps = story ? [] : lean.leanOnly.filter(item => item.role === 'printed')
+  if (printedHyps.length) plainMarks.push(`<span style="color: #6a737d;">Lean hypotheses:</span> ${printedHyps.map(item => `${placedName(defs, item, itemName(row), 'color: #6a737d; border-bottom: 1px dotted #6a737d;')}, ${quotedHtml(printedNote(item))}`).join('; ')}`)
   const conventions = story ? [] : lean.leanOnly.filter(item => item.role === 'convention')
   if (conventions.length) {
     const links = conventions.map(item => placedName(defs, item, itemName(row), 'color: #6a737d; border-bottom: 1px dotted #6a737d;')).join(', ')
     plainMarks.push(`<span style="color: #6a737d;">Lean conventions, not assumptions:</span> ${links}`)
   }
-  if (!story) plainMarks.push(...edgeMarks(lean.edges, nameOf))
+  // What a claim cites isn't measured on a Quarto page.
+  if (!story && !row.anchor) plainMarks.push(...edgeMarks(lean.edges, nameOf))
   // Quotes of no TeX: nothing compares the pairing with the print.
   const quoted = separate ? pairs : compared
   if (quoted.length && quoted.every(block => block.print?.status === 'commentary')) {
     plainMarks.push('<span style="color: #6a737d; font-weight: normal;">pairing not compared with the print</span>')
   }
   const where = row.page ? ` · p. ${row.page}` : ''
-  const anchor = row.label ? `<span id="${paperLeanAnchor(row.label)}" data-lean-label="${escapeHtml(row.label)}" data-lean-target="${escapeHtml(row.target)}"></span>` : ''
+  // A statement with several labels is found by any of them.
+  const anchor = row.label ? [row.label, ...row.aliases || []].map(label => `<span id="${paperLeanAnchor(label)}" data-lean-label="${escapeHtml(label)}" data-lean-target="${escapeHtml(row.target)}"></span>`).join('') : ''
   const title = row.kind === 'equation' ? '' : row.title?.split(/(\$[^$]+\$)/g)
     .map((part, i) => i % 2 ? part : escapeHtml(part)).join('')
   // Every item is a block, so a highlight inside it says which item it is
   // on; the empty mark is where your highlighter judgment of it is shown.
   out.push('<div class="lean-item">', '')
-  out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
-  if (plainMarks.length) out.push(plainMarks.join(' · '), '')
-  for (const block of compared.filter(printStale)) out.push(...printChangesHtml(block, row.label))
+  if (!row.anchor) out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
+  if (row.words) {
+    const words = (pairs.find(block => block.print?.words)?.print.words || row.words).replace(/^\p{Ll}/u, letter => letter.toUpperCase()).replace(/\s*\$\$\s*([\s\S]+?)\s*\$\$\s*/g, (_all, tex) => `\n\n$$\n${tex}\n$$\n\n`).trim()
+    out.push('<div class="lean-words">', '', words, '', '</div>', '')
+  }
+  // Beside a claim of a Quarto page, Lean that nobody has checked says no more than that.
+  if (row.anchor && !pairs.some(block => block.check && block.check.status !== 'not-checked')) return [...out, `### ${anchor}**○ not checked here yet** <span class="lean-accept"></span>`, '', '</div>', '']
+  if (plainMarks.length && !row.anchor) out.push(plainMarks.join(' · '), '')
+  const changes = compared.filter(printStale).flatMap(block => printChangesHtml(block, row.label))
+  if (!row.anchor) out.push(...changes)
   if (uses.length && !story) {
     const chips = uses.map(entry => useChip(row, entry.target, entry)).join('')
     out.push(`<div class="lean-uses">Uses: ${chips}</div>`, '')
@@ -1286,7 +1360,10 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
     const nameHtml = displayName !== block.name && block.name
       ? `<strong title="${escapeHtml(block.name)}">${escapeHtml(displayName)}</strong>`
       : `**${escapeHtml(displayName)}**`
-    out.push(`${nameHtml} · ${block.kind}${block.part ? ` · ${block.part}` : ''} · ${fileLine(block.path, block.startLine)}`, '')
+    // Beside a claim there is no title above its words: the line with the theorem is the entry's heading, and says what the check found.
+    const entry = row.anchor && block === pairs[0]
+    out.push(`${entry ? `### ${anchor}${plainMarks.map(mark => `${mark} · `).join('')}` : ''}${nameHtml} · ${block.kind}${block.part ? ` · ${block.part}` : ''} · ${fileLine(block.path, block.startLine)}${entry ? ' <span class="lean-accept"></span>' : ''}`, '')
+    if (entry) out.push(...changes)
     if (resultsAbout || (separate && block.provedBy)) {
       const marks = statementMarks(block, [block])
       if (marks.length) out.push(marks.join(' · '), '')
@@ -1321,7 +1398,8 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
     if (authored) {
       out.push(anchorDeclarations(renderLeanExcerpt(authored, { rootNamespace: blockNs, isStructure: false, links: story?.links, identify }), block, row.target, declared), '')
       out.push(...aliasBodyHtml(defs, block.qualified))
-      if (recordStatement) {
+      // Claims can stand close together: a second copy of each would push the ones below away from theirs.
+      if (recordStatement && !row.anchor) {
         out.push(...unfolded('Kernel-elaborated type'))
         out.push(renderLeanExcerpt(recordStatement, { rootNamespace: blockNs, isStructure: false, identify, sourceNotation: false, source: false }), '')
         out.push(close, '')
@@ -1421,7 +1499,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
   }
   const byPage = new Map()
   for (const row of shown) {
-    const key = row.clip ? `${row.target}\u0000${row.clip.page}` : `${row.target}\u0000`
+    const key = row.clip ? `${row.target}\u0000${row.clip.page}` : `${row.target}\u0000${row.place ?? ''}`
     if (!byPage.has(key)) byPage.set(key, [])
     byPage.get(key).push(row)
   }
@@ -1509,8 +1587,10 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     canvas.labelRows = new Map()
     for (const row of record.rows) {
       if (row.repeat || !row.label) continue
-      if (!canvas.labelRows.has(row.label)) canvas.labelRows.set(row.label, [])
-      canvas.labelRows.get(row.label).push(row)
+      for (const label of [row.label, ...row.aliases || []]) {
+        if (!canvas.labelRows.has(label)) canvas.labelRows.set(label, [])
+        canvas.labelRows.get(label).push(row)
+      }
     }
     canvas.drawn = drawn
     canvas.printed = new Map()
@@ -1530,10 +1610,12 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     const page = Number(pageText) || null
     const out = [SECTION_STYLE, '']
     const defs = sectionDefinitions(canvas, rowByDeclaration, rootNamespace)
-    if (index === 0) out.push(`What the body results use, beside the page it is printed on. Build ${record.revision.slice(0, 7)}.${proofCount ? ` ${proofCount} items used only in proofs are listed under the result whose proof uses them.` : ''}`, '')
-    if (index === 0 && edgeSummary) out.push(edgeSummary, '')
+    const anchor = record.anchored ? byPage.get(key)[0].anchor : null
+    if (index === 0 && !anchor) out.push(`What the body results use, beside the page it is printed on. Build ${record.revision.slice(0, 7)}.${proofCount ? ` ${proofCount} items used only in proofs are listed under the result whose proof uses them.` : ''}`, '')
+    if (index === 0 && edgeSummary && !anchor) out.push(edgeSummary, '')
     // The column already carries the title "Paper ⇄ Lean"; the heading names the page.
-    out.push(`## ${page ? `p. ${page}` : 'No printed position'}${target !== primary ? ` · ${target}` : ''}`, '')
+    if (anchor) out.push(ANCHORED_STYLE, '')
+    else out.push(`## ${page ? `p. ${page}` : 'No printed position'}${target !== primary ? ` · ${target}` : ''}`, '')
     // Source order within one file; a label's extent can be the whole page.
     const items = byPage.get(key).sort((a, b) => a.file && a.file === b.file ? a.line - b.line : (a.clip?.yTop ?? 0) - (b.clip?.yTop ?? 0))
     let eqStubs = []
@@ -1568,7 +1650,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     out.push(...termTables(defs))
     // In <main>, so the page reports its content's height (html-injector
     // contentHeight), not the frame's: a section is stacked by that height.
-    return { target, page, markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
+    return { target, page: anchor ? null : page, ...(anchor ? { anchor } : {}), markdown: anchorLeanLines(['<main>', '', ...out, '', '</main>'].join('\n')) }
   })
   const sections = render()
   if (!canvas?.queued.size && !canvas?.libraryQueued.size) return sections

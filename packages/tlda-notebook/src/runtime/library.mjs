@@ -82,6 +82,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     drawer.style.setProperty('--nb-drawer-scale', String(1 / scale))
     line.append(drawer)
   }
+  panel.hidden = adapter.capabilities?.text === false
   host.append(panel)
   // On a touch screen the keyboard covers the bottom of the page; stay above it.
   const view = doc.defaultView.visualViewport
