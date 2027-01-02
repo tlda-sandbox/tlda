@@ -486,7 +486,7 @@ export function createJsonlIngestor({
   }
   function saveCursors() {
     if (!fs.existsSync(configDir)) fs.mkdirSync(configDir, { recursive: true })
-    try { fs.writeFileSync(cursorsFile, JSON.stringify(cursors, null, 2)) }
+    try { fs.writeFileSync(cursorsFile, JSON.stringify(cursors)) }
     catch (e) {
       // Cursor persistence failure is surfaced in logs; ingestion continues from memory.
       log.error(`cursor save failed: ${e.message}`)
@@ -544,11 +544,15 @@ export function createJsonlIngestor({
   }
   for (const [sessionId, entry] of Object.entries(cursors)) indexCursorOwnership(sessionId, entry)
 
-  // Throttle saveCursors — flush at most once per 2s.
+  // The file holds every session this machine has ever read, and is written
+  // whole. Every 2 s that took 15% of the daemon's time on the Mini
+  // (2027-01-02), with nothing else running meanwhile. An orderly stop saves as
+  // well; after a crash, up to this much of a log is read again.
+  const CURSOR_SAVE_INTERVAL_MS = 30_000
   let _cursorSaveTimer = null
   function scheduleCursorSave() {
     if (_cursorSaveTimer) return
-    _cursorSaveTimer = setTimeout(() => { _cursorSaveTimer = null; saveCursors() }, 2000)
+    _cursorSaveTimer = setTimeout(() => { _cursorSaveTimer = null; saveCursors() }, CURSOR_SAVE_INTERVAL_MS)
   }
 
   function recordSessionIdentity(input) {
