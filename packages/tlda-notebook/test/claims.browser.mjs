@@ -88,6 +88,12 @@ $$
 x = 1
 $$ {#eq-sum}
 
+| Light | Tomatoes |
+|---|---|
+| Sun | 3 |
+
+: What we counted {#tbl-beds}
+
 Before it
 $$
 z = 3
@@ -182,6 +188,9 @@ try {
     assert.deepEqual(await said('.quarto-layout-cell', '#fig-left figcaption', '#fig-pair > figure > figcaption', '#fig-one figcaption'),
       [['(a) The port one', '(b) The right one', 'Plain port', 'Plain right'], ['(a) The port one'], ['Figure 1: The two of them'], ['Figure 2: A figure alone']])
     assert.equal(await page.locator('main img').count(), 5)
+    await change(page.locator('[id="tbl-beds"] td').first(), 'Sun | 3', 'Sun | 4')
+    await change(page.locator('[id="tbl-beds"] td').first(), 'What we', 'All we')
+    assert.deepEqual(await said('[id="tbl-beds"] td', '[id="tbl-beds"] caption, [id="tbl-beds"] figcaption', 'main table'), [['Sun', '4'], ['Table 1: All we counted'], ['Light Tomatoes Sun 4']])
     await change(page.locator('[id="eq-sum"]'), 'x = 1', 'y = 2')
     await change(page.locator('[id="eq-in"]'), 'z = 3', 'z = 4')
     await change(page.locator('main p', { hasText: 'and after it' }), 'after', 'behind')
