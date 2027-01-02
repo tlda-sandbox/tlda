@@ -3790,6 +3790,27 @@ html[data-theme="dark"] .fleet-shape.fleet-agents-shape .fleet-agents-body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The Task cell can have no width on an iPad. The model cell keeps its
+   width even there, with room for two short lines in the existing row. */
+.fleet-agents-shape .fleet-agents-col-model[data-agy-start] {
+  display: inline-grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  row-gap: 0;
+  line-height: 1;
+}
+.fleet-agents-shape .fleet-agents-col-model[data-agy-start] .fleet-agents-model-text {
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+}
+.fleet-agents-shape .fleet-agents-start {
+  grid-column: 1 / -1;
+  font-size: var(--fleet-font-micro);
+  font-style: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
 .fleet-agents-shape .fleet-agents-machine-icon {
   display: inline-flex;
   flex: none;

@@ -76,6 +76,16 @@ export function fleetRosterCategory(agent) {
 
 const STARTING_MS = 10 * 60_000
 
+// A Fleet login establishes presence, even if the launcher never returned a
+// conversation. Keep that distinction visible without changing liveness.
+export function agyStartLine(agent) {
+  if (agent?.dead || agent?.human) return null
+  const launch = agent?.metadata?.agy_launch
+  if (!launch) return agent?.agy_start || null // compact roster row
+  if (launch.conversationId) return null
+  return launch.pending ? 'Starting' : "Can't resume without a verified conversation"
+}
+
 /**
  * What to call an agent that is not awake. One that has never logged in is not
  * asleep, and no message can wake it: it is starting, or it never started.

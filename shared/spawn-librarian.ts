@@ -151,7 +151,7 @@ export interface SpawnLibrarianOptions {
 
 // How long past the login deadline a launch is still waited for, and how long
 // a login after that is still reported as late.
-const LATE_LOGIN_TTL_MS = 5 * 60_000
+export const LATE_LOGIN_TTL_MS = 5 * 60_000
 
 export class SpawnLibrarian {
   readonly pendingSpawns = createLiveStore<PendingSpawn>()
@@ -185,8 +185,9 @@ export class SpawnLibrarian {
   // 33 took 92 s to reach login, 2026-11-11) still completes its mint. Only
   // a launch that has not logged in LATE_LOGIN_TTL_MS after the deadline
   // resolves login-timeout.
-  awaitLogin(input: { id: string; name: string; spec?: SpawnSpec; deadlineMs?: number; onDeadline?: () => void }): Promise<SpawnResult> {
-    const startedAt = this.now()
+  awaitLogin(input: { id: string; name: string; spec?: SpawnSpec; startedAt?: number; deadlineMs?: number; onDeadline?: () => void }): Promise<SpawnResult> {
+    const now = this.now()
+    const startedAt = input.startedAt ?? now
     const deadlineMs = input.deadlineMs ?? this.loginDeadlineMs
     const pending: PendingSpawn = {
       id: input.id,
@@ -207,9 +208,11 @@ export class SpawnLibrarian {
         if (!waiter) return
         this.pendingSpawns.remove(input.id)
         waiter.pastDeadline = true
-        if (!waiter.held) waiter.timer = this.setTimer(giveUp, LATE_LOGIN_TTL_MS)
+        // A restored waiter may already be partway through the late window.
+        const lateBy = Math.max(0, now - pending.deadlineAt)
+        if (!waiter.held) waiter.timer = this.setTimer(giveUp, Math.max(0, LATE_LOGIN_TTL_MS - lateBy))
         input.onDeadline?.()
-      }, deadlineMs)
+      }, Math.max(0, pending.deadlineAt - now))
       this.waiters.set(input.id, { resolve, timer, pastDeadline: false, held: false, giveUp })
     })
   }
