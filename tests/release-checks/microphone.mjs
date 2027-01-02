@@ -10,6 +10,7 @@ import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
 import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
 import { IOS_USER_AGENT, checkMutedMicRecovery } from './muted-mic.mjs'
+import { refuseMicStart } from './stop-dictation.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -29,6 +30,55 @@ export async function prepare({ copy, appDir, dir }) {
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   for (let i = 0; i < 3; i++) await people.helperSays(people.passagesOf(2).text)
   return { project, people, close: () => people.close() }
+}
+
+async function chooseConversation(chat, who) {
+  await chat.getByRole('button', { name: 'Conversations' }).tap()
+  await chat.locator('.conv-agent-list').getByText(who.name, { exact: true }).tap()
+  await chat.getByPlaceholder('Message ' + who.name, { exact: true }).waitFor()
+}
+
+// Bring only the older drafts across, so this browser has no remembered chat.
+async function prepareFirstRecipient({ browser, contextOptions, url, page, people }) {
+  await people.otherWorks({ said: 'How are the bees?', wrote: 'Checking hives', ran: 'ls hives' })
+  await people.readerSays('Ready to plant')
+  const previous = await browser.newPage(contextOptions)
+  try {
+    await previous.goto(url)
+    const chat = previous.locator('.fleet-chat-shape:visible').first()
+    const field = chat.locator('textarea').last()
+    await chat.getByPlaceholder('Message ' + HELPER.name, { exact: true }).waitFor()
+    await field.fill('Water the beds')
+    await chooseConversation(chat, OTHER_HELPER)
+    await field.fill('Count the bees')
+    const drafts = await previous.waitForFunction(() => {
+      const drafts = JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')
+      const texts = Object.values(drafts).map(draft => draft.text)
+      if (!texts.includes('Water the beds') || !texts.includes('Count the bees')) return
+      for (const draft of Object.values(drafts)) draft.ts -= 2 * 60 * 60 * 1000
+      return JSON.stringify(drafts)
+    })
+    await page.addInitScript(data => localStorage.setItem('tlda-chat-drafts', data), await drafts.jsonValue())
+  } finally {
+    await previous.close()
+  }
+
+  // Hold the actual lookup until the device has failed to start.
+  let pending = []
+  await page.routeWebSocket(/\/ws\/fleet/, socket => {
+    const server = socket.connectToServer()
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (pending && request.type === 'fleet-search' && request.limit === 1 && request.filterExpression === '!from:fleet:tlda') {
+        pending.push(() => server.send(message))
+      } else server.send(message)
+    })
+  })
+  return () => {
+    if (!pending.length) throw new Error('no recipient lookup')
+    for (const deliver of pending) deliver()
+    pending = null
+  }
 }
 
 const MIC = '.fleet-composer-mic-toggle, .conv-mic-btn'
@@ -93,6 +143,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   for (const place of [byButton, byWord, acrossSend]) places.push([place, '/?name=reader', true])
   const reconnect = 'the front page after Fleet reconnects'
   if (touch) for (const roomy of [false, true]) places.push([reconnect, '/?name=reader', roomy])
+  const firstRecipient = 'the front page when the first recipient arrives after a microphone failure'
+  if (touch) places.push([firstRecipient, '/?name=reader', true])
   const switchChat = 'the front page while switching chats'
   if (touch) for (const roomy of [false, true]) places.push([switchChat, '/?name=reader', roomy])
   for (const [place, address, roomy, checkMute] of places) {
@@ -125,6 +177,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           }
         })
       }
+      const releaseRecipient = place === firstRecipient
+        ? await prepareFirstRecipient({ browser, contextOptions, url: origin + address, page, people })
+        : null
       if (place === switchChat) {
         // Give even a busy WebKit time to switch before the send backstop.
         await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
@@ -135,7 +190,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
       await page.goto(`${origin}${address}`)
       await page.waitForFunction(() => document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
-      await sleep(4000)
+      if (place !== firstRecipient) await sleep(4000)
       const panel = await page.evaluate(async ({ inbox, front }) => {
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
         if (inbox) {
@@ -388,6 +443,26 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await page.waitForFunction(key => JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.trim().toLowerCase() === 'radishes',
           await field.getAttribute('data-composer-draft-key'))
         outcome.places.push({ where: 'warning while the mic works but the recognizer is down', problems: [], ok: true })
+      } else if (place === firstRecipient) {
+        const chat = page.locator(panel)
+        if (!(await field.getAttribute('data-composer-draft-key'))?.endsWith('>[]')) throw new Error('a chat was already selected')
+        await field.fill('Plant peas')
+        await press(field)
+        await refuseMicStart(page)
+        await press(mic)
+        await page.waitForFunction(() => window.__checksStopDictation.read().failures === 1)
+        releaseRecipient()
+        await chat.getByPlaceholder('Message ' + HELPER.name, { exact: true }).waitFor()
+        await chat.getByRole('button', { name: 'Retry microphone' }).waitFor()
+        const merged = 'Water the beds\nPlant peas'
+        if (await field.inputValue() !== merged) throw new Error('the first recipient did not get both parts of the draft')
+        await chooseConversation(chat, OTHER_HELPER)
+        if (await mic.getAttribute('aria-pressed') !== 'false') throw new Error('the mic followed a switch to a different person')
+        if (await field.inputValue() !== 'Count the bees') throw new Error('the second draft changed')
+        await chooseConversation(chat, HELPER)
+        const restored = await field.inputValue()
+        if (restored !== merged) throw new Error(`the first draft came back as “${restored}”`)
+        outcome.places.push({ where: 'switching after the first draft loads', problems: [], ok: true })
       } else if (place === switchChat) {
         // Until the second send, hold the first word at the speech service.
         // A repeated tap belongs to the first draft, a tap in another chat doesn't.
