@@ -58,7 +58,7 @@ export function useUsageLimitStatus({ target, loadOffer, move, scope = '', event
   )) || events.some(event =>
     event.from === moveState.id && (event.type === 'activity' || event.type === 'chat' || event.type === 'report' || event.type === 'delegate') &&
     event.timestamp && event.timestamp > moveState.at &&
-    isActualFleetActivity(event.type, event._isText ? { tool: '_text' } : event.metadata, event.text)))
+    isActualFleetActivity(event.type, event._isText ? { tool: '_text' } : event.metadata, event.text, event.from)))
   useEffect(() => {
     if (superseded) setMoveState(null)
   }, [superseded])

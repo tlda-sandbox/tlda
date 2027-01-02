@@ -2050,7 +2050,8 @@ function broadcastEvent(type, data, options = {}) {
       // Direct chat publishes here after delivery metadata is set, without
       // firing the store listener. It clears a refusal just like a tool call.
       rebroadcastOnUsageLimitChange(data)
-      if (isActualFleetActivity(data?.type, data?.metadata, data?.text)) noteAgentActivity(data?.from_id || data?.from)
+      const sender = data?.from_id || data?.from
+      if (isActualFleetActivity(data?.type, data?.metadata, data?.text, sender)) noteAgentActivity(sender)
     }
     const directRecipients = new Set(data?.recipients || [])
     const immediateObservers = new Set((data?.metadata?.subscription_deliveries || [])
@@ -3905,7 +3906,7 @@ function rebroadcastOnUsageLimitChange(event) {
   const from = event?.from_id || event?.from
   if (!from) return
   if (isUsageLimitRefusal(event.type, event.metadata, event.text)
-    || (isActualFleetActivity(event.type, event.metadata, event.text) && _lastAgentJson.get(from)?.includes('"usage_limit":{'))) {
+    || (isActualFleetActivity(event.type, event.metadata, event.text, from) && _lastAgentJson.get(from)?.includes('"usage_limit":{'))) {
     broadcastState(from)
   }
 }

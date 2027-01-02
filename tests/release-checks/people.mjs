@@ -117,7 +117,11 @@ export async function openPeople({ origin, appDir, dir }) {
       const line = await openLine({ origin, appDir })
       extraLines.push(line)
       await seatAgent(line, agent)
-      return { ...agent, says: (to = HELPER.name) => chatFrom(line, agent.id, to, passage(1).text) }
+      return {
+        ...agent,
+        says: (to = HELPER.name) => chatFrom(line, agent.id, to, passage(1).text),
+        alive: alive => daemon.socket.send(JSON.stringify({ type: 'process-liveness', agent_id: agent.id, alive })),
+      }
     },
     /** A subagent of `parent`, made known the way a machine does when one of its agents starts one. `works` counts as being active. */
     addSubagent: async (parent, name) => {

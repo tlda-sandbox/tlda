@@ -72,6 +72,24 @@ test('activity raw budget holds across dense timestamp ties and does not return 
   } finally { db.close() }
 })
 
+test('service reports cannot move an agent in Active, but a message or tool call can', () => {
+  const { db, add } = fixture()
+  try {
+    add('build_completed', 'fleet:tlda')
+    add('chat', 'fleet:tlda', ['agent'], { type: 'daemon_warning' })
+    add('amend', 'agent', [], { type: 'mailbox_complete' })
+    add('chat', 'agent', [], JSON.stringify({ type: 'mailbox_complete' }))
+    add('terminal_attention', 'agent')
+    add('timer', 'agent', [], { undelivered_timer: 17 })
+    assert.equal(agentActivityPage(db, 'fleet:tlda').matched, false)
+    assert.equal(agentActivityPage(db, 'agent').matched, false)
+    add('chat', 'agent')
+    add('activity', 'other', [], { tool: 'Read' })
+    assert.equal(agentActivityPage(db, 'agent').matched, true)
+    assert.equal(agentActivityPage(db, 'other').matched, true)
+  } finally { db.close() }
+})
+
 test('bounded activity uses exact writer predicate, including persisted string metadata and word boundaries', () => {
   const { db, add } = fixture()
   try {
