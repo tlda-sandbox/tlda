@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { Transform } from 'node:stream'
 import { gunzipSync, gzipSync } from 'node:zlib'
 
-import { appAssetCacheControl, precompressedAssets } from './app-assets.mjs'
+import { appAssetCacheControl, precompressedAssets, sendFileCompressed } from './app-assets.mjs'
 import { precompressDist } from '../../scripts/precompress-dist.mjs'
 
 // The same small chain unified-server mounts: the precompressed-asset middleware,
@@ -171,4 +171,37 @@ test('precompressDist does not gzip source maps', async t => {
   assert.equal(summary.files, 1)
   assert.equal(existsSync(join(dist, 'assets/index-AbCd1234.js.gz')), true)
   assert.equal(existsSync(join(dist, 'assets/index-AbCd1234.js.map.gz')), false)
+})
+
+test('a file no build compressed is sent compressed, as it is now, and in full or in part as asked', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'tlda-sent-compressed-')), file = join(dir, 'drawable.js'), picture = join(dir, 'photo.png')
+  writeFileSync(file, BUNDLE)
+  writeFileSync(picture, Buffer.alloc(20000, 7))
+  const app = express()
+  app.get('/:name', (req, res, next) => { res.set('Cache-Control', 'private, no-cache'); sendFileCompressed(req, res, join(dir, req.params.name)).catch(next) })
+  const server = http.createServer(app)
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => { server.close(); rmSync(dir, { recursive: true, force: true }) })
+  const at = `http://127.0.0.1:${server.address().port}`, gzip = { 'accept-encoding': 'gzip' }
+
+  const together = await Promise.all(Array.from({ length: 10 }, () => get(`${at}/drawable.js`, gzip)))
+  for (const sent of together) {
+    assert.equal(sent.headers['content-encoding'], 'gzip')
+    assert.match(sent.headers['content-type'], /javascript/)
+    assert.equal(sent.headers['cache-control'], 'private, no-cache')
+    assert.match(sent.headers.vary, /Accept-Encoding/)
+    assert.equal(gunzipSync(sent.body).toString(), BUNDLE)
+  }
+  assert.equal((await get(`${at}/drawable.js`, { ...gzip, 'if-none-match': together[0].headers.etag })).status, 304)
+
+  const plain = await get(`${at}/drawable.js`)
+  assert.equal(plain.headers['content-encoding'], undefined)
+  assert.equal(plain.body.toString(), BUNDLE)
+  const part = await get(`${at}/drawable.js`, { ...gzip, range: 'bytes=0-9' })
+  assert.equal(part.status, 206)
+  assert.equal(part.body.toString(), BUNDLE.slice(0, 10))
+  assert.equal((await get(`${at}/photo.png`, gzip)).headers['content-encoding'], undefined)
+
+  writeFileSync(file, `${BUNDLE}// posted again\n`)
+  assert.equal(gunzipSync((await get(`${at}/drawable.js`, gzip)).body).toString(), `${BUNDLE}// posted again\n`)
 })
