@@ -23,14 +23,14 @@ const config = extra => ({ namespace: 'local-test', callbackOrigins: ['https://c
 
 // The real worker-backed store, router and MCP client. `restart` is a second
 // service over the same database, as a restarted server is.
-async function setup(t, extra) {
+async function setup(t, extra, options = {}) {
   const dbPath = join(root, randomBytes(5).toString('hex') + '.db')
   const store = new FleetStoreClient(dbPath, { taskDoc: false })
   t.after(() => store.close())
   for (const id of ['fleet:peer']) await store.upsertAgent({ id, friendly_name: id.slice(6), dead: false, human: false })
   const observed = [], sends = []
   async function start(extra) {
-    const service = createHostedEvents(config(extra), { fleetStore: store, studentProject: () => false, environment: { TEST_HOSTED_TOKEN: token },
+    const service = createHostedEvents(config(extra), { fleetStore: store, studentProject: () => false, environment: { TEST_HOSTED_TOKEN: token }, ...options,
       sendChat: async payload => { sends.push(payload); return { ok: true } } })
     const app = express(); app.use(createHostedEventsRouter(service, { ready: service.rehydrate(), observe: value => observed.push(value) }))
     const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => server.close())
@@ -45,6 +45,10 @@ async function setup(t, extra) {
   const mail = (to, text) => store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to, text, timestamp: new Date().toISOString(), unread: true }, { notify: false })
   return { store, start, mail, observed, sends, dbPath, ...await start(extra) }
 }
+const strictCall = url => async (method, params, headers = {}) => (await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
+  'mcp-protocol-version': MCP_VERSION, 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
+body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
+  'io.modelcontextprotocol/clientInfo': { name: 'strict', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) })).json()
 const refused = (result, pattern) => { assert.equal(result.isError, true); assert.match(result.content[0].text, pattern) }
 
 test('connecting and listing tools makes no agent; every tool but login needs the key', async t => {
@@ -133,10 +137,7 @@ test('names in use, reserved or unaddressable make no agent', async t => {
 
 test('the 2026-07-28 path works too, and an operator readback names the configured thread', async t => {
   const f = await setup(t)
-  const strict = async (method, params, headers = {}) => (await fetch(f.url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
-    'mcp-protocol-version': MCP_VERSION, 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
-  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
-    'io.modelcontextprotocol/clientInfo': { name: 'strict', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) })).json()
+  const strict = strictCall(f.url)
   assert.match((await strict('server/discover', {})).result.instructions, /Call login once/)
   assert.deepEqual((await strict('events/list', {})).result.events, [])
   const a = (await strict('tools/call', { name: 'login', arguments: {} })).result.structuredContent
@@ -152,7 +153,7 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1 } }))
   assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1, prefix: 'gemini' } }))
   assert.doesNotThrow(() => check({ chatLogin: { prefix: 'claude-ai' } }))
-  for (const chatLogin of [true, { maxAgents: 0 }, { prefix: 'other' }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
+  for (const chatLogin of [true, { maxAgents: 0 }, { prefix: 'other' }, { events: 'yes' }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
   assert.throws(() => check({ openaiCloud: { owner: 'o', sessionHash: 'a'.repeat(64) }, initializeClient: undefined }), /plain binding/)
   assert.throws(() => check({ documentRead: true, leanBuildProjects: ['p'] }), /plain binding/)
   assert.doesNotThrow(() => check({ chatProjects: ['a', 'b'] }))
@@ -167,7 +168,7 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.throws(() => check({ chatLogin: undefined, chatMessages: 'all' }), /belongs to a chatLogin/)
   assert.throws(() => check({ chatLogin: undefined, chatExcludedAgentsFile: '/tmp/x' }), /belongs to a chatLogin/)
   assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
-  assert.throws(() => check({ recipientId: 'fleet:gemini-' + 'a'.repeat(24) }), /reserved chat-login/)
+  for (const prefix of ['gemini-', 'chatgpt-web-']) assert.throws(() => check({ recipientId: `fleet:${prefix}` + 'a'.repeat(24) }), /reserved chat-login/)
 })
 
 test('reattach moves one agent and its mail to a new key and ends the old one', async t => {
@@ -187,6 +188,105 @@ test('reattach moves one agent and its mail to a new key and ends the old one', 
   assert.deepEqual((await restarted.call('inbox', { session_key: moved.session_key })).structuredContent.messages.map(message => message.text), ['waiting'])
   await f.store.markDead(a.recipient_id)
   refused(await restarted.call('reattach', { agent: a.recipient_id }), /no living chat agent/)
+})
+
+const EVENTS = { initializeClient: true, chatLogin: { prefix: 'chatgpt-web', events: true } }, OFF = { ...EVENTS, chatLogin: { prefix: 'chatgpt-web' } }
+// What the platform keeps and sends again when it renews: the filter the notice named.
+const attachment = made => /`attachment_id` filter to `([a-f0-9]{24})`/.exec(made.content[1].text)[1]
+const to = (made, url = 'https://callback.example/a') => ({ name: 'tlda.inbox.notification', arguments: { recipient_id: made.structuredContent.recipient_id, attachment_id: attachment(made) }, delivery: { mode: 'webhook', url, secret: `whsec_${Buffer.alloc(32, 7).toString('base64')}` } })
+function callbacks() {
+  const posts = [], hooks = { verify: async () => {} }
+  const post = async (url, request) => {
+    const body = JSON.parse(request.body)
+    if (body.type === 'verification') { await hooks.verify(url); return { status: 200, body: JSON.stringify({ challenge: body.challenge }) } }
+    posts.push([url, body.data.recipient_id, body.data.event_id]); return { status: 200, body: '' }
+  }
+  return { posts, hooks, post }
+}
+
+test('with `events`, each chat can have its own mail start it, and only its own', async t => {
+  const { posts, post } = callbacks(), f = await setup(t, EVENTS, { post }), strict = strictCall(f.url)
+  assert.match((await strict('server/discover', {})).result.instructions, /only after this chat has set up its notifications/)
+  const [event] = (await strict('events/list', {})).result.events
+  assert.deepEqual(event.inputSchema.required, ['recipient_id', 'attachment_id'])
+  assert.equal(event.inputSchema.properties.recipient_id.enum, undefined, 'agents are made later')
+  const one = await f.call('login', { name: 'one' }), two = await f.call('login', { name: 'two' }), a = one.structuredContent, b = two.structuredContent
+  assert.match(a.recipient_id, /^fleet:chatgpt-web-[a-f0-9]{24}$/)
+  assert.ok(one.content[1].text.includes(a.recipient_id)); assert.ok(!one.content[1].text.includes(a.session_key), 'the key stays out of what goes into an automation')
+
+  const id = Number((await f.mail(a.recipient_id, 'before')).id)
+  assert.equal((await f.service.notify(a.recipient_id, { sourceEventId: id })).ok, false); assert.equal(posts.length, 0)
+  assert.ok((await strict('events/subscribe', to(one))).result.id)
+  assert.equal((await f.call('login', { session_key: a.session_key })).content.length, 1, 'nothing left to set up')
+  assert.equal(await f.service.hasRoute(a.recipient_id), true); assert.equal(await f.service.hasRoute(b.recipient_id), false)
+  assert.equal((await f.service.notify(a.recipient_id, { sourceEventId: id })).ok, true)
+  assert.deepEqual(posts, [['https://callback.example/a', a.recipient_id, id]])
+
+  // Somebody else's agent, the connector itself, another chat's attachment, and another origin.
+  for (const recipient_id of ['fleet:peer', connector, 'fleet:chatgpt-web-' + 'f'.repeat(24), b.recipient_id]) assert.notEqual((await strict('events/subscribe', { ...to(one), arguments: { ...to(one).arguments, recipient_id } })).error, undefined, recipient_id)
+  assert.notEqual((await strict('events/subscribe', { ...to(two), arguments: { recipient_id: b.recipient_id } })).error, undefined, 'without the attachment')
+  assert.match((await strict('events/subscribe', to(two, 'https://other.example/b'))).error.message, /origin is not authorized/)
+})
+
+test('a subscription ends when another chat takes the agent over, in whatever order things happen', async t => {
+  const { posts, hooks, post } = callbacks(), f = await setup(t, EVENTS, { post }), made = await f.call('login', { name: 'one' }), id = made.structuredContent.recipient_id
+  const news = async service => { const before = posts.length, row = await f.mail(id, 'news'); await service.notify(id, { sourceEventId: Number(row.id) }); return posts.slice(before).map(([url]) => url) }
+  await strictCall(f.url)('events/subscribe', to(made, 'https://callback.example/first'))
+  // A restart, and the same chat resuming, keep it.
+  const again = await f.start(EVENTS); await again.call('login', { session_key: made.structuredContent.session_key })
+  assert.deepEqual(await news(again.service), ['https://callback.example/first'])
+
+  // Switched off, taken over, switched on again: the old callback does not come back.
+  const off = await f.start(OFF); assert.deepEqual(await news(off.service), [])
+  const second = await off.call('reattach', { agent: 'one' }); assert.equal(second.content.length, 1, 'nothing to set up while it is off')
+  const on = await f.start(EVENTS); assert.deepEqual(await news(on.service), [])
+  const resumed = await on.call('login', { session_key: second.structuredContent.session_key })
+  await strictCall(on.url)('events/subscribe', to(resumed, 'https://callback.example/second')); assert.deepEqual(await news(on.service), ['https://callback.example/second'])
+
+  // A verification that began before the takeover ends after it. Then the platform
+  // of the chat that was left renews.
+  let release, begun; const waiting = new Promise(done => { begun = done })
+  hooks.verify = url => url.endsWith('/late') ? new Promise(done => { release = done; begun() }) : undefined
+  await strictCall(on.url)('events/unsubscribe', { ...to(resumed, 'https://callback.example/second'), delivery: { mode: 'webhook', url: 'https://callback.example/second' } })
+  const late = strictCall(on.url)('events/subscribe', to(resumed, 'https://callback.example/late')); await waiting
+  const third = await on.call('reattach', { agent: 'one' }); release()
+  assert.match((await late).error.message, /revoked/); hooks.verify = async () => {}
+  assert.notEqual((await strictCall(on.url)('events/subscribe', to(resumed, 'https://callback.example/late'))).error, undefined, 'the chat that was left')
+  assert.deepEqual(await news(on.service), [])
+  await strictCall(on.url)('events/subscribe', to(third, 'https://callback.example/third')); assert.deepEqual(await news(on.service), ['https://callback.example/third'])
+  assert.deepEqual((await f.store.listAllHostedEventSubscriptions()).map(row => row.url), ['https://callback.example/third'])
+  // The agent, its mail and its receipts are the same throughout.
+  const inbox = (await on.call('inbox', { session_key: third.structuredContent.session_key })).structuredContent
+  assert.equal(inbox.recipient_id, id); assert.ok(inbox.unread_count >= 5)
+})
+
+test('the subscription of an idle chat is renewed without any other kind of connection, and nothing is promised without an origin', async t => {
+  let clock = 0
+  const { post } = callbacks(), f = await setup(t, EVENTS, { post, now: () => Date.now() + clock }), made = await f.call('login', { name: 'idle' }), id = made.structuredContent.recipient_id
+  await strictCall(f.url)('events/subscribe', to(made))
+  for (let i = 0; i < 4; i++) { clock += 55 * 60_000; assert.deepEqual(await f.service.reproveExpiringCallbacks(), { proved: 1, dropped: 0, skipped: 0 }) }
+  assert.equal(await f.service.hasRoute(id), true)
+  clock += 61 * 60_000; assert.equal(await f.service.hasRoute(id), false, 'it does run out by itself')
+
+  const service = createHostedEvents({ ...config(EVENTS), callbackOrigins: [] }, { fleetStore: f.store, studentProject: () => false, environment: { TEST_HOSTED_TOKEN: token } })
+  const app = express(); app.use(createHostedEventsRouter(service, { ready: service.rehydrate() }))
+  const server = app.listen(0, '127.0.0.1'); await new Promise(done => server.once('listening', done)); t.after(() => server.close())
+  const strict = strictCall(`http://127.0.0.1:${server.address().port}/mcp/hosted`)
+  assert.deepEqual((await strict('events/list', {})).result.events, [])
+  assert.doesNotMatch((await strict('server/discover', {})).result.instructions, /notifications/)
+  assert.equal((await strict('tools/call', { name: 'login', arguments: {} })).result.content.length, 1)
+})
+
+test('mail that a chat may not read does not start it', async t => {
+  const { posts, post } = callbacks(), excluded = join(root, 'excluded-events'); writeFileSync(excluded, 'fleet:hidden\n', { mode: 0o600 })
+  const f = await setup(t, { ...EVENTS, chatMessages: 'own', chatExcludedAgentsFile: excluded }, { post })
+  await f.store.upsertAgent({ id: 'fleet:hidden', friendly_name: 'hidden', dead: false, human: false })
+  const one = await f.call('login', { name: 'one' }), other = await f.login({ name: 'two' }), id = one.structuredContent.recipient_id
+  await strictCall(f.url)('events/subscribe', to(one))
+  const from = async sender => Number((await f.store.insertEventRecord({ type: 'chat', from: sender, to: id, text: 'x', timestamp: new Date().toISOString(), unread: true }, { notify: false })).id)
+  await f.service.notify(id, { sourceEventId: await from('fleet:hidden') }); assert.deepEqual(posts, [])
+  const readable = await from(other.recipient_id); await f.service.notify(id, { sourceEventId: readable })
+  assert.deepEqual(posts.map(([, , event]) => event), [readable])
 })
 
 test('any call tells a chat about its own waiting mail', async t => {

@@ -1503,6 +1503,13 @@ test('a second chat login binding with TLDA_GEMINI_CHAT_LOGIN_TOKEN can be added
   edited.hostedEvents.bindings.at(-1).chatLogin.maxAgents = 12
   assert.ifError((await apply(edited, { environment: other })).error)
   assert.deepEqual(YAML.parse(readFileSync(target.installed, 'utf8')), edited)
+  const chatgptEnv = 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN', withChatgpt = structuredClone(edited)
+  withChatgpt.hostedEvents.bindings.push({ recipientId: 'fleet:chatgpt-web-connector', hostedThreadId: 'chatgpt-web', tokenEnv: chatgptEnv,
+    chatLogin: { prefix: 'chatgpt-web', events: true }, chatMessages: 'all', fleetRead: true, fleetChat: { mode: 'local' } })
+  assert.ifError((await apply(withChatgpt, { environment: { ...other, [chatgptEnv]: '7'.repeat(64) } })).error)
+  assert.equal(readFileSync(join(role, 'config/secrets', chatgptEnv), 'utf8'), '7'.repeat(64))
+  assert.ifError((await apply(edited, { environment: other })).error)
+  assert.equal(existsSync(join(role, 'config/secrets', chatgptEnv)), false)
   const droppedGemini = await apply(withClaude, { environment: other })
   assert.ifError(droppedGemini.error)
   assert.equal(existsSync(join(role, 'config/secrets', geminiEnv)), false)

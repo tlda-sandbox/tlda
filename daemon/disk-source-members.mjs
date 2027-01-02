@@ -67,8 +67,11 @@ export function documentClosure(candidate, tree, { documentRoots = [candidate], 
 /**
  * `tracked` is the checkout's tracked file list, read by the caller with git
  * when it is needed (an undeclared checkout with a checks directory).
+ * `ownsBookPaths`: the project has no book base, so a file it includes from
+ * shared/, bin/ or _extensions/ is captured like any other.
  */
-export async function computeDiskSourceMembers({ sourceDir, configuredRoots, tracked = [] }) {
+export async function computeDiskSourceMembers({ sourceDir, configuredRoots, tracked = [], ownsBookPaths = false }) {
+  const capturable = file => ownsBookPaths || !isBookLevelPath(file)
   const captureFiles = new Set()
   const watchFiles = new Set()
   let roots = configuredRoots.filter(file => /\.(?:tex|md|markdown|qmd)$/i.test(file))
@@ -96,7 +99,7 @@ export async function computeDiskSourceMembers({ sourceDir, configuredRoots, tra
       for (const file of closure.files) {
         if (!configuredRoots.length && !isLeanReadingFile(file)) continue
         for (const member of diskMemberPaths(file, realRoot, excluded) || []) {
-          if (!isBookLevelPath(member)) captureFiles.add(member)
+          if (capturable(member)) captureFiles.add(member)
           watchFiles.add(member)
         }
       }
@@ -106,7 +109,7 @@ export async function computeDiskSourceMembers({ sourceDir, configuredRoots, tra
       diskCapture: true,
       exclude: [...closureConfig.excludes, ...manifestItems.filter(item => item !== root)],
     })
-    for (const file of closure.captureFiles) if (!isBookLevelPath(file)) captureFiles.add(file)
+    for (const file of closure.captureFiles) if (capturable(file)) captureFiles.add(file)
     for (const file of closure.watchFiles) watchFiles.add(file)
     if (/\.qmd$/i.test(root)) {
       // Configuration names build inputs even when the document never

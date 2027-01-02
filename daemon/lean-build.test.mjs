@@ -129,3 +129,16 @@ test('a paper on the Lean bot\'s list goes to its inbox from whoever asked, and 
   assert.equal((await status()).state, 'queued')
   unread = false; assert.equal((await status()).state, 'expired'); assert.match((await status()).text, /no longer lists/)
 })
+
+test('a package\'s lakefile stands for the whole package, for the Lean bot only', async () => {
+  const sent = [], whole = { ...args, file: 'lib/lakefile.toml' }
+  const request = projects => createLeanBuildRequest({
+    bindingsFor: () => [binding], send: () => assert.fail('unexpected dispatch'),
+    repository: async () => ({ head: () => sourceRevision, readManifest: () => [{ path: 'lib/lakefile.toml' }, { path: 'lib/Main.lean' }] }),
+    bot: { agent: 'fleet:lean-bot', projects }, sendChat: async payload => { sent.push(payload); return { event_ids: [7] } },
+  })
+  await request([project])(whole, 'fleet:a')
+  assert.deepEqual(sent[0].metadata.lean_build, whole)
+  await assert.rejects(request(['other'])(whole, 'fleet:a'), /companion\.lean/)
+  await assert.rejects(request([project])({ ...whole, file: 'lib/lean-toolchain' }, 'fleet:a'), /companion\.lean/)
+})

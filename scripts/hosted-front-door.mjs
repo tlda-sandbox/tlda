@@ -82,10 +82,10 @@ export function createFrontDoor({ token, tokens, upstream, perMinute = 600, maxI
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
-  const { FRONT_DOOR_PORT, FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_GEMINI_TOKEN_FILE, FRONT_DOOR_UPSTREAM } = process.env
+  const { FRONT_DOOR_PORT, FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_GEMINI_TOKEN_FILE, FRONT_DOOR_MUSE_TOKEN_FILE, FRONT_DOOR_UPSTREAM } = process.env
   const port = Number(FRONT_DOOR_PORT)
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('front door: FRONT_DOOR_PORT must be a port number')
-  const files = [FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_GEMINI_TOKEN_FILE].filter(Boolean)
+  const files = [FRONT_DOOR_TOKEN_FILE, FRONT_DOOR_GEMINI_TOKEN_FILE, FRONT_DOOR_MUSE_TOKEN_FILE].filter(Boolean)
   if (!files.length) throw new Error('front door: at least one token file is required')
   const server = createFrontDoor({ tokens: files.map(file => readFileSync(file, 'utf8').trim()), upstream: FRONT_DOOR_UPSTREAM })
   // Loopback only. Whatever publishes the public hostname connects from here.
