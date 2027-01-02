@@ -4,7 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import { isLeanReadingFile } from '../shared/tex-deps.mjs'
+import { isCompanionPath, isLeanReadingFile } from '../shared/tex-deps.mjs'
 import {
   BUILD_TREE_SCOPE_CLOSURE_TRAILER,
   buildTreeMessageBody,
@@ -166,6 +166,14 @@ function isPrimaryBookCheckout(sourceDir, log) {
     log.warn?.(`Cannot identify a book owner in ${root}. Keeping the project branch. ${error.message}`)
     return false
   }
+}
+
+// A Quarto page finds its Lean by reading what is under checks/, so a tree that holds
+// only what was asked for has to hold that first, with the modules it may import.
+function leanSeeds(candidates, treeEntries) {
+  if (!candidates.some(file => /\.qmd$/i.test(file))) return []
+  const files = [...treeEntries].filter(([file, entry]) => entry.type !== 'tree' && isLeanReadingFile(file)).map(([file]) => file)
+  return files.some(isCompanionPath) ? files : []
 }
 
 export function createGitProjectSync({
@@ -726,6 +734,7 @@ export function createGitProjectSync({
           }
         }
         await materializePaths([
+          ...leanSeeds(candidates, treeEntries),
           ...QUARTO_NAMES,
           ...BOOK_NAMES,
           `_quarto-${DECK_PROFILE}.yml`,
@@ -1162,6 +1171,7 @@ export function createGitProjectSync({
           }
         }
         await materializePaths([
+          ...leanSeeds(candidates, treeEntries),
           ...QUARTO_NAMES,
           ...BOOK_NAMES,
           `_quarto-${DECK_PROFILE}.yml`,

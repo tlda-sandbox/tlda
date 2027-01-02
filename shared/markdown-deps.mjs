@@ -20,7 +20,7 @@ import { readFile, realpath, stat } from 'fs/promises'
 import { MARKDOWN_DEPENDENCY_EXTENSIONS } from './source-manifest.mjs'
 import { executesFromProjectRoot } from './quarto-project-config.mjs'
 import { quartoRootProfile } from './qmd-deck-roots.mjs'
-import { LAKE_CONFIGS, LAKE_INPUTS } from './tex-deps.mjs'
+import { LAKE_CONFIGS, LAKE_INPUTS, leanFilesForIds } from './tex-deps.mjs'
 import { leanCheckRecordPath } from './lean-check-record.mjs'
 
 const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g
@@ -222,6 +222,10 @@ function containedTarget(realRoot, real, excluded) {
   return rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel) && !excluded(rel) ? rel : null
 }
 
+// The ids a Quarto page gives its own statements: `::: {#thm-bound}`, `{#clm-rate}`.
+const PAGE_ID_RE = /\{[^{}\n]*?#([A-Za-z][\w:.-]*)[^{}\n]*\}/g
+const pageIds = content => [...withoutInlineCode(content.replace(FENCED_CODE_RE, '').replace(/<!--[\s\S]*?-->/g, '')).matchAll(PAGE_ID_RE)].map(match => match[1])
+
 // What a linked Lean file brings along, as a TeX paper's companion does: its check
 // record, and the inputs of the Lake package it belongs to, the nearest folder above it
 // that holds a Lake configuration. Never the modules it imports, and nothing of .lake.
@@ -353,7 +357,9 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   // A file reached from two run directories reads different files from each,
   // so a file is walked once per (file, base), not once.
   const walked = new Set()
-  const queue = [{ rel: main, base: path.dirname(main) }]
+  const queue = [{ rel: main, base: path.dirname(main), own: true }]
+  // The statements of the page itself and what it includes, not of pages it links.
+  const ids = new Set()
 
   // What a page links to itself, as against what a linked Lean file brought along.
   const linked = new Set()
@@ -385,10 +391,12 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   }
 
   while (queue.length > 0) {
-    const { rel: current, base: currentBase } = queue.shift()
+    const { rel: current, base: currentBase, own } = queue.shift()
     const rSource = isRSource(current)
-    if (!current || walked.has(`${current}\0${currentBase}`)) continue
-    walked.add(`${current}\0${currentBase}`)
+    // Once more if a page that was linked first turns out to be part of this one.
+    const visit = `${current}\0${currentBase}\0${own ? 'own' : ''}`
+    if (!current || walked.has(visit)) continue
+    walked.add(visit)
     const abs = path.resolve(root, current)
     const rel = path.relative(root, abs).replace(/\\/g, '/')
     if (!rel || rel.startsWith('../') || path.isAbsolute(rel)) continue
@@ -405,6 +413,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
     } else markdown.add(rel)
     linked.add(admitLinkTarget(rel))
     const content = fs.readFileSync(abs, 'utf8')
+    if (own && /\.qmd$/i.test(main)) for (const id of pageIds(content)) ids.add(id)
     // The carried base, not this file's own directory — see the note above the queue.
     const scanBase = path.resolve(root, currentBase)
     const deps = rSource ? scanReadDeps(content, root) : scanMarkdownDeps(content, scanBase, { includeNavigationLinks })
@@ -436,7 +445,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       if (isMarkdownPath(targetRel)) {
         // An include keeps the current base; anything else starts from itself.
         const childBase = dep.kind === 'include' ? currentBase : path.dirname(targetRel)
-        queue.push({ rel: targetRel, base: childBase })
+        queue.push({ rel: targetRel, base: childBase, own: own && dep.kind === 'include' })
       } else if (asset) {
         if (!diskCapture && /\.lean$/i.test(targetRel) && !containedTarget(realRoot, fs.realpathSync.native(targetAbs), excluded)) continue
         assets.add(targetRel)
@@ -447,6 +456,10 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       }
     }
   }
+
+  // Lean changes nothing that the page computes or renders, so a walk that asks only
+  // for that leaves it out, as it leaves out links.
+  if (includeNavigationLinks) for (const file of leanFilesForIds(root, ids, { page: path.posix.basename(main).replace(/\.qmd$/i, ''), exclude })) admitLeanMember(file)
 
   return {
     mainFile: main,

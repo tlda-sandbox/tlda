@@ -15,7 +15,7 @@ const git = (cwd, args) => execFile('git', args, { cwd, encoding: 'utf8', timeou
 const quiet = { info() {}, warn() {}, error() {} }
 const wrapper = body => `\\documentclass{article}\n\\begin{document}\n${body}\n\\end{document}\n`
 
-const files = {
+const paper = {
   'main.tex': wrapper('\\begin{theorem}\\label{thm:body}x\\end{theorem}\n\\input{sections/proof}'),
   'sections/proof.tex': 'A proof.\n',
   'letter.tex': wrapper('Dear editor.\n\\input{main}'),
@@ -25,9 +25,9 @@ const files = {
   'checks/main/Nested/Bound.lean': '-- ---- \\ref{main/thm:body} ----\ntheorem bound : True := trivial\n',
   'notes/unrelated.txt': 'not part of the paper\n',
 }
-const checks = Object.keys(files).filter(file => file.startsWith('checks/')).sort()
+const checks = Object.keys(paper).filter(file => file.startsWith('checks/')).sort()
 
-async function submit(t, documentRoots, changed = {}) {
+async function submit(t, documentRoots, changed = {}, files = paper) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'tlda-companions-'))); t.after(() => rmSync(root, { recursive: true, force: true }))
   const remote = join(root, 'server.git'), checkout = join(root, 'checkout')
   await git(root, ['init', '--bare', remote]); await git(root, ['init', '-b', 'main', checkout])
@@ -58,9 +58,23 @@ test('the Lean files of a main document are in the revision and its build tree, 
 test('two declared documents that reach each other still sync, each with its own files', async t => {
   const own = 'checks/supplement/More.lean'
   const { revision, buildTree } = await submit(t, ['main.tex', 'supplement.tex'], {
-    'main.tex': files['main.tex'].replace('\\end{document}', '\\input{supplement}\n\\end{document}'),
+    'main.tex': paper['main.tex'].replace('\\end{document}', '\\input{supplement}\n\\end{document}'),
     'supplement.tex': wrapper('\\begin{lemma}\\label{lem:more}y\\end{lemma}\n\\input{main}'),
     [own]: '-- ---- \\ref{supplement/lem:more} ----\ntheorem more : True := trivial\n',
   })
   for (const [name, listed] of Object.entries({ revision, buildTree })) assert.deepEqual(listed.filter(file => file.startsWith('checks/')), [...checks, own].sort(), name)
+})
+
+// A Quarto page is read from a tree that holds only what was asked for.
+test('a Quarto page brings the Lean of its own ids into the revision and the build tree', async t => {
+  const block = (label, name) => `-- ---- \\ref{${label}} ----\ntheorem ${name} : True := trivial\n`
+  const lean = {
+    'checks/lakefile.toml': '[[lean_lib]]\nname = "Statements"\n', 'checks/lean-toolchain': 'leanprover/lean4:v4.36.0\n',
+    'checks/Statements.lean': `import Statements.Helper\n${block('thm-bound', 'bound')}`, 'checks/Statements.lean.lean-check.json': '{}\n',
+    'checks/Statements/Helper.lean': 'def helper := 1\n',
+  }
+  const files = { 'one.qmd': '---\ntitle: One\n---\n\n{{< include _body.qmd >}}\n', '_body.qmd': '::: {#thm-bound}\nThe statement.\n:::\n', ...lean,
+    'checks/Other.lean': block('thm-other', 'other'), 'elsewhere/Loose.lean': 'def loose := 1\n' }
+  const { revision, buildTree } = await submit(t, ['one.qmd'], {}, files)
+  for (const [name, listed] of Object.entries({ revision, buildTree })) assert.deepEqual(listed.filter(file => /^(?:checks|elsewhere)\//.test(file)), Object.keys(lean).sort(), name)
 })
