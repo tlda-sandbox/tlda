@@ -1209,6 +1209,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   // Machine, the model's own options, seat: every option the mint offers, in row order.
   const seatAccounts = selectedModelKind === 'claude' ? spawnModelInfo.claudeAccounts
     : outside && selectedModelKind === 'agy' ? spawnModelInfo.geminiAccounts.filter(account => account.ok) : []
+  const unusableSeat = (name: string) => {
+    const reason = selectedModelKind === 'agy' && spawnModelInfo.geminiAccounts.find(account => account.name === name)?.reason
+    return reason ? ` (${reason})` : ''
+  }
   const mintOptions = useMemo<SpawnOptionSpecs>(() => mintOptionSpecs({
     modelOptions: activeOptionSpecs,
     machines: machinesForModel.length ? machinesForModel : connectedDaemons, machineTyped,
@@ -1280,10 +1284,18 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   const outsideOptions = outside ? Object.keys(parsedSpawn.options || {}).filter(key => !mintOptions[key]) : []
   const notThere = !!(typedModel && machineTyped && resolvedTypedMintMachine && modelMachines.has(resolvedTypedMintMachine)
     && machinesForModel.length && !machinesForModel.includes(resolvedTypedMintMachine))
+  // A seat somebody typed is the one it starts on, or it doesn't start: leaving it out
+  // would start it on the usual account without a word.
+  const typedSeat = parsedSpawn.options?.seat
+  const seats = Object.keys(mintOptions.seat?.values || {})
+  const seatProblem = typedSeat === undefined || seatIsDeclared ? ''
+    : !seats.length ? `${selectedSpawnModel} on ${machines.get(shownMintMachine || '') || 'this machine'} has no seats to choose`
+    : !typedSeat ? `Choose a seat: ${seats.join(', ')}`
+    : `Seat ${typedSeat} can't be used${unusableSeat(typedSeat)}. There's ${seats.join(', ')}`
   const spawnValidationError = projectInvalid
     ? projectProblem(spawnDoc, currentDoc)
     : notThere ? `${typedModel} isn't on ${typedMintMachine}. It's on ${machinesForModel.map(machine => mintMachineDisplayNames(connectedDaemons).get(machine) || machine).join(', ')}`
-    : outsideOptions.length ? `${selectedSpawnModel} on ${mintMachine} takes no ${outsideOptions.join(' or ')}` : ''
+    : outsideOptions.length ? `${selectedSpawnModel} on ${mintMachine} takes no ${outsideOptions.join(' or ')}` : seatProblem
   const spawnInvalid = !!machineError || projectInvalid || !!spawnValidationError || (!needsCheckout && !!spawnError) || mintProjectsLoading || !!mintProjectsError || !projectList.length || (needsCheckout && !preview)
   const spawnTooltip = machineError || spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects available' : needsCheckout ? checkout?.error || cloneLabel || 'Checking hosted revision…' : 'Mint agent')
   const saysWhy = !!spawnError || (tried && spawnInvalid)

@@ -292,7 +292,7 @@ const PLACES = {
   agy: { kind: 'agy', models: [{ alias: 'neon', options: { effort: { default: 'low', values: { low: {}, high: {} } } } }], defaultModel: 'neon' },
   google: { kind: 'web', models: [{ alias: 'carbon' }, { alias: 'neon' }], defaultModel: 'carbon' },
 }
-const GOOGLE = { defaultAccount: 'author.one', accounts: [{ name: 'author.one', ok: true }, { name: 'author.two', ok: true }, { name: 'author.three', ok: false }] }
+const GOOGLE = { defaultAccount: 'author.one', accounts: [{ name: 'author.one', ok: true }, { name: 'author.two', ok: true }, { name: 'author.three', ok: false, reason: 'Launcher disconnected' }] }
 
 test('every model is in one list, and the one chosen decides the machines, the effort and the seat', async t => {
   const { page, panel, launches, availabilityMachines } = await openMintPanel(t, { machines: ['air:testing', 'mini:testing'], defaultDaemonKey: 'mini:testing', active: ['notes'], places: PLACES, google: GOOGLE,
@@ -329,6 +329,20 @@ test('every model is in one list, and the one chosen decides the machines, the e
   assert.equal(await field.inputValue(), '', 'the next one starts empty')
   await panel.getByRole('button', { name: 'Mint', exact: true }).click()
   assert.deepEqual([launches[0].machine, launches[0].model, launches[0].effort, launches[0].project], [{ name: 'agy', account: 'author.two' }, 'neon', 'high', 'notes'])
+
+  // A seat that can't be used, a mistyped one and a half-typed one never become the usual one.
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  for (const [seat, why] of [['author.three', "Seat author.three can't be used (Launcher disconnected). There's author.one, author.two"],
+    ['author.tow', "Seat author.tow can't be used. There's author.one, author.two"], ['', 'Choose a seat: author.one, author.two']]) {
+    await field.fill(`notes proof-reader neon machine:agy seat:${seat}`)
+    await field.press('Enter')
+    await panel.getByText(why).first().waitFor({ state: 'visible' })
+  }
+  assert.equal(launches.length, 1)
+  await field.fill('notes proof-reader neon machine:agy')
+  await ready(); await mint.click(); await page.waitForTimeout(300)
+  assert.equal(launches[1].machine, 'agy', 'with none typed, the server takes the usual account')
+  launches.pop()
 
   // On google nothing is left to set but the name.
   await panel.getByRole('button', { name: 'Mint', exact: true }).click()
@@ -422,6 +436,10 @@ test('with every account out, an agent with no seat picked still starts, and the
   const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
   await field.fill('paper kitty opus')
   await panel.getByText(/starts now and works once it resets/).waitFor({ state: 'visible' })
+  await field.fill('seat:mxa paper kitty opus')
+  await field.press('Enter')
+  await panel.getByText("Seat mxa can't be used. There's max").first().waitFor({ state: 'visible' })
+  assert.equal(launches.length, 0)
   await field.fill('seat:max paper kitty opus')
   await panel.getByText(/Seat max is exhausted/).waitFor({ state: 'visible' })
   await field.fill('paper kitty opus')
