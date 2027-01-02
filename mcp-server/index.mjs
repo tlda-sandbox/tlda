@@ -2369,7 +2369,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   if (name === 'ref') return (await getDocumentReader()).readSource(args);
   if (name === 'lean_build') {
     try {
-      validateLeanBuild(args, { allowLookup: true })
+      validateLeanBuild(args, { allowLookup: true, allowPackage: true })
       const { project, ...body } = args
       const result = await _tldaFetch(`/api/projects/${project}/lean-build`, { method: 'POST', body: { ...body, requester: activeAgentId() || process.env.FLEET_ID }, server: TLDA_SERVER, token: TLDA_TOKEN })
       return { content: [{ type: 'text', text: JSON.stringify(result) }], isError: result.state === 'failed' }

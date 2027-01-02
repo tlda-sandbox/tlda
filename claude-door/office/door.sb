@@ -4,6 +4,7 @@
 (allow file-read* (subpath (string-append (param "ROOT") "/app"))
   (literal (string-append (param "ROOT") "/etc/upstream_token"))
   (literal (string-append (param "ROOT") "/etc/upstream_token_gemini"))
+  (literal (string-append (param "ROOT") "/etc/upstream_token_muse"))
   (literal (string-append (param "ROOT") "/etc/gemini_client_secret"))
   (literal (string-append (param "ROOT") "/etc/gemini_redirect")))
 (allow file-read* file-write* (subpath (string-append (param "ROOT") "/data")))

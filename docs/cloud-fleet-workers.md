@@ -80,6 +80,7 @@ agent. Installing tools and receiving future turns are separate setup steps.
 | Host | Connection and identity | Future inbox notifications |
 | --- | --- | --- |
 | dot / ChatGPT connector | Private `/mcp/hosted` connector; `hosted_binding` identifies this conversation's recipient | MCP Events subscription supported; verify a later triggered turn in the actual conversation |
+| ChatGPT chats, each its own agent | A second connector whose binding has `chatLogin: {prefix: chatgpt-web, events: true}`; each chat calls `login` ([One agent per chat](hosted-events.md#one-agent-per-chat)) | Each chat sets up its own MCP Events subscription; verify a later triggered turn in the actual conversation |
 | Codex cloud / Work | Use the hosted connector when that surface exposes it, or the finite CLI below with an operator-provisioned binding | Requires the host's event automation; the CLI and saved-environment scripts do not provide automatic wake |
 | [Antigravity Remote Agents](#antigravity-fleet-launch) | A workspace joins with `tlda-fleet` | A Fleet launch records the provider conversation for follow-ups. Web starts can read mail from the workspace. |
 | Claude cloud | Configured account, tailnet access, and the ordinary worker setup; each session joins as its own agent | Server queues follow-ups into the same session through that account's Claude CLI; verify after the turn ends and after resume |

@@ -310,6 +310,19 @@ function enclosingCourse(dir) {
 }
 
 /**
+ * Whether a checkout belongs to a course: the course checkout itself, one of its
+ * items, or any other worktree of its repository. `primary` is that repository's
+ * primary worktree. A project that belongs to none has no book base, so its
+ * `_quarto.yml`, `bin/`, `shared/` and `_extensions/` are its own.
+ */
+export function belongsToCourse(sourceDir, primary = null) {
+  const real = path => { try { return realpathSync(path) } catch { return resolve(path) } }
+  const dir = real(sourceDir)
+  return dir.split('/').includes('.classroom-projects') || courseRoot(dir)
+    || enclosingCourse(dir) !== null || (primary !== null && courseRoot(real(primary)))
+}
+
+/**
  * Why a project may not be linked from `sourceDir`, or null when it may.
  *
  * A course item lives in one place: `<course checkout>/_projects/<name>` on

@@ -132,8 +132,9 @@ test('a cited appendix section contributes its assumptions, not what its prose c
 
 test('proof dependencies are marked, including a proof in another document that names the result', () => {
   const rows = run().rows
-  const byProof = rows.filter(row => row.parent === 'main\u0000thm:main' && row.via === 'proof').map(row => row.label)
+  const byProof = rows.filter(row => row.parent === 'main\u0000thm:main' && row.via === 'proof').map(row => row.key.split('\u0000')[1])
   assert.deepEqual(byProof.sort(), ['lem:local', 'prop:engine'])
+  assert.equal(at(rows, 'lem:local').via, 'body', 'a result of the body has its own place, also when an earlier proof cites it')
 })
 
 test('pairing is kind to kind and a gap is named, not filled', () => {

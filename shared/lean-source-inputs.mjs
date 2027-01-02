@@ -1,11 +1,11 @@
 import { posix } from 'node:path'
-import { validateLeanBuild } from './lean-build.mjs'
+import { isLeanPackageFile, validateLeanBuild } from './lean-build.mjs'
 import { lakePackage } from './tex-deps.mjs'
 
 export const isLeanInput = path => path.endsWith('.lean') || /(?:^|\/)(?:lakefile\.toml|lake-manifest\.json|lean-toolchain)$/.test(path)
 
 export async function acceptedLeanInputs({ project, file, sourceRevision }, api) {
-  validateLeanBuild({ project, file, sourceRevision })
+  validateLeanBuild({ project, file, sourceRevision }, { allowPackage: true })
   const base = '/api/projects/' + project
   const check = revision => {
     if (revision !== sourceRevision) throw new Error(`${project} expected ${sourceRevision}, received ${revision}`)
@@ -38,7 +38,7 @@ export async function acceptedLeanInputs({ project, file, sourceRevision }, api)
 // The check record names the file relative to its Lake package. A module
 // can live deeper still, under a library's srcDir within that package.
 export function leanBuildPackage(file, files) {
-  if (!files.has(file) || !file.endsWith('.lean') || posix.isAbsolute(file)) throw new Error('Missing Lean companion')
+  if (!files.has(file) || !(file.endsWith('.lean') || isLeanPackageFile(file)) || posix.isAbsolute(file)) throw new Error('Missing Lean companion')
   const pkg = lakePackage(file, {
     exists: path => files.has(path),
     read: path => files.get(path).toString('utf8'),
