@@ -38,6 +38,7 @@ async function verifyDaemonArchiveExecution(t, documentFile) {
   const observed = (...args) => { calls.push(args); return executor.execFile(...args) }
   const context = vm.createContext({
     settings: { bindingsFile: 'bindings', daemonId: 'test:testing', server: 'server', token: null }, log: {}, ask: () => async () => {},
+    createEditAuthorLookup() {}, ACTOR_WAIT_MS: 1,
     executor: { execFile: observed }, createGitSyncManager: options => options,
     createGitProjectSync: options => {
       assert.equal(options.runGit, undefined, 'production does not select the test push branch')
