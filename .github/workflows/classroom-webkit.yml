@@ -76,7 +76,8 @@ jobs:
   # tests/release-checks, in both engines, as on the check machine, for when that is full.
   release-checks:
     if: ${{ startsWith(inputs.args, 'release-checks ') }}
-    runs-on: ubuntu-latest
+    # As on the check machine: setup.sh asks for this one's packages.
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
