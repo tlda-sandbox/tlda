@@ -5714,16 +5714,22 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   }
 }
 .fleet-chat-shape .fleet-go-bottom {
-  order: 3;
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  width: 44px;
+  height: 44px;
   pointer-events: auto;
-  height: 100%;
+  touch-action: manipulation;
   border: none;
   background: transparent;
   color: inherit;
   cursor: pointer;
-  opacity: var(--composer-rest);
+  opacity: calc(var(--ui-tone-dormant) * var(--fleet-chrome-alpha, 1));
   transition: opacity 0.3s;
-  padding: 0 4px;
+  padding: 0;
   display: flex;
   align-items: center;
   justify-content: center;

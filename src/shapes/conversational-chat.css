@@ -1004,7 +1004,8 @@ body.conv-chat-active #voice-hud {
 .conv-composer-capsule {
   width: min(700px, 100%);
   margin: 0 auto;
-  border: 1px solid color-mix(in srgb, var(--text-muted) 30%, transparent);
+  border: 1px solid transparent;
+  box-shadow: inset 0 0 0 0.5px color-mix(in srgb, var(--text-muted) 20%, transparent);
   border-radius: 26px;
   padding: 6px 7px;
   box-sizing: border-box;
@@ -1012,15 +1013,8 @@ body.conv-chat-active #voice-hud {
 }
 
 .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
-  position: absolute;
-  right: max(0px, (100% - 700px) / 2 - var(--conv-gutter));
-  bottom: 0;
-  width: var(--conv-gutter);
-  height: 44px;
-  padding: 0;
   color: var(--menu-button-color);
   opacity: var(--ui-tone-rest);
-  touch-action: manipulation;
 }
 
 @media (pointer: coarse), (max-width: 520px) {
@@ -1054,10 +1048,7 @@ body.conv-chat-active #voice-hud {
   }
 
   .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
-    width: 44px;
     padding-top: 8px;
-    right: calc(50% - 22px);
-    z-index: 1;
   }
 }
 

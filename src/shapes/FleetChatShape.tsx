@@ -7958,10 +7958,6 @@ function FleetChatInner({
       imageFileInputRef.current?.click()
       return
     }
-    if (action === 'bottom') {
-      scrollToBottom()
-      return
-    }
     if (action.startsWith('terminal-')) {
       const controlId = action.slice('terminal-'.length)
       const control = terminalComposerControls.find(candidate => candidate.id === controlId)
@@ -9345,16 +9341,16 @@ function FleetChatInner({
                 </>}
               />
             </>
-          {roomy && showRoomyArrow && !atBottom && !filterOpen && (
+          {(!roomy || showRoomyArrow) && !atBottom && !filterOpen && (
             <button
               type="button"
-              className="fleet-go-bottom conv-to-bottom"
+              className={roomy ? 'fleet-go-bottom conv-to-bottom' : 'fleet-go-bottom'}
               title="Go to bottom"
               aria-label="Go to bottom"
               onPointerDown={stopEventPropagation}
               onClick={scrollToBottom}
             >
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <svg width={roomy ? 16 : 12} height={roomy ? 16 : 12} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={roomy ? 1.4 : 2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M8 2.5v11M3.5 9 8 13.5 12.5 9" />
               </svg>
             </button>
@@ -9666,23 +9662,6 @@ function FleetChatInner({
                 <path d="M2 12 L6 8 L9 11 L11 9 L14 12" />
               </ComposerIconFrame>
             </button>
-            {!atBottom && (
-              <button
-                className="fleet-go-bottom"
-                data-composer-rail-action="bottom"
-                data-composer-rail-label="Bottom"
-                onClick={(e) => {
-                  stopEventPropagation(e)
-                  if (e.detail === 0) activateComposerRailAction('bottom', null)
-                }}
-                title="Go to bottom"
-                aria-label="Go to bottom"
-              >
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M6 1 L6 10 M2.5 6.5 L6 10 L9.5 6.5"/>
-                </svg>
-              </button>
-            )}
             {/* Terminal peek icons — always present for the composer target.
                 Unavailable targets stay visible and explain their route state. */}
             {terminalComposerControls.map((control) => {
