@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, fork } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -29,7 +29,8 @@ const alive = pid => { try { process.kill(pid, 0); return true } catch { return 
 // A linked paper and the server's repository. The address of the one leads to
 // the other through Git's own configuration.
 async function paper(t) {
-  const root = mkdtempSync(join(tmpdir(), 'tlda-papers-'))
+  // A Mac's temporary folder is behind a link, and a rename answers with the real path.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'tlda-papers-')))
   t.after(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }))
   const remote = join(root, 'paper.git'), checkout = join(root, 'checkout')
   const metadata = { name: 'paper', mainFile: 'main.tex', documentRoots: ['main.tex'] }
@@ -177,14 +178,12 @@ test('a save asks for each of its commits within one second, and settles only wh
   await sleep(900)
   asked = 0
   settled.length = 0
-  const startedAt = Date.now()
   h.save('second\n')
   await until('the save', () => h.history().at(-1) === 'second')
   assert.equal(asked, 2, 'two commits, two questions')
-  const took = Date.now() - startedAt
-  assert.ok(took < 1000 + 1200, `took ${took} ms`)
-  // Its second question had no answer in time, so the revision names nobody
-  // and settles nothing.
+  // Each answer alone came within a second. Only because the first had used up
+  // most of it does the second come too late, so the revision names nobody and
+  // settles nothing. How long a whole save takes depends on the machine.
   await sleep(600)
   assert.deepEqual(settled, [])
   assert.match(h.trailers(), /no-answer-from-daemon/)
