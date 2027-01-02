@@ -786,9 +786,11 @@ test('where tldraw’s license does not cover the address, the homework is a pla
   // A stroke in the student's own layer, as the canvas saves one.
   await page.mouse.click(page.viewportSize().width / 2, 4)
   await page.keyboard.press('d')
-  await page.mouse.move(80, 300)
+  // On the question, and not in an answer, which would take it.
+  const exercise = await on(page).locator('#exr-one').boundingBox(), left = exercise.x + 20, top = exercise.y + 10
+  await page.mouse.move(left, top)
   await page.mouse.down()
-  for (let i = 1; i < 8; i++) await page.mouse.move(80 + i * 8, 300 + i * 4)
+  for (let i = 1; i < 8; i++) await page.mouse.move(left + i * 8, top + i * 4)
   await page.mouse.up()
   assert.ok(await until(async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/drawing`, { headers: { 'x-tlda-student-token': one.token } })).json()).drawn), 'the drawing was not saved')
 

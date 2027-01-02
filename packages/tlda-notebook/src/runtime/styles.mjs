@@ -55,7 +55,12 @@ export const NOTEBOOK_STYLES = `
 .nb-bar > output.nb-status { flex: 1 1 0; min-width: 10rem; line-height: 1.2; }
 .nb-receipt, .nb-drawing { flex-basis: 100%; }
 .nb-receipt:empty { display: none; }
-@media (max-width: 600px) { .nb-bar > output.nb-status { flex: 1 0 100%; display: flex; align-items: flex-end; min-height: 2.4em; } .nb-bar-tools { flex: none; } }
+@media (max-width: 600px) {
+  .nb-bar { position: relative; padding-top: 2.4em; }
+  .nb-bar > output.nb-status { min-width: 0; }
+  .nb-bar > output.nb-failed { position: absolute; left: 0; right: 0; bottom: calc(36px + .1rem); }
+  .nb-bar-tools { flex: none; }
+}
 .nb-working::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--nb-accent); vertical-align: 1px; }
 .nb-bar-tools { display: flex; align-items: center; gap: 1px; margin-left: auto; }
 .nb-menu { position: relative; margin: 0; }
