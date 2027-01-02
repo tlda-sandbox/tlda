@@ -123,15 +123,14 @@ test('a chat on the web starts no session: the agent is made, then its task is a
     started.push(request); store.upsertAgent({ id: 'fleet:gemini-1', friendly_name: request.name, registered_at: new Date().toISOString() })
     return { agent_id: 'fleet:gemini-1', model: request.model }
   }, delegate: () => ({ reply: { task_id: 'task-1' }, finish: async () => { told++ } }) })
-  const request = { machine: 'cloud', name: 'reader', model: 'gemini-web', project: 'deck', launchedBy: BY, delegate: { from: 'fleet:someone-else', description: 'Read' } }
+  const request = { machine: 'google', name: 'reader', model: 'neon', project: 'deck', launchedBy: BY, delegate: { from: 'fleet:someone-else', description: 'Read' } }
   const result = await mint(request)
-  assert.deepEqual(started, [{ model: 'gemini-web', name: 'reader', launchedBy: BY }])
+  assert.deepEqual(started, [{ place: 'google', model: 'neon', name: 'reader', launchedBy: BY }])
   assert.equal(fires.length + watched.length, 0)
   assert.equal(delegated[0].from, BY); assert.equal(delegated[0].agent, 'fleet:gemini-1')
   assert.equal(result.status, 'completed'); assert.equal(result.task_id, 'task-1'); assert.equal(result.mailbox_id, undefined)
   assert.ok((await store.getAgent('fleet:gemini-1')).labels.includes('project:deck'))
-  await assert.rejects(mint({ ...request, effort: 'high' }), /refused: gemini-web takes no effort/)
-  await assert.rejects(mint({ ...request, machine: 'claude-cloud-b' }), /refused: gemini-web starts on "cloud"/)
+  await assert.rejects(mint({ ...request, effort: 'high' }), /refused: an agent on google takes no effort/)
   await assert.rejects(fixture(t).mint(request), /refused: this server has no connector/)
   assert.equal(started.length, 1); assert.equal(told, 1)
 })

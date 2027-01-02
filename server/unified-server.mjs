@@ -197,7 +197,7 @@ import { createCloudLaunchWatch } from './lib/cloud-launch-watch.mjs'
 import { createCloudLaunch } from './lib/cloud-launch.mjs'
 import { createHostedWorkers, hostedWorkerOwner } from './lib/hosted-workers.mjs'
 import { createCloudMint } from './lib/cloud-mint.mjs'
-import { WEB_CHAT_MODELS, isWebChatModel } from '../shared/web-chat.mjs'
+import { WEB_CHAT_PLACES, isMintPlace, isWebChatPlace } from '../shared/web-chat.mjs'
 import { createCloudTitle } from './lib/cloud-title.mjs'
 import { cloudMintOffer, cloudLaunchRoutines, geminiCloudOffer, resolveCloudMachine } from '../shared/cloud-session-identity.mjs'
 import { AGY_DEFAULT_EFFORT } from '../shared/agy-cloud-model.mjs'
@@ -2790,9 +2790,9 @@ function deliverSpawnMailboxCompletion(entry, status, detail) {
 // on a loaded Mini kept retrying the mint instead.
 function cloudLaunchAlternative(reason) {
   if (!/refused: .*\bcap is \d+/.test(reason)) return ''
-  const offer = cloudOffer()
-  if (!offer) return ''
-  return `\n\nA cloud agent runs off this box and outside its cap: the same delegate with \`mint: { machine: "cloud" }\` (models: ${[...offer.models, ...(offer.gemini?.models || []).map(model => model.alias), ...(offer.web || [])].join(', ')}).`
+  const places = Object.entries(mintPlaces())
+  if (!places.length) return ''
+  return `\n\nThese run off this box and outside its cap, with the same delegate and \`mint: { machine }\`: ${places.map(([place, { models }]) => `"${place}" (${models.map(model => model.alias).join(', ')})`).join(', ')}.`
 }
 
 const chatMintProgress = createMintProgressNotice({
@@ -4837,14 +4837,20 @@ const watchCloudLaunch = createCloudLaunchWatch({
 })
 const cloudMint = createCloudMint({ machines: serverRuntimeConfig.cloudMachines || {}, launch: cloudLaunch, fleetStore, performDelegate,
   mailboxes: mailboxLibrarian, spawns: spawnLibrarian, report: deliverSpawnMailboxCompletion, watch: watchCloudLaunch, startWebChat: hostedEvents?.startWebChat })
-// What the machine "cloud" offers a mint now, or null (delegate's help, the
-// start form, and a daemon's cap refusal).
-function cloudOffer() {
+// Where an agent can run besides the connected machines, by the name a mint gives, and
+// the models each has now (delegate's help, the start form, and a daemon's cap refusal).
+// They have nothing to do with each other: Claude's cloud, Gemini in Antigravity, and a
+// chat on gemini.google.com.
+function mintPlaces() {
   const machines = serverRuntimeConfig.cloudMachines || {}
   const claude = cloudMintOffer(machines, process.env)
   const gemini = geminiCloudOffer(machines, daemonKey => daemonConnections.get(daemonKey)?.readyState === 1)
-  const web = hostedEvents?.webChatModels() || []
-  return claude || gemini || web.length ? { machine: null, models: [], defaultModel: null, ...claude, gemini, ...(web.length ? { web } : {}) } : null
+  return {
+    ...(claude ? { cloud: { kind: 'claude', models: claude.models.map(alias => ({ alias })), defaultModel: claude.defaultModel } } : {}),
+    ...(gemini ? { agy: { kind: 'agy', models: gemini.models.map(({ alias, efforts }) => ({ alias,
+      options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })), defaultModel: gemini.models[0].alias } } : {}),
+    ...Object.fromEntries((hostedEvents?.webChatPlaces() || []).map(place => [place, { kind: 'web', models: WEB_CHAT_PLACES[place].models.map(alias => ({ alias })), defaultModel: WEB_CHAT_PLACES[place].models[0] }])),
+  }
 }
 // A cloud session's bearer names its binding; the binding's account context
 // names the cloud machine; the machine names the daemon holding the surface.
@@ -5792,20 +5798,15 @@ app.get('/api/fleet/seat-usage', requireRead, async (req, res) => {
 })
 
 app.get('/api/fleet/spawn-availability', requireRead, async (req, res) => {
-  if (req.query.machine === 'cloud') {
-    const offer = cloudOffer()
-    const google = agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections)
+  if (isMintPlace(req.query.machine)) {
+    const place = req.query.machine, offer = mintPlaces()[place]
+    const google = place === 'agy' ? agyCloudAvailability(serverRuntimeConfig.cloudMachines || {}, daemonConnections) : null
     res.json({ schema: 1, target: 'fresh-spawn-current', ...(offer
-      ? { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: { default: { alias: offer.defaultModel },
-        harnesses: {
-          claude: { kind: 'claude', available: offer.models.length > 0, models: offer.models.map(alias => ({ alias })) },
-          agy: { kind: 'agy', available: !!offer.gemini, defaultAccount: google.defaultAccount,
-            accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })),
-            models: (offer.gemini?.models || []).map(({ alias, efforts }) => ({ alias,
-            options: { effort: { default: AGY_DEFAULT_EFFORT, values: Object.fromEntries(efforts.map(effort => [effort, {}])) } } })) },
-          ...(offer.web ? { web: { kind: 'web', available: true, models: offer.web.map(alias => ({ alias, description: WEB_CHAT_MODELS[alias].label })) } } : {}),
-        } } }
-      : { ok: false, error: 'No cloud machine can start an agent now' }) })
+      ? { ok: true, machine_id: place, daemon_key: place, capabilities: { default: { alias: offer.defaultModel }, harnesses: {
+        [offer.kind]: { kind: offer.kind, available: true, models: offer.models, ...(google ? { defaultAccount: google.defaultAccount,
+          accounts: google.accounts.map(({ name, available, reason }) => ({ name, ok: available, reason: reason || null })) } : {}) },
+      } } }
+      : { ok: false, error: `No agent can start on ${place} now` }) })
     return
   }
   const context = await resolveSpawnModelContext({ project: req.query.project, cwd: req.query.cwd })
@@ -8120,7 +8121,7 @@ app.locals.mintableProjectNames = async (userId, machine = null) => {
   const caller = userId && (await fleetStore.getAgent(userId) || guestPeople.find(userId))
   if (!caller) throw new Error('Mint project choices require a registered reader')
   // A cloud box holds no project files; there a project is only the agent's label.
-  if (machine === 'cloud') return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
+  if (isMintPlace(machine)) return new Set((await listProjects()).filter(project => !project.archived).map(project => project.name))
   const route = await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   return new Set(mintableProjects(await listProjects(), Object.values(readSourceBindingRegistry().bindings || {}), route)
     .map(project => project.name))
@@ -8141,7 +8142,7 @@ async function mintCheckout(caller, { machine = null, project, revision: selecte
     code: 'checkout-revision-changed',
   })
   if (apply && selected !== revision) throw moved(revision)
-  const route = machine === 'cloud' ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
+  const route = isMintPlace(machine) ? null : await resolveSpawnMachine({ caller, fresh: true, machine, fleetStore, daemonConnections })
   if (!route) throw new Error('Cloud agents have no checkout.')
   const key = `${route.machine_id}:${route.env_name}`
   if (apply) {
@@ -8337,7 +8338,7 @@ const fleetRouter = createFleetRouter({
   addInboxGuidance,
   diskHealth: dataDiskHealth.snapshot,
   cloudChoices: () => ({
-    cloud: cloudOffer(),
+    places: mintPlaces(),
     cloudMachines: Object.entries(serverRuntimeConfig.cloudMachines || {})
       .filter(([, machine]) => machine.provider === 'agy' ? machine.launch : cloudLaunchRoutines(machine.launch).length).map(([name]) => name).sort(),
   }),
@@ -10143,11 +10144,11 @@ async function dispatchFleetWsMessage(ws, msg) {
     let launched
     try {
       const request = { machine: msg.machine, name: msg.name, prompt: msg.prompt, model: msg.model, launchedBy, operationId: clientOperationId }
-      // A mint: "cloud", or a task to attach. cloud_launch names its machine.
+      // A mint: one of the places' names, or a task to attach. cloud_launch names its machine.
       const target = typeof msg.machine === 'string' ? msg.machine : msg.machine?.name
-      const minting = target === 'cloud' || !!msg.delegate
+      const minting = isMintPlace(target) || !!msg.delegate
       const machines = serverRuntimeConfig.cloudMachines || {}
-      const web = isWebChatModel(msg.model)
+      const web = isWebChatPlace(target)
       const machine = web ? null : resolveCloudMachine(machines, target, msg.model)
       const mint = web || machine && (machines[machine].provider === 'claude' || (minting && machines[machine].provider === 'agy'))
       if (!mint && msg.delegate) throw new Error('refused: a task can be attached only when starting an agent on a Claude or Gemini cloud machine')

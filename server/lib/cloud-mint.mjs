@@ -1,5 +1,5 @@
 import { agyCloudModel } from '../../shared/agy-cloud-model.mjs'
-import { isWebChatModel } from '../../shared/web-chat.mjs'
+import { isWebChatPlace } from '../../shared/web-chat.mjs'
 import { resolveCloudMachine } from '../../shared/cloud-session-identity.mjs'
 
 // Whatever the job is, it waits in the agent's inbox as a tracked task.
@@ -15,7 +15,7 @@ const LOGIN_DEADLINE_MS = 630_000
 // tens of seconds to start and log in.
 export function createCloudMint({ machines = {}, launch, fleetStore, performDelegate, mailboxes, spawns, report, watch, startWebChat }) {
   return async ({ machine: target, name, account, model, effort, prompt, project, delegate, launchedBy, operationId }) => {
-    if (isWebChatModel(model)) return webChat({ target, name, account, model, effort, project, delegate, launchedBy })
+    if (isWebChatPlace(target)) return webChat({ target, name, account, model, effort, project, delegate, launchedBy })
     let agyModel = null
     try { agyModel = agyCloudModel(model, effort) } catch (error) { throw new Error(`refused: ${error.message}`) }
     const machine = resolveCloudMachine(machines, target, agyModel) || target
@@ -49,11 +49,10 @@ export function createCloudMint({ machines = {}, launch, fleetStore, performDele
   // A chat on the web has no box and no launch to watch: the agent is there at
   // once, and its first mail gets it started.
   async function webChat({ target, name, account, model, effort, project, delegate, launchedBy }) {
-    if (!startWebChat) throw new Error(`refused: this server has no connector for ${model}`)
-    if (target !== 'cloud') throw new Error(`refused: ${model} starts on "cloud", not on ${target}`)
-    if (account !== undefined || effort) throw new Error(`refused: ${model} takes no ${effort ? 'effort' : 'seat'}; that is set in the chat's own account`)
+    if (!startWebChat) throw new Error(`refused: this server has no connector for ${target}`)
+    if (account !== undefined || effort) throw new Error(`refused: an agent on ${target} takes no ${effort ? 'effort' : 'seat'}; that is set in the chat's own account`)
     const assigned = await fleetStore.allocateFreshFriendlyName(name)
-    const started = await startWebChat({ model, name: assigned, launchedBy })
+    const started = await startWebChat({ place: target, model, name: assigned, launchedBy })
     const agentId = started.agent_id
     if (project) {
       await fleetStore.updateAgentMeta(agentId, { project })

@@ -123,6 +123,7 @@ import { harnessFromEnv, harnessHydratesMcpImages, harnessKindFromEnv } from './
 import { acquirePaneInputLock, readParkedWake, writeParkedWake, clearParkedWake } from '../shared/pane-input-lock.mjs';
 import { agyComposerRegion, clearAgyComposer, stripAgyComposerHint } from '../shared/agy-composer.mjs';
 import { jobName } from '../shared/job-name.mjs';
+import { isMintPlace } from '../shared/web-chat.mjs';
 import { AGY_CLOUD_MODELS, DEFAULT_AGY_CLOUD_MODEL, isAgyAccount } from '../shared/agy-cloud-model.mjs';
 import { seatUsageLinesFromSeats } from '../shared/spawn-model-options.mjs';
 import { timerSetEventIdFromAck, timerSetMessage } from './lib/timer-protocol.mjs';
@@ -753,7 +754,7 @@ async function spawnMachineChoices() {
     const res = await fleetFetch(`${TLDA_FLEET_SERVER}/api/health`);
     const data = await res.json();
     if (!Array.isArray(data?.machines)) return { unknown: 'unreported' };
-    return { machines: data.machines, cloud: data.cloud || null, cloudMachines: data.cloudMachines || [] };
+    return { machines: data.machines, places: data.places || {}, cloudMachines: data.cloudMachines || [] };
   } catch {
     return { unknown: 'unreachable' };
   }
@@ -763,9 +764,10 @@ export function formatSpawnMachinesSummary(result) {
   if (result?.unknown === 'unreachable') return 'Machines: (unknown — server unreachable)'
   if (result?.unknown === 'unreported') return 'Machines: (connected daemons not reported by this server build)'
   const machines = result?.machines || []
-  const cloud = result?.cloud ? [`cloud (${[...result.cloud.models, ...(result.cloud.gemini?.models || []).map(({ alias, efforts }) => `${alias} [effort ${efforts.join('|')}]`), ...(result.cloud.web || [])].join(', ')})`] : []
-  if (!machines.length && !cloud.length) return 'Machines: (none connected)'
-  return `Machines: ${[...machines, ...cloud].join(', ')}`
+  const efforts = model => Object.keys(model.options?.effort?.values || {})
+  const places = Object.entries(result?.places || {}).map(([place, { models }]) => `${place} (${models.map(model => `${model.alias}${efforts(model).length ? ` [effort ${efforts(model).join('|')}]` : ''}`).join(', ')})`)
+  if (!machines.length && !places.length) return 'Machines: (none connected)'
+  return `Machines: ${[...machines, ...places].join(', ')}`
 }
 
 // Starts an agent on a cloud machine over this agent's own logged-in socket, as
@@ -2319,7 +2321,7 @@ export function getFleetTools() {
               name: { type: 'string', description: 'Agent name (auto-generated if omitted)' },
               cwd: { type: 'string', description: 'Working directory (inherits from caller if omitted)' },
               model: { type: 'string', description: 'Configured daemon model alias.' },
-              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or "cloud" for an agent in its own cloud box (delegate(help: true) lists them as Machines). Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
+              machine: { type: 'string', description: 'Connected daemon to launch on, e.g. "air:testing", or a place outside them: "cloud" (Claude in a cloud box of its own), "agy" (Gemini in Antigravity) or "google" (a chat on gemini.google.com, started by email). delegate(help: true) lists them as Machines, each with its models. Anything not connected is refused with the connected list. Omit for the usual route: your own machine.' },
               for: { type: 'string', description: 'The person this work is for, by name or fleet id, when it is for somebody else.' },
               force: { type: 'boolean', description: 'Mint even though the seat this model launches on is exhausted. Without it, a mint onto an exhausted seat is refused with its usage and reset time; a low seat (10% or less left) mints with a warning.' },
               effort: {
@@ -4373,7 +4375,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
     if (args.mint) {
       const spawnOpts = args.mint;
       const choices = spawnOpts.machine && !String(spawnOpts.machine).includes(':') ? await spawnMachineChoices() : null;
-      if (choices && (spawnOpts.machine === 'cloud' || choices.cloudMachines?.includes(spawnOpts.machine))) {
+      if (choices && (isMintPlace(spawnOpts.machine) || choices.cloudMachines?.includes(spawnOpts.machine))) {
         const unsupported = cloudUnsupported(spawnOpts);
         if (unsupported.length) return { content: [{ type: 'text', text: `mint refused: a cloud agent takes only a name, a model and (for Gemini) an effort, not ${unsupported.join(', ')}. Nothing was started.` }], isError: true };
         const requested = spawnOpts.name || jobName(headline) || `agent-${Date.now().toString(36).slice(-4)}`;
@@ -4382,7 +4384,7 @@ async function handleFleetToolWithIdentity(name, args, context = {}) {
             delegate: await buildDelegateBody(null, args.operation_id || `${activeAgentId()}:mcp-mint-delegate:${crypto.randomUUID()}`, { allowPendingAgent: true }) });
           const name = launched.assigned_name;
           if (!launched.agent_id || !launched.task_id) throw new Error(`the server started ${name || requested}${launched.agent_id ? ` (${launched.agent_id})` : ''} but returned no task id, so the task did not attach. Delegate to it by name; do not start another`);
-          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on cloud (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}${launched.mailbox_id ? `\nmint_mailbox_id: ${launched.mailbox_id}` : ''}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}${launched.session_url ? `\nsession: ${launched.session_url}` : ''}\n${launched.mailbox_id ? `The task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` : 'The task is attached now. The chat starts once its account is emailed, usually within about ten minutes. There is no launch to wait on: its row says since when it has had unread mail.'}` }] };
+          return { content: [{ type: 'text', text: `${name !== requested ? `⚠️ "${requested}" was taken — this agent is "${name}". "${requested}" names someone else.\n` : ''}Minted ${name} on ${isMintPlace(spawnOpts.machine) ? spawnOpts.machine : 'cloud'} (${launched.model}) and ${args.handoff ? 'handed off' : 'delegated'} [${launched.task_id}] to ${launched.agent_id}: ${headline}${launched.mailbox_id ? `\nmint_mailbox_id: ${launched.mailbox_id}` : ''}\nagent_id: ${launched.agent_id}\nfriendly_name: ${name}${launched.session_url ? `\nsession: ${launched.session_url}` : ''}\n${launched.mailbox_id ? `The task is attached now; the agent is still starting and finds it in its inbox. A launch failure retracts the task.\nWait on the join: mint-mailbox ${launched.mailbox_id}.` : 'The task is attached now. The chat starts once its account is emailed, usually within about ten minutes. There is no launch to wait on: its row says since when it has had unread mail.'}` }] };
         } catch (e) {
           return { content: [{ type: 'text', text: `cloud mint failed: ${e.message}` }], isError: true };
         }

@@ -33,6 +33,7 @@ import { requireTeachingOperation, teachingOverrideFromRequest } from '../../sha
 import { RESOLVED_UPLOAD_DIR, bareUploadLinks, resolveUploadPath } from './fleet.mjs'
 import { roomAccessFor } from '../lib/room-access.mjs'
 import { VOICE_TITLE } from '../../shared/voice-transcript.mjs'
+import { isMintPlace } from '../../shared/web-chat.mjs'
 import { appendVoiceTurns, readVoiceTranscript, validVoiceTurns } from '../lib/voice-transcript.mjs'
 import {
   createProject, readProject, updateProject, listProjects, addProjectDocumentRoot, removeProjectDocumentRoot,
@@ -326,7 +327,7 @@ router.get('/', requireRead, async (req, res) => {
   if (req.query.purpose === 'mint') {
     try {
       const names = await req.app.locals.mintableProjectNames(req.query.user, req.query.machine ? String(req.query.machine) : null)
-      if (req.query.include === 'checkout' && req.query.machine !== 'cloud') {
+      if (req.query.include === 'checkout' && !isMintPlace(req.query.machine)) {
         projects = machineProjectChoices(projects, { projects: names })
       } else {
         projects = projects.filter(project => names.has(project.name))

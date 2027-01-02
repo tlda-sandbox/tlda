@@ -6,7 +6,7 @@ import { chatLoginOwner, chatLoginPrefix, chatRecipientId, hostedBindingOwner, o
 import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-event-webhook.mjs'
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
-import { WEB_CHAT_MODELS, isWebChatModel } from '../../shared/web-chat.mjs'
+import { WEB_CHAT_PLACES, isWebChatPlace } from '../../shared/web-chat.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-output.mjs'
 import { leanBuildTool } from '../../shared/lean-build.mjs'
@@ -758,21 +758,25 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     for (const chat of [...bindings.values()].filter(binding => binding.chatSession)) {
       if (!await allowed(chat)) continue
       const { friendly_name: name, metadata } = await fleetStore.getAgent(chat.recipientId)
-      chats.push({ agent_id: chat.recipientId, name: name || chat.recipientId, connector: chat.loginRecipientId, unread: await chatPolicy.readableUnread(chat),
+      const models = Object.values(WEB_CHAT_PLACES).find(place => place.prefix === chatLoginPrefix(bindings.get(chat.loginRecipientId)))?.models || []
+      chats.push({ agent_id: chat.recipientId, name: name || chat.recipientId, connector: chat.loginRecipientId, model: models.includes(metadata?.model) ? metadata.model : models[0] || null, unread: await chatPolicy.readableUnread(chat),
         called_at: metadata?.web_chat_called_at || null, mail_taken: metadata?.web_chat_mail_taken || null })
     }
     return chats
   }
   // The connector whose chats are of this kind.
-  const webChatLogin = model => config.bindings.map(entry => bindings.get(entry.recipientId))
-    .find(entry => entry.chatLogin && chatLoginPrefix(entry) === WEB_CHAT_MODELS[model].prefix)
-  const webChatModels = () => Object.keys(WEB_CHAT_MODELS).filter(webChatLogin)
+  const webChatLogin = place => config.bindings.map(entry => bindings.get(entry.recipientId))
+    .find(entry => entry.chatLogin && chatLoginPrefix(entry) === WEB_CHAT_PLACES[place].prefix)
+  const webChatPlaces = () => Object.keys(WEB_CHAT_PLACES).filter(webChatLogin)
   // tlda makes the agent before any chat exists, so its mail can wait for it. The
   // chat is told the name and takes the agent over with `reattach`. Nobody holds
   // the first key.
-  async function startWebChat({ model, name, launchedBy }) {
-    const entry = isWebChatModel(model) && webChatLogin(model)
-    if (!entry) throw new Error(`refused: this server has no connector for ${model}`)
+  async function startWebChat({ place, model, name, launchedBy }) {
+    const entry = isWebChatPlace(place) && webChatLogin(place)
+    if (!entry) throw new Error(`refused: this server has no connector for ${place}`)
+    const { models } = WEB_CHAT_PLACES[place]
+    model ??= models[0]
+    if (!models.includes(model)) throw new Error(`refused: ${place} has ${models.join(', ')}, not ${model}`)
     // The chat has to copy the name from wherever it is told.
     if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) throw new Error('refused: a name here is one word of letters, digits, - and _, starting with a letter or digit, at most 64 characters')
     const selectorHash = digest(`chat_${randomBytes(32).toString('base64url')}`), owner = chatLoginOwner(entry)
@@ -923,7 +927,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   const messageHostedTools = new Set(['inbox', 'ack_inbox', 'attachment', 'reply'])
-  return { chatEvents, authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep, mailArrived, webChats, webChatModels, startWebChat,
+  return { chatEvents, authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep, mailArrived, webChats, webChatPlaces, startWebChat,
     tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => (tool.name !== 'reply' || !binding.fleetChat) && (chatPolicy.mode(binding) !== 'none' || !messageHostedTools.has(tool.name))), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
       .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
       .map(tool => {
