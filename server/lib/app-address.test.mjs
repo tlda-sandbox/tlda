@@ -54,6 +54,19 @@ test('a second returning tab cannot replace an independent draft or bring back o
   assert.equal(again.a.text, 'stay\n\nhere')
 })
 
+test('source drafts return as whole editor snapshots and a saved draft stays cleared', () => {
+  const a = { project: 'notes', file: 'main.md', text: 'a', updatedAt: 1, undelivered: 'first', baseRevision: 'one' }
+  const b = { ...a, text: 'b', updatedAt: 2, undelivered: 'second', baseRevision: 'two' }
+  const merge = (current, incoming) => mergeAddressDrafts(current, incoming, { file: 1 }, true, 'updatedAt')
+  assert.deepEqual(merge({ file: a }, { file: b }), { file: b })
+  assert.deepEqual(merge({ file: a }, {}), {})
+  assert.deepEqual(merge({ file: b }, { file: a }), { file: b })
+  assert.deepEqual(merge({}, { file: a }), {})
+  assert.deepEqual(merge({ file: b }, {}), { file: b })
+  assert.deepEqual(merge({}, { file: b }), { file: b })
+  assert.throws(() => merge({ file: b }, { file: { ...b, updatedAt: 3, text: 'independent' } }), /notes\/main.md/)
+})
+
 test('a wrong tab, expired value or frame cannot write browser data', async t => {
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   t.after(() => {
@@ -97,6 +110,22 @@ test('the same receiving tab consumes its request before writing and cannot repl
   await assert.rejects(receive(), /no current transfer/)
   assert.deepEqual(store, before)
   assert.deepEqual(replace, [origin + '/chat#42'])
+  const sourceKey = 'tlda:recovery-snapshot:v1'
+  const file = { project: 'book', file: 'intro.md', text: 'initial', updatedAt: 2, undelivered: 'one', baseRevision: 'one' }
+  const later = { ...file, text: 'last keystroke', updatedAt: 3, undelivered: 'two', baseRevision: 'two' }
+  async function returningTab(draft) {
+    request = JSON.stringify({ nonce, until: Date.now() + 10000, path: '/' })
+    await transferAddress({ step: 'import', other: primary, returning: true }, {
+      ...packet, recovery: { version: 1, sourceDrafts: { file: draft } },
+    })
+    return JSON.parse(store.get(sourceKey)).sourceDrafts
+  }
+  await returningTab(file)
+  assert.deepEqual(await returningTab(later), { file: later })
+  store.set(sourceKey, JSON.stringify({ version: 1, sourceDrafts: { file: { ...later, text: 'local', updatedAt: 4 } } }))
+  const independent = new Map(store)
+  await assert.rejects(returningTab({ ...later, text: 'other tab', updatedAt: 5 }), /book\/intro.md/)
+  assert.deepEqual(store, independent)
 })
 
 test('only the active pair can post to the two private, uncached transfer pages', async t => {

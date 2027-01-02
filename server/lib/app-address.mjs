@@ -95,7 +95,8 @@ export function appAddressRoutes(address) {
     res.type('html').send('<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">' +
       '<title>Opening tlda</title><body><p>Opening tlda…</p><script type="module" nonce="' + nonce + '">' +
       script + '\ntransferAddress(' + encode(res.locals.transfer) + ',' + encode(data) + ')' +
-      '.catch(() => { document.querySelector("p").textContent = "Could not finish the transfer in this tab. The source is unchanged. Open tlda again to retry." })</script>')
+      '.catch(error => { document.querySelector("p").textContent = "Could not finish the transfer. The source is unchanged. " + ' +
+      '(error.name === "Error" ? error.message : "This browser could not save the data.") })</script>')
   })
   return router
 }

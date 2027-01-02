@@ -95,7 +95,7 @@ export async function addressBoot({ primary, origin, returnAt }, start) {
   return check(true)
 }
 
-export function mergeAddressDrafts(current, incoming, original, returning) {
+export function mergeAddressDrafts(current, incoming, original, returning, stamp = 'ts') {
   const result = new Map(Object.entries(current))
   for (const key of new Set([...Object.keys(incoming), ...Object.keys(original)])) {
     const local = result.get(key)
@@ -103,10 +103,14 @@ export function mergeAddressDrafts(current, incoming, original, returning) {
     const prior = original[key]
     // The old address retains the original unsent copy. Only remove it
     // when the same draft has since been sent or cleared on the new one.
-    if (returning && prior && local?.ts === prior) result.delete(key)
+    if (returning && prior && local?.[stamp] === prior) result.delete(key)
     if (!other) continue
-    if (returning && prior && other.ts === prior && local?.ts !== prior) continue
+    if (returning && prior && other[stamp] === prior && local?.[stamp] !== prior) continue
     const saved = result.get(key)
+    if (stamp === 'updatedAt' && saved && (saved.text !== other.text ||
+        saved.baseRevision !== other.baseRevision || saved.undelivered !== other.undelivered)) {
+      throw new Error('Independent source edits to ' + other.project + '/' + other.file + ' remain at both addresses.')
+    }
     result.set(key, saved && saved.text !== other.text
       ? { text: saved.text + '\n\n' + other.text, ts: Math.max(saved.ts, other.ts) + 1 }
       : other)
@@ -164,19 +168,23 @@ export async function transferAddress({ step, other, returning }, data) {
     const value = data.settings[key]
     if (!repeated && typeof value === 'string' && (returning || get(key) === null)) writes.set(key, value)
   }
-  if (!repeated && data.recovery?.version === 1) {
+  const source = data.recovery?.sourceDrafts || {}
+  if (data.recovery?.version === 1) {
     const local = JSON.parse(get(recoveryKey) || '{}')
+    const sourceDrafts = mergeAddressDrafts(local.sourceDrafts || {}, source, previous.source || {}, returning, 'updatedAt')
+    if (Object.keys(sourceDrafts).length > 20) throw new Error('The combined drafts exceed the 20-file recovery limit.')
     writes.set(recoveryKey, JSON.stringify({
       version: 1, updatedAt: Date.now(), route: local.route ?? null,
-      positions: { ...local.positions, ...data.recovery.positions },
-      sourceDrafts: { ...data.recovery.sourceDrafts, ...local.sourceDrafts },
+      positions: repeated ? local.positions : { ...local.positions, ...data.recovery.positions },
+      sourceDrafts,
       uncertainWrites: local.uncertainWrites || [],
     }))
   }
-  const drafts = mergeAddressDrafts(JSON.parse(get(draftsKey) || '{}'), data.drafts, previous, returning)
+  const drafts = mergeAddressDrafts(JSON.parse(get(draftsKey) || '{}'), data.drafts, previous.chat || {}, returning)
   if (Object.keys(drafts).length > 50) throw new Error('The combined drafts exceed the 50-draft limit. Both sets are still saved separately.')
   writes.set(draftsKey, JSON.stringify(drafts))
-  writes.set(baseKey, JSON.stringify(Object.fromEntries(Object.entries(data.drafts).map(([k, v]) => [k, v.ts]))))
+  const versions = (entries, field) => Object.fromEntries(Object.entries(entries).map(([k, v]) => [k, v[field]]))
+  writes.set(baseKey, JSON.stringify({ chat: versions(data.drafts, 'ts'), source: versions(source, 'updatedAt') }))
   writes.set('tlda:address-import', other)
   for (const [key, value] of writes) {
     localStorage.setItem(key, value)
