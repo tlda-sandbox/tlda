@@ -220,7 +220,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        # GitHub runs out of Macs with Apple chips, and has Intel ones.
+        os: [macos-26-intel, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     defaults:
@@ -244,7 +245,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           if [ "$RUNNER_OS" = macOS ]; then
-            curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+            A=$(uname -m | sed s/x86_64/x64/); curl -fsSLo app.dmg "https://cdn.posit.co/positron/releases/mac/$A/Positron-2026.10.0-297-$A.dmg"
             hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
             cp -R dmg/Positron.app /Applications/
             APP=/Applications/Positron.app; CLI=$(find "$APP/Contents/Resources/app/bin" -type f ! -name "*tunnel*" | head -1)

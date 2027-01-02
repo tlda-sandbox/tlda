@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        os: [macos-26-intel, windows-latest]
         cvxr: [none, older]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -44,7 +44,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           if [ "$RUNNER_OS" = macOS ]; then
-            curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+            A=$(uname -m | sed s/x86_64/x64/); curl -fsSLo app.dmg "https://cdn.posit.co/positron/releases/mac/$A/Positron-2026.10.0-297-$A.dmg"
             hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
             cp -R dmg/Positron.app /Applications/
             APP=/Applications/Positron.app
