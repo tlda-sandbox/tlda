@@ -454,7 +454,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
         : isOutsideChat(binding) ? await chatPolicy.readInbox(binding, { limit, view })
         : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
           unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
-      if (messages.length && emailFor(binding)) await emailNotice.tookMail(binding.recipientId, messages.map(row => row.id))
+      if (messages.length && emailFor(binding)) await mutate(`mail-taken:${binding.recipientId}`, () => emailNotice.tookMail(binding.recipientId, messages.map(row => row.id)))
       return { ...publicBinding(binding), messages: messages.map(noted), view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {
@@ -471,7 +471,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       const readIds = await fleetStore.markEventsRead(binding.recipientId, args.event_ids)
       const agent = await fleetStore.getAgent(binding.recipientId)
       if (!binding.paperAssistant && agent?.parent_agent_id) await fleetStore.acknowledgeNativeSubagentNotifications(agent.parent_agent_id, binding.recipientId, args.event_ids)
-      if (emailFor(binding)) await emailNotice.acknowledged(binding.recipientId)
+      if (emailFor(binding)) await mutate(`mail-taken:${binding.recipientId}`, () => emailNotice.acknowledged(binding.recipientId))
       if (readIds.length) await onRead(binding.recipientId, readIds)
       return { event_ids: readIds }
     }

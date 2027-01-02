@@ -278,3 +278,22 @@ test('acknowledging a part, or nothing, leaves it writing about the rest', async
   f.clock += 6 * MINUTE; await f.service.emailUnread()
   assert.equal(f.emails.length, 2)
 })
+
+test('fetching and acknowledging at the same time loses neither', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.mail(id, 'a')
+  const { messages: [a], fetched_receipt } = await f.call('inbox', { session_key: key })
+  // Hold the acknowledgment in the middle, where it looks which mail is left.
+  const isUnreadPending = f.store.isUnreadPending.bind(f.store)
+  let go; const held = new Promise(done => { go = done })
+  f.store.isUnreadPending = async (...args) => { const answer = await isUnreadPending(...args); await held; return answer }
+  const ack = f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids: [a.id] })
+  await new Promise(done => setTimeout(done, 100))
+  f.store.isUnreadPending = isUnreadPending
+  await f.store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to: id, text: 'b', timestamp: new Date(f.clock).toISOString(), unread: true }, { notify: false })
+  const fetch = f.call('inbox', { session_key: key })
+  await new Promise(done => setTimeout(done, 100))
+  go(); await Promise.all([ack, fetch])
+  f.clock += 28 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 1, 'still writing about b')
+})
