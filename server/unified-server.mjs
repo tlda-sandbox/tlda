@@ -14001,6 +14001,8 @@ function handleDaemonGone(connection, reason) {
     via: reason,
   })
   daemonConnections.delete(daemonKey)
+  // A Mint destination can have no agents, hence no daemon-capabilities entry.
+  broadcastEvent('daemon-disconnected', {})
   daemonActivityDeliverySnapshots.delete(daemonKey)
   // Gone is transient. Preserve the daemon's last explicit process
   // observations; silence is not a hibernation report.

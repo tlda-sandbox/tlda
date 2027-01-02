@@ -33,6 +33,14 @@ export function mintOutcome(result: any): MintOutcome {
   return { ...identity, status: 'unconfirmed', errorMessage: 'No launch confirmation was returned.' }
 }
 
+// The original socket can time out after replay has already returned the
+// mailbox. Only that mailbox can advance the launch from then on.
+export function applyMintReceipt<T extends MintOutcome & { optimisticId: string }>(rows: T[], operationId: string, outcome: MintOutcome): T[] {
+  const target = rows.find(row => row.optimisticId === operationId)
+  if (!target || target.mailboxId || target.status === 'completed' || target.status === 'error') return rows
+  return rows.map(row => row === target ? { ...row, errorMessage: undefined, ...outcome } : row)
+}
+
 export function confirmedMintAgent(outcome: MintOutcome, agents: any[]): any | undefined {
   if (outcome.status !== 'completed' || !outcome.agentId) return undefined
   return agents.find(agent => agent.id === outcome.agentId && !agent.dead && !agent.human && !agent.metadata?.shell)

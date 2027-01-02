@@ -33,13 +33,22 @@ export function useMintCheckout(project: string, user?: string | null, machine?:
   return state?.key === key ? state : undefined
 }
 
+export function checkoutTime(date: string) {
+  const version = new Date(date)
+  const today = version.toDateString() === new Date().toDateString()
+  return version.toLocaleString(undefined, {
+    ...(today ? {} : { dateStyle: 'medium' }), timeStyle: 'short',
+  })
+}
+
 export function checkoutWarnings(others: Preview['others'], names: Map<string, string>) {
-  if (!others.length) return 'Unpublished work elsewhere is unknown.'
+  if (!others.length) return 'Couldn’t check for changes on other machines.'
   return others.filter(row => row.sync !== 'published').map(row => {
     const machine = names.get(row.machine) || row.machine
-    if (row.sync === 'unknown') return `Unpublished work on ${machine} is unknown.`
-    if (row.sync === 'not-on-work-branch') return `${machine} is on another branch. Private changes won’t be included.`
-    return `Unpublished changes on ${machine} won’t be included.`
+    if (row.sync === 'unproposed' || row.sync === 'not-accepted') {
+      return `Changes on ${machine} that aren’t on tlda yet won’t come along.`
+    }
+    return `Couldn’t check for changes on ${machine}.`
   }).join(' ')
 }
 

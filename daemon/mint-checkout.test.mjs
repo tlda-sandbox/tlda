@@ -133,7 +133,7 @@ test('Mint fetches the shown source over daemon Git and links one watched checko
   await writeFile(daemonConfigFile, '{}')
   await assert.rejects(checkoutDestination(params, daemonConfigFile), /projectCloneRoot/)
   await writeFile(daemonConfigFile, JSON.stringify({
-    projectCloneRoot: dir, profiles: { local: {}, other: {} }, default: 'other',
+    machineId: 'target', projectCloneRoot: dir, profiles: { local: {}, other: {} }, default: 'other',
     accounts: { claude: { default: 'lab', values: { lab: { configRoot: join(root, 'lanes'), token: join(root, 'token') } } } },
   }))
   await writeFile(join(dir, '.tlda-daemon.yaml'), 'default: local\nagentConfigDir: /example/base\n')
@@ -179,7 +179,9 @@ test('Mint fetches the shown source over daemon Git and links one watched checko
   await rm(replacement, { recursive: true })
   await mkdir(sourceDir)
   await writeFile(join(sourceDir, 'existing'), 'keep')
-  await assert.rejects(attempt(), /git/i)
+  await assert.rejects(attempt(), {
+    message: 'There’s already a folder called article on target, and it isn’t this project. Nothing was changed.',
+  })
   assert.equal(await readFile(join(sourceDir, 'existing'), 'utf8'), 'keep')
   await rm(sourceDir, { recursive: true })
   const [first, replay] = await Promise.all([attempt(), attempt()])

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { DATABASE_HTTP } from '../activeConfig'
 import { CLOUD_MACHINE } from './mint-input'
 
@@ -8,11 +8,17 @@ import { CLOUD_MACHINE } from './mint-input'
 // since daemons come and go.
 export function useConnectedDaemons(): { machines: string[]; refresh: () => void } {
   const [machines, setMachines] = useState<string[]>([])
-  const refresh = useCallback(() => {
-    fetch(`${DATABASE_HTTP}/api/health`)
-      .then(r => r.json())
-      .then(data => setMachines([...(Array.isArray(data?.machines) ? data.machines.map(String) : []), ...(data?.cloud ? [CLOUD_MACHINE] : [])]))
-      .catch(() => setMachines([]))
+  const latest = useRef(0)
+  const refresh = useCallback(async () => {
+    const request = ++latest.current
+    try {
+      const data = await fetch(`${DATABASE_HTTP}/api/health`).then(r => r.json())
+      if (request === latest.current) {
+        setMachines([...(Array.isArray(data?.machines) ? data.machines.map(String) : []), ...(data?.cloud ? [CLOUD_MACHINE] : [])])
+      }
+    } catch {
+      if (request === latest.current) setMachines([])
+    }
   }, [])
   useEffect(() => { refresh() }, [refresh])
   return { machines, refresh }

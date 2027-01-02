@@ -4294,6 +4294,9 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   overflow-wrap: anywhere;
   overflow-y: auto;
 }
+.fleet-agents-shape .fleet-agents-mint-checkout summary {
+  cursor: pointer;
+}
 .fleet-agents-shape .fleet-agents-mint-checkout > button {
   margin-top: 3px;
 }
@@ -4305,6 +4308,18 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ag
   color: var(--status-warning, #c77d00);
 }
 @media (pointer: coarse) {
+  /* Keep four touch targets visible above the version and any refusal. */
+  .fleet-agents-shape .fleet-agents-mint-picker:has(> .fleet-agents-mint-checkout) {
+    height: min(var(--fleet-agents-mint-room, 154px), 440px);
+  }
+  .fleet-agents-shape .fleet-agents-mint-checkout {
+    max-height: min(144px, calc(0.42 * var(--fleet-agents-mint-room, 154px)));
+  }
+  .fleet-agents-shape .fleet-agents-mint-checkout summary {
+    box-sizing: border-box;
+    min-height: 44px;
+    padding-block: 12px;
+  }
   .fleet-agents-shape .fleet-agents-mint-field,
   .fleet-agents-shape .fleet-agents-mint-option,
   :is(.fleet-agents-shape, .fleet-deck-library) .fleet-agents-mint-choice {

@@ -1418,7 +1418,7 @@ async function flushBrowserDurableOutbox(humanId = null) {
         continue
       }
       try {
-        await sendBrowserRequestAttempt(row.operation, {
+        const result = await sendBrowserRequestAttempt(row.operation, {
           ...row.payload,
           operation_id: row.operationId,
         }, {
@@ -1426,8 +1426,10 @@ async function flushBrowserDurableOutbox(humanId = null) {
           onBeforeSend: () => markOutboxRowTransmitted(row.operationId),
         })
         writeBrowserDurableOutbox(readBrowserDurableOutbox().filter(item => item.operationId !== row.operationId))
+        if (row.operation === 'spawn' && row.payload.fresh) notify('mint-replay', { operationId: row.operationId, result })
       } catch (error) {
         if (!humanId || !error?.fleetServerRejected) break
+        if (row.operation === 'spawn' && row.payload.fresh) notify('mint-replay', { operationId: row.operationId, error })
         // A terminal rejection cannot succeed under this operation id. Report
         // it and let a later explicit choice proceed; transport loss stays queued.
         log.error('fleet-transport', 'pending browser operation rejected', {
@@ -1815,6 +1817,8 @@ export function connect() {
           _items = data.items || []
           notify('items', data)
         }
+      } else if (eventType === 'daemon-disconnected') {
+        notify('daemon-disconnected', data)
       } else if (eventType === 'projects-updated') {
         notify('projects', data)
       } else if (eventType === 'project-renamed') {

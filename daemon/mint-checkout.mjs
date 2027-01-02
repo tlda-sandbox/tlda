@@ -27,7 +27,7 @@ async function entry(file) {
 // The destination and launch settings belong to this machine. Neither an
 // absolute path from the browser nor a downloaded override can choose them.
 export async function checkoutDestination({ project, documentRoots }, daemonConfigFile) {
-  const { projectCloneRoot } = readDaemonConfig(daemonConfigFile)
+  const { projectCloneRoot, machineId } = readDaemonConfig(daemonConfigFile)
   if (typeof projectCloneRoot !== 'string' || !projectCloneRoot.trim()) {
     throw new Error('This machine has no projectCloneRoot in daemon.yaml.')
   }
@@ -53,7 +53,7 @@ export async function checkoutDestination({ project, documentRoots }, daemonConf
   const existing = await entry(sourceDir)
   if (existing && !existing.isDirectory()) throw new Error(`${sourceDir} already exists and is not a checkout directory.`)
   if (existing && !await entry(path.join(sourceDir, '.git'))) {
-    throw new Error(`The folder for ${project} on this machine isn’t a Git checkout. Nothing was changed.`)
+    throw new Error(`There’s already a folder called ${project} on ${machineId || 'this machine'}, and it isn’t this project. Nothing was changed.`)
   }
   const config = readDaemonConfigForCwd(existing ? sourceDir : parent, daemonConfigFile)
   if (!config.default) throw new Error('No default permission profile is set in daemon.yaml or above the clone folder.')

@@ -1,8 +1,25 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { confirmedMintAgent, mintOutcome } from '../src/fleet/mint-outcome.ts'
+import { applyMintReceipt, confirmedMintAgent, mintOutcome } from '../src/fleet/mint-outcome.ts'
 
 const agent = { id: 'fleet:reserved', friendly_name: 'reserved-name', metadata: { model: 'model' } }
+
+test('a replay receipt takes over only its queued row and survives a late socket timeout', () => {
+  const queued = mintOutcome({ queued: true })
+  const first = { optimisticId: 'first', ...queued }
+  const other = { optimisticId: 'second', ...queued }
+  const receipt = mintOutcome({ status: 'pending', mailbox_id: 'mailbox', agent_id: agent.id })
+  const rows = applyMintReceipt([first, other], 'first', receipt)
+  assert.equal(rows[0].mailboxId, 'mailbox')
+  assert.equal(rows[0].errorMessage, undefined)
+  assert.equal(rows[1], other)
+  assert.equal(applyMintReceipt(rows, 'first', queued), rows)
+  assert.equal(applyMintReceipt(rows, 'removed', receipt), rows)
+  for (const status of ['error', 'completed'] as const) {
+    const settled = [{ ...first, status }]
+    assert.equal(applyMintReceipt(settled, 'first', receipt), settled)
+  }
+})
 
 test('a held local mint shows the reason and keeps the same wait handle after expiry', () => {
   const held = { agent_id: agent.id, mailbox_id: 'mailbox:1', launch_hold: 'High memory pressure on laptop.' }

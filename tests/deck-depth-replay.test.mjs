@@ -96,6 +96,33 @@ async function setup(t, { storedName = 'depth-test', rows = [pendingDepth('retai
   return { fleet, socket, sockets, storage, errors }
 }
 
+for (const rejected of [false, true]) {
+  test(`checkout replay delivers its original operation id and ${rejected ? 'refusal' : 'mailbox'} to Mint`, async t => {
+    const operationId = 'retained-mint'
+    const operation = 'spawn'
+    const payload = { fresh: true, checkoutUser: user, checkoutBindingId: 'binding' }
+    const envelope = createFleetOperationEnvelope({ operation, mode: 'durable', operationId, sender: user })
+    const { fleet, socket, storage } = await setup(t, { rows: [{ operationId, operation, payload, envelope, transmitted: true }] })
+    const received = []
+    fleet.subscribe('mint-replay', null, event => received.push(event))
+    assert.equal(socket.sent.some(frame => frame.type === operation), false)
+    socket.reply(socket.sent.find(frame => frame.type === 'login'), { id: user, name: 'depth-test' })
+    await turn()
+    const spawn = socket.sent.find(frame => frame.type === operation)
+    assert.equal(spawn.operation_id, operationId)
+    assert.equal(spawn.checkoutBindingId, payload.checkoutBindingId)
+    const receipt = { status: 'pending', mailbox_id: 'box', agent_id: 'fleet:joined' }
+    if (rejected) socket.reject(spawn, 'Choose the project again')
+    else socket.reply(spawn, receipt)
+    await turn()
+    assert.equal(received.length, 1)
+    assert.equal(received[0].operationId, operationId)
+    if (rejected) assert.match(received[0].error.message, /Choose the project again/)
+    else assert.deepEqual(received[0].result, receipt)
+    assert.deepEqual(JSON.parse(storage.get(key) || '[]'), [])
+  })
+}
+
 test('reload replays the retained depth choice after human login, before preference hydration', async t => {
   const { socket, storage } = await setup(t)
   const login = socket.sent.find(frame => frame.type === 'login')
