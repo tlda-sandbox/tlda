@@ -112,6 +112,7 @@ import { createGitSyncManager, syncRefusalIsCritical } from '../daemon/git-sync-
 import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem, auditServerSourceHead } from '../daemon/completed-book-item.mjs'
 import { createGitProjectSync, proposalNeedsRebase } from '../daemon/git-project-sync.mjs'
 import { createDaemonGitExecutor } from '../daemon/git-executor.mjs'
+import { setProgramRunner } from '../shared/run-program.mjs'
 import { rebuildLinkedProject } from '../daemon/project-rebuild.mjs'
 import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
 import { checkoutDestination, linkMintCheckout } from '../daemon/mint-checkout.mjs'
@@ -733,6 +734,10 @@ const museServeIngest = createMuseServeIngest({
 })
 
 // ---------- source watching ----------
+// tmux, ps and the sandbox's Git setup run on a worker of their own, so that a
+// long source operation never stands before them (shared/run-program.mjs).
+const daemonProgramExecutor = createDaemonGitExecutor({ niced: false })
+setProgramRunner(daemonProgramExecutor.execFile)
 const daemonGitExecutor = createDaemonGitExecutor({
   onSlowCommand: detail => recordSourceTiming('source-command-latency', detail),
 })
@@ -3742,6 +3747,8 @@ async function shutdown(signal, exitCode = 0) {
   jsonlIngestor.shutdown()
   editOperationStore.close()
   teardownWatchers({ jsonl: false, reason: 'shutdown' })
+  // The last settling above still reads panes.
+  void daemonProgramExecutor.close(signal || 'shutdown')
   unlinkPidfileIfOwnPid(PID_FILE, process.pid)
   // Say goodbye so the server marks this daemon gone now rather than after
   // missed heartbeats; bounded, because shutdown must not hang on the network.

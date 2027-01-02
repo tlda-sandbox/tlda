@@ -1,8 +1,7 @@
 import fs from 'fs'
-import { execFile } from 'child_process'
+import { runProgram as execFileP } from '../../shared/run-program.mjs'
 import os from 'os'
 import path from 'path'
-import { promisify } from 'util'
 import { ledgerSessionId } from '../../agent-runtime/ledger-session-tail.mjs'
 import {
   codexRolloutBelongsToAgent,
@@ -27,7 +26,6 @@ import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
 import { loadModelGuidance } from '../model-guidance.mjs'
 
 const CODEX_CONFIG_FILE = path.join(os.homedir(), '.codex', 'config.toml')
-const execFileP = promisify(execFile)
 
 export async function resolveLiveSessionIdentity({ agent, tmuxSession, tmuxArgs = [], tmuxSocket = null, now = Date.now, diagnose = false, processOwnedOnly = false, _deps = {} } = {}) {
   const unresolved = (failureStage) => diagnose ? { sessionId: null, jsonlPath: null, model: null, failureStage } : null

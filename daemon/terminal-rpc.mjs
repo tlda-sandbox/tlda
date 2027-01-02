@@ -1,5 +1,4 @@
-import { execFile } from 'child_process'
-import { promisify } from 'util'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import { chmodSync, constants as fsConstants } from 'node:fs'
 import { access as accessCb } from 'node:fs/promises'
 import { arch as osArch, platform as osPlatform } from 'node:os'
@@ -19,7 +18,6 @@ import { exactTmuxTarget, exactTmuxTargets, exactTmuxWindowTarget } from '../sha
 import { mspInterruptSession, readMuseServeSessionState } from '../agent-runtime/muse-serve-ops.mjs'
 import { findLiveSessionProcess as defaultFindLiveSessionProcess, tmuxServerAbsent } from '../agent-launch/tmux.mjs'
 
-const execFileP = promisify(execFile)
 const SAFE_SESSION_RE = /^[^\s:\x00-\x1f]+$/
 const AUTOMATIC_HIBERNATION_DEADLINE_MS = 10_000
 const QUEUED_LINE_RE = /^\s*←\s/

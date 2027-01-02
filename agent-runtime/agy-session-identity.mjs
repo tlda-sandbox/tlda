@@ -1,12 +1,10 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import Database from 'better-sqlite3'
 import { parseProcessTree } from '../agent-launch/process-tree.mjs'
 
-const execFileP = promisify(execFile)
 
 export const AGY_CONVERSATION_ID_RE = /^[A-Za-z0-9_-]+$/
 export const AGY_RUNTIME_RE = /(?:^|\s|[/\\])agy(?:\.exe)?(?:\s|$)/

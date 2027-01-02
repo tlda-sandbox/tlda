@@ -1,7 +1,7 @@
 import { execFile as execFileCallback } from 'node:child_process'
 import { constants, getPriority, setPriority } from 'node:os'
 import { promisify } from 'node:util'
-import { Worker, isMainThread, parentPort } from 'node:worker_threads'
+import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads'
 import { redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 
 const execFile = promisify(execFileCallback)
@@ -52,7 +52,7 @@ if (!isMainThread) {
       // No pid means no child (a failed spawn). An undefined pid would be
       // read as 0, this process, and renice the whole daemon.
       const pid = running.child?.pid
-      if (pid) try { setPriority(pid, childNiceness()) } catch { /* already exited */ }
+      if (pid && workerData?.niced !== false) try { setPriority(pid, childNiceness()) } catch { /* already exited */ }
       const result = await running
       reply = { id, ok: true, stdout: encode(result.stdout), stderr: encode(result.stderr) }
     } catch (error) {
@@ -64,7 +64,9 @@ if (!isMainThread) {
 
 /** One daemon-owned execution boundary; Git/source decisions stay with callers. */
 export function createDaemonGitExecutor({
-  createWorker = () => new Worker(new URL('./git-executor.mjs', import.meta.url), { execArgv: [] }),
+  // Source sync is niced; what agents and terminals wait for is not.
+  niced = true,
+  createWorker = () => new Worker(new URL('./git-executor.mjs', import.meta.url), { execArgv: [], workerData: { niced } }),
   onSlowCommand = null,
 } = {}) {
   let worker = null

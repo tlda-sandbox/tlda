@@ -12,11 +12,9 @@
 //  2. Space out consecutive non-bot launches by `staggerIntervalMs` so
 //     simultaneous multi-agent wakes cannot trigger a launch storm.
 
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import { isBotLaunch } from './agent-cap.mjs'
 
-const execFileP = promisify(execFile)
 
 export const DEFAULT_RAISED_PRESSURE_LEVEL = 2
 export const DEFAULT_PRESSURE_POLL_MS = 2_000

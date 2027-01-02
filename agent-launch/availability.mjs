@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { listModels } from './models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
@@ -25,7 +24,6 @@ const seatUsage = createSeatUsageCache({
 
 export const observeClaudeUsage = seatUsage.observeClaude
 
-const execFileP = promisify(execFile)
 const DEFAULT_TIMEOUT_MS = 2500
 const CURSOR_AGENT_COMMAND = path.join(os.homedir(), '.local/bin/cursor-agent')
 
