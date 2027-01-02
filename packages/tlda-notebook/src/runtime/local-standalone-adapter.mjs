@@ -445,6 +445,10 @@ export function createLocalStandaloneAdapter({
       }
     },
 
+    /** Pictures that came with a text somebody put in, by their names in it, kept as the text is. */
+    storedPictures: async () => (await backing.getDraft(`${key}#pictures`)).value || {},
+    storePictures: async pictures => onLibraryStored(await backing.putDraft(`${key}#pictures`, pictures)),
+
     async listLibrary() {
       const state = await ensureLibraryState()
       return state.listAll()

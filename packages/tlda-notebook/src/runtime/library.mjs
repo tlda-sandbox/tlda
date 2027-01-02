@@ -272,6 +272,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
         trigger.append(element('span', { className: 'nb-words' }, words))
         return trigger
       }
+      const putIn = adapter.name === 'note' ? 'Put in note' : 'Put in answer'
       return element('div', { className: 'nb-over nb-ui' },
         act('save', 'Save to Library', 'Save to library', async trigger => {
           const item = await save()
@@ -280,7 +281,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
           setIcon(trigger, 'check')
           setTimeout(() => setIcon(trigger, 'save'), 1800)
         }),
-        act('insert', 'Put in answer', 'Put in answer', async () => {
+        act('insert', putIn, putIn, async () => {
           const item = await save()
           if (item) addToAnswer(scope, kind === 'table' ? data : classroomImageMarkdown(item), item.name)
         }))

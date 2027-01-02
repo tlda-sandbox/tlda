@@ -66,10 +66,18 @@ async function reads(page) {
 const keepPicture = async (page, name) => { if (keep) await page.screenshot({ path: join(dir, `${engine}-${name}.png`), fullPage: true }) }
 
 const places = page => page.locator('#page :is(h1, h2, table, .footnotes)').evaluateAll(nodes => nodes.filter(node => node.offsetHeight).map(node => Math.round(node.getBoundingClientRect().top + scrollY)))
+/** The buttons at the top are beside each other. */
+async function apart(page) {
+  const buttons = (await Promise.all((await page.locator('.nb-bar button:visible, .nb-bar [role=button]:visible, .nb-foot-phone > .nb-plus:visible').all()).map(button => button.boundingBox()))).filter(({ y }) => y < 60).sort((a, b) => a.x - b.x)
+  assert.ok(buttons.length > 2 && buttons.every(({ x }, n) => !n || x >= buttons[n - 1].x + buttons[n - 1].width - 1), JSON.stringify(buttons))
+}
 const words = page => page.locator('.cm-content').first()
 /** What it says at the top about the file, all of which can be read. */
 const state = page => page.locator('.note-state').evaluate(node => {
-  if (node.scrollWidth > node.clientWidth) throw new Error(`“${node.textContent}” is cut off: it needs ${node.scrollWidth} pixels and has ${node.clientWidth}`)
+  // With room to spare, as every phone's letters are a little different.
+  const words = document.createRange()
+  words.selectNodeContents(node)
+  if (node.scrollWidth > node.clientWidth || (innerWidth < 600 && words.getBoundingClientRect().width > node.clientWidth - 10)) throw new Error(`“${node.textContent}” is cut off: it needs ${node.scrollWidth} pixels and has ${node.clientWidth}`)
   return node.innerText
 })
 async function saves(page, name, from = 'beds.md.html') {
@@ -118,9 +126,7 @@ for (const [who, options] of [['phone', phone], ['laptop', {}]]) {
     await words(page).selectText()
     await page.keyboard.type('With **care** and $\\sigma^2$, the standard error is')
     await keepPicture(page, `writing-${who}`)
-    // The buttons at the top are beside each other.
-    const buttons = (await Promise.all((await page.locator('.nb-bar button:visible, .nb-bar [role=button]:visible, .nb-foot-phone > .nb-plus:visible').all()).map(button => button.boundingBox()))).filter(({ y }) => y < 60).sort((a, b) => a.x - b.x)
-    assert.ok(buttons.length > 2 && buttons.every(({ x }, n) => !n || x >= buttons[n - 1].x + buttons[n - 1].width - 1), JSON.stringify(buttons))
+    await apart(page)
     // Nothing of the notebook's lies over words of the page.
     assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('#page > :is(p, h1, h2, ol), #page table')].filter(node => {
       const { left, top, right, bottom } = node.getBoundingClientRect()
@@ -393,10 +399,52 @@ test('a friend’s file dropped in brings its pictures, beside the ones here', {
   // The new one is there in place of the other, and once.
   assert.deepEqual(await widths(), [50, 1])
   const read = readNoteFile(readFileSync(await saves(page, 'theirs.md.html'), 'utf8'))
-  assert.deepEqual([...read.pictures], [['beds-by-light-2.svg', address(other, 'image/svg+xml')], ['corner.png', pictures.get('corner.png')]])
+  const [name] = [...read.pictures.keys()]
+  assert.match(name, /^beds-by-light-[\da-f]{8}\.svg$/)
+  assert.deepEqual([...read.pictures], [[name, address(other, 'image/svg+xml')], ['corner.png', pictures.get('corner.png')]])
   await page.getByRole('button', { name: 'Undo' }).first().click()
   await page.waitForFunction(() => document.querySelector('#page img').naturalWidth === 320)
   assert.deepEqual(await widths(), [320, 1])
+  await page.evaluate(text => window.noteNotebook.replace(text), read.markdown)
+  // That download was lost, and the file it was made from is opened again: its picture is there, and goes into the next one.
+  await sleep(600)
+  await page.reload()
+  await page.locator('html[data-note=ready]').waitFor()
+  await page.waitForFunction(() => document.querySelector('#page img').naturalWidth === 50)
+  assert.deepEqual([...readNoteFile(readFileSync(await saves(page, 'theirs-again.md.html'), 'utf8')).pictures], [...read.pictures])
+})
+
+test('two people’s first photos, called the same, are both there', { timeout: 60_000 }, async () => {
+  const withPhoto = async (page, color) => {
+    await page.locator('#page p', { hasText: 'We counted' }).click()
+    await words(page).waitFor()
+    await page.locator('.nb-ui input[type=file][accept="image/*"]:not([capture])').first().setInputFiles({ name: 'a.jpg', mimeType: 'image/jpeg', buffer: await photoOf(page, color, color) })
+    await page.locator('#page img[alt^="Photo"]').waitFor()
+  }
+  const { page: friend } = await open(path), { page } = await open(path)
+  await withPhoto(friend, '#c00')
+  const theirs = readFileSync(await saves(friend, 'friend.md.html'), 'utf8')
+  // Mine isn't saved yet when theirs is dropped in.
+  await withPhoto(page, '#00c')
+  const mine = /!\[[^\]]*\]\(photos\/[^)]+\)/.exec(await page.evaluate(() => window.noteNotebook.currentText()))[0]
+  assert.equal(mine, /!\[[^\]]*\]\(photos\/[^)]+\)/.exec(readNoteFile(theirs).markdown)[0], 'the two are not called the same, so this tries nothing')
+  await page.evaluate(text => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([text], 'beds.md.html', { type: 'text/html' }))
+    document.getElementById('page').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, theirs)
+  await page.getByRole('dialog').getByRole('button', { name: 'Make these changes' }).click()
+  // And mine is put back beside it.
+  await page.evaluate(mine => window.noteNotebook.replace(`${window.noteNotebook.currentText()}\n${mine}\n`), mine)
+  const at = await saves(page, 'both.md.html'), { page: seen } = await open(at, { online: false })
+  const colors = await seen.locator('#page img[data-name^="photos/"]').evaluateAll(images => Promise.all(images.map(async image => {
+    await image.decode()
+    const pen = Object.assign(document.createElement('canvas'), { width: 9, height: 9 }).getContext('2d')
+    pen.drawImage(image, 0, 0)
+    const [red, , blue] = pen.getImageData(4, 4, 1, 1).data
+    return red > blue ? 'red' : 'blue'
+  })))
+  assert.deepEqual(colors, ['red', 'blue'])
 })
 
 test('math that was written later is set in the saved file without scripts, with its letters or without a connection', { timeout: 90_000 }, async () => {
@@ -443,6 +491,8 @@ test('code in a note stands where it stood, runs, says so right away, and its re
     // R is somebody else's server, and asked only now. Without it there is a word about it.
     if (who === 'phone') {
       await page.locator('.nb-code').first().tap()
+      await words(page).waitFor()
+      await apart(page)
       await page.locator('.cell').first().getByRole('button', { name: 'Run', exact: true }).tap()
     } else await page.getByRole('button', { name: 'Run all chunks' }).click()
     await page.locator('.nb-output', { hasText: /\S/ }).first().waitFor({ timeout: 4000 })
@@ -468,6 +518,8 @@ test('code in a note stands where it stood, runs, says so right away, and its re
     throw new Error(`The plot isn’t there. On the page: ${JSON.stringify(there)}. In the console: ${JSON.stringify(said)}`, { cause: error })
   })
   await keepPicture(page, 'code-ran')
+  assert.equal(await page.getByText('Put in answer').count(), 0)
+  await page.getByText('Put in note').first().waitFor({ state: 'attached' })
   assert.equal(await state(page), 'These results aren’t in the file yet')
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save', exact: true }).click()])
   await download.saveAs(join(dir, 'ran.md.html'))

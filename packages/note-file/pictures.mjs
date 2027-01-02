@@ -1,6 +1,7 @@
 // The pictures in a note file: nothing goes along that they don't show, and what
 // a friend put in comes back under a name that no picture here has.
 import { withPictures } from './outgoing.mjs'
+import { nameOf } from './text.mjs'
 
 const TYPES = { png: 'png', jpeg: 'jpg', gif: 'gif', webp: 'webp', avif: 'avif', 'svg+xml': 'svg' }
 /** `{ type, ending, data }` of a picture's `data:` address, or null when it is not one of a picture. */
@@ -100,28 +101,26 @@ export function onlyDraws(text) {
   return true
 }
 
-/** A name that `taken` doesn't have, as a file that is what the picture is. */
-function nameFor(name, ending, taken) {
+/** A file's name for a picture that came back: what it was called, what it is, and a name for its bytes, so that no other picture has it. */
+function nameFor(name, { ending, data }) {
   const parts = name.split(/[\\/]/).map(part => part.replace(/[^\w.-]+/g, '-').replace(/^[.-]+/, '')).filter(Boolean)
-  const stem = (parts.join('/') || 'picture').replace(/\.[a-z0-9]{2,4}$/i, '')
-  let made = `${stem}.${ending}`
-  for (let n = 2; taken(made); n++) made = `${stem}-${n}.${ending}`
-  return made
+  const stem = (parts.join('/') || 'picture').replace(/\.[a-z0-9]{2,4}$/i, ''), own = nameOf(data.replace(/\s/g, '')).slice(0, 8)
+  return `${stem.endsWith(`-${own}`) ? stem : `${stem}-${own}`}.${ending}`
 }
 
 /**
  * `{ markdown, pictures }` for a note that came back with pictures in it. One
- * that `known` says is here already keeps its name; any other gets one that
- * isn't `taken`, so that no picture here is replaced by what only has its name.
+ * that `known` says is here already keeps its name; any other gets its own, so
+ * that no picture takes the place of another that somebody else called the same.
  */
-export function withTheirPictures(markdown, theirs, { known, taken }) {
+export function withTheirPictures(markdown, theirs, { known }) {
   const names = new Map(), pictures = new Map()
   for (const [name, address] of theirs) {
     const picture = pictureIn(address)
     if (!picture || known(name, address) || withPictures(markdown, new Map([[name, '\uE000']])) === markdown) continue
-    const made = nameFor(name, picture.ending, name => taken(name) || pictures.has(name))
+    const made = nameFor(name, picture)
     names.set(name, made)
-    pictures.set(made, address)
+    if (!known(made, address)) pictures.set(made, address)
   }
   return { markdown: withPictures(markdown, names), pictures }
 }

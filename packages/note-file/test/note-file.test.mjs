@@ -230,8 +230,17 @@ test('a drawing from somebody else only draws, or stays out of the project', () 
 
 test('a picture that came back never takes the place of another one', () => {
   const [a, b] = [address(plot, 'image/svg+xml'), address(photo, 'image/png')], here = new Map([['a.svg', a], ['photos/q-01.png', b]])
-  const known = (name, data) => here.get(name) === data, taken = name => here.has(name)
-  const read = withTheirPictures('![x](a.svg) ![y](photos/q-01.png) ![z](../../up/new.html) `![w](a.svg)`', new Map([['a.svg', b], ['photos/q-01.png', b], ['../../up/new.html', a], ['unused.png', b], ['page.md', 'data:text/html;base64,aaaa']]), { known, taken })
-  assert.equal(read.markdown, '![x](a.png) ![y](photos/q-01.png) ![z](up/new.svg) `![w](a.svg)`')
-  assert.deepEqual([...read.pictures], [['a.png', b], ['up/new.svg', a]])
+  const known = (name, data) => here.get(name) === data
+  const read = withTheirPictures('![x](a.svg) ![y](photos/q-01.png) ![z](../../up/new.html) `![w](a.svg)`', new Map([['a.svg', b], ['photos/q-01.png', b], ['../../up/new.html', a], ['unused.png', b], ['page.md', 'data:text/html;base64,aaaa']]), { known })
+  const [x, z] = [...read.pictures.keys()]
+  assert.match(x, /^a-[\da-f]{8}\.png$/)
+  assert.match(z, /^up\/new-[\da-f]{8}\.svg$/)
+  assert.equal(read.markdown, `![x](${x}) ![y](photos/q-01.png) ![z](${z}) \`![w](a.svg)\``)
+  assert.deepEqual([...read.pictures.values()], [b, a])
+  // Two first photos of two people, called the same, are two files; the same one again is the one that is there.
+  const first = [a, b].map(data => [...withTheirPictures('![p](photos/n-01.svg)', new Map([['photos/n-01.svg', data]]), { known }).pictures.keys()][0])
+  assert.notEqual(first[0].replace(/\.\w+$/, ''), first[1].replace(/\.\w+$/, ''))
+  const again = withTheirPictures(read.markdown, read.pictures, { known: (name, data) => read.pictures.get(name) === data })
+  assert.deepEqual([again.markdown, again.pictures.size], [read.markdown, 0])
+  assert.deepEqual([...withTheirPictures(read.markdown, read.pictures, { known: () => false }).pictures.keys()], [x, z])
 })

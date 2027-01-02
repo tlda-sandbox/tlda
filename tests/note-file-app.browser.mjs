@@ -211,23 +211,30 @@ test('a note goes out of the app as one file, and dropped in a chat it is the no
   const plain = await (await fetch(`${base}/api/upload`, { method: 'POST', body: form })).json()
   assert.deepEqual([plain.returned.count, plain.returned.sentFound, plain.returned.words], [1, true, 'took out “Half”; “shade” → “Shade”'.replace('took out “Half”; “shade” → “Shade”', '“Half shade” → “Shade”')])
 
-  // A picture the friend put in is in the project once its change is taken, and not before.
-  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" width="30" height="30"><path d="M0 0h30v30z"/></svg>'
-  const pictured = new FormData()
-  pictured.append('file', new Blob([file.replace('by the list,', 'by the list (![Triangle](figures/light.svg)),')
-    .replace('</main>', `<img data-name="figures/light.svg" src="data:image/svg+xml;base64,${Buffer.from(drawing).toString('base64')}"></main>`)]), 'pictured.md.html')
-  const came = await (await fetch(`${base}/api/upload`, { method: 'POST', body: pictured })).json()
-  const upload = /edits=returned:([^&]+)/.exec(came.returned.href)[1]
-  const { json: { slot_ids } } = await apiJson(base, 'POST', '/api/projects/beds/passage-options/returned', { upload: decodeURIComponent(upload), added_by: 'tester' })
-  const slot = (await options()).find(({ slot_id }) => slot_id === slot_ids[0]), choice = slot.options.find(({ author_name }) => author_name === 'From pictured.md.html')
-  assert.match(choice.source, /!\[Triangle\]\(figures\/light-2\.svg\)/)
+  // Two friends each put in a first picture, and both call it the same: taken in either order, each is the one its change shows.
+  const drawing = color => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" width="30" height="30"><path fill="${color}" d="M0 0h30v30z"/></svg>`
   const has = async path => (await fetch(`${base}/api/projects/beds/source/${encodeURIComponent(path)}`)).text()
-  assert.doesNotMatch(await has('figures/light-2.svg'), /<svg/)
-  const before = (await apiJson(base, 'GET', '/api/projects/beds')).json
-  const taken = await apiJson(base, 'POST', '/api/projects/beds/passage', { file: 'beds.md', passage: slot.anchor_source, next: choice.source, slot_id: slot.slot_id, option_id: choice.option_id, editedBy: 'tester' })
-  assert.equal(taken.json?.written, true, taken.text)
-  await waitForBuild(base, 'beds', before.lastBuild || before.sourceRevision, output)
-  assert.equal(JSON.parse(await has('figures/light-2.svg').then(text => text.startsWith('{') ? text : JSON.stringify({ content: text }))).content, drawing)
+  const content = async path => { const text = await has(path); return text.startsWith('{') ? JSON.parse(text).content : text }
+  const pictured = []
+  for (const [who, color, from, to] of [['ada', 'red', 'by the list,', 'by the list (![Ada’s](figures/light.svg)),'], ['bo', 'blue', '# How many beds to dig\n', '# How many beds to dig\n\n![Bo’s](figures/light.svg)\n']]) {
+    const form = new FormData()
+    form.append('file', new Blob([file.replace(from, to).replace('</main>', `<img data-name="figures/light.svg" src="data:image/svg+xml;base64,${Buffer.from(drawing(color)).toString('base64')}"></main>`)]), `${who}.md.html`)
+    const came = await (await fetch(`${base}/api/upload`, { method: 'POST', body: form })).json()
+    const upload = decodeURIComponent(/edits=returned:([^&]+)/.exec(came.returned.href)[1])
+    await apiJson(base, 'POST', '/api/projects/beds/passage-options/returned', { upload, added_by: 'tester' })
+    pictured.push({ who, color })
+  }
+  for (const { who, color } of pictured.reverse()) {
+    const offered = (await options()).flatMap(slot => slot.options.map(choice => ({ slot, choice }))).filter(({ choice }) => choice.author_name === `From ${who}.md.html` && /light-/.test(choice.source))
+    assert.equal(offered.length, 1, JSON.stringify(offered))
+    const [{ slot, choice }] = offered, [, path] = /\]\((figures\/light-[\da-f]{8}\.svg)\)/.exec(choice.source)
+    assert.doesNotMatch(await has(path), /<svg/, 'the picture is in the project before its change is taken')
+    const before = (await apiJson(base, 'GET', '/api/projects/beds')).json
+    const taken = await apiJson(base, 'POST', '/api/projects/beds/passage', { file: 'beds.md', passage: slot.anchor_source, next: choice.source, slot_id: slot.slot_id, option_id: choice.option_id, editedBy: 'tester' })
+    assert.equal(taken.json?.written, true, taken.text)
+    await waitForBuild(base, 'beds', before.lastBuild || before.sourceRevision, output)
+    assert.equal(await content(path), drawing(color))
+  }
   assert.match(await has('figures/light.svg'), /Half shade/, 'the picture that was there is another one now')
 
   // Sent without following the link, it is there for whoever does, whatever the file is called.

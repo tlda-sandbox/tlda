@@ -75,10 +75,10 @@ export async function readReturnedNote(path, { own = [], only = null, slots = []
   const { was, start, pictures: ours } = sent ?? (({ markdown, pictures }) => ({ was: here, start: markdown, pictures }))(outgoing(here, { id: which.id, own }))
   // Both with the line ends of the note here.
   const lines = text => text.replace(/\r\n?/g, '\n').replace(/\n/g, here.includes('\r\n') ? '\r\n' : '\n')
-  const files = new Set((await git.readManifest(head)).map(({ path }) => path)), beside = name => posix.join(posix.dirname(note.file), name)
+  const beside = name => posix.join(posix.dirname(note.file), name)
   const refused = [...held.pictures].filter(([name, address]) => !ours.has(name) && pictureIn(address)?.ending === 'svg' && !onlyDraws(Buffer.from(pictureIn(address).data, 'base64').toString('utf8'))).map(([name]) => name)
   const theirs = new Map([...held.pictures].filter(([name]) => !refused.includes(name)))
-  const { markdown, pictures } = withTheirPictures(lines(held.markdown), theirs, { known: name => ours.has(name), taken: name => ours.has(name) || files.has(beside(name)) })
+  const { markdown, pictures } = withTheirPictures(lines(held.markdown), theirs, { known: name => ours.has(name) })
   const named = new Map([...pictures].map(([name, address]) => [name, [...theirs].find(([, other]) => other === address)[0]]))
   const spans = slots.filter(slot => slot.file === note.file).flatMap(({ current_source }) => {
     const range = findPassage(here, current_source, note.file)

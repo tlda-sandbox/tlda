@@ -68,6 +68,7 @@ async function start() {
     : unstored.text || unstored.pictures ? (small.matches ? 'Only in this tab' : 'Your changes are only in this tab until you save them')
     : small.matches ? 'Not saved yet' : draft.document === saved ? 'These results aren’t in the file yet' : 'Your changes aren’t in the file yet')
   const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, capabilities: { ...local.capabilities, pdfs: false, cropsInPlace: true }, pictureUrl: path => pictures.get(path),
+    async addMedia(scope, payload) { const held = await local.addMedia(scope, payload); absorb(held); return held },
     async openDraft(_status, options) {
       // It keeps in this browser what was typed, for somebody who closes the page; the file has it once it is saved.
       draft = await local.openDraft((said, failed) => { if (failed) { console.warn(said); unstored.text = true } else if (said === 'Saved in this browser') unstored.text = false; queueMicrotask(tell) }, options)
@@ -79,6 +80,18 @@ async function start() {
   block.before(make('script', { type: 'application/x-quarto-qmd', textContent: began }))
   block.previousSibling.setAttribute('data-tlda-notebook-source', '')
   rFromDisk()
+  /** A photo that was added here is one of the note's, without what the camera wrote in it. */
+  const absorb = ({ photos = [] }) => {
+    for (const { path, url } of photos) {
+      const picture = path && !absorbed.has(path) && pictureIn(url || '')
+      if (!picture) continue
+      pictures.set(path, `data:image/${picture.type};base64,${toBase64(bare(Uint8Array.from(atob(picture.data), character => character.charCodeAt(0)), `image/${picture.type}`))}`)
+      absorbed.add(path)
+    }
+  }
+  const absorbed = new Set(), brought = await local.storedPictures()
+  for (const [path, address] of Object.entries(brought)) pictures.set(path, address)
+  for (const held of Object.values((await local.listLibrary()).questions)) absorb(held)
   const notebook = await mountNotebook({ adapter, loadEditor, body: page })
   block.previousSibling.remove()
 
@@ -116,12 +129,8 @@ async function start() {
   let mathParts = null
   async function save() {
     notebook.close()
-    const text = notebook.currentText(), library = await local.listLibrary().catch(() => null)
     // Only what the page shows goes into the file: nothing that was taken out, and not what a picture was cut from.
-    for (const { photos = [] } of Object.values(library?.questions || library || {})) for (const { path, url } of photos) {
-      const picture = path && pictureIn(url || '')
-      if (picture) pictures.set(path, `data:image/${picture.type};base64,${toBase64(bare(Uint8Array.from(atob(picture.data), character => character.charCodeAt(0)), `image/${picture.type}`))}`)
-    }
+    const text = notebook.currentText()
     let { title, html } = draw(text), math = ''
     if (/class="katex/.test(html)) {
       math = byId('math')?.textContent || ''
@@ -143,7 +152,11 @@ async function start() {
     tell()
   }
 
-  const { copy, paste } = wholeNote({ read: () => notebook.currentText(), write: (text, more) => { for (const [name, address] of more) pictures.set(name, address); notebook.replace(text) }, readFile: readNoteFile, has: name => pictures.get(name), className: 'nb-button nb-text-button note-whole' })
+  const { copy, paste } = wholeNote({ read: () => notebook.currentText(), write: (text, more) => {
+    for (const [name, address] of more) { pictures.set(name, address); brought[name] = address }
+    if (more.size) void local.storePictures(brought)
+    notebook.replace(text)
+  }, readFile: readNoteFile, has: name => pictures.get(name), className: 'nb-button nb-text-button note-whole' })
   const keep = make('button', { type: 'button', className: 'nb-button nb-text-button note-save', title: 'Get this file with your changes in it', onclick: () => void save() }, 'Save')
   notebook.bar.querySelector('output')?.replaceWith(status)
   notebook.tools.append(copy, paste, keep)
