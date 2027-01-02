@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-import { buildFailureRetentionText } from '../src/fleet/build-failure-retention.mjs'
+import { buildFailureRetentionText } from '../shared/build-failure-retention.mjs'
 
 // The card renderer is inline in the chat shape and draws HTML strings, so this
 // reads the source the way the repo's other renderer tests do. What it pins is

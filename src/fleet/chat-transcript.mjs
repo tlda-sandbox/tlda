@@ -1,4 +1,4 @@
-import { eventBodyMarkdown } from './thread-markdown.mjs'
+import { eventBodyMarkdown } from '../../shared/thread-markdown.mjs'
 
 // Search is bounded. Split full windows instead of advancing past a timestamp:
 // several messages can share it, and a timestamp cursor would lose those rows.

@@ -1,4 +1,4 @@
-import { eventBodyMarkdown } from '../../src/fleet/thread-markdown.mjs'
+import { eventBodyMarkdown } from '../../shared/thread-markdown.mjs'
 import { createHash } from 'node:crypto'
 import { webChatNote } from '../../shared/hosted-events-config.mjs'
 import { beforeChatMessagesSince, createChatMessagePolicy, isOutsideChat, withheldFromOutsideChat } from './hosted-chat-limits.mjs'

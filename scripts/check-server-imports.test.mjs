@@ -43,3 +43,11 @@ test('every module on the current repository server boot path ships in Dockerfil
   assert.deepEqual(result.unshipped, [])
   assert.deepEqual(result.unresolved, [])
 })
+
+test('every module on the server boot path ships in the public self-host image', () => {
+  const repoRoot = path.resolve(import.meta.dirname, '..')
+  const result = checkServerImports({ repoRoot, selfhost: true })
+  assert.deepEqual(result.unshipped, [])
+  assert.deepEqual(result.unresolved, [])
+  assert.deepEqual(result.missing, [])
+})

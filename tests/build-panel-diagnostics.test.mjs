@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { latestProjectBuildCard, projectBuildLogUrl } from '../src/pills/build-panel-diagnostics.mjs'
-import { chatCardMarkdown } from '../src/fleet/chat-card-markdown.mjs'
+import { chatCardMarkdown } from '../shared/chat-card-markdown.mjs'
 import { queueDetailSections, reduceQueueSignal, initialQueueState } from '../src/pills/build-queue-label.mjs'
 
 const card = (timestamp, fields = {}) => ({ timestamp, metadata: { type: 'build_result', name: 'paper', hash: 'abc123', ...fields } })

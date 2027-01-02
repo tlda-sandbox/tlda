@@ -6,7 +6,7 @@ import {
   completedRegistrationIdentity,
   shouldAutoAssignTemporaryIdentity,
   shouldUseRequestedIdentity,
-} from '../src/fleet/identity-persistence.mjs'
+} from '../shared/identity-persistence.mjs'
 
 test('queued durable placeholders cannot become browser identity', () => {
   const queued = { ok: true, queued: true, operation_id: 'login-1' }
@@ -35,7 +35,7 @@ test('temporary identity waits until identity absence is resolved', () => {
 })
 
 test('a reloaded tab resumes its temporary identity without saving it to the browser', async () => {
-  const { bootIdentity } = await import('../src/fleet/identity-persistence.mjs')
+  const { bootIdentity } = await import('../shared/identity-persistence.mjs')
   // A temporary reader reloads: the tab's own name comes back, kept to the tab.
   assert.deepEqual(bootIdentity({ urlName: null, storedName: null, temporaryName: 'count-w8kg' }),
     { name: 'count-w8kg', temporary: true, fromUrl: false })
