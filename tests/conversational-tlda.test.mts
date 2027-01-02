@@ -11,6 +11,7 @@ import {
   formatReadableAgentTitle,
   getRoomyFocus,
   roomyConversation,
+  roomyWaitingQuestions,
   workLineAt,
   setRoomyFocus,
   isConversationalTrialEnabled,
@@ -422,4 +423,40 @@ test('applyConversationalModeSetting cleanly switches Working -> Conversational 
   assert.equal(existingPref, true)
   assert.equal(isConversationalTrialEnabled({ search: new URL(existingUrl).search, session: existingSession, prefEnabled: existingPref }), true)
   assert.equal(resolveChatPresentation({ surface: 'index', trialEnabled: true, agentId: 'fleet:gardener', panelKey: 'shape:standalone-chat:index', storage: existingStorage }), 'conversational')
+})
+
+test('a waiting question shows until its own agent moves again, and Roomy keeps it out of the transcript lines', () => {
+  const t = (minute: number) => `2026-12-09T20:${String(minute).padStart(2, '0')}:00Z`
+  const ask = (from: string, minute: number, extra: Record<string, unknown> = {}) => ({
+    type: 'terminal_attention', _evType: 'terminal_attention', from, recipients: [reader],
+    timestamp: t(minute), _dbId: minute, _reason: 'permission prompt: Write(lasso-size.md)',
+    _snippet: 'Write(lasso-size.md)', _promptResponse: '', ...extra,
+  })
+  const worked = (from: string, minute: number) => ({ type: 'activity', _activity: true, _toolName: 'Bash', from, timestamp: t(minute), _dbId: 100 + minute })
+
+  // A lone unanswered question is waiting, with the ask in the agent's words.
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1)]), [{
+    agentId: 'gardener', reason: 'permission prompt: Write(lasso-size.md)',
+    snippet: 'Write(lasso-size.md)', timestamp: t(1), key: '1',
+  }])
+  // The agent moving again (answered in its terminal) clears it.
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1), worked('gardener', 2)]), [])
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1), { ...reply, timestamp: t(2) }]), [])
+  // Work before the question does not clear it; neither do the reader's words
+  // to the agent nor another agent's work.
+  assert.equal(roomyWaitingQuestions([worked('gardener', 0), ask('gardener', 1)]).length, 1)
+  assert.equal(roomyWaitingQuestions([ask('gardener', 1), { from: reader, type: 'chat', recipients: ['gardener'], timestamp: t(2) }]).length, 1)
+  assert.equal(roomyWaitingQuestions([ask('gardener', 1), worked('beekeeper', 2)]).length, 1)
+  // A response recorded on the event itself clears it.
+  assert.deepEqual(roomyWaitingQuestions([ask('gardener', 1, { _promptResponse: 'approved' })]), [])
+  // The latest question per agent wins, and two agents can wait at once.
+  const second = ask('gardener', 3, { _reason: 'permission prompt: Bash(rm old.txt)' })
+  const both = roomyWaitingQuestions([ask('beekeeper', 1), ask('gardener', 2), second])
+  assert.deepEqual(both.map(q => [q.agentId, q.reason]), [
+    ['beekeeper', 'permission prompt: Write(lasso-size.md)'],
+    ['gardener', 'permission prompt: Bash(rm old.txt)'],
+  ])
+  // Roomy lines carry no card for it: the waiting row at the tail is its place.
+  const lines = roomyConversation([prompt, ask('gardener', 1)], 'discussion-thinking', { reader }).lines
+  assert.ok(!lines.some((m: any) => m._evType === 'terminal_attention'))
 })

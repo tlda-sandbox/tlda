@@ -61,6 +61,8 @@ import {
   dictationBetween,
   getRoomyFocus,
   roomyConversation,
+  roomyWaitingQuestions,
+  type RoomyWaitingQuestion,
   setRoomyFocus,
   formatReadableAgentTitle,
   FRESH_MINT_GRACE_MS,
@@ -4274,6 +4276,13 @@ function FleetChatInner({
     })
   }, [messages, roomyFocus, working, hibernatingAgents, visit, quietTick])
   const chatMessages = transcript?.lines ?? messages
+  // Questions agents in this chat are blocked on right now. Derived from the
+  // same terminal_attention mail Compact cards, but Roomy shows the live one
+  // as a plain tail row instead of a card in the transcript.
+  const waitingQuestions = useMemo(
+    () => (roomy ? roomyWaitingQuestions(messages) : []),
+    [roomy, messages],
+  )
   const sent = roomy && visit.sent
   // The filtered echo carries the send id. The receipt binds the original
   // event to its database id and drops its temporary id. Either can arrive
@@ -4325,7 +4334,9 @@ function FleetChatInner({
     const counts: Record<string, number> = {}
     if (!watchOtherUnread || !humanId) return counts
     for (const event of railEvents) {
-      if (event.type !== 'chat' || !isUnreadForMe(event, humanId) || !event.from) continue
+      // A question an agent is blocked on is unread mail like any other: it
+      // lights the same ordinary dot on that agent in the list.
+      if ((event.type !== 'chat' && event.type !== 'terminal_attention') || !isUnreadForMe(event, humanId) || !event.from) continue
       counts[event.from] = (counts[event.from] || 0) + 1
     }
     return counts
@@ -4337,12 +4348,15 @@ function FleetChatInner({
     if (!humanId) return ids
     for (const message of chatMessages) {
       const toMe = message.to === humanId || (Array.isArray(message.recipients) && message.recipients.includes(humanId))
-      if (message.type === 'chat' && isUnreadForMe(message, humanId) && toMe && message.from) {
+      if ((message.type === 'chat' || message.type === 'terminal_attention') && isUnreadForMe(message, humanId) && toMe && message.from) {
         ids.add(message.from)
       }
     }
+    // Roomy keeps the question out of the transcript lines, but its tail row
+    // is on screen here all the same, so its sender counts as displayed.
+    for (const question of waitingQuestions) ids.add(question.agentId)
     return ids
-  }, [chatMessages])
+  }, [chatMessages, waitingQuestions])
 
   useEffect(() => {
     setChatDisplayedUnreadSenders(shape.id, displayedUnreadSenderIds)
@@ -4427,7 +4441,7 @@ function FleetChatInner({
   // authority when status/suggestions change height.
   type RawItem = {
     key: string; html: string; _queued?: boolean; _interrupt?: boolean; _divider?: boolean; _status?: boolean; _empty?: boolean
-    turn?: boolean; afterGap?: boolean; own?: boolean; answer?: boolean; thinking?: string; choices?: Suggestion[]
+    turn?: boolean; afterGap?: boolean; own?: boolean; answer?: boolean; thinking?: string; waiting?: RoomyWaitingQuestion; choices?: Suggestion[]
   }
   const msgLineCacheLimit = useMemo(
     () => Math.min(20_000, Math.max(1_000, chatMessages.length + 500)),
@@ -4978,13 +4992,22 @@ function FleetChatInner({
         const item = items[parent]
         items[parent] = { ...item, choices: [...(item.choices || []), chip] }
       }
+      const waitingIds = new Set(waitingQuestions.map(question => question.agentId))
       for (const id of transcript?.thinking || []) {
         if (statusTargetIds && !statusTargetIds.has(id)) continue
+        // Waiting is the truer word for an agent stopped at its own question.
+        if (waitingIds.has(id)) continue
         items.push({ key: 'thinking:' + id, html: '', thinking: id })
+      }
+      // A question nothing can proceed without stays below everything, new
+      // messages included, until it is answered from wherever.
+      for (const question of waitingQuestions) {
+        if (statusTargetIds && !statusTargetIds.has(question.agentId)) continue
+        items.push({ key: `waiting:${question.agentId}:${question.key}`, html: '', waiting: question })
       }
     }
     return items
-  }, [rawItems, roomy, suggestionsPending, transcript, statusTargetIds])
+  }, [rawItems, roomy, suggestionsPending, transcript, statusTargetIds, waitingQuestions])
   const rawActivityItemKeys = useMemo(
     () => rawItems
       .filter(item => String(item.key).startsWith('activity:'))
@@ -9160,7 +9183,31 @@ function FleetChatInner({
                   })
                 }}
                 renderItem={(item) => <>
-                {item.thinking ? (
+                {item.waiting ? (
+                  <div className="chat-activity-inline-wrap">
+                    <div
+                      className="chat-activity-card roomy-work collapsed roomy-waiting"
+                      style={{ cursor: 'pointer', touchAction: 'none' }}
+                      title="Open the terminal to answer"
+                      onPointerDown={(e) => {
+                        e.stopPropagation()
+                        pickTerminalHover(item.waiting!.agentId)
+                        setTermHoverPinned(true)
+                        setTermHoverVisible(true)
+                      }}
+                    >
+                      <div className="activity-header">
+                        <span className="activity-latest-prose">
+                          {statusTargetIds?.size !== 1 && <>{ctx.agentLabel(item.waiting.agentId)} </>}
+                          {`Waiting for a yes: ${item.waiting.reason}`}
+                        </span>
+                      </div>
+                      {item.waiting.snippet && item.waiting.snippet !== item.waiting.reason && (
+                        <div className="activity-latest-prose" style={{ whiteSpace: 'pre-wrap' }}>{item.waiting.snippet}</div>
+                      )}
+                    </div>
+                  </div>
+                ) : item.thinking ? (
                   <div className="chat-activity-inline-wrap">
                     <div className="chat-activity-card roomy-work collapsed">
                       <div className="activity-header">
