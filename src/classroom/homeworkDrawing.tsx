@@ -22,6 +22,7 @@ import { ToolbarButton } from '../toolbar/FormatToolbar'
 type Point = { x: number; y: number }
 type NotebookDrawing = {
   drawn: (() => Map<string, AnswerDrawing>) | null
+  changed: Set<string>
   onLayout: (() => void) | null
   answerAt(x: number, y: number): string | null
   over(answer?: string | null): void
@@ -121,6 +122,9 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
     let held: { touch: boolean; selected: TLShapeId[]; places: TLShape[] } = { touch: false, selected: [], places: [] }
     /** Strokes that are being drawn: what they are on is known once they are whole. */
     const fresh = new Set<TLShapeId>()
+    /** Answers whose strokes changed here. The page takes them out once the class server has them that way. */
+    const changed = new Set<string>()
+    const change = (shape: TLShape) => { const at = inAnswer(shape); if (at) changed.add(at.id) }
     let soon = 0, tool = 'select'
     const ink = () => layer.getCurrentPageShapes().filter(shape => INK.has(shape.type as string))
     const put = (shape: TLShape, answer: InAnswer | null) => {
@@ -155,6 +159,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       const notebook = notebookIn(book, page)
       if (!notebook) return
       notebook.drawing.drawn = () => answerDrawings(layer.store.allRecords())
+      notebook.drawing.changed = changed
       notebook.drawing.onLayout = later
       notebook.drawing.review = on => {
         if (on) { tool = book.getCurrentToolId(); book.setCurrentTool('select') }
@@ -216,18 +221,21 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       ? { ...shape, props: { ...shape.props, scale: PEN } } as TLShape : shape)
     const stopCreated = layer.sideEffects.registerAfterCreateHandler('shape', (shape, source) => {
       if (source !== 'user' || !INK.has(shape.type as string) || shape.parentId !== layer.getCurrentPageId()) return
+      change(shape)
       // Where a stroke starts is its own origin.
       const id = answerUnder(shape)
       if (id) { fresh.add(shape.id); putIn(shape, id, false) }
       else if (inAnswer(shape)) put(shape, null)
     })
     const stopChanged = layer.sideEffects.registerAfterChangeHandler('shape', (before, after, source) => {
+      if (source === 'user') { change(before); change(after) }
       const at = inAnswer(after)
       // Undo brings a stroke's place in its answer back by itself.
       if (source !== 'user' || !at || at.dx === undefined || at.dy === undefined || inAnswer(before) !== at || (before.x === after.x && before.y === after.y)) return
       const [x, y] = [after.x - before.x, after.y - before.y]
       put(after, { ...at, dx: at.dx + x, dy: at.dy + y, ...(at.on ? { on: { ...at.on, x: at.on.x + x, y: at.on.y + y } } : {}) })
     })
+    const stopDeleted = layer.sideEffects.registerAfterDeleteHandler('shape', (shape, source) => { if (source === 'user') change(shape) })
     const stopListening = layer.store.listen(later, { scope: 'document' })
 
     const follow = (event: PointerEvent) => {
@@ -279,7 +287,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       window.clearTimeout(soon)
       shownInPictures.set(new Set())
       reviewing.set(false)
-      stopSize(); stopPen(); stopCreated(); stopChanged(); stopListening()
+      stopSize(); stopPen(); stopCreated(); stopChanged(); stopDeleted(); stopListening()
       window.removeEventListener('pointermove', follow, true)
       window.removeEventListener('pointerdown', hold, true)
       window.removeEventListener('pointerup', release, true)

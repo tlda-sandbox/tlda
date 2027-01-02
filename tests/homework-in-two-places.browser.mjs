@@ -1205,6 +1205,159 @@ test('Review shows what goes in and nothing else, in the same place, and Back br
   assert.ok(await until(async () => /And more/.test(await one.saved())))
 })
 
+test('handing in while the canvas is behind has what was erased and drawn here, and what another device drew', { timeout: 120_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const context = await device()
+  // Only the strokes are held back: the class server answers everything else.
+  let held = false
+  const sockets = new Set()
+  await context.routeWebSocket(url => url.pathname.includes('/sync/'), socket => {
+    const server = socket.connectToServer()
+    sockets.add(socket)
+    socket.onMessage(message => { if (!held) server.send(message) })
+    server.onMessage(message => { if (!held) socket.send(message) })
+  })
+  const release = async () => { held = false; for (const socket of sockets) await socket.close().catch(() => {}); sockets.clear() }
+  const page = await one.open(context)
+  await write(page, 'Typed first.')
+  await page.keyboard.press('Escape')
+  await bring(on(page).locator('#ans-exr-one'))
+  const draw = async page => {
+    await pickPen(page)
+    const { x, y, width, height } = await on(page).locator('#ans-exr-one').boundingBox()
+    await stroke(page, [[x + width * 0.6, y + height * 0.8], [x + width * 0.6 + 40, y + height * 0.8 + 8]])
+    await putPenAway(page)
+  }
+  const strokesIn = svg => svg.match(/<path d="M[^"]* L/g)?.length || 0
+  const atServer = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-one'), files = await one.files()
+    return path ? strokesIn(strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array())) : 0
+  }
+  const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
+  const inReview = async () => {
+    assert.equal(await on(page).locator('#ans-exr-one .nb-reviewed').count(), 1)
+    const images = on(page).locator('#ans-exr-one .nb-reviewed img')
+    if (!await images.count()) return 0
+    return strokesIn(await images.evaluate(async image => (await fetch(image.src)).text()))
+  }
+  /** Review, then hand in, and say how many strokes each shows; what went in has to agree with itself. */
+  const goesIn = async () => {
+    await button('.nb-review')
+    await bar.waitFor({ timeout: 20_000 })
+    const reviewed = await inReview()
+    await bar.getByRole('button', { name: 'Hand in' }).click()
+    assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000), await bar.innerText())
+    assert.equal(await inReview(), reviewed, 'Review and what was handed in differ')
+    await backToWork(page)
+    const [handedIn] = await Promise.all([context.waitForEvent('page'), on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt a').evaluate(link => link.click())])
+    await handedIn.waitForLoadState()
+    const sent = await handedIn.evaluate(async () => {
+      const images = [...document.querySelectorAll('#ans-exr-one img')].map(image => image.getAttribute('src'))
+      return { images, source: await (await fetch('hw.qmd')).text(), svg: images.length ? await (await fetch(images[0])).text() : '' }
+    })
+    await handedIn.close()
+    assert.match(sent.source, /Typed first\./)
+    assert.deepEqual(pictureIn(sent.source, 'exr-one'), sent.images, 'the page and the source handed in differ')
+    assert.equal(strokesIn(sent.svg), reviewed, 'the picture handed in is not the one in Review')
+    return reviewed
+  }
+
+  await draw(page)
+  assert.ok(await until(async () => await atServer() === 1), await one.saved())
+  // Erased, it leaves the Library; brought back just as it was, it is there again under its own name.
+  const inLibrary = async () => ((await (await fetch(`${origin}/api/classroom/assignments/hw/draft/library`, { headers: { 'x-tlda-student-token': one.token } })).json()).questions['exr-one']?.photos || []).filter(item => !item.removed).map(item => item.path)
+  const [name, ...more] = await inLibrary()
+  assert.ok(/handwriting/.test(name) && !more.length, `${name} ${more}`)
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.ok(await until(async () => await atServer() === 0 && !(await inLibrary()).length), 'it is still in the Library')
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  assert.ok(await until(async () => await atServer() === 1))
+  assert.deepEqual(await inLibrary(), [name], 'it did not come back to the Library')
+  held = true
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.ok(await until(async () => await inkOn(page).count() === 0))
+  assert.equal(await goesIn(), 0, 'an erased drawing was handed in')
+  assert.equal(await atServer(), 1, 'the strokes were not held back')
+  await draw(page)
+  await draw(page)
+  assert.ok(await until(async () => await inkOn(page).count() === 2))
+  assert.equal(await goesIn(), 2, 'strokes that were late are not in')
+  await release()
+  assert.ok(await until(async () => await atServer() === 2, 30_000), 'the strokes never arrived')
+
+  // What this canvas has not heard of yet is not erased.
+  const other = await one.open(await device())
+  assert.ok(await until(async () => await inkOn(other).count() === 2))
+  await sleep(6000)
+  held = true
+  await bring(on(other).locator('#ans-exr-one'))
+  await draw(other)
+  assert.ok(await until(async () => await atServer() === 3))
+  assert.equal(await goesIn(), 3, 'the other device’s stroke is not in')
+  assert.equal(await inkOn(page).count(), 2, 'this canvas was not behind')
+  assert.equal(await atServer(), 3, 'handing in took the other device’s stroke out of the homework')
+
+  // Strokes no picture can be made of are kept, and it says that they are not in.
+  await on(page).locator('body').evaluate(() => {
+    const { drawing } = tldaNotebook
+    Object.defineProperty(drawing, 'drawn', { get: () => () => new Map([['exr-one', { error: 'made up', shapes: ['shape:a'] }]]), set() {} })
+  })
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await bar.innerText())
+})
+
+test('a Review that took longer than handing in does not take the receipt’s place, and keeps no pictures', { timeout: 90_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'What I think.')
+  const over = size.viewport.width > 600 ? page : on(page)
+  await over.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), over.getByRole('button', { name: 'Choose photo or PDF' }).click()])
+  await chooser.setFiles({ name: 'beds.png', mimeType: 'image/png', buffer: picture })
+  assert.ok(await until(async () => /!\[[^\]]*\]\([^)]+\)/.test(await one.saved())), await one.saved())
+  let asked = 0, free
+  const wait = new Promise(resolve => { free = resolve })
+  await page.context().route('**/draft/homework.zip?own=*', async route => { if (++asked === 1) await wait; await route.continue().catch(() => {}) })
+  const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
+  await button('.nb-review')
+  assert.ok(await until(async () => asked === 1))
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText().catch(() => '')), 20_000))
+  const answered = page.waitForResponse(/homework\.zip\?own=/)
+  free()
+  await answered
+  await sleep(1500)
+  assert.match(await bar.innerText(), /Handed in[^]*Hand in again/, 'the older Review took the receipt’s place')
+  assert.equal(await one.handIns(), 1)
+  await backToWork(page)
+
+  // Each look gives back the pictures of the one before.
+  await on(page).locator('body').evaluate(body => {
+    const view = body.ownerDocument.defaultView, { createObjectURL, revokeObjectURL } = view.URL
+    view.looks = new Set()
+    view.URL.createObjectURL = blob => { const url = createObjectURL.call(view.URL, blob); view.looks.add(url); return url }
+    view.URL.revokeObjectURL = url => { view.looks.delete(url); revokeObjectURL.call(view.URL, url) }
+  })
+  const kept = () => on(page).locator('body').evaluate(() => [...window.looks].length)
+  await button('.nb-review')
+  await bar.waitFor()
+  const first = await kept()
+  await bar.getByRole('button', { name: 'Hand in' }).click()
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000))
+  assert.equal(await kept(), first, 'the earlier pictures are still held')
+  await backToWork(page)
+  assert.equal(await kept(), 0, 'pictures are held after Back')
+
+  // What is in stays in, with its receipt, where it cannot be shown.
+  await on(page).locator('body').evaluate(() => { document.importNode = () => { throw new Error('made up') } })
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
+  await receipt.evaluate(node => { node.textContent = '' })
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => (await receipt.innerText()).trim() && !/…/.test(await receipt.innerText()), 20_000))
+  assert.match(await receipt.innerText(), /^Handed in .*See what you handed in/)
+  assert.equal(await page.locator('.nb-review-bar').count(), 0)
+})
+
 test('a finger or a Pencil writes in an answer, a resting hand adds nothing, and a finger brushing over ink leaves it where it is',
   { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
   const one = student()

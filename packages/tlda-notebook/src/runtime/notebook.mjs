@@ -122,7 +122,7 @@ export async function mountNotebook({
     status.value = endStatus.textContent = message
     retry.hidden = !failed
     for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
-  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive && review && !review.sent) void openReview(true) }, onPosted })
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive) inkArrived(text); if (receive && review && !review.sent) void openReview() }, onPosted })
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
@@ -146,6 +146,8 @@ export async function mountNotebook({
   let handInPressed = false
   const handInButtons = [], handInReceipts = [], reviewButtons = []
   let review = null
+  // Which look at the hand-in is the newest: one that took longer does not take its place.
+  let looks = 0
   let library = null
   let vimOn = readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
@@ -904,8 +906,11 @@ export async function mountNotebook({
       code: new Set(blocks.filter(({ kind }) => kind === 'cell').map(({ code }) => bare(code))) }
   }
 
-  /** Each answer as it reads, with the results of the code as it is now. */
-  async function readAnswers(source) {
+  /** The homework as it goes in, with the handwriting the class server does not have yet. */
+  const withLate = (source, late) => placeDrawings(source.replaceAll('\r\n', '\n'), new Map([...late].map(([id, made]) => [id, made && made.path])))
+
+  /** Each answer as it reads, with the results of the code as it is now. `undrawn` have strokes that are in no picture. */
+  async function readAnswers(source, undrawn = []) {
     const found = new Map()
     const given = asItCame(), ran = new Set()
     const unrun = new Set(), empty = new Set(), twice = new Set()
@@ -945,6 +950,7 @@ export async function mountNotebook({
       [empty, 'without an answer'],
       [unrun, 'not run'],
       [twice, 'with two versions'],
+      [new Set(undrawn), 'with handwriting left out'],
     ].filter(([ids]) => ids.size).map(([ids, words]) => ({ words, ids: [...ids] }))
     return { answers: found, look }
   }
@@ -957,7 +963,7 @@ export async function mountNotebook({
   }
   /** How far down the screen a question begins. */
   const topOf = id => {
-    const { question, entry } = questions.find(other => other.id === id)
+    const { question, entry } = questions.find(other => other.id === id) || { entry: { element: body } }
     return (question || entry.element).getBoundingClientRect().top - visiblePart().top
   }
 
@@ -969,7 +975,7 @@ export async function mountNotebook({
     return /\d+(?:\.\d+)*[a-z]?$/.exec(title)?.[0] || title || `question ${index + 1}`
   }
   /** The exercise the reader is at. */
-  const reading = () => { const { top } = visiblePart(); return (questions.find(({ entry }) => entry.element.getBoundingClientRect().bottom > top + 60) || questions.at(-1)).id }
+  const reading = () => { const { top } = visiblePart(); return (questions.find(({ entry }) => entry.element.getBoundingClientRect().bottom > top + 60) || questions.at(-1))?.id }
   /** Change something above what is being looked at, and leave that where it is. */
   function still(change) {
     if (!review) return change()
@@ -981,7 +987,7 @@ export async function mountNotebook({
   /** Show `view` in place of the answers as they are written, with the reader at the same exercise. */
   function showReview(view, look) {
     const here = reading(), top = topOf(here)
-    const old = review
+    const old = review?.urls || []
     if (!review) {
       close()
       library.close()
@@ -1020,12 +1026,13 @@ export async function mountNotebook({
     review.notes.replaceChildren(element('summary', own, look.map(({ words, ids }) => `${ids.length} ${words}`).join(' · ')),
       ...look.map(({ words, ids }) => element('p', own, `${ids.length} ${words}: `, ...ids.flatMap((id, at) => [...(at ? [', '] : []), element('a', { ...own, href: `#${id}`, onclick: go(id) }, numberOf(id))]))))
     review.urls = view.urls
-    old?.urls?.forEach(url => view.urls.includes(url) || URL.revokeObjectURL(url))
+    old.forEach(url => view.urls.includes(url) || URL.revokeObjectURL(url))
     scrollPage(topOf(here) - top)
   }
 
   function closeReview() {
     if (!review) return
+    looks++
     const { here, top, title, press, bar: reviewBar, urls } = review
     review = null
     handInButtons.splice(handInButtons.indexOf(press), 1)
@@ -1045,7 +1052,8 @@ export async function mountNotebook({
     }, true)
   }
 
-  async function openReview(again = false) {
+  async function openReview() {
+    const mine = ++looks
     for (const button of reviewButtons) button.disabled = true
     try {
       close()
@@ -1053,22 +1061,22 @@ export async function mountNotebook({
       let view, look, words = 'What you’ll hand in'
       try {
         await draft.settle()
-        const late = await lateDrawings(), { revision } = draft
-        const { answers: found, look: seen } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
+        const { late, failed } = await lateDrawings(), { revision } = draft
+        const { answers: found, look: seen } = await readAnswers(withLate(draft.document, late), failed)
         view = answersIn(await buildHandIn({ answers: found, own: await adapter.ownFiles(revision), late, answersOnly: true }), ids)
         look = seen
       } catch (error) {
         // Out of reach of the class server it is what this device has, and says where that is.
         console.warn(`The review is from this device: ${error.message}`)
-        const drawn = [...drawing.drawn?.() || []].filter(([, { path }]) => path)
-        const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map(drawn.map(([id, { path }]) => [id, path])))
-        const read = await readAnswers(source)
+        const made = [...drawing.drawn?.() || []], drawn = made.filter(([, { path }]) => path)
+        const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map([...[...drawing.changed].map(id => [id, null]), ...made.map(([id, { path }]) => [id, path])].filter(([, path]) => path !== undefined)))
+        const read = await readAnswers(source, made.filter(([, { error }]) => error).map(([id]) => id))
         look = read.look
         view = answersHere(read.answers, new Map(drawn.map(([, { path, svg }]) => [path, svg])))
         words = `What you’ll hand in. Saved on this ${onPhone() ? 'phone' : 'device'}.`
       }
-      // Somebody went back to work, or handed in, while this was read.
-      if (again && (!review || review.sent)) { view.urls.forEach(url => URL.revokeObjectURL(url)); return }
+      // Somebody went back to work, handed in, or looked again while this was read.
+      if (mine !== looks) { view.urls.forEach(url => URL.revokeObjectURL(url)); return }
       showReview(view, look)
       review.title.textContent = words
       review.press.textContent = 'Hand in'
@@ -1087,9 +1095,9 @@ export async function mountNotebook({
       close()
       say('Saving…')
       await draft.settle()
-      const late = await lateDrawings()
+      const { late, failed } = await lateDrawings()
       const { revision } = draft
-      const { answers: found, look } = await readAnswers(draft.document.replaceAll('\r\n', '\n'))
+      const { answers: found, look } = await readAnswers(withLate(draft.document, late), failed)
       say('Handing in…')
       // Refused if anything was typed since, here or on another device.
       const own = await adapter.ownFiles(revision)
@@ -1103,8 +1111,12 @@ export async function mountNotebook({
         sent = await adapter.handIn(built)
       }
       // What went in is there to see, in the same place.
-      showReview(answersIn(built, questions.map(({ id }) => id)), look)
+      looks++
+      // It is in, whether or not it can be shown.
+      try { showReview(answersIn(built, questions.map(({ id }) => id)), look) }
+      catch (error) { console.error('What was handed in could not be shown here.', error); closeReview() }
       still(() => showReceipt(receipts, sent))
+      if (!review) return
       const at = new Date(sent.submittedAt), today = at.toDateString() === new Date().toDateString()
       review.sent = true
       review.title.textContent = `Handed in ${at.toLocaleString([], { ...(today ? {} : { month: 'short', day: 'numeric' }), hour: 'numeric', minute: '2-digit' })}`
@@ -1504,6 +1516,8 @@ export async function mountNotebook({
   const drawing = {
     /** Set by the canvas: each answer's strokes as a picture, as they are now, and what to do when the page has moved about. */
     drawn: null,
+    /** And the answers whose strokes changed on this device, until the class server has them that way. */
+    changed: new Set(),
     onLayout: null,
     /** Set by the canvas too: take the ink and the pens away while what goes in is looked at, and bring them back. */
     review: null,
@@ -1604,18 +1618,31 @@ export async function mountNotebook({
   if (onCanvas && adapter.hasDrawing) document.documentElement.classList.add('nb-canvas')
   new ResizeObserver(() => drawing.onLayout?.()).observe(body)
 
+  /** Answers that `text`, from the class server, has with the strokes this device shows are no longer waited for. */
+  function inkArrived(text) {
+    if (!drawing.changed.size) return
+    const wanted = drawing.drawn(), held = placedDrawings(text)
+    for (const id of drawing.changed) if (!wanted.get(id)?.error && wanted.get(id)?.path === held.get(id)) drawing.changed.delete(id)
+  }
+
   /**
-   * Wait until the homework on the server has every stroke this page shows, and
-   * answer with the pictures it still lacks: those are handed in from here.
+   * Wait until the homework on the server has the strokes that were drawn and
+   * erased on this device, and answer with what it still lacks: `late` has the
+   * picture for each of those answers, or null where the last stroke is gone.
+   * What another device drew is the server's to know, which may be ahead of this
+   * canvas. `failed` are the answers whose strokes no picture could be made of.
    */
   async function lateDrawings() {
-    if (!drawing.drawn) return new Map()
+    // Another device may have saved since this page last asked.
+    await draft.refresh()
+    await draft.settle()
+    if (!drawing.drawn) return { late: new Map(), failed: [] }
     for (const end = Date.now() + 8000; ;) {
+      inkArrived(draft.document)
       const wanted = drawing.drawn()
-      const held = placedDrawings(draft.document)
-      const late = new Map([...wanted].filter(([id, { path }]) => path && held.get(id) !== path))
-      const gone = [...held].some(([id]) => !wanted.has(id))
-      if (!late.size && !gone || Date.now() > end) return late
+      const failed = [...wanted].filter(([, { error }]) => error).map(([id]) => id)
+      const late = new Map([...drawing.changed].filter(id => !failed.includes(id)).map(id => [id, wanted.get(id) || null]))
+      if (!late.size || Date.now() > end) return { late, failed }
       await new Promise(resolve => setTimeout(resolve, 250))
       await draft.refresh()
       await draft.settle()

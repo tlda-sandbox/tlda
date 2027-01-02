@@ -1345,7 +1345,7 @@ export class ClassroomStore {
   /** An answer's handwriting, which stays one item however often it changes. Returns it when this changed it. */
   putDraftLibraryDrawing(assignmentId, studentId, questionId, { id, data, pathForSeq }) {
     const known = this.listDraftLibrary(assignmentId, studentId, { questionId }).find(item => item.id === id)
-    if (known?.data === data) return null
+    if (known?.data === data && !known.removed) return null
     if (!known) return this.addDraftLibraryItem({ assignmentId, studentId, questionId, id, kind: 'photo', mimeType: 'image/svg+xml', data, pathForSeq, meta: { handwriting: true } })
     this.db.prepare(`UPDATE classroom_draft_library SET data=?, removed=0
       WHERE assignment_id=? AND student_id=? AND question_id=? AND id=?`).run(data, assignmentId, studentId, questionId, id)

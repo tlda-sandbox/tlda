@@ -1,4 +1,5 @@
-import { strToU8, unzipSync, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { placeDrawings, placedDrawings } from '../core/drawings.mjs'
 
 // What the page needs to run code or to be edited. A hand-in is only read.
 const NOT_HANDED_IN = 'script[data-api-base], script[src$="live-runtime.js"], script[src*="quarto-ojs"], link[href*="quarto-ojs"], script[type^="webr"], script[type="ojs-module-contents"], script[type^="exercise-"], .exercise-cell'
@@ -74,7 +75,8 @@ export function settle(answer) {
  * boxes, beside their document and their own files. `answers` holds each
  * question's rendered answer and `own` the ZIP of what the student wrote.
  * With `answersOnly` it is without what the page shows itself with, to look at
- * here. `late` has pictures of handwriting that did not reach that ZIP in time.
+ * here. `late` has handwriting that did not reach that ZIP in time, and that
+ * `answers` already show: question → its picture, or null where it was erased.
  */
 export async function buildHandIn({ answers, own, late = new Map(), answersOnly = false }) {
   const address = new URL(location.pathname, location.origin)
@@ -91,10 +93,6 @@ export async function buildHandIn({ answers, own, late = new Map(), answersOnly 
     if (!box) throw new Error(`The homework page has no box for ${question}. Reload it and try again.`)
     const body = box.querySelector('.callout-body') || box
     const filled = page.importNode(settle(answer), true)
-    if (late.has(question)) {
-      filled.querySelectorAll('img[src*="-drawing-"]').forEach(image => image.remove())
-      filled.append(Object.assign(page.createElement('img'), { src: late.get(question).path, alt: '' }))
-    }
     filled.className = 'tlda-hand-in'
     body.replaceChildren(filled)
     // A box posted folded away would hide the answer from whoever marks it.
@@ -108,7 +106,14 @@ export async function buildHandIn({ answers, own, late = new Map(), answersOnly 
   for (const [name, bytes] of Object.entries(unzipSync(own))) {
     if (!name.endsWith('/')) files[folder + name.slice(name.indexOf('/') + 1)] = bytes
   }
-  for (const { path, svg } of late.values()) files[folder + path] = strToU8(svg)
+  // Their document says the same as the page.
+  for (const name of late.size ? Object.keys(files).filter(name => name.endsWith('.qmd')) : []) {
+    const before = strFromU8(files[name]), after = placeDrawings(before, new Map([...late].map(([id, made]) => [id, made && made.path])))
+    if (after === before) continue
+    files[name] = strToU8(after)
+    for (const path of placedDrawings(before).values()) if (!after.includes(`(${path})`)) delete files[folder + path]
+  }
+  for (const made of late.values()) if (made) files[folder + made.path] = strToU8(made.svg)
   if (!answersOnly) Object.assign(files, await pageFiles(page, address, root, files))
   files[pagePath] = strToU8(`<!DOCTYPE html>\n${page.documentElement.outerHTML}`)
   return { pagePath, files, bytes: answersOnly ? null : zipSync(files) }

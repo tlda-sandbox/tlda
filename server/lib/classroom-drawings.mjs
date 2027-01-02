@@ -64,8 +64,9 @@ export async function bringDrawingsIn({ repoPath, qmdFile, assignmentId, student
   if (next === source) return
   const held = new Set(placedDrawings(next).values())
   const made = new Map(await Promise.all([...drawings].filter(([, { path }]) => held.has(path)).map(async ([question, { path, svg }]) => [question, { path, svg: await withFonts(svg) }])))
+  // One that did not change is left as it is there: the student may have taken it out.
   const replace = store ? keepInLibrary(store, { assignmentId, studentId, source: next,
-    pictures: new Map([...paths].flatMap(([question, path]) => path === null ? [[question, null]] : made.has(question) ? [[question, made.get(question).svg]] : [])) }) : []
+    pictures: new Map([...paths].flatMap(([question, path]) => path === null ? [[question, null]] : made.has(question) && placed.get(question) !== path ? [[question, made.get(question).svg]] : [])) }) : []
   await saveClassroomDraftSource(repoPath, qmdFile, {
     expectedRevision: current.revision, source: next,
     attachments: [...made.values()].map(({ path, svg }) => ({ path, bytes: Buffer.from(svg) })), replace,
