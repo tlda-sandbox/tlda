@@ -1,5 +1,6 @@
 // @ts-ignore — shared vanilla module
 import { hostedWorkerLine } from '../../shared/hosted-worker-line.mjs'
+import { webChatLine } from '../../shared/web-chat.mjs'
 import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
@@ -368,6 +369,7 @@ export function FleetAgentDirectoryRow({
   }
   const isNativeChild = isNativeFleetSubagent(row.agent)
   const worker = hostedWorkerLine(row.agent)
+  const webChat = webChatLine(row.agent)
   const isChildRow = isChild || isNativeChild
   const hasChildren = childCount > 0
   const stateLabel = expanded ? 'details' : hasChildren && !childrenFolded ? 'subtree' : 'collapsed'
@@ -470,13 +472,14 @@ export function FleetAgentDirectoryRow({
           {row.ago}
           {row.agoStarred && <span className="fleet-agents-seen-star" aria-hidden="true">*</span>}
         </span>
-        <span className="fleet-agents-col-task" title={worker ? [worker.state, worker.job].filter(Boolean).join(': ') : taskTitle}>
+        <span className="fleet-agents-col-task" title={worker ? [worker.state, worker.job].filter(Boolean).join(': ') : [webChat, taskTitle].filter(Boolean).join(': ')}>
           {worker ? <>
             <span className="fleet-agents-health">{worker.state} </span>
             {worker.link && <a href={worker.link} target="_blank" rel="noopener noreferrer" onPointerDown={e => e.stopPropagation()}>open </a>}
             <span>{worker.job}</span>
           </> : <>
-            {row.dimmed && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
+            {webChat && <span className="fleet-agents-health">{webChat} </span>}
+            {row.dimmed && !webChat && <span className="fleet-agents-health">{sleepingStatusName(row.agent)} </span>}
             {row.activityHealth && <span className="fleet-agents-health">{row.activityHealth}</span>}
             <span>{taskDesc ? taskDesc.substring(0, 50) : ''}</span>
           </>}

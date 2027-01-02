@@ -9,6 +9,7 @@ import { createHostedEvents } from './hosted-events.mjs'
 import { createEmailNoticeSender, sendByScript } from './hosted-email-notice.mjs'
 import { validateHostedEventsConfig } from '../../shared/hosted-events-config.mjs'
 import { validateServerConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
+import { webChatLine } from '../../shared/web-chat.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'tlda-hosted-email-notice-'))
 process.env.TLDA_CONFIG_DIR = root
@@ -312,4 +313,45 @@ test('mail acknowledged while it is being fetched again is not taken back', asyn
   go(); await again
   f.clock += 6 * MINUTE
   assert.equal((await f.mail(id, 'b')).status, 'sent')
+})
+
+test('an agent started from tlda: its row says where it is, from its first email to a stop', async t => {
+  const f = await setup(t)
+  assert.deepEqual(f.service.webChats(), ['gemini-web'])
+  const { agent_id: id } = await f.service.startWebChat({ model: 'gemini-web', name: 'reader', launchedBy: 'fleet:peer' })
+  const line = async () => webChatLine(await f.store.getAgent(id), f.clock)
+  const row = await f.store.getAgent(id)
+  assert.equal(row.friendly_name, 'reader'); assert.equal(row.metadata.model, 'gemini-web')
+  assert.equal(await line(), 'Your first message starts it'); assert.equal(f.emails.length, 0)
+  await f.mail(id)
+  assert.equal(f.emails[0].agent, 'reader')
+  assert.equal(await line(), 'Starting, takes about ten minutes')
+  f.clock += 11 * MINUTE
+  assert.match(await line(), /^Emailed at \d+:\d\d [AP]M, hasn't logged in\. Gemini may be asking you for permission$/)
+  f.clock += 2 * HOUR; await f.service.emailUnread()
+  assert.match(await line(), /^Emailed at \S+ [AP]M and \S+ [AP]M, hasn't logged in\./)
+  const { session_key: key } = await f.call('reattach', { agent: 'reader' })
+  assert.equal(await line(), null)
+  assert.ok((await f.store.getAgent(id)).metadata.web_chat.first_login_at)
+  const { messages, fetched_receipt } = await f.call('inbox', { session_key: key })
+  f.clock += 9 * MINUTE; assert.equal(await line(), null)
+  f.clock += 2 * MINUTE; assert.match(await line(), /^Nothing since .*isn't marked done\. Gemini may be asking/)
+  await f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids: messages.map(message => message.id) })
+  f.clock += HOUR; assert.equal(await line(), null)
+  await f.mail(id)
+  assert.match(await line(), /^Emailed at \S+ [AP]M$/)
+  f.clock += 11 * MINUTE; assert.match(await line(), /hasn't logged in since\./)
+})
+
+test('the day\'s emails used up shows on the row, and starting one needs a connector with an email', async t => {
+  const f = await setup(t, { chatLogin: { emailsPerDay: 1 } })
+  const a = await f.service.startWebChat({ model: 'gemini-web', name: 'a', launchedBy: 'fleet:peer' }), b = await f.service.startWebChat({ model: 'gemini-web', name: 'b', launchedBy: 'fleet:peer' })
+  await f.mail(a.agent_id)
+  assert.equal((await f.mail(b.agent_id)).status, 'daily-limit')
+  assert.match(webChatLine(await f.store.getAgent(b.agent_id), f.clock), /^All of today's emails are used\. The next can go at /)
+  const off = await setup(t, { chatLogin: { email: undefined } })
+  assert.deepEqual(off.service.webChats(), [])
+  await assert.rejects(off.service.startWebChat({ model: 'gemini-web', name: 'x' }), /^Error: refused: no connector here can start gemini-web/)
+  const full = await setup(t, { chatLogin: { maxAgents: 1 } })
+  await assert.rejects(full.service.startWebChat({ model: 'gemini-web', name: 'x' }), /refused: 1 of these chats/)
 })

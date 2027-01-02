@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
+import { ResilientWS, startWsRequest } from '../../shared/fleet-transport.mjs'
 import { createServer as createTlsServer } from 'node:tls'
 import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -138,7 +139,7 @@ test('a message to a web chat that email starts sends one email from the real se
       { recipientId: 'fleet:gemini-connector', hostedThreadId: 'gemini', tokenEnv: 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', chatLogin: { prefix: 'gemini', email: 'owner+tlda@example.com' }, ...plain },
     ] } }))
   writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: chat-email-test\n  values:\n    chat-email-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(resolve(repo))}\nterminalInputAllowed: false\n`)
-  const logPath = join(state, 'server.log')
+  const logPath = join(state, 'server.log'), readWrite = env.TLDA_TOKEN_RW
   let running
   const stop = async () => {
     running?.kill('SIGTERM')
@@ -172,6 +173,34 @@ test('a message to a web chat that email starts sends one email from the real se
     const { messages, fetched_receipt } = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'inbox', { session_key: back.session_key })
     assert.deepEqual(messages.map(message => message.text), ['the secret plan', 'and more'])
     await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'ack_inbox', { session_key: back.session_key, fetched_receipt, event_ids: messages.map(message => message.id) })
+    // Started from tlda, as the form and delegate do: the agent and its task are
+    // there first, one email names it, and the chat takes it over by that name.
+    const auth = { authorization: 'Bearer ' + readWrite }
+    assert.deepEqual((await (await fetch(`${base}/api/health`, { headers: auth })).json()).cloud.web, ['gemini-web'])
+    const offered = await (await fetch(`${base}/api/fleet/spawn-availability?machine=cloud&target=fresh-spawn-current`, { headers: auth })).json()
+    assert.deepEqual(offered.capabilities.harnesses.web.models, [{ alias: 'gemini-web', description: 'Gemini on the web' }])
+    const pending = new Map(); let serial = 0
+    const wire = await new Promise((done, fail) => {
+      const link = new ResilientWS({ url: () => base.replace('http:', 'ws:') + '/ws/fleet', label: 'web-chat-wire', connectAttemptTimeoutMs: 5000, headers: () => auth,
+        onOpen: () => done(link), onClose: reason => fail(new Error(reason)),
+        onMessage: message => { const request = pending.get(message.id); if (request) message.error ? request.reject(new Error(JSON.stringify(message.error))) : request.resolve(message.result) } })
+      link.connect()
+    })
+    t.after(() => wire.close())
+    const rpc = (type, body) => { const id = `web-${++serial}`; return startWsRequest({ pending, id, type, deadlineMs: 10000, send: () => wire.send({ ...body, id, type }) }) }
+    await rpc('register', { agent_id: 'fleet:person', name: 'person', human: true })
+    await rpc('login', { name: 'person' })
+    const launch = body => rpc('cloud-launch', { machine: 'cloud', model: 'gemini-web', operation_id: randomBytes(8).toString('hex'), ...body })
+    const made = await launch({ name: 'reader', delegate: { description: 'Read the proof', message: 'Read it closely.' } })
+    assert.equal(made.status, 'completed'); assert.equal(made.assigned_name, 'reader'); assert.ok(made.task_id)
+    await arrived(2)
+    assert.match(mails[1], /^Subject: \[tlda\] reader$/m)
+    assert.doesNotMatch(mails[1], /proof|closely/)
+    const reader = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'reattach', { agent: 'reader' })
+    assert.equal(reader.recipient_id, made.agent_id); assert.equal(reader.unread_count, 1)
+    assert.equal((await launch({ name: 'reader' })).assigned_name, 'reader-jr', 'a taken name rotates')
+    await arrived(2) // no job yet, so nothing to start it for
+    await assert.rejects(launch({ name: 'two words' }), /refused: a name here is one word/)
     assert.equal(readFileSync(logPath, 'utf8').includes(password), false)
     assert.equal(readFileSync(logPath, 'utf8').includes('owner+tlda'), false)
   } catch (error) {

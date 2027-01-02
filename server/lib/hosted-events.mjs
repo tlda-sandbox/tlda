@@ -7,6 +7,7 @@ import { callbackUrl, postWebhook, signingKey, webhookHeaders } from './hosted-e
 import { createHostedFleetReader, hostedFleetReadAllowed } from './hosted-fleet-reader.mjs'
 import { createHostedMessaging } from './hosted-messaging.mjs'
 import { createHostedEmailNotice, sendByScript } from './hosted-email-notice.mjs'
+import { WEB_CHAT_MODELS, isWebChatModel } from '../../shared/web-chat.mjs'
 import { createClaudeCloudDispatcher, newestUnreadEvent } from './claude-cloud-dispatch.mjs'
 import { withOutputOption, withToolOutput } from '../../mcp-server/lib/tool-output.mjs'
 import { leanBuildTool } from '../../shared/lean-build.mjs'
@@ -210,7 +211,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       const sessionKey = params.arguments?.session_key
       const chat = chatSession(login, sessionKey)
       if (chat && await allowed(chat)) {
-        emailNotice.atWork(chat.recipientId)
+        await chatCalled(chat)
         return { binding: chat, discoveryBindings: [chat], fingerprint: null }
       }
       // Recorded as a denial, but answered as a tool result (toolResultBody):
@@ -705,13 +706,47 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
 
   // The address of whoever owns the chats of this connector, when email starts them.
   // The limit is one for all the connector's chats.
-  const emailFor = binding => {
-    const { email: to, emailScriptFile: file, emailsPerDay } = (binding?.chatSession && bindings.get(binding.loginRecipientId)?.chatLogin) || {}
+  const loginEmail = entry => {
+    const { email: to, emailScriptFile: file, emailsPerDay } = entry?.chatLogin || {}
     if (!file && !(to && sendEmail)) return null
     // Every chat it ever had: retiring one does not unsend its emails.
-    return { to, file, emailsPerDay, agents: () => fleetStore.listHostedOwnerLabelRecipientIds(config.namespace, chatLoginOwner(bindings.get(binding.loginRecipientId))) }
+    return { to, file, emailsPerDay, agents: () => fleetStore.listHostedOwnerLabelRecipientIds(config.namespace, chatLoginOwner(entry)) }
   }
-  const emailNotice = createHostedEmailNotice({ fleetStore, send: route => route.file ? sendByScript({ ...route, get: fetchScript }) : sendEmail(route), readableUnread: binding => chatPolicy.countReadableUnread(binding), now, log })
+  const emailFor = binding => binding?.chatSession ? loginEmail(bindings.get(binding.loginRecipientId)) : null
+  // For its row. Written once a minute at most, and at once after an email.
+  const calledAt = new Map()
+  async function chatCalled(chat) {
+    const id = chat.recipientId
+    emailNotice.atWork(id)
+    if (!emailFor(chat) || now() - (calledAt.get(id) ?? -Infinity) < 60_000) return
+    calledAt.set(id, now())
+    await fleetStore.updateAgentMeta(id, { web_chat_called_at: new Date(now()).toISOString(), web_chat_emailed: null, web_chat_room_at: null })
+    await onClaim(id)
+  }
+  // The connector that can start a chat of this kind: one that has an email set.
+  const webChatLogin = model => config.bindings.map(entry => bindings.get(entry.recipientId))
+    .find(entry => entry.chatLogin && chatLoginPrefix(entry) === WEB_CHAT_MODELS[model].prefix && loginEmail(entry))
+  const webChats = () => Object.keys(WEB_CHAT_MODELS).filter(webChatLogin)
+  // tlda makes the agent before any chat exists, so its mail can wait for it. The
+  // email names it, and the chat takes it over with `reattach`. Nobody holds the
+  // first key.
+  async function startWebChat({ model, name, launchedBy }) {
+    const entry = isWebChatModel(model) && webChatLogin(model)
+    if (!entry) throw new Error(`refused: no connector here can start ${model}; it needs a chatLogin with email or emailScriptFile`)
+    // The name is in the email, and the chat has to copy it from there.
+    if (typeof name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(name)) throw new Error('refused: a name here is one word of letters, digits, - and _, starting with a letter or digit, at most 64 characters')
+    const selectorHash = digest(`chat_${randomBytes(32).toString('base64url')}`), owner = chatLoginOwner(entry)
+    const chat = chatBinding(entry, chatRecipientId(config.namespace, owner, selectorHash, chatLoginPrefix(entry)), selectorHash)
+    const maxAgents = entry.chatLogin.maxAgents ?? 50
+    const enrolled = await fleetStore.enrollHostedChat({ namespace: config.namespace, owner, selectorHash, recipientId: chat.recipientId, name, template: chatScope(entry), maxAgents })
+    if (enrolled.refused === 'capacity') throw new Error(`refused: ${enrolled.live} of these chats are living agents and the connector allows ${maxAgents}; retire one first`)
+    if (enrolled.refused) throw new Error(`refused: ${enrolled.message}`)
+    await fleetStore.updateAgentMeta(chat.recipientId, { model, launched_by: launchedBy, web_chat: { started_at: new Date(now()).toISOString() } })
+    bindings.set(chat.recipientId, chat)
+    return { agent_id: chat.recipientId, model }
+  }
+  const emailNotice = createHostedEmailNotice({ fleetStore, send: route => route.file ? sendByScript({ ...route, get: fetchScript }) : sendEmail(route), readableUnread: binding => chatPolicy.countReadableUnread(binding), now, log,
+    onSent: async (id, patch) => { calledAt.delete(id); await fleetStore.updateAgentMeta(id, patch); await onClaim(id) } })
   // Mail left unread, mail that came while a chat was at work, and mail from
   // before a restart. Asks the same question a new message does.
   async function emailUnread() {
@@ -823,8 +858,11 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     }
   }
   async function loggedIn(chat, sessionKey, resumed) {
-    emailNotice.atWork(chat.recipientId)
+    await chatCalled(chat)
     const agent = await fleetStore.getAgent(chat.recipientId)
+    // How long a start takes, for telling people.
+    const started = agent?.metadata?.web_chat
+    if (started && !started.first_login_at) await fleetStore.updateAgentMeta(chat.recipientId, { web_chat: { ...started, first_login_at: new Date(now()).toISOString() } })
     const value = { recipient_id: chat.recipientId, name: agent?.friendly_name ?? null, session_key: sessionKey, resumed,
       unread_count: await chatPolicy.countReadableUnread(chat) }
     return { content: [{ type: 'text', text: JSON.stringify(value) }], structuredContent: value, isError: false }
@@ -858,7 +896,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     request.params.name, request.params.arguments, request.context), { hosted: true })
   const toolResult = (binding, name, args, context) => outputHandler({ binding, context, params: { name, arguments: args } })
   const messageHostedTools = new Set(['inbox', 'ack_inbox', 'attachment', 'reply'])
-  return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud || emailFor(bindings.get(id)) ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep, emailUnread, startEmailSweep,
+  return { authenticate, authenticateOwner, resolveRequest, configured: id => bindings.has(id), hasRoute: async id => bindings.has(id) && (bindings.get(id).claudeCloud || emailFor(bindings.get(id)) ? await allowed(bindings.get(id)) : (await active(bindings.get(id))).length > 0), subscribe, unsubscribe, tool, toolResult, rehydrate, reproveExpiringCallbacks, startRenewalSweep, stopRenewalSweep, emailUnread, startEmailSweep, webChats, startWebChat,
     tools: binding => [...(binding.chatLogin ? CHAT_TOOLS : []), ...HOSTED_TOOLS.filter(tool => (tool.name !== 'reply' || !binding.fleetChat) && (chatPolicy.mode(binding) !== 'none' || !messageHostedTools.has(tool.name))), ...(binding.claudeCloud ? [TURN_TOOL] : []), ...(reportsWorkers(binding) && onWorkers ? [WORKERS_TOOL] : []), ...messaging.tools(binding), ...fleetReader.tools(binding), ...(documents?.tools(binding) || []), ...(leanProjects(binding).length ? [leanBuildTool] : [])]
       .filter(tool => !binding.paperAssistant || paperAssistantTools.has(tool.name))
       .map(tool => {

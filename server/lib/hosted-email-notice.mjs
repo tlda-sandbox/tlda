@@ -62,7 +62,7 @@ export async function sendByScript({ file, agent, get = fetch }) {
   if (reply.status !== 200 || text !== 'sent') throw new Error(`the owner's mail script did not confirm the email (HTTP ${reply.status})`)
 }
 
-export function createHostedEmailNotice({ fleetStore, send, readableUnread, now = Date.now, log = console }) {
+export function createHostedEmailNotice({ fleetStore, send, readableUnread, onSent = () => {}, now = Date.now, log = console }) {
   const sending = new Map(), seen = new Map()
   // One at a time, so that two agents cannot both take the day's last email.
   let turn = Promise.resolve()
@@ -82,6 +82,7 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
       // Marked as waiting, so that it is not forgotten once it is a day old.
       if (!mail.marked) await fleetStore.recordEmailNotice(id, { event_id: mail.newestUnreadId, sent: [], state: 'waiting' })
       const room = new Date(Date.parse(today[today.length - limit]) + RECENT_MS).toISOString()
+      if (row?.metadata?.web_chat_room_at !== room) await onSent(id, { web_chat_room_at: room })
       return { ok: false, status: 'daily-limit', reason: `all ${limit} emails for this day are used; the next one can go at ${room}` }
     }
     const agent = row?.friendly_name || id
@@ -96,6 +97,7 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
       return { ok: false, status: 'failed', reason: `the email was not sent: ${error?.message || error}` }
     }
     await fleetStore.recordEmailNotice(id, { ...notice, state: 'sent' })
+    await onSent(id, { web_chat_emailed: [...(row?.metadata?.web_chat_emailed || []), at].slice(-2), web_chat_room_at: null })
     return { ok: true, status: 'sent' }
   }
   async function writing(id, ids) {

@@ -1,4 +1,5 @@
 import { CLOUD_MACHINE } from './mint-input.ts'
+import { isWebChatModel } from '../../shared/web-chat.mjs'
 
 export type MintOutcome = {
   status: 'spawning' | 'completed' | 'error' | 'unconfirmed'
@@ -40,8 +41,8 @@ export function confirmedMintAgent(outcome: MintOutcome, agents: any[]): any | u
 
 // What became of a cloud launch, said in the panel itself: the panel's filter
 // can hide the new agent, and a hidden one can't confirm it.
-export function cloudReceipt(row: MintOutcome & { machine?: string; name?: string }, visibleAgents: any[]): string | null {
+export function cloudReceipt(row: MintOutcome & { machine?: string; name?: string; model?: string }, visibleAgents: any[]): string | null {
   if (row.machine !== CLOUD_MACHINE || confirmedMintAgent(row, visibleAgents)) return null
-  const status = row.errorMessage || (row.status === 'completed' ? 'Started' : row.status === 'spawning' ? 'Starting in the cloud' : 'Launch not confirmed')
+  const status = row.errorMessage || (row.status === 'completed' ? (isWebChatModel(row.model) ? 'Ready. Your first message starts it' : 'Started') : row.status === 'spawning' ? 'Starting in the cloud' : 'Launch not confirmed')
   return `${row.assignedName || row.name} · ${status}`
 }

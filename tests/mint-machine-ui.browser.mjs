@@ -23,7 +23,7 @@ import { chromium } from 'playwright'
 import { TLSocketRoom } from '@tldraw/sync-core'
 import { syncSchema } from '../server/lib/sync-rooms.mjs'
 
-async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'], cloud = null, claude = null }) {
+async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper'], cloud = null, claude = null, launchReply }) {
   const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH })
   const page = await browser.newPage({ viewport: { width: 1280, height: 880 } })
   const room = new TLSocketRoom({ schema: syncSchema })
@@ -67,6 +67,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper']
           register: { agent: actor },
           'prefs-get-all': {},
           'agents-page': { agents: [], totals: { awake: 0, total: 0 } },
+          'cloud-launch': launchReply,
         }
         ws.send(JSON.stringify({ id: msg.id, result: replies[msg.type] || {} }))
       })
@@ -88,7 +89,7 @@ async function openMintPanel(t, { machines, defaultDaemonKey, active = ['paper']
       if (!resolvedKey) return route.fulfill(noMachine)
       if (resolvedKey === 'cloud') return route.fulfill({ json: { ok: true, machine_id: 'cloud', daemon_key: 'cloud', capabilities: {
         default: { alias: cloud.defaultModel }, harnesses: { claude: { kind: 'claude', available: true, models: cloud.models.map(alias => ({ alias })) },
-        agy: cloud.gemini } } } })
+        agy: cloud.gemini, ...(cloud.web ? { web: { kind: 'web', available: true, models: cloud.web } } : {}) } } } })
       return route.fulfill({
         json: {
           ok: true,
@@ -391,4 +392,24 @@ test('with every account out, an agent with no seat picked still starts, and the
   await mint.click()
   await page.waitForTimeout(300)
   assert.deepEqual(launches.map(launch => [launch.model, launch.claudeCenter]), [['opus', undefined]])
+})
+
+test('a Gemini chat on the web is one more model of the cloud, and says it waits for a message', async t => {
+  const cloud = { machine: 'claude-cloud-a', models: ['opus'], defaultModel: 'opus', web: [{ alias: 'gemini-web', description: 'Gemini on the web' }] }
+  const { page, panel, launches } = await openMintPanel(t, { machines: ['mini:testing'], defaultDaemonKey: 'mini:testing', cloud,
+    launchReply: { ok: true, status: 'completed', agent_id: 'fleet:gemini-1', assigned_name: 'reader-jr', model: 'gemini-web', machine: 'cloud' } })
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  const field = panel.locator('.fleet-agents-spawn-search')
+  await field.fill('machine:cloud no-project reader ')
+  const choice = panel.locator('.fleet-agents-mint-choice', { hasText: /^Gemini on the web$/ })
+  await choice.waitFor({ state: 'visible' })
+  if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-web.png` })
+  await choice.click()
+  assert.match(await field.inputValue(), /gemini-web/)
+  const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
+  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await mint.click()
+  await panel.getByText('reader-jr · Ready. Your first message starts it').waitFor({ state: 'visible' })
+  const { machine, name, model } = launches[0]
+  assert.deepEqual({ machine, name, model }, { machine: 'cloud', name: 'reader', model: 'gemini-web' })
 })

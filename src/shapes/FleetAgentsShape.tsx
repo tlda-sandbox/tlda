@@ -1562,6 +1562,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       onMouseDown={(e) => { e.preventDefault(); acceptCandidate(candidate) }}
                     >{(() => {
                       if (segPos === 1 && missingProjects.has(candidate)) return <>{candidate}<span className="fleet-agents-mint-seat"> · clone</span></>
+                      if (segPos === 3 && modelByAlias.get(candidate)?.kind === 'web') return modelByAlias.get(candidate)!.description
                       if (segPos !== 4) return candidate
                       const label = mintCandidateDisplayLabel(candidate, activeOptionPrefix, mintOptions)
                       return label.isUnfoldedValue

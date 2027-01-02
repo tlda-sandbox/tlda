@@ -262,6 +262,25 @@ tlda." It never carries the message, its sender or a key. The task it starts cal
 The mail server's acceptance does not prove that a task started. That is known only
 when the chat logs in.
 
+#### Starting one from tlda
+
+A connector with `prefix: gemini` and an email set is offered as one more model of
+the machine `cloud`: "Gemini on the web" in the start form, `gemini-web` in
+`delegate({ mint: { machine: "cloud", model: "gemini-web", name }, ... })`. tlda makes
+the agent at once, with its name, inbox and task, and the task sends the email. The
+name is one word, and a taken one gets a variant. An agent started without a task
+gets its first email with its first message.
+
+The agent's row says what the server can see: that it was emailed and when, that it
+has not logged in, that the day's emails are used up, or that it took its mail and
+then made no call for ten minutes without acknowledging it. The times are
+kept on the agent (`web_chat_emailed`, `web_chat_called_at`).
+
+**A tool added for these chats can stop every run.** Gemini asks its owner to allow
+each tool the first time, also in a run that an email started, and nobody is there to
+answer. tlda cannot see the question. So tell the owner the names first, and have them
+set each one to "Always allow" before a job needs it.
+
 ### Public front door
 
 For the owner's own claude.ai chats, put [the door](claude-door.md) in front of
