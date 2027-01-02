@@ -13,6 +13,7 @@ import {
 } from '../server/lib/permission-grants.mjs'
 import {
   validateDaemonConfigTopLevel,
+  withoutUnknownDaemonSettings,
   validateDaemonPeerGrants,
   validateProjectDaemonOverrideTopLevel,
 } from '../shared/daemon-config-schema.mjs'
@@ -1113,6 +1114,12 @@ export class PermissionLedger {
 
 export function readDaemonConfig(file = defaultDaemonConfigPath()) {
   return validateDaemonConfig(readYamlFile(file, 'daemon config'))
+}
+
+// For programs that outlive the release they came with, such as an agent's
+// tools: a setting added since is said once and left out.
+export function readDaemonConfigLeniently(file = defaultDaemonConfigPath()) {
+  return validateDaemonConfig(withoutUnknownDaemonSettings(readYamlFile(file, 'daemon config')))
 }
 
 // Git-style project override: walk up from the agent's cwd for a `.tlda-daemon.yaml`.

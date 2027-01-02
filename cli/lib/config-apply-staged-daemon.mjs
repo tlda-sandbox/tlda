@@ -4,7 +4,7 @@ import { closeSync, constants, fstatSync, openSync, readFileSync } from 'node:fs
 import { isDeepStrictEqual } from 'node:util'
 import { parseDocument } from 'yaml'
 import { validateDaemonConfig } from '../../agent-launch/permission-ledger.mjs'
-import { resolveStrictEnvironmentAuthority } from '../../shared/daemon-config-schema.mjs'
+import { resolveStrictEnvironmentAuthority, validateDaemonConfigTopLevel } from '../../shared/daemon-config-schema.mjs'
 import { plistValue } from './config-apply-verification.mjs'
 
 export function readStagedDaemonFile(file) {
@@ -57,6 +57,8 @@ export function planStagedDaemon({ daemonFile, plistFile, current, installed, st
   const before = declaration(current.bytes)
   const after = declaration(staged.bytes)
   const config = before.config, candidate = after.config
+  // What is written must be known to the daemon that will read it.
+  validateDaemonConfigTopLevel(candidate)
   const active = resolveStrictEnvironmentAuthority(config, envName).raw
   const next = resolveStrictEnvironmentAuthority(candidate, envName).raw
   if (active.fleetDaemon === false) throw new Error('Selected environment has no daemon job')

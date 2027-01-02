@@ -3,11 +3,12 @@
 // free of personal identities or private hosts.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { parse as parseYaml } from 'yaml'
+import { readDaemonConfig, readDaemonConfigLeniently } from '../agent-launch/permission-ledger.mjs'
 
 import {
   resolveStrictEnvironmentAuthority,
@@ -101,4 +102,17 @@ test('tlda config init output passes daemon + server schema and getStatusScanMs'
   assert.equal(summary.scanMs, 3000)
   assert.equal(summary.buildMaxConcurrency, 2)
   assert.equal(summary.brokerUrl, 'nats://127.0.0.1:14322')
+})
+
+test('a setting this release does not know stops the daemon, but not the programs that only look up their server', () => {
+  const environments = { default: 'local', values: { local: { database: 'http://127.0.0.1:1', store: 'http://127.0.0.1:1', licenseKey: '' } } }
+  const root = { environments, addedByALaterRelease: true }
+  assert.throws(() => validateDaemonConfigTopLevel(root), /unknown key\(s\): addedByALaterRelease/)
+  assert.equal(resolveStrictEnvironmentAuthority(root, 'local').name, 'local')
+  const file = join(mkdtempSync(join(tmpdir(), 'later-setting-')), 'daemon.yaml')
+  writeFileSync(file, JSON.stringify(root))
+  assert.throws(() => readDaemonConfig(file), /addedByALaterRelease/)
+  assert.deepEqual(readDaemonConfigLeniently(file), { environments })
+  rmSync(dirname(file), { recursive: true })
+  assert.throws(() => resolveStrictEnvironmentAuthority({ ...root, terminalInputAllowed: 'yes' }, 'local'), /terminalInputAllowed/)
 })
