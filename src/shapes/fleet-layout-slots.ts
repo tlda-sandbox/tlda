@@ -34,17 +34,20 @@ export function storeLayout(editor: Editor, slot: number, clear = false) {
 
 // Only the rectangles and panel kinds come from preferences. Reuse mounted
 // panels so filters, drafts, open files and editor selections stay live.
-export function arrangePanels(editor: Editor, view: HudPlacement, panels: SlotPanel[]) {
+// With `own`, only those panels are the caller's to move or close; any other is
+// left as it is, and used only when it already shows the chat asked for.
+export function arrangePanels(editor: Editor, view: HudPlacement, panels: SlotPanel[], own?: ReadonlySet<string>): string[] {
   const userId = getHumanId(), deviceId = getDeviceId()
-  if (!userId || !deviceId || !panels.length) return
+  if (!userId || !deviceId) return []
   const unused = hudPanels(editor, view.origins)
+  const mine = (p: { shape: { id: string } }) => !own || own.has(p.shape.id)
   const updates: TLShapePartial[] = [], creates: TLShapePartial[] = []
   for (const panel of panels) {
     const { type, side, w, h, filter, trafficMode } = panel
     const position = panelPosition(view, { ...panel, x: view.edges[side] + panel.x }, side)
     const addressed = filter && chatWithFilter(unused.map(p => p.shape), filter)
     const existing = addressed ? unused.findIndex(p => p.shape === addressed)
-      : unused.findIndex(p => p.shape.type as string === type)
+      : unused.findIndex(p => mine(p) && p.shape.type as string === type)
     if (existing >= 0) {
       const { shape } = unused.splice(existing, 1)[0]
       updates.push({ id: shape.id, type: shape.type, ...position, meta: { ...shape.meta, ...position.meta }, props: { w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } } as TLShapePartial)
@@ -56,11 +59,12 @@ export function arrangePanels(editor: Editor, view: HudPlacement, panels: SlotPa
   editor.markHistoryStoppingPoint()
   rememberHudPlacement(editor, view)
   editor.run(() => {
-    forceDeleteShapes(editor, unused.map(p => p.shape.id))
+    forceDeleteShapes(editor, unused.filter(mine).map(p => p.shape.id))
     editor.updateShapes(updates)
     editor.createShapes(creates)
   })
   writePermanentGuides(userId, deviceId, [])
+  return [...updates, ...creates].map(shape => shape.id as string)
 }
 
 export function recallLayout(editor: Editor, slot: number) {
