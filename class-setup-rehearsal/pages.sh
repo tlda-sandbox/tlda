@@ -26,16 +26,19 @@ serving() {
   done <<END
 $list
 END
+  # A full page with no success is not "none": an older one may be serving.
+  [ "$(printf '%s\n' "$list" | grep -c .)" -lt 5 ] || return 1
 }
 field() { "$NODE" -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s);'"$1"'})'; }
 
 rm -rf "$dir/incoming" "$dir/incoming.tar.gz"; mkdir "$dir/incoming"
-if [ -f "$DROP/pages.tar.gz" ] && [ -f "$DROP/pages.sig" ]; then
+if [ -f "$DROP/pages.tar.gz" ] || [ -f "$DROP/pages.sig" ]; then
+  [ -f "$DROP/pages.tar.gz" ] && [ -f "$DROP/pages.sig" ] || fail "half a hand copy is in the drop folder (pages.tar.gz and pages.sig go together)"
   # A signed copy in the drop folder stands in for the public site, for trials. Remove it to go back.
   cp "$DROP/pages.tar.gz" "$dir/incoming.tar.gz"
   openssl dgst -sha256 -verify "$(dirname "$0")/release.pub" -signature "$DROP/pages.sig" "$dir/incoming.tar.gz" >/dev/null 2>&1 || fail "the signature on the hand copy does not match"
   name=hand-$(shasum -a 256 "$dir/incoming.tar.gz" | cut -c1-12); strip=0
-  [ "$have" = "$name" ] && { status "ok: hand copy $name"; exit 0; }
+  [ "$have" = "$name" ] && { rm -f "$dir/incoming.tar.gz"; status "ok: hand copy $name"; exit 0; }
 else
   # The class is moving to a new site: use it from the first time it has a successful deployment, and never go back.
   repo=$PAGES_REPO; name=
