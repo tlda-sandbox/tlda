@@ -1,0 +1,21 @@
+.docview-version {
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  background: var(--tlda-canvas-background);
+  touch-action: pan-y;
+}
+.docview-version-page { position: relative; }
+.docview-version-page > .svg-page-content { height: 100%; pointer-events: none; }
+.docview-version-problem { position: absolute; inset: 32px 16px auto; }
+/* Which version a page is, in the page's own empty top margin. */
+.paper-version-title {
+  position: absolute;
+  top: max(1.6em, 30px);
+  width: 100%;
+  text-align: center;
+  font-family: system-ui, sans-serif;
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text-bright);
+  pointer-events: none;
+}

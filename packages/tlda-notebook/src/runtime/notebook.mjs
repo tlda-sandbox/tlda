@@ -132,7 +132,7 @@ export async function mountNotebook({
   const renderer = createRenderer({
     body, html: !lockedByDefault, katex: window.katex || null,
     macros: () => window.__tldaKatexMacros || {},
-    resolveImage: path => /-drawing-new\.svg$/.test(path) ? NO_PICTURE_YET : library?.find(path)?.url || null,
+    resolveImage: path => /-drawing-new\.svg$/.test(path) ? NO_PICTURE_YET : library?.find(path)?.url || adapter.pictureUrl?.(path) || null,
   })
 
   // ---- Pieces: each block of the source and what stands for it on the page.
@@ -149,7 +149,7 @@ export async function mountNotebook({
   // Which look at the hand-in is the newest: one that took longer does not take its place.
   let looks = 0
   let library = null
-  let vimOn = readFlag(VIM_KEY)
+  let vimOn = adapter.name !== 'note' && readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
   let editorModule = null
   const vimButtons = []
@@ -225,6 +225,13 @@ export async function mountNotebook({
     }
   }
 
+  /** In a note, what comes after the end of a fold is after the fold, and not in it. */
+  function past(block, before) {
+    const ended = adapter.name === 'note' && before && /^\s*<\/([a-z]+)>\s*$/i.exec(block.raw || '')?.[1]
+    const fold = ended && before.closest(ended)
+    return fold && body.contains(fold) && fold !== body ? fold : before
+  }
+
   const container = block => containers.get(block)
   const nodeOf = block => container(block)?.element || pieces.get(block)?.element || null
 
@@ -241,7 +248,7 @@ export async function mountNotebook({
         const piece = (home !== body && containerOpen(home)) ? makePiece(block) : makeHidden(block)
         place(piece.element, before, home)
       }
-      before = nodeOf(block) || before
+      before = past(block, nodeOf(block) || before)
     }
   }
   const containerOpen = home => [...containers.values()].some(entry => entry.body === home && entry.answer)
@@ -275,7 +282,7 @@ export async function mountNotebook({
         }
         place(piece.element, before, home)
       }
-      before = nodeOf(block) || before
+      before = past(block, nodeOf(block) || before)
     }
     const forget = block => {
       pieces.delete(block)
@@ -511,7 +518,7 @@ export async function mountNotebook({
   if (!lockedByDefault) tools.append(iconButton('playAll', 'Run all chunks', () => void runMany(cells())), hiddenButton)
   tools.append(undoButton)
   // Without a keyboard Vim has no use, unless it is on and has to be turned off.
-  if (!onPhone() || vimOn) tools.append(vimButton())
+  if (adapter.name !== 'note' && (!onPhone() || vimOn)) tools.append(vimButton())
   if (download.items.childNodes.length) tools.append(download.root)
   if (adapter.repository !== undefined) {
     const get = () => void adapter.downloadZip(currentText()).catch(error => notices.error(`Download failed. ${error.message}`))
@@ -612,6 +619,7 @@ export async function mountNotebook({
     noteFiles,
     getSharedImage: () => metadata.sharedImage,
     standalone: adapter.name === 'local-standalone',
+    unreachable: adapter.name === 'note' ? 'R didn’t load. Running code needs a connection.' : '',
     getResources: resources,
     getSavedDataState: () => ({ files: Object.values(metadata.savedOutputs || {}).flatMap(saved => saved.dataFiles || []), provenance: {} }),
     onInstall(names) {
@@ -1227,7 +1235,8 @@ export async function mountNotebook({
     })
     foot.before(active.editor.view.dom)
     // The line takes the place of the space that was under the piece.
-    holder.style.marginBottom = `${Math.max(0, parseFloat(getComputedStyle(holder).marginBottom) - foot.offsetHeight)}px`
+    // Unless it lies over what is below, and takes no room.
+    if (getComputedStyle(foot).position !== 'absolute') holder.style.marginBottom = `${Math.max(0, parseFloat(getComputedStyle(holder).marginBottom) - foot.offsetHeight)}px`
     active.editor.focus()
   }
 
@@ -1457,6 +1466,13 @@ export async function mountNotebook({
     if (added) last = pieces.get(added)
   }
 
+  /** Another picture in place of `path`, everywhere it is shown: one step to undo. */
+  function replaceMarkdown(path, next) {
+    close()
+    const text = adapter.inPlace(currentText(), path, next)
+    return text !== currentText() && apply(text)
+  }
+
   // A photo goes in after what was being written, as a picture and a step of its own to undo.
   function addToAnswer(scope, text, name) {
     const there = Boolean(active || (last && pieces.get(last.block) === last)) && insertScope() === scope
@@ -1654,7 +1670,7 @@ export async function mountNotebook({
 
   library = createLibrary({
     adapter, host, renderer, notices, pdfjsBase, camera: phone || coarse,
-    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown, addToAnswer,
+    getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown, replaceMarkdown, addToAnswer,
     onChange: redrawImages,
     onOpen(open) {
       body.querySelector('.nb-insert-here')?.classList.remove('nb-insert-here')
@@ -1752,7 +1768,9 @@ export async function mountNotebook({
     if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     if (!download.root.contains(target)) download.root.open = false
     if (target.closest('.nb-empty')) { openEmpty(target.closest('.nb-empty')); return }
-    if (target.closest(CONTROLS)) return
+    // Beside a chunk's controls is the gap above it.
+    const beside = target.matches('.nb-cell-bar')
+    if (target.closest(CONTROLS) && !beside) return
     const photo = target.closest('.nb-image > img')
     if (selecting || !getSelection().isCollapsed) return
     if (press && event.detail && Math.hypot(event.screenX - press.x, event.screenY - press.y) > 6) return
@@ -1764,7 +1782,7 @@ export async function mountNotebook({
     if (blank) { openEmpty(blank); return }
     let node = target
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
-    const piece = node && node !== body ? pieceOf.get(node) : null
+    const piece = node && node !== body && !beside ? pieceOf.get(node) : null
     if (piece && isInk(piece.block)) {
       close()
       const above = siblings(piece)[0]
@@ -1780,6 +1798,8 @@ export async function mountNotebook({
     const wasOpen = Boolean(active)
     close()
     body.querySelector('.nb-current')?.classList.remove('nb-current')
+    // The homework's own code cannot be changed, but it can be run.
+    if (piece?.cell) { piece.element.classList.add('nb-current'); return }
     if (!wasOpen && body.contains(target)) writeInGap(event)
   })
   document.addEventListener('keydown', event => {
@@ -1953,7 +1973,9 @@ export async function mountNotebook({
   })
   if (host !== document.body) window.addEventListener('pagehide', () => { library.destroy(); notices.destroy() }, { once: true })
 
-  return { adapter, engine, doc, pieces, items, close, undo, redo, library, drawing, get active() { return active }, currentText }
+  return { adapter, engine, doc, pieces, items, close, undo, redo, library, drawing, bar, tools, get active() { return active }, currentText,
+    /** Another text for the whole document, which Undo takes back. */
+    replace(text) { close(); apply(text) } }
 }
 
 const between = (low, value, high) => Math.max(low, Math.min(high, value))

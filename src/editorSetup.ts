@@ -449,6 +449,9 @@ async function fetchPage(
   const url = getPageUrl(index) || `${pageBasePath}page-${pageNum}.svg`
   const svgText = await fetchCachedSvgPage(url, buildHash, { cold: true, buildReadyAt })
   if (svgText === null || !isCurrent()) return null
+  // A history copy can have gone on to another version meanwhile, which then
+  // brought its own page.
+  if ((getPageUrl(index) ?? url) !== url) return null
   const svgDoc = processPage(page, svgText, buildHash)
   return { page, svgDoc, svgText }
 }

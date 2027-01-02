@@ -22,7 +22,7 @@ import {
 } from '../wm/annotation-viewer-surface'
 import { HTML_PAGE_FORMATS } from '../../shared/document-formats.mjs'
 import { htmlIframeElements } from '../htmlIframeRegistry'
-import { getHistoryPaper, subscribeHistoryClock } from '../historyClock'
+import { getHistoryPaper, historyVersionDrawn, subscribeHistoryClock } from '../historyClock'
 import { htmlPageReloadUrl, withoutReloadToken } from '../html-page-navigation-helpers'
 
 type ProjectPartMarkdownShape = TLShape & {
@@ -203,7 +203,7 @@ export function useYjsSignals({
     // best-effort at fire handling and may postdate the firing advance when
     // builds land back to back.
     const telemetry = readReloadTriggerTelemetry(editor, firedHash)
-    reloadPages(editor, document, null, telemetry,
+    return reloadPages(editor, document, null, telemetry,
     () => isLatest() && !previewPausedRef.current, (shapeId, url, sourceUrl) => {
       setHeldPreviewUrls(null)
       requestHtmlReload(shapeId, url, sourceUrl)
@@ -276,6 +276,7 @@ export function useYjsSignals({
     }
     let active = true
     let shown = version()
+    historyVersionDrawn(shown)
     const stop = subscribeHistoryClock(() => {
       const next = version()
       if (!next || next === shown) return
@@ -287,7 +288,9 @@ export function useYjsSignals({
         const svg = page.textData ? undefined : getSvgText(page.shapeId)
         if (svg) page.textData = await extractTextFromSvgAsync(new DOMParser().parseFromString(svg, 'image/svg+xml'))
       })).then(() => {
-        if (active && shown === next) runFullDocumentReload(editor, document, next, () => active)
+        if (active && shown === next) return runFullDocumentReload(editor, document, next, () => active)
+      }).then(() => {
+        if (active && shown === next) historyVersionDrawn(next)
       })
     })
     return () => { active = false; stop() }

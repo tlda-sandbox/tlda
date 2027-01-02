@@ -6,7 +6,8 @@ if (!globalThis.requestAnimationFrame) {
     setTimeout(() => fn(0), 0) as unknown as number
   globalThis.cancelAnimationFrame = (id: number) => clearTimeout(id)
 }
-const nextFrame = () => new Promise(resolve => setTimeout(resolve, 5))
+// tldraw holds a change for up to two frames before it tells its listeners.
+const nextFrame = () => new Promise(resolve => setTimeout(resolve, 50))
 
 const handlesBefore = new Set(process._getActiveHandles())
 const { createTLStore, defaultShapeUtils, PageRecordType, ZERO_INDEX_KEY } = await import('tldraw')

@@ -10,7 +10,7 @@ TLDA=5176 FRONT=5199 HOSTIP=$(ipconfig getifaddr en0) SERVER=100.100.0.2 OTHER=1
 EDGE=198.41.192.167
 chmod 755 "$T"
 # Says where it is stuck, and ends, if it takes far too long.
-(sleep 540; echo 'not ok - still running after 9 minutes:'; ps -axo pid,ppid,etime,command | tail -40 | cut -c1-200; sudo tail -5 $R/log/*.log; kill -KILL $$) & watchdog=$!
+(sleep 720; echo 'not ok - still running after 12 minutes:'; ps -axo pid,ppid,etime,command | tail -40 | cut -c1-200; sudo tail -5 $R/log/*.log; kill -KILL $$) & watchdog=$!
 no() { echo "not ok - $1"; fails=$((fails + 1)); }
 check() { local want=$1 name=$2 got; shift 2; "$@" > "$T/said" 2>&1; got=$(cat "$T/said"); if [[ "$got" == $want ]]; then echo "ok - $name"; else no "$name"; echo "    wanted: $want"; echo "    got: ${got:0:600}"; fi; }
 within() { perl -e 'alarm shift; exec @ARGV' "$@"; }
@@ -126,7 +126,7 @@ echo '# 1. what an agent running as the everyday user can do'
 for file in etc/upstream_token etc/tunnel.json data/door.db log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; check '??*' "control: $file is there, with the password" sudo head -c 16 $R/$file; done
 for file in app/claude-door/door.mjs app/claude-door/office/part.sh app/claude-door/office/door.sb app/bin/node app/bin/cloudflared etc/door.env etc/tunnel.yml door; do if [ -w $R/$file ] || [ -w "$(dirname $R/$file)" ]; then no "can change $file"; else echo "ok - cannot change $file"; fi; done
 if [ -w /Library/LaunchDaemons/com.tlda.claude-door.door.plist ] || [ -w /Library/LaunchDaemons ]; then no 'can change its service'; else echo 'ok - cannot change its service'; fi
-for command in add-passkey connect gemini cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
+for command in add-passkey confirm-passkey connect gemini cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
 launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
 if kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null; then no 'can kill the door'; else echo 'ok - cannot kill the door'; fi
 private() { curl -q -s --max-time 5 "$@" http://127.0.0.1:8452/save-passkey; }
@@ -219,6 +219,7 @@ check '' 'nothing of it runs' pgrep -U _claudedoor,_claudetunnel
 check '*FRONT_DOOR_ADDRESS*' 'and start refuses' sudo $R/door start
 sudo mv $R/etc/kept $R/etc/door.env; check 'Open.*' 'with the file right again it opens' sudo env OUTSIDE_TRIES=1 $R/door start
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
+check '*not what a saved passkey shows*' 'a passkey nobody saved is not confirmed' sh -c "echo AAAA-AAAA | sudo $R/door confirm-passkey"
 check 'Press Connect*' 'connect' sudo $R/door connect
 check '*Closed.*Ended 0 sign-in*' 'cut' sudo $R/door cut
 check shut 'nothing listens after a cut' plain 127.0.0.1 8453
@@ -283,8 +284,29 @@ for file in etc/upstream_token_gemini etc/gemini_client_secret etc/gemini_redire
   check '*Permission denied*' "tunnel cannot read $file" sudo -u _claudetunnel cat $R/$file
 done
 check '*Sign-ins in force: 1 (Claude: 1, Gemini: 0)*Mac, saved*' 'status shows both Claude and Gemini counts' sudo $R/door status
+# Add Muse, whose return address is part of the program.
+MNAME=muse.example.org
+rm -rf "$T/prepared-muse"; cp -R "$T/prepared-gemini" "$T/prepared-muse"
+echo "MUSE_NAME=$MNAME" >> "$T/prepared-muse/door.env"
+cp "$T/prepared-muse/upstream_token_gemini" "$T/prepared-muse/upstream_token_muse"
+check '*upstream_token_muse must differ from upstream_token_gemini*' 'install refuses a token that two apps share' sudo $SRC/claude-door/office/install.sh "$T/prepared-muse"
+openssl rand -hex 32 | tr -d '\n' > "$T/prepared-muse/upstream_token_muse"
+shown=$(cd $R/app/claude-door && $N --input-type=module -e "import { checkOf } from '$R/app/claude-door/store.mjs'; console.log(checkOf({ credentialId: 'cred-upgrade-1' }))" 2>/dev/null)
+check '*for approving only*' 'a passkey from before can only approve' sudo $R/door status
+check '*The passkey from Mac*is in use*' 'and is confirmed once, by what it shows' sh -c "echo $shown | sudo $R/door confirm-passkey"
+check '*Muse address:*'"$MNAME"'*' 'install prepared folder with Muse' sudo $SRC/claude-door/office/install.sh "$T/prepared-muse"
+check '*Open.*proxied CNAME '"$MNAME"' -> *' 'start with Muse' sudo env OUTSIDE_TRIES=1 $R/door start
+check '200' 'Claude live sign-in still works with Muse installed' mcp_status "$NAME" 160.79.104.10 "$LIVE_TOK"
+check '401' 'Claude token is refused on Muse host' mcp_status "$MNAME" 203.0.113.50 "$LIVE_TOK"
+check '*"authorization_endpoint":"https://'"$MNAME"'/authorize"*' 'Muse is answered wherever it calls from' ask 203.0.113.50 /.well-known/oauth-authorization-server "$MNAME"
+check '*"resource":"https://'"$GNAME"'/mcp"*' 'Gemini still answers after Muse was added' ask 108.177.64.10 /.well-known/oauth-protected-resource/mcp "$GNAME"
+muse_path() { grep -A1 "hostname: $MNAME" $R/etc/tunnel.yml | tail -1; }; other_paths() { grep -A1 -e "hostname: $NAME" -e "hostname: $GNAME" $R/etc/tunnel.yml | grep -c authorize || true; }
+check '*mcp|authorize|token*' 'the tunnel passes /authorize for Muse' muse_path
+check '0' 'and for nobody else' other_paths
+check '*Permission denied*' 'everyday user cannot read etc/upstream_token_muse' cat $R/etc/upstream_token_muse
+check '*Permission denied*' 'tunnel cannot read etc/upstream_token_muse' sudo -u _claudetunnel cat $R/etc/upstream_token_muse
 check '*Closed.*Ended 1 sign-in*' 'cut ends sign-ins after Gemini setup' sudo $R/door cut
-check '*tunnel: stopped*door: stopped*Sign-ins in force: 0 (Claude: 0, Gemini: 0)*' 'status after cut shows both stopped and zero sign-ins' sudo $R/door status
+check '*tunnel: stopped*door: stopped*Sign-ins in force: 0 (Claude: 0, Gemini: 0, Muse: 0)*' 'status after cut shows both stopped and zero sign-ins' sudo $R/door status
 check 'Removed from this computer.*' 'remove after Gemini setup' sudo $R/door remove
 gone 2>/dev/null > "$T/left"; check '' 'nothing of it is left after update test' cat "$T/left"
 sudo rm -rf "$OLD"

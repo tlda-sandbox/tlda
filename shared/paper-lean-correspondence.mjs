@@ -1,7 +1,7 @@
 // The paper beside its Lean, ordered from the body results: what each body
 // result's statement cites, then what Lean's statement takes, then what its
-// proof cites, depth first, each item once. Items no body result reaches are
-// listed after them. Everything here reads text; nothing runs Lean, and the
+// proof cites, depth first, each item once, and a body result always in its own
+// turn. Items no body result reaches are listed after them. Everything here reads text; nothing runs Lean, and the
 // pairing it reports is the author's (block headers and field comments), set
 // beside the paper so a reader can judge it.
 import { createHash } from 'node:crypto'
@@ -299,12 +299,12 @@ const BINDER_HEAD = /\(\s*(?:[^\s:()]+\s+)*[^\s:()]+\s*:\s*(?:∀[^,]*,\s*)?\(*\
 const PREMISE_HEAD = /(?:→\s*|,\s*|^\s*)\(*\s*([A-Za-z_][A-Za-z0-9_'.₀-₉]*)/gmu
 const SECTION_MEMBERS = new Set(['assumption', 'definition'])
 
-// A remark can state a result as a Prop definition with a named proof.
+// A remark or an equation can be stated as a Prop definition with a named proof.
 // An ordinary theorem under the same label is a result about the item.
 export function paperLeanStatementBlocks(kind, blocks) {
   if (kind === 'claim') return blocks.filter(b => b.kind === 'theorem')
   return blocks.filter(b => b.kind === 'structure' || b.kind === 'def'
-    || (kind === 'remark' && b.kind === 'theorem' && b.provedBy))
+    || ((kind === 'remark' || kind === 'equation') && b.kind === 'theorem' && b.provedBy))
 }
 
 /**
@@ -566,11 +566,13 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const own = cites.filter(c => c !== k)
     return { cites: own, ...(Object.keys(citeVia).length ? { citeVia } : {}) }
   }
+  const body = scanned[0].items.filter(item => item.body && ROOT_KINDS.has(item.kind))
   const rows = []
   const seen = new Map()
   const row = (item, via, depth, parent) => {
     const k = key(item)
-    if (seen.has(k)) { rows.push({ key: k, via, depth, parent, repeat: true }); return }
+    // A result of the body has its own place, also when an earlier proof cites it.
+    if (seen.has(k) || (via !== 'body' && body.includes(item))) { rows.push({ key: k, via, depth, parent, repeat: true }); return }
     seen.set(k, rows.length)
     const lean = leanByItem.get(k) || []
     const fields = fieldsByItem.get(k) || []
@@ -631,7 +633,6 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     for (const proof of proofs) for (const cite of proof.cites) for (const target of expand(proof.from || item.target, cite)) add(target, 'proof')
     for (const child of next) row(child.item, child.via, depth + 1, k)
   }
-  const body = scanned[0].items.filter(item => item.body && ROOT_KINDS.has(item.kind))
   for (const item of body) row(item, 'body', 0, null)
   const reached = rows.length
   for (const s of scanned) for (const item of s.items) {

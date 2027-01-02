@@ -6,6 +6,7 @@ import { DownloadIcon } from '../DownloadIcon'
 import { appendToken } from '../authToken'
 import { displayedMarkdownSource, documentDownloadTarget } from './document-download.mjs'
 import { buildStandaloneHtml, downloadBlob, printStandaloneHtml, standaloneFilename } from './standaloneHtmlExport'
+import { makeNoteFile } from './noteFileExport'
 import './document-download.css'
 
 export type PdfDownloadTarget = {
@@ -17,7 +18,7 @@ export type PdfDownloadTarget = {
 
 type DownloadOption = {
   id: string
-  action: 'source' | 'standalone-html' | 'print-pdf' | 'compiled-pdf'
+  action: 'source' | 'note-file' | 'standalone-html' | 'print-pdf' | 'compiled-pdf'
   label: string
   run: () => Promise<void>
 }
@@ -142,7 +143,7 @@ export function DocumentDownloadButton({
     addToast({ title: message, severity: 'error' })
   }, [addToast])
 
-  const downloadSource = useCallback(async (t: ReturnType<typeof currentTarget>) => {
+  const readSource = useCallback(async (t: ReturnType<typeof currentTarget>) => {
     if (t.unavailable) throw new Error(t.unavailable)
     const reader = t.visibleFrame?.()?.contentDocument
     const displayed = t.visibleFrame ? displayedMarkdownSource(reader) : undefined
@@ -171,8 +172,21 @@ export function DocumentDownloadButton({
       if (digest !== target.sha256) throw new Error('The source bytes have changed since this Markdown was displayed. Reload it before downloading.')
       if (reader !== t.visibleFrame?.()?.contentDocument) throw new Error('The displayed page changed during the download. Download the current page again.')
     }
-    downloadBlob(blob, target.filename)
+    return { blob, filename: target.filename, href: target.href }
   }, [])
+
+  const downloadSource = useCallback(async (t: ReturnType<typeof currentTarget>) => {
+    const { blob, filename } = await readSource(t)
+    downloadBlob(blob, filename)
+  }, [readSource])
+
+  // The note as one file, to change by hand and to open anywhere.
+  const downloadNote = useCallback(async (t: ReturnType<typeof currentTarget>) => {
+    const { blob, filename, href } = await readSource(t)
+    const { file, left } = await makeNoteFile({ note: await blob.text(), from: href, shownAt: readableFrameDocument(t.visibleFrame)?.baseURI || href })
+    downloadBlob(new Blob([file], { type: 'text/html;charset=utf-8' }), `${filename.replace(/^\d{13}-/, '').replace(/\.(md|markdown)$/i, '')}.md.html`)
+    if (left.length) addToast({ title: `The note still says ${left.slice(0, 3).join(', ')}${left.length > 3 ? ` and ${left.length - 3} more` : ''}, which only means something here.`, severity: 'warning' })
+  }, [readSource, addToast])
 
   const downloadCompiledPdf = useCallback(async ({ project: targetProject, texBase }: PdfDownloadTarget) => {
     const getDisplayed = () => currentTarget().pdfTargets?.find(target => target.project === targetProject && target.texBase === texBase)
@@ -229,8 +243,18 @@ export function DocumentDownloadButton({
       })
     }
     const reader = readableFrameDocument(t.visibleFrame)
+    const sourceLabel = sourceOptionLabel({
+      source: t.source,
+      url: t.url,
+      markdownColumn: t.markdownColumn,
+      pdfTargets: t.pdfTargets,
+      reader,
+      sourceHint: t.sourceHint,
+    })
+    const isNote = Boolean(t.url || t.project) && sourceLabel === 'Markdown (.md)'
+    if (isNote) next.unshift({ id: 'note-file', action: 'note-file', label: 'One file, editable (.md.html)', run: () => downloadNote(t) })
     if (reader) {
-      next.push({
+      if (!isNote) next.push({
         id: 'standalone-html',
         action: 'standalone-html',
         label: 'Standalone HTML (.html)',
@@ -247,19 +271,12 @@ export function DocumentDownloadButton({
       next.push({
         id: 'source',
         action: 'source',
-        label: sourceOptionLabel({
-          source: t.source,
-          url: t.url,
-          markdownColumn: t.markdownColumn,
-          pdfTargets: t.pdfTargets,
-          reader,
-          sourceHint: t.sourceHint,
-        }),
+        label: sourceLabel,
         run: () => downloadSource(t),
       })
     }
     return next
-  }, [downloadCompiledPdf, exportRenderedHtml, downloadSource])
+  }, [downloadCompiledPdf, exportRenderedHtml, downloadSource, downloadNote])
 
   const executeOption = useCallback(async (option: DownloadOption) => {
     if (busy) return

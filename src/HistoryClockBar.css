@@ -45,6 +45,8 @@
   white-space: nowrap;
 }
 .history-clock-day { opacity: 0.65; }
+/* On the paper, under the panels. */
+.history-paper-title { position: fixed; z-index: 1; pointer-events: none; }
 .history-tour-card {
   position: fixed;
   /* Under the clock, which has to stay in reach wherever the card is put. */

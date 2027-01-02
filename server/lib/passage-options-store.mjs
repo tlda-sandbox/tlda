@@ -31,7 +31,7 @@ const overlaps = (a, b) => a.start < b.end && b.start < a.end
 // Work in the file *before* a splice. An applied compare arrives after the
 // edit, so reconstruct that span first to find slots anchored to the old words.
 export function registerOption(slots, text, revision, input, applying = false) {
-  const { file, before, after, edited, author, author_name, why = '', slot_id, selected_kind = null } = input
+  const { file, before, after, edited, author, author_name, why = '', slot_id, selected_kind = null, pictures = null } = input
   const alreadyEdited = edited && !applying
   let range = findPassage(text, alreadyEdited ? after : before, file)
   if (range.error) throw problem(409, file + ': ' + (alreadyEdited ? 'after' : 'before') + ' is ' + range.error + ' at ' + revision)
@@ -80,6 +80,8 @@ export function registerOption(slots, text, revision, input, applying = false) {
       option_id: 'opt_' + randomUUID(), kind, source, base_revision: revision,
       author: previous ? null : author, author_name: previous ? '' : author_name,
       why: previous ? '' : why, created_at: stamp, starred: false, superseded_by: null,
+      // Files it shows that the project doesn't have until it is taken: `{ path: its name in the upload }`.
+      ...(pictures && !previous ? { pictures } : {}),
     }
     slot.options.push(option)
     return option

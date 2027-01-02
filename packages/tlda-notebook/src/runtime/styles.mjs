@@ -165,7 +165,9 @@ table.nb-piece::before { content: none; }
 .nb-cell > .nb-cell-bar { top: -26px; bottom: auto; }
 .nb-cell-bar > :last-child { margin-left: 14px; }
 .nb-cell:not(.nb-open, .nb-current, [data-running], [data-queued]) > .nb-cell-bar { opacity: 0; pointer-events: none; }
-@media (hover: hover) { .nb-cell:is(:hover, :focus-within) > .nb-cell-bar { opacity: 1 !important; pointer-events: auto !important; } }
+@media (hover: hover) { .nb-cell:is(:hover, :focus-within) > .nb-cell-bar { opacity: 1 !important; pointer-events: auto !important; }
+  /* The way from the code to a control runs beside it, and would hide it. */
+  .nb-cell:hover > .nb-cell-bar { left: 0; } }
 @media (pointer: coarse) { .nb-cell > .nb-cell-bar { top: -36px; height: 36px; } .nb-cell { margin-top: 2.1rem; } }
 .nb-code { border-block: 1px solid var(--nb-line); padding: .4rem 0; font-family: var(--bs-font-monospace, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: .845em; line-height: 1.5; }
 .nb-cell:not([data-locked]) .nb-code { cursor: text; }
