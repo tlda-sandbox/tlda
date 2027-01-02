@@ -92,6 +92,57 @@ test('Enter during an interim shows every interim word, asks Deepgram to finaliz
   }
 })
 
+for (const sequence of ['stop', 'stop then send', 'send then stop', 'stop then switch', 'stop then restart']) {
+  test('a late transcript in Compact: ' + sequence, async () => {
+    const { __test, setVoiceTarget, submitWhenVoiceFinal, toggleRecording, stopRecording } = await import('../src/voice.mjs')
+    __test.resetForVoiceTest()
+    __test.forceDeepgram()
+    __test.setRecording(true)
+    const field = document.body.appendChild(document.createElement('textarea'))
+    const draftKey = 'chat-a'
+    field.dataset.composerDraftKey = draftKey
+    setVoiceTarget(field, { getSendTargets: () => ['fleet:a'] })
+    const controls = []
+    const relay = {
+      readyState: 1, bufferedAmount: 0,
+      send(payload) { if (typeof payload === 'string') controls.push(JSON.parse(payload).type) },
+      close() {},
+    }
+    __test.setRelaySocket(relay)
+    const epoch = __test.state().speechEpoch
+    __test.speechHeardAt(Date.now(), 220)
+    const sent = []
+    const send = () => submitWhenVoiceFinal(() => sent.push(field.value), { draftKey })
+    try {
+      if (sequence === 'send then stop') assert.equal(send(), true)
+      toggleRecording(field)
+      const listening = __test.state().recording
+      if (sequence === 'stop then send') {
+        assert.equal(send(), true)
+        assert.equal(send(), true)
+      }
+      if (sequence === 'stop then switch') {
+        field.dataset.composerDraftKey = 'chat-b'
+        setVoiceTarget(field, { getSendTargets: () => ['fleet:b'] })
+      }
+      if (sequence === 'stop then restart') {
+        stopRecording()
+        __test.setRecording(true)
+        __test.setRelaySocket(relay)
+      }
+      __test.deepgramMessage({ type: 'transcript', epoch, text: 'carrots daisies', is_final: true, from_finalize: true })
+      assert.equal(listening, true, 'the recognizer still owes the last words')
+      assert.equal(controls.filter(type => type === 'finalize').length, 1)
+      assert.equal(__test.state().recording, sequence.endsWith('restart'), 'only a new recording should stay open')
+      assert.deepEqual(sent, sequence.includes('send') ? ['carrots daisies'] : [])
+      if (sequence === 'stop') assert.equal(field.value, 'carrots daisies')
+    } finally {
+      __test.setRecording(false)
+      field.remove()
+    }
+  })
+}
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
 async function pressEnterDuring(text) {

@@ -1,10 +1,10 @@
-// "gardener · Move to project…", the last line of the picker's lists: moving the
-// agent a chat is with to another project. The machine owns the move.
+// Moving the agent a chat is with to another project. The machine owns the move.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { stopEventPropagation } from 'tldraw'
 import { fleetDurable, fleetEphemeral } from '../fleet/fleet-data.mjs'
 import { agentDisplayLabel } from './agent-display-label.ts'
 import type { FleetMachineProject } from '../fleet-data-adapter'
+import type { PickerProject } from './FrontInboxContext'
 
 type MoveProject = FleetMachineProject & { title: string }
 type MoveOptions = { projects: FleetMachineProject[]; uncommitted: string[]; pending?: boolean; move?: ProjectMove }
@@ -22,21 +22,29 @@ async function loadMoveOptions(agentId: string): Promise<MoveOptions> {
 }
 
 /** `open` while the picker shows more than its count. `agent` is who the chat is with, when that's one agent. */
-export function useAgentProjectMove(agent: any | null, open: boolean, request?: string) {
+export function useAgentProjectMove(agent: any | null, open: boolean, request?: string, onDemand = false) {
   const id: string | null = agent?.id ?? null
   // A lost reply leaves the outcome unknown (undefined) until the machine
   // reports a move or confirms there isn't one (null).
   const [move, setMove] = useState<ProjectMove | null | undefined>(null)
   const [options, setOptions] = useState(NOWHERE)
-  const [choosing, setChoosing] = useState(false)
+  const [choosing, showChoices] = useState(false)
+  const [asked, setAsked] = useState<string | null>(null)
+  const setChoosing = useCallback((value: boolean) => {
+    showChoices(value)
+    if (value && onDemand) setAsked(id)
+  }, [onDemand, id])
   const [unsaved, setUnsaved] = useState<{ project: MoveProject; files: string[] } | null>(null)
   const [problem, setProblem] = useState('')
   const [busy, setBusy] = useState(false)
   const current = useRef(0)
 
   useEffect(() => {
-    setOptions(NOWHERE); setChoosing(false); setUnsaved(null); setProblem(''); setMove(null); setBusy(false)
-    if (!id || !open) return
+    setOptions(NOWHERE); showChoices(false); setAsked(null); setUnsaved(null); setProblem(''); setMove(null); setBusy(false)
+  }, [id, open, request])
+  const checkingOptions = open && (!onDemand || asked === id)
+  useEffect(() => {
+    if (!id || !checkingOptions) return
     const turn = ++current.current
     if (request) setBusy(true)
     let retry: ReturnType<typeof setTimeout> | undefined
@@ -65,7 +73,7 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
     )
     void check()
     return () => { ++current.current; clearTimeout(retry) }
-  }, [id, open, request])
+  }, [id, checkingOptions, request])
 
   const showStatus = useCallback((status: ProjectMove | null) => {
     setMove(status)
@@ -129,15 +137,15 @@ export function useAgentProjectMove(agent: any | null, open: boolean, request?: 
       else await ask(project)
     } catch (error) { if (turn === current.current) setProblem((error as Error).message) }
     finally { if (turn === current.current) setBusy(false) }
-  }, [ask, id])
+  }, [ask, id, setChoosing])
 
   const local = options.projects.filter(p => p.here)
   const project = agent?.metadata?.project ?? agent?.labels?.find((label: string) => label.startsWith('project:'))?.slice('project:'.length)
   const here = local.find(p => p.name === project) ?? (local.length === 1 ? local[0] : undefined)
   return {
     name: agent ? agentDisplayLabel(agent) : '',
-    checking: !!id && open && options === NOWHERE && !problem,
-    offered: !request && options.projects.length > 0,
+    checking: !!id && checkingOptions && options === NOWHERE && !problem,
+    offered: !onDemand && !request && options.projects.length > 0,
     here: options === NOWHERE ? project : here?.title || here?.name,
     busy,
     options, choosing, setChoosing, unsaved, problem, move, pick, ask,
@@ -164,13 +172,28 @@ export function moveProjectRows({ projects }: MoveOptions, finding: string): Mov
   }).sort((a, b) => Number(b.canStart) - Number(a.canStart) || a.title.localeCompare(b.title, undefined, { numeric: true, sensitivity: 'base' }))
 }
 
-export function AgentMoveProjects({ move, finding }: { move: AgentProjectMoveState; finding: string }) {
-  const rows = useMemo(() => moveProjectRows(move.options, finding), [move.options, finding])
+export function AgentMoveProjects({ move, finding, known }: { move: AgentProjectMoveState; finding: string; known?: PickerProject[] }) {
+  // Roomy has a project list before the machine replies. The machine can
+  // enable a destination or explain it, never insert or move one under a tap.
+  const [visible] = useState(() => known && moveProjectRows({
+    uncommitted: [],
+    projects: known.map(p => ({ ...p, local: false, here: false, canStart: true })),
+  }, ''))
+  const rows = useMemo(() => {
+    if (!visible) return moveProjectRows(move.options, finding)
+    const available = new Map(move.options.projects.map(p => [p.name, p]))
+    return visible.filter(p => !finding || [p.name, p.title].some(s => s.toLowerCase().includes(finding))).map(p => {
+      const allowed = available.get(p.name)
+      const canStart = !!allowed?.canStart && !move.busy && !move.checking && !move.problem
+      return { ...p, canStart, reason: canStart || move.checking || move.problem ? undefined : allowed?.reason || 'Unavailable' }
+    })
+  }, [visible, move.options, move.busy, move.checking, move.problem, finding])
   if (!rows.length) return <span className="fleet-unread-rail-failed">{finding ? 'No matching projects' : 'No other projects available'}</span>
   return rows.map(project => (
     <button
       key={project.name}
       type="button"
+      title={visible ? [project.title, project.reason].filter(Boolean).join(' · ') : undefined}
       className="fleet-unread-rail-project"
       disabled={!project.canStart}
       onClick={(e) => { stopEventPropagation(e); void move.pick(project) }}
@@ -217,7 +240,10 @@ export function AgentMoveLine({ move, onChoose, onStopChoosing }: { move: AgentP
       <button type="button" className="fleet-unread-rail-act" disabled={move.busy} onClick={(e) => { stopEventPropagation(e); move.cancel() }}>Cancel</button>
       {problem && <span role="alert">{problem}</span>}
     </>
-    if (move.choosing) return act('Cancel', onStopChoosing)
+    if (move.choosing) return <>
+      {problem ? <span role="alert">{problem}</span> : move.checking && <span>Checking {name}…</span>}
+      {act('Cancel', onStopChoosing)}
+    </>
     if (unsaved) {
       const more = unsaved.files.length - LAST_FILES
       return <>

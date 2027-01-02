@@ -181,6 +181,7 @@ test('while the class server is down, typing waits for it and handing in says th
   const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
   let down = true
   await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
+  const height = () => on(page).locator('.nb-bar').first().evaluate(bar => Math.round(bar.getBoundingClientRect().height)), before = await height()
   await write(page, 'typed while it was down')
   assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this (phone|device), and goes up when it’s back\.$/.test(await status.innerText())), await status.innerText())
   const bar = await on(page).locator('.nb-bar').first().evaluate(bar => {
@@ -188,6 +189,7 @@ test('while the class server is down, typing waits for it and handing in says th
     return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
   })
   assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
+  assert.equal(await height(), before, 'the homework moved when the message changed')
   await press(button)
   assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())))
   down = false
@@ -502,6 +504,47 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   assert.equal(await handedIn.locator('#ans-exr-one img').evaluate(image => image.naturalWidth), 1)
 })
 
+test('Run is where a hand finds it: straight across from the code, or after a tap on it, in the homework’s own code too', { timeout: 60_000 }, async () => {
+  const one = student()
+  await one.editor(source => source.replace('```{r}\n#| label: cell-two', 'Words above the code.\n\n```{r}\n#| label: cell-two'))
+  const context = await device()
+  // The homework's own code, which this page shows and the others do not.
+  const shown = `<div class="cell"><div class="sourceCode cell-code"><pre class="sourceCode r"><code class="sourceCode r">beds &lt;- read.csv("data/beds.csv")</code></pre></div></div><div id="exr-two" `
+  await context.route(/\/draft\/page(?:$|[/?])/, async route => {
+    const response = await route.fetch()
+    if (!/html/.test(response.headers()['content-type'])) return route.fulfill({ response })
+    await route.fulfill({ response, body: (await response.text()).replace('<div id="exr-two" ', () => shown) })
+  })
+  const page = await one.open(context)
+  assert.equal(await on(page).locator('.nb-cell[data-locked] .nb-code:visible').count(), 1)
+  const given = on(page).locator('.nb-cell[data-locked]:has(.nb-code:visible)').first(), own = on(page).locator('#ans-exr-two .nb-cell')
+  for (const cell of [given, own]) {
+    const run = cell.locator('button[aria-label="Run"]'), code = cell.locator('.nb-code').last()
+    await bring(cell)
+    if (size.hasTouch) await press(code)
+    else {
+      await page.mouse.move(2, 2)
+      const from = await code.boundingBox(), to = await run.boundingBox()
+      await page.mouse.move(from.x + 60, from.y + from.height / 2)
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 30 })
+    }
+    assert.ok(await until(() => run.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) && getComputedStyle(button.parentElement).opacity === '1'
+    }), 3000), 'Run is not under the pointer')
+  }
+  if (size.hasTouch) return
+  // The gap above a chunk is still where new text goes.
+  const code = await own.locator('.nb-code').last().boundingBox()
+  await page.mouse.move(code.x + 60, code.y + 5)
+  await page.mouse.move(code.x + 60, code.y - 12, { steps: 5 })
+  await page.mouse.down()
+  await page.mouse.up()
+  await on(page).locator('#ans-exr-two .cm-content').waitFor({ timeout: 5000 })
+  await page.keyboard.type('More of them.')
+  assert.ok(await until(async () => /Words above the code\.\n\nMore of them\.\n\n```\{r\}\n#\| label: cell-two/.test(await one.saved())), await one.saved())
+})
+
 test('a plot goes into its answer at a press, and into the Library with it', { timeout: 90_000 }, async () => {
   const one = student()
   await one.editor(source => source.replace(/(#ans-exr-two [^]*?```\{r\}\n)[^]*?\n```/, '$1plot(1:3)\n```'))
@@ -784,9 +827,11 @@ test('where tldraw’s license does not cover the address, the homework is a pla
   // A stroke in the student's own layer, as the canvas saves one.
   await page.mouse.click(page.viewportSize().width / 2, 4)
   await page.keyboard.press('d')
-  await page.mouse.move(80, 300)
+  // On the question, and not in an answer, which would take it.
+  const exercise = await on(page).locator('#exr-one').boundingBox(), left = exercise.x + 20, top = exercise.y + 10
+  await page.mouse.move(left, top)
   await page.mouse.down()
-  for (let i = 1; i < 8; i++) await page.mouse.move(80 + i * 8, 300 + i * 4)
+  for (let i = 1; i < 8; i++) await page.mouse.move(left + i * 8, top + i * 4)
   await page.mouse.up()
   assert.ok(await until(async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/drawing`, { headers: { 'x-tlda-student-token': one.token } })).json()).drawn), 'the drawing was not saved')
 
@@ -1230,8 +1275,9 @@ test('handing in while the canvas is behind has what was erased and drawn here, 
   }
   const strokesIn = svg => svg.match(/<path d="M[^"]* L/g)?.length || 0
   const atServer = async () => {
-    const [path] = pictureIn(await one.saved(), 'exr-one'), files = await one.files()
-    return path ? strokesIn(strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array())) : 0
+    // Both from one download: a stroke that is still arriving gives its picture another name.
+    const files = await one.files(), names = Object.keys(files), [path] = pictureIn(strFromU8(files[names.find(name => name.endsWith('.qmd'))]), 'exr-one')
+    return path ? strokesIn(strFromU8(files[names.find(name => name.endsWith(path))] || new Uint8Array())) : 0
   }
   const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
   const inReview = async () => {
@@ -1302,8 +1348,17 @@ test('handing in while the canvas is behind has what was erased and drawn here, 
     const { drawing } = tldaNotebook
     Object.defineProperty(drawing, 'drawn', { get: () => () => new Map([['exr-one', { error: 'made up', shapes: ['shape:a'] }]]), set() {} })
   })
+  // The rest of that stroke has come, and this page has heard of it.
+  await sleep(2000)
+  // Where another device's stroke gets there just then, it says so, and the next press hands that in too.
+  await page.route('**/homework.zip?own=*', async route => { await one.editor(source => source.replace('Typed first.', 'Typed first, and elsewhere.')); await route.continue() }, { times: 1 })
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   await button('.nb-hand-in')
-  assert.ok(await until(async () => /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await bar.innerText())
+  assert.ok(await until(async () => await receipt.innerText() === 'Not handed in. This homework changed while it was being handed in.', 20_000), await receipt.innerText())
+  assert.equal(await bar.count(), 0)
+  await until(async () => /and elsewhere/.test(await on(page).locator('#ans-exr-one').innerText()))
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => await bar.count() && /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await receipt.innerText())
 })
 
 test('a Review that took longer than handing in does not take the receipt’s place, and keeps no pictures', { timeout: 90_000 }, async () => {

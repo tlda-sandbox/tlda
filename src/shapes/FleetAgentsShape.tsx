@@ -37,7 +37,7 @@ import { bookPickerRows, currentProjectFirst } from '../../shared/project-picker
 import { dropPillOnTarget, focusExistingAgentChat } from './FleetPillShape'
 import { deleteFleetPill } from './fleet-pill-forensics'
 import { markFleetPillActive, markFleetPillInactive, transientFleetPillProps } from './fleet-pill-transient'
-import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate, settleFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { dragCoordinator } from './dragCoordinator'
 import { watchDirectoryTouchGesture } from './directory-touch-drag.mjs'
@@ -47,6 +47,7 @@ import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { FLEET_HUD_RIGHT_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
+import { chooseLabelSpawnModels, spawnModelCatalogContextKey } from '../fleet/spawn-model-catalog-memory'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
 import { activeMintToken, completeMintToken, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintActiveOptionKey, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, mintSelection, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
@@ -298,6 +299,7 @@ const FleetAgentListItem = memo(function FleetAgentListItem({
   return (
     <FleetAgentDirectoryRow
       row={row}
+      spawnModels={spawnModels}
       taskDesc={taskText}
       taskTitle={taskText}
       tasks={tasks}
@@ -340,6 +342,7 @@ export class FleetAgentsShapeUtil extends BaseBoxShapeUtil<any> {
   override canEdit = () => false
   override canResize = () => true
   override onTranslate = (initial: any, current: any) => nudgeFleetPanelTranslate(this.editor, initial, current)
+  override onTranslateEnd = (_initial: any, current: any) => settleFleetPanelTranslate(this.editor, current)
   override onResize = (shape: any, info: any) => nudgeFleetPanelResize(this.editor, shape, info)
   override canSnap = () => true
   override canBind = () => false
@@ -388,7 +391,7 @@ export type FleetPillDropData = {
   pagePoint: { x: number; y: number }
 }
 
-export function usePillDrag() {
+export function usePillDrag(canvasDrop = true) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
   const dragRef = useRef<DragState | null>(null)
@@ -513,7 +516,7 @@ export function usePillDrag() {
           kind: 'fleet-pill',
           data: { editor, pillId: drag.pillId, pillType: drag.pillType, value: drag.value, displayName: drag.displayName, pagePoint: pagePos },
         }, { x: ev.clientX, y: ev.clientY })
-        if (!handled) {
+        if (!handled && canvasDrop) {
           dropPillOnTarget(editor, drag.pillId as TLShapeId, drag.value, pagePos, frame)
         }
         editor.run(() => {
@@ -532,7 +535,7 @@ export function usePillDrag() {
     dragRef.current = initialDrag
     setGrabbing(true)
     return cancelClaim
-  }, [cancelDrag, editor, frame, restoreHeldTouchAction, clearDirectoryTouch])
+  }, [cancelDrag, editor, frame, restoreHeldTouchAction, clearDirectoryTouch, canvasDrop])
 
   const startDrag = useCallback((
     e: React.PointerEvent,
@@ -1088,9 +1091,30 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     ? `Choose a machine first: ${[...mintMachineDisplayNames(connectedDaemons).values()].join(' or ')}`
     : mintProjectsError
   const agentHover = useFleetAgentHoverActions()
+  // Labels read the catalog for this panel's spawn-availability context only:
+  // its settled reply when it has one, otherwise that context's remembered
+  // list. Mint above keeps the live reply (previous list while fetching), but
+  // a previous machine's list never labels this machine's rows.
+  const catalogContextKey = useMemo(
+    () => spawnModelCatalogContextKey({ user: machineError ? null : userId, project: spawnAvailabilityProject, machine: mintMachine }),
+    [machineError, userId, spawnAvailabilityProject, mintMachine],
+  )
+  const rememberedCatalogModels = useMemo(
+    () => agentHover.getLastKnownSpawnModels(catalogContextKey),
+    [agentHover, catalogContextKey],
+  )
+  const labelCatalog = chooseLabelSpawnModels<SpawnModelCatalogEntry>({
+    contextKey: catalogContextKey,
+    load: { status: spawnModelInfo.loadStatus, contextKey: spawnModelInfo.loadContextKey, models: spawnModelInfo.models },
+    rememberedModels: rememberedCatalogModels,
+  })
+  const catalogModels = labelCatalog.models
   useEffect(() => {
-    agentHover.setSpawnModels(spawnModelInfo.models, projectContextNames)
-  }, [agentHover, spawnModelInfo.models, projectContextNames])
+    agentHover.setSpawnModels(catalogModels, projectContextNames, {
+      contextKey: catalogContextKey,
+      authoritative: labelCatalog.authoritative,
+    })
+  }, [agentHover, catalogModels, projectContextNames, catalogContextKey, labelCatalog.authoritative])
   const spawnModels = spawnModelInfo.aliases
   const primarySpawnModels = useMemo(() => {
     const primary = spawnModelInfo.models.filter(model => !model.pinned && !model.aliasedBy).map(model => model.alias)
@@ -1316,7 +1340,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
   // Hold while hovered or grabbing. A filter edit adds rows in their sorted slots.
   const { shownAgents, rowClock, getTasksForAgent } = useAgentDirectoryOrder(
-    directoryContext, view, tasks, projectContextNames, spawnModelInfo.models, panelHovered || grabbing,
+    directoryContext, view, tasks, projectContextNames, catalogModels, panelHovered || grabbing,
   )
   const { childFolding, placementLeads, expandedId, cycleAgentState } = useAgentDirectoryFamilies(shownAgents, view)
   // Reconcile: drop an optimistic card when a matching real agent arrives.
@@ -1436,6 +1460,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
               item.type === 'optimistic' ? (
                 <OptimisticAgentRow
                   opt={item.opt}
+                  spawnModels={catalogModels}
                   onStartDrag={startDrag}
                   onDismiss={() => {
                     setOptimisticAgents(prev => prev.filter(o => o.optimisticId !== item.opt.optimisticId))
@@ -1458,7 +1483,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                 <FleetAgentListItem
                   agent={item.agent}
                   capability={daemonCapabilityFor(item.agent)}
-                  spawnModels={spawnModelInfo.models}
+                  spawnModels={catalogModels}
                   tasks={getTasksForAgent(item.agent.id)}
                   expanded={expandedId === item.agent.id}
                   isChild={childFolding.parentByChildId.has(item.agent.id)}
@@ -1562,6 +1587,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       onMouseDown={(e) => { e.preventDefault(); acceptCandidate(candidate) }}
                     >{(() => {
                       if (segPos === 1 && missingProjects.has(candidate)) return <>{candidate}<span className="fleet-agents-mint-seat"> · clone</span></>
+                      if (segPos === 3 && modelByAlias.get(candidate)?.kind === 'web') return modelByAlias.get(candidate)!.description
                       if (segPos !== 4) return candidate
                       const label = mintCandidateDisplayLabel(candidate, activeOptionPrefix, mintOptions)
                       return label.isUnfoldedValue
@@ -1770,11 +1796,13 @@ const pressKeepsFocus = {
 
 function OptimisticAgentRow({
   opt,
+  spawnModels,
   onDismiss,
   onRetry,
   onStartDrag,
 }: {
   opt: OptimisticAgent
+  spawnModels: readonly SpawnModelCatalogEntry[]
   onDismiss: () => void
   onRetry: () => void
   onStartDrag: (e: React.PointerEvent, pillType: 'agent' | 'label' | 'team', value: string, displayName: string, color: string) => void
@@ -1787,7 +1815,7 @@ function OptimisticAgentRow({
   // Only the server-reserved identity is a real chat target.
   const canDrag = !isError && !!opt.agentId
   const dragColor = getFleetAgentNickColor(opt.name || opt.optimisticId)
-  const modelStr = formatFleetAgentModel(opt.model)
+  const modelStr = formatFleetAgentModel(opt.model, { spawnModels })
   const [hovered, setHovered] = useState(false)
   const showActions = (isError || unconfirmed || opt.status === 'completed') && hovered
   return (
@@ -1820,7 +1848,7 @@ function OptimisticAgentRow({
           {isError && <span className="fleet-agents-opt-error-icon" aria-hidden="true">✗</span>}
           <span style={{ opacity: 0.75 }}>{nameText}</span>
         </span>
-        <span className="fleet-agents-col-model">{modelStr}</span>
+        <span className="fleet-agents-col-model" title={opt.model && opt.model !== modelStr ? `model: ${opt.model}` : undefined}>{modelStr}</span>
         <span className="fleet-directory-scroll-cell fleet-directory-scroll-blank" aria-hidden="true" />
         <span className="fleet-agents-col-seen">now</span>
         <span className="fleet-agents-col-task" style={{ opacity: 0.6 }}>

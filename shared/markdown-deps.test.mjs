@@ -191,6 +191,33 @@ for (const [name, scan] of [['sync', scanMarkdownDependencyClosure], ['async', s
     assert.deepEqual((await scan('index.qmd', root)).assets, [])
   })
 
+  test(`${name}: a linked Lean file brings its check record and its Lake package's inputs, and nothing else`, async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'tlda-lean-package-'))
+    t.after(() => rmSync(dir, { recursive: true, force: true }))
+    const root = join(dir, 'project'), put = (file, text = '') => { mkdirSync(join(root, file, '..'), { recursive: true }); writeFileSync(join(root, file), text) }
+    put('index.md', '[a](lib/Some/A.lean) [b](lib/Some/B.lean) [loose](notes/Loose.lean)')
+    for (const file of ['lib/Some/A.lean', 'lib/Some/B.lean', 'lib/Some/Unlinked.lean', 'notes/Loose.lean', 'lib/Some/A.lean.lean-check.json', 'lib/Some/Unlinked.lean.lean-check.json',
+      'lib/lakefile.toml', 'lib/lake-manifest.json', 'lib/lean-toolchain', 'lib/README.md', 'lib/.lake/packages/x/X.lean', 'other/lakefile.toml']) put(file)
+    const members = ['index.md', 'lib/Some/A.lean', 'lib/Some/A.lean.lean-check.json', 'lib/Some/B.lean', 'lib/lake-manifest.json', 'lib/lakefile.toml', 'lib/lean-toolchain', 'notes/Loose.lean']
+    const closure = await scan('index.md', root)
+    assert.deepEqual(closure.files, members)
+    assert.deepEqual(closure.missing, [], 'a package without one of them is not a broken link')
+    if (name === 'sync') {
+      const brought = ['lib/Some/A.lean.lean-check.json', 'lib/lake-manifest.json', 'lib/lakefile.toml', 'lib/lean-toolchain']
+      assert.deepEqual(closure.leanInputs, brought)
+      // One that a page offers itself is a file of the page, as it always was.
+      put('offers.md', '[the manifest](lib/lake-manifest.json) [a](lib/Some/A.lean)')
+      assert.deepEqual((await scan('offers.md', root)).leanInputs, brought.filter(file => file !== 'lib/lake-manifest.json'))
+      put('alone.md', '[the manifest](lib/lake-manifest.json)')
+      assert.deepEqual((({ files, leanInputs }) => ({ files, leanInputs }))(await scan('alone.md', root)), { files: ['alone.md', 'lib/lake-manifest.json'], leanInputs: [] })
+    }
+    // The package is the nearest one, and a file that leads out of the project is not taken.
+    rmSync(join(root, 'lib/lean-toolchain')); writeFileSync(join(dir, 'outside'), ''); symlinkSync('../../outside', join(root, 'lib/lean-toolchain')); put('lakefile.toml')
+    const outside = (await scan('index.md', root)).files
+    assert.ok(!outside.includes('lib/lean-toolchain')); assert.ok(outside.includes('lakefile.toml'), 'the loose file belongs to the package above it')
+    assert.deepEqual((await scan('index.md', root, { exclude: ['lib/lake-manifest.json'] })).files.filter(file => file.includes('manifest')), [])
+  })
+
   test(`${name}: a homework chunk's ../data read is the course data file, as Quarto runs it`, async t => {
     const root = mkdtempSync(join(tmpdir(), 'tlda-homework-data-'))
     t.after(() => rmSync(root, { recursive: true, force: true }))

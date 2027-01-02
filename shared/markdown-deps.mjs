@@ -20,6 +20,8 @@ import { readFile, realpath, stat } from 'fs/promises'
 import { MARKDOWN_DEPENDENCY_EXTENSIONS } from './source-manifest.mjs'
 import { executesFromProjectRoot } from './quarto-project-config.mjs'
 import { quartoRootProfile } from './qmd-deck-roots.mjs'
+import { LAKE_CONFIGS, LAKE_INPUTS } from './tex-deps.mjs'
+import { leanCheckRecordPath } from './lean-check-record.mjs'
 
 const MD_IMAGE_RE = /!\[[^\]]*\]\(([^)]+)\)/g
 const MD_LINK_RE = /(?<!!)\[[^\]]*\]\(([^)]+)\)/g
@@ -220,6 +222,15 @@ function containedTarget(realRoot, real, excluded) {
   return rel && rel !== '..' && !rel.startsWith('../') && !path.isAbsolute(rel) && !excluded(rel) ? rel : null
 }
 
+// What a linked Lean file brings along, as a TeX paper's companion does: its check
+// record, and the inputs of the Lake package it belongs to, the nearest folder above it
+// that holds a Lake configuration. Never the modules it imports, and nothing of .lake.
+const leanFolders = file => {
+  const folders = []
+  for (let dir = path.posix.dirname(file); ; dir = path.posix.dirname(dir)) { folders.push(dir); if (dir === '.') return folders }
+}
+const inFolder = (dir, name) => dir === '.' ? name : `${dir}/${name}`
+
 // A referenced asset is a member by reference. The junk test in
 // isSourceFilePath exists to exclude unreferenced build outputs, but it runs
 // before the format branch, so using it here dropped every PDF figure a
@@ -343,6 +354,31 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
   const walked = new Set()
   const queue = [{ rel: main, base: path.dirname(main) }]
 
+  // What a page links to itself, as against what a linked Lean file brought along.
+  const linked = new Set()
+  const leanMembers = new Map()
+  const admitLeanMember = rel => {
+    if (!leanMembers.has(rel)) {
+      let present = false
+      if (!excluded(rel)) {
+        const abs = path.resolve(root, rel)
+        present = (diskCapture ? rememberDiskMember(rel) : fs.existsSync(abs) && fs.statSync(abs).isFile()) === true
+          && !!containedTarget(realRoot, fs.realpathSync.native(abs), excluded)
+      }
+      if (present) { assets.add(rel); admitLinkTarget(rel) }
+      leanMembers.set(rel, present)
+    }
+    return leanMembers.get(rel)
+  }
+  const admitLeanCompanions = file => {
+    admitLeanMember(leanCheckRecordPath(file))
+    for (const dir of leanFolders(file)) {
+      if (!LAKE_CONFIGS.some(name => admitLeanMember(inFolder(dir, name)))) continue
+      for (const name of LAKE_INPUTS) admitLeanMember(inFolder(dir, name))
+      return
+    }
+  }
+
   while (queue.length > 0) {
     const { rel: current, base: currentBase } = queue.shift()
     const rSource = isRSource(current)
@@ -400,6 +436,8 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
         if (!diskCapture && /\.lean$/i.test(targetRel) && !containedTarget(realRoot, fs.realpathSync.native(targetAbs), excluded)) continue
         assets.add(targetRel)
         admitLinkTarget(targetRel)
+        linked.add(targetRel)
+        if (/\.lean$/i.test(targetRel)) admitLeanCompanions(targetRel)
         // A sourced script runs where the sourcing chunk runs.
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, base: currentBase })
       }
@@ -413,6 +451,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
     files: [...markdown, ...assets].sort(),
     missing: uniqueMissing(missing),
     warnings: [...warnings],
+    leanInputs: [...leanMembers].filter(([rel, present]) => present && !linked.has(rel)).map(([rel]) => rel).sort(),
     ...(diskCapture ? { captureFiles: [...captureFiles].sort(), watchFiles: [...watchFiles].sort() } : {}),
   }
 }
@@ -503,6 +542,27 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
   const warnings = new Set() // return value only, as in the sync walk
   const walked = new Set() // (file, run directory), as in the sync walk
 
+  const leanMembers = new Map()
+  const admitLeanMember = async rel => {
+    if (!leanMembers.has(rel)) {
+      const abs = path.resolve(root, rel)
+      const present = !excluded(rel) && (!selectAsset || selectAsset(rel)) && await isFile(abs) && !!containedTarget(realRoot, await realpath(abs), excluded)
+      if (present) assets.add(rel)
+      leanMembers.set(rel, present)
+    }
+    return leanMembers.get(rel)
+  }
+  const admitLeanCompanions = async file => {
+    await admitLeanMember(leanCheckRecordPath(file))
+    for (const dir of leanFolders(file)) {
+      let config = false
+      for (const name of LAKE_CONFIGS) if (!config) config = await admitLeanMember(inFolder(dir, name))
+      if (!config) continue
+      for (const name of LAKE_INPUTS) await admitLeanMember(inFolder(dir, name))
+      return
+    }
+  }
+
   while (queue.length > 0) {
     const { rel: current, runDir } = queue.shift()
     const rSource = isRSource(current)
@@ -549,6 +609,7 @@ export async function scanMarkdownDependencyClosureAsync(mainFile, sourceDir, { 
       } else if (isReferencedAsset(targetRel, rel, dep.kind)) {
         if (/\.lean$/i.test(targetRel) && !containedTarget(realRoot, await realpath(targetAbs), excluded)) continue
         assets.add(targetRel)
+        if (/\.lean$/i.test(targetRel)) await admitLeanCompanions(targetRel)
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, runDir })
       }
     }

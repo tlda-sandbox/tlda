@@ -71,23 +71,44 @@ function sameBandOnX(a: FleetNudgeGridRect, b: FleetNudgeGridRect): boolean {
   return overlapSize(a.left, a.right, b.left, b.right) > Math.min(a.right - a.left, b.right - b.left) * 0.35
 }
 
+export function canMatchFleetPanelSize(type: string): boolean {
+  return type === 'fleet-chat' || type === 'fleet-inbox' || type === 'fleet-agents' || type === 'fleet-search'
+}
+
+function panelGapEdge(dragged: FleetNudgeGridRect, panel: FleetNudgeGridRect, axis: 'x' | 'y', gap: number) {
+  const [start, end] = FEATURES_BY_AXIS[axis]
+  return dragged[start] > panel[start]
+    ? { feature: start, line: panel[end] + gap }
+    : { feature: end, line: panel[start] - gap }
+}
+
+export function fitPanelBeside(
+  dragged: FleetNudgeGridRect, panel: FleetNudgeGridRect, axis: 'x' | 'y', gap: number,
+  occupants: readonly FleetNudgeGridRect[],
+) {
+  const { feature, line } = panelGapEdge(dragged, panel, axis, gap)
+  const w = panel.right - panel.left, h = panel.bottom - panel.top
+  const x = axis === 'y' ? panel.left : feature === 'left' ? line : line - w
+  const y = axis === 'x' ? panel.top : feature === 'top' ? line : line - h
+  if (occupants.some(other => other.left < x + w && other.right > x && other.top < y + h && other.bottom > y)) return null
+  return { rect: { x, y, w, h }, feature, line }
+}
+
 /** Beside an existing panel, leave the layout gap and align the ends if close.
  * A single neighbor suffices, even before there's a second gap to match. */
-export function adjacentPanelNudge(
-  dragged: FleetNudgeGridRect, candidates: FleetNudgeGridRect[], gap: number, strength: number,
+export function adjacentPanelNudge<T extends FleetNudgeGridRect>(
+  dragged: FleetNudgeGridRect, candidates: readonly T[], gap: number, strength: number,
 ) {
   function along(axis: 'x' | 'y') {
-    const [start, end] = FEATURES_BY_AXIS[axis]
     const [near, far] = FEATURES_BY_AXIS[axis === 'x' ? 'y' : 'x']
     const inBand = axis === 'x' ? sameBandOnY : sameBandOnX
     let shift: number | null = null
-    let neighbor: FleetNudgeGridRect | null = null
+    let neighbor: T | null = null
     let align: number | null = null
     for (const panel of candidates) {
       if (!inBand(dragged, panel)) continue
-      const delta = dragged[start] > panel[start]
-        ? panel[end] + gap - dragged[start]
-        : panel[start] - gap - dragged[end]
+      const { feature, line } = panelGapEdge(dragged, panel, axis, gap)
+      const delta = line - dragged[feature]
       if (Math.abs(delta) > strength) continue
       if (shift === null || Math.abs(delta) < Math.abs(shift)) {
         shift = delta
@@ -101,7 +122,7 @@ export function adjacentPanelNudge(
     return { shift, align, neighbor }
   }
   const x = along('x'), y = along('y')
-  return { dx: x.shift ?? y.align ?? 0, dy: y.shift ?? x.align ?? 0, side: x.neighbor }
+  return { dx: x.shift ?? y.align ?? 0, dy: y.shift ?? x.align ?? 0, side: x.neighbor, vertical: y.neighbor }
 }
 
 /** Return every edge-alignment and equal-gap line available to the nudge matcher. */

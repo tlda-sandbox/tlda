@@ -96,6 +96,12 @@ export function atHistoryVersion(url: string): string {
   return base && at >= 0 ? `${url.slice(0, at + base.length)}at-${paper.version}/${url.slice(at + base.length)}` : url
 }
 
+/** Whether the page opened on a paper that plays. Any other is one a link went to, in a tab of its own. */
+export function opensReplay(papers: readonly HistoryPaper[], search: string): boolean {
+  const project = new URLSearchParams(search).get('project')
+  return !project || !papers.length || papers.some(paper => paper.project === project)
+}
+
 export function getHistoryClock(): HistoryClock | null { return snapshot }
 
 export function positionOfTime(time: number): number { return stretches ? positionOf(stretches, time) : 0 }

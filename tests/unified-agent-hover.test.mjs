@@ -22,6 +22,8 @@ import { labelsForAgent } from '../shared/fleet-labels.mjs'
 import { isRuntimeHibernating, runtimeStatusName, sleepingStatusName } from '../shared/fleet-runtime-status.mjs'
 import { machineOfDaemonKey } from '../shared/agent-move-target.mjs'
 import * as directoryModel from '../src/shapes/FleetAgentDirectoryModel.ts'
+import * as spawnModelCatalogMemory from '../src/fleet/spawn-model-catalog-memory.ts'
+import * as hostedWorkerLine from '../shared/hosted-worker-line.mjs'
 import * as panelOrder from '../src/shapes/fleet-agent-panel-order.ts'
 
 const readRepoFile = relPath => readFileSync(new URL(`../${relPath}`, import.meta.url), 'utf8')
@@ -224,6 +226,8 @@ function createHoverTestEnv({
     './dragCoordinator': { dragCoordinator },
     './fleet-pill-transient': { hasActiveFleetPill: () => activeFleetPill },
     './FleetAgentDirectoryModel': directoryModel,
+    '../fleet/spawn-model-catalog-memory': spawnModelCatalogMemory,
+    '../../shared/hosted-worker-line.mjs': hostedWorkerLine,
     './PrettyName': prettyNameExports,
     './shapes/PrettyName': prettyNameExports,
     './fleet-agent-panel-order.ts': panelOrder,
@@ -232,6 +236,7 @@ function createHoverTestEnv({
   const vmContextBase = {
     window,
     document: window.document,
+    localStorage: window.localStorage,
     HTMLElement: window.HTMLElement,
     Element: window.Element,
     Node: window.Node,
@@ -305,11 +310,16 @@ function createHoverTestEnv({
     import React, { useEffect, useRef } from 'react'
     import { dragCoordinator } from './dragCoordinator'
     import { hasActiveFleetPill } from './fleet-pill-transient'
-    import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
+    import { FleetAgentHoverHost, useFleetAgentHoverActions, useSharedSpawnModels } from './FleetAgentHoverCard'
     export function ChatLogNickHarness({ html, agents }: { html: string; agents: any[] }) {
       const [chatLogEl, setChatLogEl] = React.useState<HTMLDivElement | null>(null)
       const agentById = React.useMemo(() => new Map(agents.map((a: any) => [a.id, a])), [agents])
       const agentHover = useFleetAgentHoverActions()
+      const chatSpawnModels = useSharedSpawnModels({ user: 'fleet:skip', project: 'tlda', machine: null })
+      const chatSpawnModelsRef = useRef(chatSpawnModels)
+      useEffect(() => {
+        chatSpawnModelsRef.current = chatSpawnModels
+      }, [chatSpawnModels])
       const agentByIdRef = useRef(agentById)
       useEffect(() => {
         agentByIdRef.current = agentById
@@ -413,6 +423,7 @@ function createHoverTestEnv({
     FleetAgentHoverHost: hoverCardExports.FleetAgentHoverHost,
     FleetAgentHoverCard: hoverCardExports.FleetAgentHoverCard,
     useFleetAgentHoverActions: hoverCardExports.useFleetAgentHoverActions,
+    useSharedSpawnModels: hoverCardExports.useSharedSpawnModels,
     FleetAgentDirectoryNameColumn: directoryRowExports.FleetAgentDirectoryNameColumn,
     ProjectAgentCell: appCellExports.ProjectAgentCell,
     ChatLogNickHarness: chatHarnessExports.ChatLogNickHarness,
@@ -586,7 +597,10 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
     function UnifiedSurfacesHarness() {
       const hoverActions = env.useFleetAgentHoverActions()
       useEffect(() => {
-        hoverActions.setSpawnModels(spawnModels)
+        hoverActions.setSpawnModels(spawnModels, [], {
+          contextKey: spawnModelCatalogMemory.spawnModelCatalogContextKey({ user: 'fleet:skip', project: 'tlda', machine: null }),
+          authoritative: true,
+        })
       }, [hoverActions])
       return React.createElement(
         'div',
@@ -595,8 +609,8 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
         React.createElement(
           'div',
           { className: 'agents-panel-test' },
-          React.createElement(env.FleetAgentDirectoryNameColumn, { row: writerRow }),
-          React.createElement(env.FleetAgentDirectoryNameColumn, { row: humanRow }),
+          React.createElement(env.FleetAgentDirectoryNameColumn, { row: writerRow, spawnModels }),
+          React.createElement(env.FleetAgentDirectoryNameColumn, { row: humanRow, spawnModels }),
           React.createElement(env.FleetAgentHoverHost, null),
         ),
         React.createElement(
@@ -604,6 +618,7 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
           { className: 'picker-test' },
           React.createElement(env.ProjectAgentCell, {
             rows: [writerRow],
+            spawnModels,
             selectedAgentId: null,
             onSelectAgent: () => {},
           }),
@@ -701,6 +716,67 @@ test('one shared FleetAgentHoverCard renders unified metadata across chat header
       false,
       'Human principal does not fetch /api/education/skills',
     )
+  } finally {
+    await env.cleanup()
+  }
+})
+
+test('mounted chat uses its own settled catalog after another context takes the directory, nick hover included', async () => {
+  const agents = [{
+    id: 'fleet:writer1',
+    friendly_name: 'app-writer-oak',
+    runtime_status: { kind: 'ai', status: 'awake' },
+    metadata: { model: 'astra63' },
+  }]
+  const env = createHoverTestEnv({ agents })
+  try {
+    const contextA = { user: 'fleet:skip', project: 'tlda', machine: null }
+    const contextB = { ...contextA, machine: 'air:testing' }
+    const keyA = spawnModelCatalogMemory.spawnModelCatalogContextKey(contextA)
+    const keyB = spawnModelCatalogMemory.spawnModelCatalogContextKey(contextB)
+    const oldA = [
+      { alias: 'astra', id: 'gpt-6.3-astra', aliasOf: 'astra63' },
+      { alias: 'astra63', id: 'gpt-6.3-astra', aliasedBy: 'astra' },
+    ]
+    const newerA = [{ alias: 'astra63', id: 'gpt-6.3-astra', description: 'New A label' }]
+    const poisonB = [{ alias: 'astra63', id: 'gpt-6.3-astra', description: 'wrong-context' }]
+    spawnModelCatalogMemory.rememberSpawnModels(env.window.localStorage, keyA, oldA)
+    spawnModelCatalogMemory.rememberSpawnModels(env.window.localStorage, keyB, poisonB)
+
+    const element = React.createElement(React.Fragment, null,
+      React.createElement(env.ChatLogNickHarness, {
+        html: '<span class="agent-nick" data-agent-id="fleet:writer1" data-agent-name="app-writer-oak">app-writer-oak</span>',
+        agents,
+      }),
+      React.createElement(env.FleetAgentHoverHost),
+    )
+    await env.render(element)
+    const hoverActions = env.useFleetAgentHoverActions()
+    const modelOnCard = async () => {
+      const nick = env.document.querySelector('.agent-nick')
+      await env.hoverEnter(nick)
+      await env.advanceTime(2000)
+      const text = env.document.querySelector('.fleet-skill-hover-pane')?.textContent || ''
+      await env.hoverLeave(nick, env.document.body)
+      await env.advanceTime(300)
+      return text
+    }
+
+    assert.match(await modelOnCard(), /model: astra(?=options:|\s|$)/, 'remembered A labels the mounted chat')
+
+    await act(async () => {
+      hoverActions.setSpawnModels([], [], { contextKey: keyA, authoritative: true })
+      hoverActions.setSpawnModels(poisonB, [], { contextKey: keyB, authoritative: true })
+    })
+    const afterEmpty = await modelOnCard()
+    assert.match(afterEmpty, /model: astra63(?=options:|\s|$)/, 'good empty A replaces remembered A after B takes the directory')
+    assert.doesNotMatch(afterEmpty, /wrong-context|model: astra(?=options:|\s|$)/)
+
+    await act(async () => {
+      hoverActions.setSpawnModels(newerA, [], { contextKey: keyA, authoritative: true })
+      hoverActions.setSpawnModels(poisonB, [], { contextKey: keyB, authoritative: true })
+    })
+    assert.match(await modelOnCard(), /model: New A label(?=options:|\s|$)/, 'newer settled A is reread after B takes the directory again')
   } finally {
     await env.cleanup()
   }

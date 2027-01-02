@@ -42,6 +42,10 @@
   border-color: color-mix(in srgb, var(--border) calc(100% * var(--fleet-chrome-alpha, 1) / 1.5), transparent);
 }
 
+.fleet-shape.fleet-chat-shape.fleet-chat-shape--roomy {
+  border-color: transparent;
+}
+
 .fleet-chat-shape .fleet-unread-agent-rail {
   position: absolute;
   top: 0;

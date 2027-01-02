@@ -53,7 +53,7 @@ import { createRecoveryRefresher } from './recovery-refresh.mjs'
 import { agentDeltaRowsToHold } from './agent-delta-held.mjs'
 import { createHeldAgentLookup } from './held-agent-lookup.mjs'
 import { DATABASE_HTTP, DATABASE_WS } from '../activeConfig.ts'
-import { bootIdentity, completedLoginIdentity, completedRegistrationIdentity, isUsableIdentityName, sanitizeIdentityName, storedIdentityLoginFailureAction } from './identity-persistence.mjs'
+import { bootIdentity, completedLoginIdentity, completedRegistrationIdentity, isUsableIdentityName, sanitizeIdentityName, storedIdentityLoginFailureAction } from '../../shared/identity-persistence.mjs'
 import { rejectMatchingWsRequests, resetWsRequestIdleTimers, startWsRequest, WsReconnectBuffer } from '../../shared/fleet-browser-transport.mjs'
 import { createFleetOperationTransport } from '../../shared/fleet-operation-transport.mjs'
 import { DECK_DEPTH_PREF } from '../../shared/deck-workflow.mjs'
@@ -207,6 +207,7 @@ export { resolveFilter }
 export function getAgents() { return _agents }
 export function getAgentTotals() { return _agentTotals }
 export function getTasks() { return _tasks }
+export function taskPagePending() { return _taskLoad !== null }
 export function getItems() { return _items }
 // The transport's high-water mark, for diagnostics that must report a panel's
 // own position and the stream's position in the SAME record (see
@@ -1874,12 +1875,15 @@ async function loadTasks() {
   try {
     const tasks = await fetchAllActiveTasks()
     if (_taskLoad !== load) return
+    _taskLoad = null
     updateTasks(load.deltas.reduce(withTaskDelta, tasks))
   } catch (e) {
     // The page works without the list, and changed tasks still arrive one by one.
     console.warn('[fleet-data] tasks transport failed:', e.message)
-  } finally {
-    if (_taskLoad === load) _taskLoad = null
+    if (_taskLoad === load) {
+      _taskLoad = null
+      updateTasks(_tasks)
+    }
   }
 }
 

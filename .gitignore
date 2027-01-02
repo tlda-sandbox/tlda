@@ -33,6 +33,7 @@ server/data/
 server/public/
 server/public.*/
 server/build-info.json
+server/tldraw-license.txt
 
 # Fleet runtime uploads / generated chat artifacts
 mcp-server/fleet-data/

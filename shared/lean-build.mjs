@@ -20,7 +20,7 @@ export function validateLeanBuild(args, { allowLookup = false } = {}) {
   const keys = status ? ['project', 'job'] : ['project', 'file', 'sourceRevision']
   if (Object.keys(args).some(key => !keys.includes(key))) throw new Error(`lean_build accepts only ${keys.join(', ')}`)
   if (status) {
-    if (typeof args.job !== 'string' || !/^[a-f0-9-]{36}$/.test(args.job)) throw new Error('Invalid Lean build job')
+    if (typeof args.job !== 'string' || !/^(?:[a-f0-9-]{36}|[1-9]\d{0,15})$/.test(args.job)) throw new Error('Invalid Lean build job')
   } else {
     if (!(allowLookup && args.sourceRevision === undefined) &&
         (typeof args.sourceRevision !== 'string' || !/^[a-f0-9]{40}$/.test(args.sourceRevision))) throw new Error('Lean needs the full accepted sourceRevision')

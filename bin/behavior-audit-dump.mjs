@@ -42,7 +42,7 @@ import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { getFleetServerUrl, getServerUrl } from '../shared/config.mjs'
 import { ResilientWS, startWsRequest } from '../shared/fleet-transport.mjs'
-import { eventBodyMarkdown, NO_LIMITS } from '../src/fleet/thread-markdown.mjs'
+import { eventBodyMarkdown, NO_LIMITS } from '../shared/thread-markdown.mjs'
 import { semanticOperationDescriptor } from '../src/fleet/activity-render.mjs'
 import { semanticSearchRequest, threadSearchRequest } from '../src/fleet/thread-search-request.mjs'
 // The canonical time-bound parser, the one MCP itself uses, with the recorded

@@ -14,6 +14,7 @@ import {
   getFleetHttpBase,
   getAgentTotals,
   getTasks,
+  taskPagePending,
   getItems,
   getHumanId,
   getHumanName,
@@ -421,7 +422,13 @@ export function useFleetRosterTruth(): any | null {
 
 
 export function useFleetTasks(frameId?: string): any[] {
-  const [tasks, setTasks] = useState<any[]>([])
+  return useFleetTaskPage(frameId).tasks
+}
+
+// A menu holding the order from its first render needs to distinguish
+// an empty list from a page that is still on its way.
+export function useFleetTaskPage(frameId?: string) {
+  const [page, setPage] = useState<{ tasks: any[]; ready: boolean }>({ tasks: [], ready: false })
 
   useEffect(() => {
     // Playback mode: no task data (tasks not in recording)
@@ -432,8 +439,13 @@ export function useFleetTasks(frameId?: string): any[] {
 
     ensureInit().then(() => {
       if (cancelled) return
-      setTasks([...getTasks()])
-      const refresh = () => { if (!cancelled) setTasks([...getTasks()]) }
+      const refresh = () => {
+        if (cancelled) return
+        const tasks = [...getTasks()]
+        const ready = !taskPagePending()
+        setPage(previous => ({ tasks, ready: previous.ready || ready }))
+      }
+      refresh()
       const [debounced, cancelDebounce] = debounce16(refresh)
       const [gated, cleanupGate] = visibilityGate(debounced, refresh)
       const rawUnsub = subscribe('tasks', null, gated)
@@ -446,7 +458,7 @@ export function useFleetTasks(frameId?: string): any[] {
     }
   }, [frameId])
 
-  return tasks
+  return page
 }
 
 /**
@@ -1174,7 +1186,15 @@ export async function findAgentsByName(text: string): Promise<any[]> {
   const found = (await searchFleet(text, 30, { eventType: 'agent', throwOnError: true }))
     .filter(row => row?.friendly_name && isSomebodyElse(String(row.agentId || '')))
     .map(row => ({ id: String(row.agentId), friendly_name: row.friendly_name, dead: !!row.status?.dead }))
-  return [...found.filter(agent => !agent.dead), ...found.filter(agent => agent.dead)]
+  // Search returns names. Resolve the same project, human and terminal
+  // fields as the month of contacts before a result becomes tappable.
+  const held = new Map(getHeldFleetAgents().map(agent => [agent.id, agent]))
+  const missing = found.filter(row => !held.has(row.id)).map(row => row.id)
+  if (missing.length) {
+    for (const agent of await lookUpFleetAgents(missing)) held.set(agent.id, agent)
+  }
+  const agents = found.map(row => held.get(row.id) || row)
+  return [...agents.filter(agent => !agent.dead), ...agents.filter(agent => agent.dead)]
 }
 
 export async function fetchSharedDocs(): Promise<Array<{ doc: string; title: string; path: string; agent: string; agent_name: string; shared_at: string }>> {
@@ -1210,7 +1230,7 @@ export interface FleetMachineProject {
 }
 export interface FleetProjectChoice extends Partial<FleetMachineProject> { name: string; pickerParent?: string | null; archived?: boolean }
 
-function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
+export function useFleetProjectListing(mintUserId?: string | null, mintMachine?: string | null) {
   const [projects, setProjects] = useState<FleetProjectChoice[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState('')

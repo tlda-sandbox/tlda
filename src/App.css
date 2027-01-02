@@ -227,6 +227,13 @@ html[data-theme="dark"] .LoadingScreen {
   min-height: 0;
 }
 
+/* The composer and rail set their own visibility. Hide both through the
+   task visit without resizing the chat or losing its reading position. */
+.index-inbox-chat[inert],
+.index-inbox-chat[inert] * {
+  visibility: hidden !important;
+}
+
 .PickerScreen:has(> .index-chat-maximized) {
   overflow: hidden;
   overscroll-behavior: none;

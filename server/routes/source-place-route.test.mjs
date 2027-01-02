@@ -46,7 +46,7 @@ async function withPaper(fn) {
     const base = `http://127.0.0.1:${server.address().port}/api/projects`
     const created = await fetch(base, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'paper', mainFile: 'main.tex', format: 'svg' }),
+      body: JSON.stringify({ name: 'paper', documentRoots: [{ path: 'main.tex', format: 'svg' }] }),
     })
     assert.equal(created.status, 201)
     const git = await (await sourceLifecycleStore('paper')).gitRepository()

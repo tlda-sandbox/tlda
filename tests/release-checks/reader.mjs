@@ -2,6 +2,45 @@
 // what is painted on every frame.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+export async function dragToCanvas(page, item, target, mode, beforeRelease) {
+  const box = await item.boundingBox()
+  const from = [box.x + box.width / 2, box.y + box.height / 2]
+  if (mode === 'mouse') {
+    await page.mouse.move(...from)
+    await page.mouse.down()
+    await page.mouse.move(...target, { steps: 16 })
+    try { await beforeRelease?.(point => page.mouse.move(...point, { steps: 8 })) }
+    finally { await page.mouse.up() }
+    return
+  }
+  // WebKit's driver can tap but cannot slide a finger. Exercise the hold and
+  // drag handlers there, and the full browser gesture under Chromium.
+  const session = mode === 'chromium-touch' ? await page.context().newCDPSession(page) : null
+  const send = (type, position) => {
+    const [x, y] = position
+    if (session) return session.send('Input.dispatchTouchEvent', {
+      type: 'touch' + type, touchPoints: type === 'End' ? [] : [{ x, y, id: 1 }],
+    })
+    return item.evaluate((node, { type, x, y }) => {
+      node.dispatchEvent(new PointerEvent({ Start: 'pointerdown', Move: 'pointermove', End: 'pointerup' }[type], {
+        bubbles: true, cancelable: true, pointerId: 17, pointerType: 'touch', isPrimary: true,
+        button: type === 'Move' ? -1 : 0, buttons: type === 'End' ? 0 : 1, clientX: x, clientY: y,
+      }))
+    }, { type, x, y })
+  }
+  try {
+    await send('Start', from)
+    await page.waitForTimeout(320)
+    for (let step = 1; step <= 12; step++) {
+      await send('Move', from.map((v, i) => v + (target[i] - v) * step / 12))
+      await page.waitForTimeout(16)
+    }
+    let end = target
+    await beforeRelease?.(point => { end = point; return send('Move', point) })
+    await send('End', end)
+  } finally { await session?.detach() }
+}
+
 export const SCREENS = {
   laptop: { engine: 'chromium', label: 'Chromium, laptop', context: { viewport: { width: 1440, height: 900 } }, panel: { x: 110, y: 90, w: 560, h: 620 } },
   ipad: { engine: 'webkit', label: 'WebKit, iPad', context: { viewport: { width: 1194, height: 834 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, panel: { x: 110, y: 90, w: 520, h: 600 } },
@@ -94,7 +133,7 @@ export function installRecorder() {
     const log = panel()
     const at = performance.now()
     if (!log) { state.frames.push({ at, panel: false }); requestAnimationFrame(() => frame(recording)); return }
-    const text = state.mark ? find(state.mark) : null
+    const mark = state.mark
     // The list draws only the rows near the panel, and holds the space of the
     // others with a spacer above and one below. A spacer inside the panel is
     // blank space. These elements outlive every redraw; rows do not, and a row
@@ -102,26 +141,50 @@ export function installRecorder() {
     const list = log.querySelector('.fleet-chat-anchored-slice')
     const above = log.querySelector('[data-anchor-spacer="top"]')
     const below = log.querySelector('[data-anchor-spacer="bottom"]')
-    const observer = new IntersectionObserver(entries => {
+    // A row can appear or be replaced between requestAnimationFrame and
+    // paint. Observe its replacement in time for the same geometry sample.
+    // Keep the old target too: its report can arrive after it was detached.
+    const targets = new Set()
+    let text = null
+    const track = () => {
+      if (text && log.contains(text) && text.textContent.includes(mark)) return
+      // Chromium drops a target's queued measurement when it is
+      // unobserved. If layout already ran, keep that complete frame.
+      const measured = observer.takeRecords()
+      if (measured.length) return record(measured)
+      if (text) observer.unobserve(text)
+      text = find(mark)
+      if (text) { targets.add(text); observer.observe(text) }
+    }
+    const changes = mark && new MutationObserver(track)
+    const record = entries => {
       observer.disconnect()
+      if (changes) changes.disconnect()
       if (state.recording !== recording) return
-      const boxes = new Map(entries.map(entry => [entry.target, entry.boundingClientRect]))
+      const time = entries.find(entry => entry.target === log)?.time
+      const boxes = new Map(entries.filter(entry => entry.time === time).map(entry => [entry.target, entry.boundingClientRect]))
       const box = boxes.get(log)
       const end = boxes.get(list)
       if (!box || !end) return
       const inside = spacer => { const s = boxes.get(spacer); return s ? Math.max(0, Math.min(s.bottom, box.bottom) - Math.max(s.top, box.top)) : 0 }
       const atEnd = (boxes.get(below)?.height ?? 1) < 1
-      // Redrawn since the frame began: look for the same words where they are now.
-      const textBox = text?.isConnected ? boxes.get(text) : state.mark ? find(state.mark)?.getBoundingClientRect() : null
+      // Reading the live DOM here could pair an empty frame with words
+      // that are still being laid out for the following frame.
+      const textBox = [...targets].map(target => boxes.get(target)).find(rect => rect && (rect.width || rect.height))
       state.frames.push({
         at, panel: true,
-        top: textBox && (textBox.width || textBox.height) ? textBox.top - box.top : null,
+        top: textBox ? textBox.top - box.top : null,
         blank: Math.max(inside(above), inside(below), atEnd ? 0 : Math.min(box.height, box.bottom - end.bottom), 0),
         underLastLine: atEnd ? box.bottom - end.bottom : null,
         height: box.height, following: log.hasAttribute('data-chat-tail-pinned'),
       })
-    })
-    for (const target of [log, list, above, below, text]) if (target) observer.observe(target)
+    }
+    const observer = new IntersectionObserver(record)
+    for (const target of [log, list, above, below]) if (target) observer.observe(target)
+    if (changes) {
+      track()
+      changes.observe(log, { childList: true, characterData: true, subtree: true })
+    }
     requestAnimationFrame(() => frame(recording))
   }
   window.__painted = {

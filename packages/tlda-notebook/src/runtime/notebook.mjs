@@ -1793,7 +1793,9 @@ export async function mountNotebook({
     if (!target || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
     if (!download.root.contains(target)) download.root.open = false
     if (target.closest('.nb-empty')) { openEmpty(target.closest('.nb-empty')); return }
-    if (target.closest(CONTROLS)) return
+    // Beside a chunk's controls is the gap above it.
+    const beside = target.matches('.nb-cell-bar')
+    if (target.closest(CONTROLS) && !beside) return
     const photo = target.closest('.nb-image > img')
     if (selecting || !getSelection().isCollapsed) return
     if (press && event.detail && Math.hypot(event.screenX - press.x, event.screenY - press.y) > 6) return
@@ -1805,7 +1807,7 @@ export async function mountNotebook({
     if (blank) { openEmpty(blank); return }
     let node = target
     while (node && node !== body && !pieceOf.has(node)) node = node.parentElement
-    const piece = node && node !== body ? pieceOf.get(node) : null
+    const piece = node && node !== body && !beside ? pieceOf.get(node) : null
     if (piece && isInk(piece.block)) {
       close()
       const above = siblings(piece)[0]
@@ -1821,6 +1823,8 @@ export async function mountNotebook({
     const wasOpen = Boolean(active)
     close()
     body.querySelector('.nb-current')?.classList.remove('nb-current')
+    // The homework's own code cannot be changed, but it can be run.
+    if (piece?.cell) { piece.element.classList.add('nb-current'); return }
     if (!wasOpen && body.contains(target)) writeInGap(event)
   })
   document.addEventListener('keydown', event => {

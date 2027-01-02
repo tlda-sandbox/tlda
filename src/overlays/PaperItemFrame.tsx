@@ -4,6 +4,7 @@ import { appendToken } from '../authToken'
 import { projectLinkTarget } from '../fleet/reference-preview.mjs'
 import { PAGE_GAP, TARGET_WIDTH } from '../layoutConstants'
 import { fetchDocumentManifest } from '../loaders/documentFormatLoader'
+import { hasHistoryClock, historyNow } from '../historyClock'
 import type { DocConfig } from '../pageSource'
 import { useProjectRecord } from '../pills/project-record'
 import { handleSvgPageLinkClick, openPaperWebLink } from '../shapes/svgPageLinks'
@@ -12,6 +13,9 @@ import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
 import { SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
 import { dispatchManagedAnnotationViewerHide } from '../wm/annotation-viewer-surface'
 import { addLinkHitAreas, paperPageLink, sealPaperPage } from './paperFramePage'
+
+// In a history copy a paper is as it was on the day the clock is at.
+const historyDay = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' })
 
 // No workspace, editor or sync connection inside the frame. The parent reads
 // built pages with the reader's credentials. Only the item address and the
@@ -248,7 +252,7 @@ function LivePaper({ project, item, target, width, height, onPin, offsetRef, ini
   const error = (unprotected && `${project} was not opened: the preview frame loaded without its content policy.`) || problem || failure
   return <div style={{ width, height, color: 'var(--text)' }}>
     <div style={{ font: '12px/24px system-ui', textAlign: 'center', paddingInline: 28, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', opacity: 'var(--ui-tone-rest)' }}>
-      {project} · Live · Read-only
+      {project} · {hasHistoryClock ? historyDay.format(historyNow()) : 'Live'} · Read-only
     </div>
     {(error || !paper) && <div role={error ? 'alert' : 'status'}
       style={{ position: 'absolute', inset: '32px 16px auto', padding: 8, zIndex: 1, background: 'var(--tlda-canvas-background)' }}>

@@ -18,7 +18,7 @@ import {
 } from 'tldraw'
 import { useToasts } from './shapeToasts'
 import * as autocompleteCore from '@algolia/autocomplete-core'
-import { createFleetShape, searchResultHomeMessage, agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { createFleetShape, searchResultHomeMessage, agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate, settleFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { fleetSearchProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { useState, useCallback, useRef, useMemo, useEffect, useContext, memo } from 'react'
@@ -298,6 +298,7 @@ export class FleetSearchShapeUtil extends BaseBoxShapeUtil<any> {
   override canEdit = () => true
   override canResize = () => true
   override onTranslate = (initial: any, current: any) => nudgeFleetPanelTranslate(this.editor, initial, current)
+  override onTranslateEnd = (_initial: any, current: any) => settleFleetPanelTranslate(this.editor, current)
   override onResize = (shape: any, info: any) => nudgeFleetPanelResize(this.editor, shape, info)
   override canSnap = () => true
   override canBind = () => false
