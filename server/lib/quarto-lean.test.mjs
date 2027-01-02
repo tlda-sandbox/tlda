@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { quartoItems } from '../../shared/quarto-items.mjs'
-import { writePaperLean } from './paper-lean.mjs'
+import { paperLeanFile, paperLeanIndexFile, writePaperLean } from './paper-lean.mjs'
 
 const page = String.raw`---
 title: Beds
@@ -103,3 +103,107 @@ test('without a record a claim says that it isn’t checked, and nothing else', 
   assert.match(of('clm-more'), /not checked here yet/)
   assert.doesNotMatch(of('clm-more'), /theorem|✓/)
 })
+
+test('quartoItems ignores fenced :::, code includes, and math/code brackets when measuring statement words', () => {
+  const tricky = [
+    '::: {#thm-fenced}',
+    'Before code.',
+    '```markdown',
+    ':::',
+    '{{< include ../outside.qmd >}}',
+    '```',
+    'After code.',
+    ':::',
+    '',
+    '[For $x \\in [0, 1)$ and `a]b`, $x < 1$]{#clm-half}.',
+  ].join('\n')
+  const seen = []
+  const { items } = quartoItems({
+    target: 'tricky',
+    root: 'tricky.qmd',
+    read: file => { seen.push(file); return file === 'tricky.qmd' ? tricky : null },
+  })
+  assert.deepEqual(seen, ['tricky.qmd'])
+  assert.deepEqual(items.map(i => [i.label, i.words]), [
+    ['thm-fenced', 'Before code. ```markdown ::: {{< include ../outside.qmd >}} ``` After code.'],
+    ['clm-half', 'For $x \\in [0, 1)$ and `a]b`, $x < 1$'],
+  ])
+})
+
+test('Quarto {{< include ... >}} and symlink includes stay confined within srcDir', async t => {
+  const outer = mkdtempSync(join(tmpdir(), 'quarto-containment-'))
+  t.after(() => rmSync(outer, { recursive: true, force: true }))
+  const srcDir = join(outer, 'project')
+  const outDir = join(outer, 'output')
+  mkdirSync(join(srcDir, 'chapters', 'sub'), { recursive: true })
+  mkdirSync(join(srcDir, 'checks'), { recursive: true })
+  mkdirSync(outDir, { recursive: true })
+  writeFileSync(join(outer, 'secret.qmd'), '[Outside secret]{#clm-secret}\n')
+  writeFileSync(join(srcDir, 'chapters', 'sub', 'inside.qmd'), '[Inside chapter]{#clm-inside}\n')
+  symlinkSync(join(outer, 'secret.qmd'), join(srcDir, 'chapters', 'escape-link.qmd'))
+  writeFileSync(join(srcDir, 'chapters', 'doc.qmd'), [
+    '{{< include ../../secret.qmd >}}',
+    '{{< include escape-link.qmd >}}',
+    '{{< include ~/secret.qmd >}}',
+    '{{< include sub/inside.qmd >}}',
+  ].join('\n'))
+  writeFileSync(join(srcDir, 'checks', 'Statements.lean'), '-- ---- \\ref{clm-inside} ----\n-- > Inside chapter\ntheorem inside_ok : True := trivial\n')
+  const same = 'b'.repeat(40)
+  const rec = await writePaperLean({
+    name: 'contained',
+    srcDir,
+    outDir,
+    mainFiles: ['chapters/doc.qmd'],
+    sourceRevision: same,
+    readingInput: same,
+    readAcceptedReadings: async paths => new Set(paths.filter(p => existsSync(join(srcDir, p)))),
+  })
+  assert.deepEqual(rec.rows.map(r => r.label), ['clm-inside'])
+})
+
+test('same-basename multi-chapter .qmd roots get distinct collision-free Paper ⇄ Lean outputs', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'quarto-multi-')), same = 'c'.repeat(40)
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const roots = ['ch1/index.qmd', 'ch2/index.qmd', 'ch1_index.qmd']
+  const files = {
+    'ch1/index.qmd': '[Chapter one claim]{#clm-one}\n',
+    'ch2/index.qmd': '[Chapter two claim]{#clm-two}\n',
+    'ch1_index.qmd': '[Underscore root claim]{#clm-under}\n',
+    'checks/All.lean': [
+      '-- ---- \\ref{clm-one} ----\n-- > Chapter one claim\ntheorem t1 : True := trivial',
+      '-- ---- \\ref{clm-two} ----\n-- > Chapter two claim\ntheorem t2 : True := trivial',
+      '-- ---- \\ref{clm-under} ----\n-- > Underscore root claim\ntheorem t3 : True := trivial',
+    ].join('\n\n'),
+  }
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, rel)), { recursive: true })
+    writeFileSync(join(dir, rel), text)
+  }
+  const outDir = join(dir, 'output')
+  mkdirSync(outDir)
+  for (const root of roots) {
+    await writePaperLean({
+      name: 'book',
+      srcDir: dir,
+      outDir,
+      mainFiles: [root],
+      roots,
+      sourceRevision: same,
+      readingInput: same,
+      readAcceptedReadings: async paths => new Set(paths.filter(p => existsSync(join(dir, p)))),
+    })
+  }
+  const indexFiles = roots.map(r => paperLeanIndexFile(r, roots))
+  assert.equal(new Set(indexFiles).size, 3)
+  const anchorsByRoot = Object.fromEntries(roots.map(root => {
+    const record = JSON.parse(readFileSync(join(outDir, paperLeanFile(root, roots)), 'utf8'))
+    const sections = JSON.parse(readFileSync(join(outDir, paperLeanIndexFile(root, roots)), 'utf8'))
+    return [root, { rows: record.rows.map(r => r.label), anchors: sections.map(s => s.anchor) }]
+  }))
+  assert.deepEqual(anchorsByRoot, {
+    'ch1/index.qmd': { rows: ['clm-one'], anchors: ['clm-one'] },
+    'ch2/index.qmd': { rows: ['clm-two'], anchors: ['clm-two'] },
+    'ch1_index.qmd': { rows: ['clm-under'], anchors: ['clm-under'] },
+  })
+})
+

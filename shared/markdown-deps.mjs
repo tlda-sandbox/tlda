@@ -228,10 +228,13 @@ function containedTarget(realRoot, real, excluded) {
 // Braces that hold anything else are not attributes. Of two ids, Pandoc keeps the last, and
 // a quoted value ends before a blank line.
 const PAGE_ATTRIBUTE_RE = /\s*(?:#([A-Za-z][\w:.-]*)|\.[\p{L}_][\p{L}\p{N}_:.-]*|-(?=[\s}])|[\p{L}_:][\p{L}\p{N}_:.-]*=(?:"(?:\\[^]|(?!\n[ \t]*\n)[^"\\])*"|'(?:\\[^]|(?!\n[ \t]*\n)[^'\\])*'|[^\s{}"']*))\s*/uy
-export const pageIdPlaces = content => {
+export const blankMarkdownNonProse = content => {
   // Blanked and not cut out, so that a place here is the same place in the page.
   const blank = text => text.replace(/[^\n]/g, ' ')
-  const text = withoutInlineCode(content.replace(FENCED_CODE_RE, blank).replace(/<!--[\s\S]*?-->/g, blank))
+  return withoutInlineCode(String(content).replace(FENCED_CODE_RE, blank).replace(/<!--[\s\S]*?-->/g, blank))
+}
+export const pageIdPlaces = content => {
+  const text = blankMarkdownNonProse(content)
   const ids = []
   for (let open = text.indexOf('{'), next; open !== -1; open = text.indexOf('{', next)) {
     let id = null

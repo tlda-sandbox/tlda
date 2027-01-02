@@ -4,8 +4,8 @@
 // companions and their check records are read only from the accepted tree,
 // as the paper's Lean readings are.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import { basename, extname, join, relative } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { basename, extname, isAbsolute, join, relative, resolve } from 'node:path'
 import { paperLeanCorrespondence, paperLeanStatementBlocks } from '../../shared/paper-lean-correspondence.mjs'
 import { paperLeanAnchor } from '../../shared/paper-lean-anchor.mjs'
 import { maskLeanNonCode } from '../../shared/symbolic-reading.mjs'
@@ -14,9 +14,25 @@ import { leanCheckRecordPath, leanTermsOf, parseLeanCheckRecord } from '../../sh
 import { LEAN_IDENT, LEAN_NAME, leanBoundNames, leanDeclarationCard, leanDeclarationIndex, leanNotationsUsedBy, leanRestatement, leanScopeAt, leanVariablesAt, resolveLeanIdentifier } from '../../shared/lean-identifiers.mjs'
 import { leanCodeBlockHtml } from './lean-source-page.mjs'
 
-// A paper's TeX root, or a Quarto page.
-const stem = root => basename(root, extname(root))
-export const paperLeanFile = primary => `${stem(primary)}-paper-lean.json`
+const normalizeRoot = root => String(root || '').replace(/\\/g, '/').replace(/^\.\/+/, '')
+const stripExt = root => {
+  const clean = normalizeRoot(root)
+  const ext = extname(clean)
+  return ext ? clean.slice(0, -ext.length) : clean
+}
+
+// A paper's TeX root, or a Quarto page. Single-root and top-level projects keep
+// their bare basename stem; multi-root projects with subdirectories use a
+// prefix-free path encoding (`_` -> `__`, `/` -> `_-`) so `ch1/index.qmd` and
+// `ch2/index.qmd` never collide with each other or with `ch1_index.qmd`.
+export function paperLeanStem(primary, roots = null) {
+  const clean = normalizeRoot(primary)
+  const list = Array.isArray(roots) && roots.length ? roots : [clean]
+  const usesSubdir = list.length > 1 && list.some(r => normalizeRoot(r).includes('/'))
+  if (!usesSubdir) return basename(clean, extname(clean))
+  return stripExt(clean).replace(/_/g, '__').replace(/\//g, '_-')
+}
+export const paperLeanFile = (primary, roots = null) => `${paperLeanStem(primary, roots)}-paper-lean.json`
 
 function companionPaths(srcDir) {
   const root = join(srcDir, 'checks')
@@ -45,12 +61,12 @@ function clips(outDir, targets) {
   return out
 }
 
-export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRevision, readingInput, readAcceptedReadings, readLeanTerms = null, log = () => {} }) {
-  const file = join(outDir, paperLeanFile(mainFiles[0]))
+export async function writePaperLean({ name, srcDir, outDir, mainFiles, roots = null, sourceRevision, readingInput, readAcceptedReadings, readLeanTerms = null, log = () => {} }) {
+  const file = join(outDir, paperLeanFile(mainFiles[0], roots))
   const paths = companionPaths(srcDir)
   if (!paths.length || !readAcceptedReadings || !/^[a-f0-9]{40}$/.test(sourceRevision || '') || !/^[a-f0-9]{40}$/.test(readingInput || '')) {
     rmSync(file, { force: true })
-    writePaperLeanSections(outDir, mainFiles[0], [])
+    writePaperLeanSections(outDir, mainFiles[0], [], roots)
     return null
   }
   const admitted = await readAcceptedReadings([...paths, ...paths.map(leanCheckRecordPath)])
@@ -58,12 +74,18 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   const records = new Map(companions.map(c => c.file)
     .filter(path => admitted.has(leanCheckRecordPath(path)) && existsSync(join(srcDir, leanCheckRecordPath(path))))
     .map(path => [path, readFileSync(join(srcDir, leanCheckRecordPath(path)), 'utf8')]))
+  let realRoot = null
+  try { realRoot = realpathSync.native(srcDir) } catch { realRoot = null }
   const read = rel => {
-    const full = join(srcDir, rel)
-    return existsSync(full) ? readFileSync(full, 'utf8') : null
+    if (!realRoot || typeof rel !== 'string' || !rel || rel.startsWith('~/') || isAbsolute(rel)) return null
+    let real
+    try { real = realpathSync.native(resolve(realRoot, rel)) } catch { return null }
+    const inside = relative(realRoot, real).replace(/\\/g, '/')
+    if (!inside || inside === '..' || inside.startsWith('../') || isAbsolute(inside)) return null
+    try { return readFileSync(real, 'utf8') } catch { return null }
   }
   const targets = mainFiles.map((root, index) => {
-    const target = stem(root)
+    const target = index === 0 ? paperLeanStem(root, roots) : paperLeanStem(root)
     return { target, root, read, ...(extname(root) === '.qmd' ? { format: 'qmd' } : {}), body: index === 0, theoremMap: readJson(join(outDir, `${target}-theorem-map.json`)) || {} }
   })
   const { rows, reached, skipped } = paperLeanCorrespondence({ targets, companions, records })
@@ -92,15 +114,15 @@ export async function writePaperLean({ name, srcDir, outDir, mainFiles, sourceRe
   renameSync(tmp, file)
   // The same record as the document read beside the paper: one section per
   // paper page that has items, each to sit level with its page.
-  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs, printedAt: printedAtPlaces(outDir, targets) }))
+  writePaperLeanSections(outDir, mainFiles[0], paperLeanSections(record, { leanIndex: leanDeclarationIndex(companions), leanRefs, printedAt: printedAtPlaces(outDir, targets) }), roots)
   log(`Paper ⇄ Lean: ${reached} rows from the body results, ${rows.length - reached} not reached${skipped.length ? `; ${skipped.length} labelled item${skipped.length === 1 ? '' : 's'} with no environment or heading left out: ${skipped.join(', ')}` : ''}`)
   return record
 }
 
 // The sections live in one folder beside the paper's outputs, listed by an
 // index the parts listing reads: `<primary>-paper-lean/<target>-p<page>.md`.
-export const paperLeanSectionsDir = primary => `${stem(primary)}-paper-lean`
-export const paperLeanIndexFile = primary => `${stem(primary)}-paper-lean-sections.json`
+export const paperLeanSectionsDir = (primary, roots = null) => `${paperLeanStem(primary, roots)}-paper-lean`
+export const paperLeanIndexFile = (primary, roots = null) => `${paperLeanStem(primary, roots)}-paper-lean-sections.json`
 
 // A section's height on the canvas before it has rendered, in the Markdown
 // column's pixels, from its text. It errs short: a rendered section grows to
@@ -133,14 +155,14 @@ export function estimateSectionHeight(markdown) {
   return Math.round(height)
 }
 
-function writePaperLeanSections(outDir, primary, sections) {
-  const dir = join(outDir, paperLeanSectionsDir(primary))
+function writePaperLeanSections(outDir, primary, sections, roots = null) {
+  const dir = join(outDir, paperLeanSectionsDir(primary, roots))
   rmSync(dir, { recursive: true, force: true })
-  const index = join(outDir, paperLeanIndexFile(primary))
+  const index = join(outDir, paperLeanIndexFile(primary, roots))
   if (!sections.length) { rmSync(index, { force: true }); return }
   mkdirSync(dir, { recursive: true })
   const entries = sections.map(({ target, page, markdown, name, anchor }) => {
-    const file = `${paperLeanSectionsDir(primary)}/${name || `${target}-${anchor || `p${page ?? 'none'}`}`}.md`
+    const file = `${paperLeanSectionsDir(primary, roots)}/${name || `${target}-${anchor || `p${page ?? 'none'}`}`}.md`
     writeFileSync(join(outDir, file), markdown)
     return { file, target, page, ...(anchor ? { anchor } : {}), height: estimateSectionHeight(markdown) }
   })
@@ -1143,9 +1165,20 @@ const STORY = {
   explained: ['explained', 'explained in the Lean'],
 }
 
+const QUOTED_MATH_RE = /\\\$|\$\$(?:\\[^]|(?!\$\$)[^\\])+\$\$|\$(?!\$)(?:\\[^]|[^\\$\n])+\$/g
+
 /** What the column says of a hypothesis whose printed words the Lean quotes.
  * Markdown typesets their math, which HTML's escapes would break. */
-const quotedHtml = text => text.split(/(\$[^$]+\$)/).map((part, i) => i % 2 ? part.replace(/</g, '\\lt ').replace(/>/g, '\\gt ') : escapeHtml(part)).join('')
+export function quotedHtml(text) {
+  const str = String(text ?? '')
+  let out = '', at = 0
+  for (const match of str.matchAll(QUOTED_MATH_RE)) {
+    if (match[0] === '\\$') continue
+    out += escapeHtml(str.slice(at, match.index)) + match[0].replace(/</g, '\\lt ').replace(/>/g, '\\gt ')
+    at = match.index + match[0].length
+  }
+  return out + escapeHtml(str.slice(at))
+}
 const quotedPlace = ({ words, elsewhere }) => `“${words}”${elsewhere ? ` (${elsewhere.file}:${elsewhere.line})` : ''}`
 const printedNote = ({ printed }) => `the paper states it: ${printed.map(quotedPlace).join(', ')}`
 const strongerNote = ({ printed, adds }) => `${printed.map(quotedPlace).join(', ')}; Lean adds: ${adds.join('; ')}`

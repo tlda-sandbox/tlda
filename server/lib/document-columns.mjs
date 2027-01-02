@@ -330,14 +330,15 @@ export async function listProjectPartColumns(name, {
 async function addPaperLeanColumn(columns, name, requestedFile) {
   const project = await readProject(name)
   const paper = defaultTexTarget(project)?.mainFile
-  const roots = paper ? [paper] : normalizeDocumentRoots(project?.documentRoots, project ?? {}).filter(root => root.format === 'qmd').map(root => root.path)
-  for (const root of roots) await addPaperLeanSections(columns, name, root, requestedFile)
+  const qmdRoots = normalizeDocumentRoots(project?.documentRoots, project ?? {}).filter(root => root.format === 'qmd' && /\.qmd$/i.test(root.path)).map(root => root.path)
+  if (paper) await addPaperLeanSections(columns, name, paper, requestedFile)
+  for (const root of qmdRoots) await addPaperLeanSections(columns, name, root, requestedFile, qmdRoots)
 }
 
-async function addPaperLeanSections(columns, name, root, requestedFile) {
+async function addPaperLeanSections(columns, name, root, requestedFile, roots = null) {
   const outDir = getOutputDir(name)
   let sections = []
-  try { sections = JSON.parse(await readFile(join(outDir, paperLeanIndexFile(root)), 'utf8')) } catch { return }
+  try { sections = JSON.parse(await readFile(join(outDir, paperLeanIndexFile(root, roots)), 'utf8')) } catch { return }
   for (const { file, target, page, anchor, height } of Array.isArray(sections) ? sections : []) {
     if (typeof file !== 'string' || file.split('/').includes('..')) continue
     // Each frame requests one section. Filter the index before reading,

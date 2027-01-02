@@ -36,7 +36,10 @@ export function linearizeTex(root, read, { depth = 24 } = {}) {
     for (const match of masked.matchAll(/\\(?:input|include|subfile)\s*\{([^{}]+)\}/g)) {
       keep(match.index)
       at = match.index + match[0].length
-      let name = path.posix.normalize(path.posix.join(base, match[1].trim()))
+      const raw = match[1].trim().replace(/\\/g, '/')
+      if (!raw || raw.startsWith('~/') || path.posix.isAbsolute(raw)) continue
+      let name = path.posix.normalize(path.posix.join(base, raw))
+      if (!name || name === '.' || name === '..' || name.startsWith('../') || path.posix.isAbsolute(name)) continue
       if (!/\.[A-Za-z]+$/.test(name)) name += '.tex'
       if (stack.length < depth && !stack.includes(name)) visit(name, [...stack, name])
     }
@@ -145,6 +148,44 @@ function unprintedBranches(shown, text) {
   return ranges
 }
 
+function endOfDefine(text, start, command) {
+  const base = command.replace(/^\\/, '').replace(/\*$/, '')
+  const skipLineGap = pos => pos + /^[ \t]*(?:\r?\n[ \t]*)?/.exec(text.slice(pos, pos + 200))[0].length
+  let at = skipLineGap(start + command.length)
+  if (/def$/.test(base)) {
+    const cs = /^\\(?:[A-Za-z@]+|[^A-Za-z\s])/.exec(text.slice(at, at + 200))
+    if (!cs) return start + command.length
+    at += cs[0].length
+    const params = /^(?:(?!\r?\n[ \t]*\r?\n)[^{}\\%])*/.exec(text.slice(at, at + 400))[0].length
+    const body = readTexArgument(text, at + params, '{', '}')
+    return body ? body.end : start + command.length
+  }
+  const envDef = /environment$/i.test(base)
+  const named = readTexArgument(text, at, '{', '}')
+  if (named) at = named.end
+  else if (!envDef) {
+    const cs = /^\\(?:[A-Za-z@]+|[^A-Za-z\s])/.exec(text.slice(at, at + 200))
+    if (!cs) return start + command.length
+    at += cs[0].length
+  } else return start + command.length
+  if (!/(?:DeclareMathOperator|Document(?:Command|Environment))$/.test(base)) {
+    for (let opt = 0; opt < 2; opt++) {
+      const next = skipLineGap(at)
+      const arg = readTexArgument(text, next, '[', ']')
+      if (!arg) break
+      at = arg.end
+    }
+  }
+  const bodies = /DocumentEnvironment$/.test(base) ? 3 : /(?:DocumentCommand|environment)$/.test(base) ? 2 : 1
+  for (let i = 0; i < bodies; i++) {
+    const next = skipLineGap(at)
+    const body = readTexArgument(text, next, '{', '}')
+    if (!body) break
+    at = body.end
+  }
+  return at
+}
+
 /** A TeX target's text with everything blanked that isn't sure to be printed:
  * preambles, what follows a file's \end{document} or \endinput, the unprinted
  * side of a conditional, macro definitions, comments and verbatim. Offsets stay. */
@@ -157,16 +198,7 @@ function printedText({ text, segments }) {
     ranges.push([from < 0 ? index : from, index])
   })
   for (const match of text.matchAll(DEFINES)) {
-    // The name, its arguments and defaults, then the groups of the definition.
-    let at = match.index + match[0].length, groups = 0
-    for (;;) {
-      const gap = /^(?:\s|#\d?|\\[A-Za-z@]+|\\[^A-Za-z])*/.exec(text.slice(at, at + 400))[0].length
-      const group = readTexArgument(text, at + gap, '{', '}') || readTexArgument(text, at + gap, '[', ']')
-      if (!group || (/def$/.test(match[0]) && groups)) break
-      groups++
-      at = group.end
-    }
-    ranges.push([match.index, at])
+    ranges.push([match.index, endOfDefine(text, match.index, match[0])])
   }
   ranges.push(...unprintedBranches(blankRanges(text, ranges), text))
   // After the branches: an \endinput can stand inside one, before its \fi.
@@ -183,17 +215,106 @@ function printedText({ text, segments }) {
 const runningText = printed => blankRanges(printed, scanStructure(printed).environments
   .filter(env => !/^(document|itemize|enumerate|description)$/.test(env.name) && !EQUATION.test(env.name)).map(env => [env.start, env.end]))
 
-/** How many different things a Lean text says `name` of: `Bounded f` and `Bounded g` are two. */
-function leanUses(text, name) {
-  // An `open … (Bounded)` line names it and says nothing of it.
-  const code = maskLeanNonCode(text || '').replace(/^\s*(?:open|export)\b.*$/gm, ''), uses = new Set()
-  const short = name.split('.').at(-1).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  for (const match of code.matchAll(new RegExp(`(?<![\\p{L}\\p{N}_'])${short}(?![\\p{L}\\p{N}_'.])`, 'gu'))) {
+function topLevelScan(code, matchAt) {
+  let depth = 0
+  for (let i = 0; i < code.length; i++) {
+    if (/[([{⦃⟨]/.test(code[i])) depth++
+    else if (/[)\]}⦄⟩]/.test(code[i])) depth = Math.max(0, depth - 1)
+    else if (depth === 0) {
+      const len = matchAt(code, i)
+      if (len > 0) return { at: i, len }
+    }
+  }
+  return null
+}
+
+function unwrapOuterParens(text) {
+  let rest = text.trim()
+  while (rest.startsWith('(') && rest.endsWith(')')) {
+    let depth = 0, wrapsAll = true
+    for (let i = 0; i < rest.length; i++) {
+      if (/[([{⦃⟨]/.test(rest[i])) depth++
+      else if (/[)\]}⦄⟩]/.test(rest[i]) && --depth === 0 && i < rest.length - 1) { wrapsAll = false; break }
+    }
+    if (!wrapsAll || depth !== 0) break
+    rest = rest.slice(1, -1).trim()
+  }
+  return rest
+}
+
+/** The binders and implication premises of a Lean proposition type, without its conclusion. */
+function leanAssumedType(typeCode) {
+  const kept = []
+  let rest = maskLeanNonCode(typeCode || '')
+  for (;;) {
+    rest = unwrapOuterParens(rest)
+    if (!rest) break
+    if (/^(?:∀|Π|forall\b)/u.test(rest)) {
+      const comma = topLevelScan(rest, (s, i) => s[i] === ',' ? 1 : 0)
+      if (!comma) break
+      kept.push(rest.slice(0, comma.at))
+      rest = rest.slice(comma.at + comma.len)
+      continue
+    }
+    if (/^(?:∃|exists\b|¬|fun\b|λ|let\b|match\b|if\b|by\b)/u.test(rest)) break
+    const arrow = topLevelScan(rest, (s, i) => s[i] === '→' ? 1 : (s[i] === '-' && s[i + 1] === '>') ? 2 : 0)
+    if (!arrow) break
+    kept.push(rest.slice(0, arrow.at))
+    rest = rest.slice(arrow.at + arrow.len)
+  }
+  return kept.join(' → ')
+}
+
+/** The assumed part of a Lean theorem or `-- proved by:` Prop definition (no conclusion, no proof body). */
+function leanAssumedDeclaration(declText, { provedBy = false } = {}) {
+  const code = maskLeanNonCode(declText || '')
+    .replace(/^\s*(?:open|export)\b[^\n]*?\bin\s+/gm, '')
+    .replace(/^\s*(?:open|export)\b.*$/gm, '')
+  const assign = topLevelScan(code, (s, i) => {
+    if (s[i] === ':' && s[i + 1] === '=') return 2
+    if (!provedBy && (i === 0 || !/[\p{L}\p{N}_']/u.test(s[i - 1])) && /^where\b/.test(s.slice(i))) return 5
+    return 0
+  })
+  const head = assign ? code.slice(0, assign.at) : code
+  const colon = topLevelScan(head, (s, i) => (s[i] === ':' && s[i + 1] !== '=' && s[i - 1] !== ':') ? 1 : 0)
+  const parts = [colon ? head.slice(0, colon.at) : head]
+  if (colon) parts.push(leanAssumedType(head.slice(colon.at + 1)))
+  if (provedBy && assign && code.slice(assign.at, assign.at + assign.len) === ':=') {
+    parts.push(leanAssumedType(code.slice(assign.at + assign.len)))
+  }
+  return parts.filter(Boolean).join(' → ')
+}
+
+const LEAN_DOTTED_IDENT = /(?![λΠΣ])[\p{L}_][\p{L}\p{N}_'.]*/gu
+
+const stripModulePrefix = (name, modulePrefix) => (modulePrefix && name.startsWith(modulePrefix) ? name.slice(modulePrefix.length) : name)
+
+/** How many different things an assumed Lean prefix says `decl` of: `Bounded f` and `Bounded g` are two. */
+function leanUses(assumedText, decl, { bound = new Set(), resolve = null, modulePrefix = '' } = {}) {
+  const code = maskLeanNonCode(assumedText || '')
+    .replace(/^\s*(?:open|export)\b[^\n]*?\bin\s+/gm, '')
+    .replace(/^\s*(?:open|export)\b.*$/gm, '')
+  const short = (typeof decl === 'string' ? decl : decl.name).split('.').at(-1)
+  const qualified = typeof decl === 'string' ? decl : (decl.qualified || decl.name)
+  const uses = new Set()
+  for (const match of code.matchAll(LEAN_DOTTED_IDENT)) {
+    if (match.index > 0 && code[match.index - 1] === '.') continue
+    const raw = match[0].replace(/^_root_\./, '')
+    const first = raw.split('.')[0]
+    if (bound.has(raw) || bound.has(first)) continue
+    const clean = stripModulePrefix(raw, modulePrefix)
+    const resolved = resolve ? resolve(clean) : null
+    const matches = resolved
+      ? resolved === qualified
+      : clean.includes('.')
+        ? (qualified === clean || qualified.endsWith(`.${clean}`))
+        : clean === short
+    if (!matches) continue
     let at = match.index + match[0].length, depth = 0
     for (; at < code.length; at++) {
       if (/[([{⦃⟨]/.test(code[at])) depth++
       else if (/[)\]}⦄⟩]/.test(code[at]) && --depth < 0) break
-      else if (!depth && /[→,∧∨↔:;=]/.test(code[at])) break
+      else if (!depth && (/[→,∧∨↔:;=]/.test(code[at]) || (code[at] === '-' && code[at + 1] === '>'))) break
     }
     uses.add(code.slice(match.index + match[0].length, at).replace(/\s+/g, ' ').trim())
   }
@@ -616,6 +737,21 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     declarationByShort.get(decl.short).push(decl)
   }
 
+  let notationIndex = null
+  const getIndex = () => (notationIndex ||= leanDeclarationIndex(companions.map(c => ({ file: c.file, content: c.content }))))
+  const byQualified = new Map(declarations.map(d => [d.qualified, d]))
+  const blockModulePrefix = block => {
+    const checkName = block?.check?.name, q = block?.qualified
+    return checkName && q && checkName.endsWith(`.${q}`) ? checkName.slice(0, checkName.length - q.length) : ''
+  }
+  const resolveInBlock = (block, rawName) => {
+    if (!block?.path) return null
+    const index = getIndex()
+    const scope = leanScopeAt(index, block.path, block.declaration?.line || block.startLine)
+    const clean = stripModulePrefix(String(rawName).replace(/^_root_\./, ''), blockModulePrefix(block))
+    return resolveLeanIdentifier(index, clean, scope)
+  }
+
   // What a Lean statement takes: the companion declarations heading its
   // hypotheses (binder types and premises), and the paper-labelled
   // definitions it names anywhere.
@@ -625,45 +761,62 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     ...[...code.matchAll(/[({⦃\[]\s*([^:(){}\[\]⦃⦄]+?)\s*:(?!=)/gu)].flatMap(m => m[1].trim().split(/\s+/)),
     ...[...code.matchAll(/\bfun\s+([^=]+?)=>/gu)].flatMap(m => m[1].trim().split(/\s+/)),
   ])
-  const companionNamed = (name, own) => (declarationByShort.get(name.split('.').at(-1)) || []).filter(d => !own.has(d.name) && d.kind !== 'theorem')
-  const leanTakes = (text, own) => {
-    const code = maskLeanNonCode(text || '')
-    const heads = new Set([...code.matchAll(BINDER_HEAD)].map(m => m[1]))
-    for (const m of code.matchAll(PREMISE_HEAD)) {
-      if (code.indexOf('→', m.index + m[0].length) !== -1) heads.add(m[1])
+  const isBoundRef = (bound, name) => {
+    const clean = String(name).replace(/^_root_\./, '')
+    return bound.has(clean) || bound.has(clean.split('.')[0])
+  }
+  const companionNamed = (name, own, block = null) => {
+    const clean = stripModulePrefix(String(name).replace(/^_root_\./, ''), blockModulePrefix(block))
+    const resolved = block ? resolveInBlock(block, clean) : null
+    if (resolved && byQualified.has(resolved)) {
+      const d = byQualified.get(resolved)
+      return !own.has(d.name) && !own.has(d.qualified) && d.kind !== 'theorem' ? [d] : []
+    }
+    return (declarationByShort.get(clean.split('.').at(-1)) || [])
+      .filter(d => !own.has(d.name) && !own.has(d.qualified) && d.kind !== 'theorem'
+        && (!clean.includes('.') || d.qualified === clean || d.qualified.endsWith(`.${clean}`)))
+  }
+  const uniqueDecls = list => [...new Map(list.map(d => [d.qualified, d])).values()]
+  const leanTakes = (hypText, defText, own, block = null) => {
+    const hypCode = maskLeanNonCode(hypText || '')
+    const fullStmt = maskLeanNonCode(defText || '')
+    const heads = new Set([...hypCode.matchAll(BINDER_HEAD)].map(m => m[1]))
+    // In `assumedText`, the final conclusion has already been stripped so every
+    // top-level clause is an assumed premise; in full statements, require a trailing `→`.
+    for (const m of hypCode.matchAll(PREMISE_HEAD)) heads.add(m[1])
+    for (const m of fullStmt.matchAll(PREMISE_HEAD)) {
+      if (fullStmt.indexOf('→', m.index + m[0].length) !== -1) heads.add(m[1])
     }
     // A name the statement binds itself (`(u γ mass : ℝ)`) is a variable,
     // never a declaration it takes.
-    const bound = boundNames(code)
-    const hypotheses = [...heads].filter(name => !bound.has(name)).flatMap(name => companionNamed(name, own))
-    const named = new Set([...code.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))
-    const definitions = [...named].flatMap(name => companionNamed(name, own).filter(d => d.block))
+    const bound = new Set([...boundNames(hypCode), ...boundNames(fullStmt)])
+    const hypotheses = uniqueDecls([...heads].filter(name => !isBoundRef(bound, name)).flatMap(name => companionNamed(name, own, block)))
+    const named = new Set([...fullStmt.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))
+    const definitions = uniqueDecls([...named].filter(name => !isBoundRef(bound, name)).flatMap(name => companionNamed(name, own, block).filter(d => d.block)))
     return { hypotheses, definitions }
   }
   // What a statement reaches through the notation it uses and, one level
   // down, the bodies of the definitions it names: `τ̂` stands for
   // `estimate`, whose body is the paper's estimator. Tagged declarations only.
-  let notationIndex = null
   const namesIn = text => {
     const code = maskLeanNonCode(text || '')
     const bound = boundNames(code)
-    return [...new Set([...code.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))].filter(name => !bound.has(name))
+    return [...new Set([...code.matchAll(/[A-Za-z_][A-Za-z0-9_'.₀-₉]*/gu)].map(m => m[0]))].filter(name => !isBoundRef(bound, name))
   }
   const leanReachesThrough = (block, statement, own) => {
-    notationIndex ||= leanDeclarationIndex(companions.map(c => ({ file: c.file, content: c.content })))
-    const byQualified = new Map(declarations.map(d => [d.qualified, d]))
+    const index = getIndex()
     // Each name resolved where it is written, as Lean would: a section
     // variable called `model` is not some other file's `def model`.
     const resolved = (path, line, text) => {
-      const scope = leanScopeAt(notationIndex, path, line)
-      return namesIn(text).map(name => resolveLeanIdentifier(notationIndex, name, scope)).map(q => q && byQualified.get(q))
-        .filter(d => d && !own.has(d.name) && d.kind !== 'theorem')
+      const scope = leanScopeAt(index, path, line)
+      return namesIn(text).map(name => resolveLeanIdentifier(index, name, scope)).map(q => q && byQualified.get(q))
+        .filter(d => d && !own.has(d.name) && !own.has(d.qualified) && d.kind !== 'theorem')
     }
     const line = block.declaration?.line || block.startLine
     // The block's own text too: a `-- proved by:` definition's checked
     // statement only applies it, and its body is where the notation is.
     const text = `${statement || ''}\n${block.source || ''}`
-    const rhs = leanNotationsUsedBy(notationIndex, block.path, line, text).map(n => n.rhs).join('\n')
+    const rhs = leanNotationsUsedBy(index, block.path, line, text).map(n => n.rhs).join('\n')
     const first = resolved(block.path, line, `${text}\n${rhs}`)
     // A definition's own lines, tagged or not: `estimate` may sit in another
     // item's block, and its body is still where the estimator is.
@@ -732,14 +885,24 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     seen.set(k, rows.length)
     const lean = leanByItem.get(k) || []
     const fields = fieldsByItem.get(k) || []
-    const own = new Set(lean.flatMap(b => b.declarations))
+    const own = new Set(lean.flatMap(b => [...b.declarations, ...(b.declared || []).map(d => d.qualified)]))
     const takes = new Map(), hypotheses = new Map(), usedIn = new Map()
     for (const block of lean) {
       // A theorem beside an assumption or definition is a result about it:
       // what it takes is not what the item takes.
       if (block.kind !== 'theorem' || (item.kind !== 'claim' && !block.provedBy)) continue
-      const statement = block.check?.statement || block.source
-      const found = leanTakes(statement, own)
+      const statement = block.check?.statement || block.declaration?.text || block.source
+      const assumedText = block.check?.statement
+        ? leanAssumedType(block.check.statement)
+        : leanAssumedDeclaration(block.declaration?.text || block.source, { provedBy: Boolean(block.provedBy) })
+      const assumedDef = block.provedBy ? leanAssumedDeclaration(block.declaration?.text || '', { provedBy: true }) : ''
+      const hypScan = block.provedBy && assumedDef ? `${assumedText}\n${assumedDef}` : assumedText
+      const defScan = block.provedBy && block.declaration?.text ? `${statement}\n${block.declaration.text}` : statement
+      const found = leanTakes(hypScan, defScan, own, block)
+      const modulePrefix = blockModulePrefix(block)
+      const resolve = name => resolveInBlock(block, name)
+      const assumedBound = boundNames(maskLeanNonCode(assumedText || ''))
+      const defBound = boundNames(maskLeanNonCode(assumedDef || ''))
       // Lean's own split of the statement, where the record has one for this
       // endpoint, says which names are premises: the text reading counts a
       // conclusion as a premise when any → follows it. A `-- proved by:`
@@ -747,16 +910,21 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       const assumed = !block.provedBy && block.qualified ? usesByCompanion.get(block.path)?.edges?.[block.qualified] : null
       const premise = decl => !assumed || assumed.includes(decl.qualified)
       for (const decl of found.hypotheses) {
-        takes.set(decl.name, decl)
+        takes.set(decl.qualified, decl)
         if (!premise(decl)) continue
-        hypotheses.set(decl.name, decl)
-        if (!usedIn.has(decl.name)) usedIn.set(decl.name, [])
+        hypotheses.set(decl.qualified, decl)
+        if (!usedIn.has(decl.qualified)) usedIn.set(decl.qualified, [])
         // A checked `-- proved by:` definition's statement only names it: its body says how often.
-        usedIn.get(decl.name).push({ quotes: (block.printedHypotheses || []).filter(h => h.name === decl.name || h.name === decl.qualified),
-          uses: Math.max(leanUses(statement, decl.name), block.provedBy ? leanUses(block.source, decl.name) : 0) })
+        usedIn.get(decl.qualified).push({
+          quotes: (block.printedHypotheses || []).filter(h => h.name === decl.name || h.name === decl.qualified || decl.qualified.endsWith(`.${h.name}`)),
+          uses: Math.max(
+            leanUses(assumedText, decl, { bound: assumedBound, resolve, modulePrefix }),
+            block.provedBy ? leanUses(assumedDef, decl, { bound: defBound, resolve, modulePrefix }) : 0,
+          ),
+        })
       }
-      for (const decl of found.definitions) takes.set(decl.name, decl)
-      for (const decl of leanReachesThrough(block, statement, own)) if (!takes.has(decl.name)) takes.set(decl.name, decl)
+      for (const decl of found.definitions) takes.set(decl.qualified, decl)
+      for (const decl of leanReachesThrough(block, statement, own)) if (!takes.has(decl.qualified)) takes.set(decl.qualified, decl)
     }
     // A hypothesis no paper label heads: something Lean takes that the paper
     // does not state as an assumption of this item. Declarations whose own
@@ -767,8 +935,8 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
       if (!doc) return false
       return [...doc.matchAll(TAG)].some(m => !/^https?:/.test(m[1]) && !!resolveWritten(m[1]))
     }
-    const labelled = name => (declarationByShort.get(name.split('.').at(-1)) || []).some(d => d.block || docResolvesLabel(d))
-    const leanOnly = [...hypotheses.values()].filter(d => !d.block && !labelled(d.name) && (d.prop || d.kind === 'structure'))
+    const labelled = d => Boolean(d.block || docResolvesLabel(d) || (declarationByShort.get(d.short) || []).some(sib => sib.qualified === d.qualified && (sib.block || docResolvesLabel(sib))))
+    const leanOnly = [...hypotheses.values()].filter(d => !d.block && !labelled(d) && (d.prop || d.kind === 'structure'))
       .map(d => {
         const doc = leanDoc(d.content, d.line)
         // A Lean convention the print does not state, said in its docstring
@@ -778,7 +946,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         const found = { name: d.name, role, path: d.path, line: d.line, doc }
         // The author's quotes count only while the paper still prints them, and
         // each for one thing the theorem says the hypothesis of.
-        const places = role === 'hypothesis' ? usedIn.get(d.name) || [] : [], quoted = places.flatMap(place => place.quotes)
+        const places = role === 'hypothesis' ? usedIn.get(d.qualified) || [] : [], quoted = places.flatMap(place => place.quotes)
         if (!quoted.length) return found
         const placed = quoted.map(h => printedWords(item, h.words)), adds = quoted.flatMap(h => h.adds ? [h.adds] : [])
         if (!placed.every(Boolean)) return { ...found, notPrinted: quoted.filter((h, i) => !placed[i]).map(h => h.words) }

@@ -13,7 +13,7 @@ import { buildOtherDocuments, stashOtherDocumentOutputs } from './other-document
 import { compileTexDocument } from './build-runner.mjs'
 import { dviPaperSize } from './paper-size.mjs'
 import { writeRootManifests } from './root-manifests.mjs'
-import { buildFormatOf, rootsOutsideBuild } from '../../shared/document-roots.mjs'
+import { buildFormatOf, normalizeDocumentRoots, rootsOutsideBuild } from '../../shared/document-roots.mjs'
 
 // One manifest per declared root, and their index (root-manifests.mjs).
 function writeProjectRootManifests(name, project, result, { slidesRoots } = {}) {
@@ -108,11 +108,12 @@ export async function buildDocument(project, context, services = {}) {
 
   // A Quarto page beside its Lean, as a TeX paper's own build does it.
   if (adapter.renderer === 'quarto' && context.sourceRevision && context.readAcceptedReadings) {
-    for (const root of project.documentRoots?.filter(({ format, path }) => format === 'qmd' && /\.qmd$/i.test(path)) || []) {
+    const qmdRoots = normalizeDocumentRoots(project?.documentRoots, project ?? {}).filter(({ format, path }) => format === 'qmd' && /\.qmd$/i.test(path)).map(({ path }) => path)
+    for (const root of qmdRoots) {
       try {
-        await writePaperLean({ name: context.name, srcDir: context.projectDir || sourceDir(context.name), outDir: outputDir(context.name), mainFiles: [root.path],
+        await writePaperLean({ name: context.name, srcDir: context.projectDir || sourceDir(context.name), outDir: outputDir(context.name), mainFiles: [root], roots: qmdRoots,
           sourceRevision: context.sourceRevision, readingInput: context.readingInput, readAcceptedReadings: context.readAcceptedReadings, log: context.log ?? console.log })
-      } catch (error) { (context.log ?? console.log)(`${root.path} ⇄ Lean unavailable: ${error.message}`) }
+      } catch (error) { (context.log ?? console.log)(`${root} ⇄ Lean unavailable: ${error.message}`) }
     }
   }
 
