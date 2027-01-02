@@ -489,6 +489,29 @@ test('a page-only update that does not verify puts the previous page back withou
   assert.deepEqual(fs.readdirSync(h.role).filter(name => name.startsWith('.')), [])
 })
 
+test('a failure after the verification, before Git accepts, puts the previous release back on both paths', async t => {
+  for (const [what, files, restarts] of [['page', { 'src/page.ts': '2\n' }, 0], ['server', { 'server/lib/a.mjs': 'export const b = 1\n' }, 2]]) {
+    const { h, S } = await startedRole(t)
+    const to = seedCommit(h, files)
+    const before = { starts: actionsOf(h).split('start').length, dist: hashTree(join(h.checkout, 'dist')), stamp: fs.readFileSync(join(h.checkout, 'server/build-info.json'), 'utf8') }
+    const c = controls(h, S, to)
+    const save = c.context.save
+    let failed = false
+    c.context.save = () => {
+      if (c.context.attempt.phase === 'verified' && !failed) { failed = true; throw new Error('no space left control') }
+      return save()
+    }
+    try { await assert.rejects(c.context.pre(), /no space left control/) } finally { c.close() }
+    assert.ok(failed, what)
+    assert.equal(actionsOf(h).split('start').length - before.starts, restarts, what)
+    assertState(h, S)
+    assert.deepEqual(hashTree(join(h.checkout, 'dist')), before.dist, what)
+    assert.equal(fs.readFileSync(join(h.checkout, 'server/build-info.json'), 'utf8'), before.stamp, what)
+    assert.equal(fs.existsSync(lockPath(h)), false, what)
+    assert.deepEqual(fs.readdirSync(h.role).filter(name => name.startsWith('.')), [], what)
+  }
+})
+
 test('two roots: deploying and rolling back one leaves the other untouched', async t => {
   // Two independent fixtures are two independent roots: the testing-side root
   // declares every listener except preview; the Preview root declares only

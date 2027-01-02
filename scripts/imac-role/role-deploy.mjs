@@ -1085,7 +1085,9 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     emit(`pre-receive verified ${sha}; waiting for Git acceptance`)
   } catch (error) {
     emit(`push rejected during ${stage}: ${error.message}`)
-    if (attempt.phase === 'cutover') {
+    // Git accepts nothing until this hook has returned, so a failure after the
+    // verification (recording it, or a cancellation) goes back as well.
+    if (['cutover', 'verified'].includes(attempt.phase)) {
       try { await rollback(cfg) }
       catch (rollbackError) {
         const held = ['rollback-start-held', 'rollback-drain-held'].includes(attempt.phase)
