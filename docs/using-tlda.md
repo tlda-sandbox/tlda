@@ -558,6 +558,23 @@ includes count, and not those of pages it links. When several pages have an id, 
 of them brings that Lean file; write `\ref{<page>/thm-bound}`, with the page's file
 name without `.qmd`, for one of them.
 
+**A hypothesis that the paper states** in its own words, with no label that heads the
+Lean definition, is shown as "⚠ assumed in Lean, not proved" until the result's Lean
+block quotes those words, on a comment line for each:
+
+```lean
+-- hypothesis: IID — independent and identically distributed
+```
+
+The words are the source's own, TeX included. They count when they are in the printed
+statement, or in the paper's running text, outside every other statement and proof; the
+column then shows them, with their place if it isn't the statement. On a Quarto page they
+have to be in the statement. If they are in neither, the warning stays and says so, and it
+comes back when the paper changes them. Nothing checks that the definition means what the
+words say. For one that assumes more than the paper prints, say what it adds, and the
+column warns of that instead: `-- hypothesis: Bounded — a bounded class — adds: every
+function in it is measurable`.
+
 ### Editing part of a LaTeX display
 
 A LaTeX passage can be opened as an outline and edited one piece at a time:

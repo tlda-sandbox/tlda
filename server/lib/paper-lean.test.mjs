@@ -141,6 +141,18 @@ test('bundled structures fold inline, long Lean wraps, prefixes shorten, boilerp
   const conventionMd = paperLeanSections(conventionRecord)[0].markdown
   assert.match(conventionMd, /Lean conventions, not assumptions:.*MeasurableSelection/)
   assert.doesNotMatch(conventionMd, /assumed in Lean, not proved/)
+  // A hypothesis the paper states shows the paper's words, and where they are
+  // if this statement doesn't have them; a quote not found leaves the warning.
+  const said = extra => paperLeanSections({ ...richRecord, rows: richRecord.rows.map(r => r.lean?.leanOnly?.length ? { ...r, lean: { ...r.lean, leanOnly: r.lean.leanOnly.map(h => ({ ...h, ...extra })) } } : r) })[0].markdown
+  const statedMd = said({ role: 'printed', printed: [{ words: 'a < b' }, { words: 'fair draws', elsewhere: { file: 'main.tex', line: 4 } }] })
+  assert.match(statedMd, /MeasurableSelection<\/span>, the paper states it: “a &lt; b”, “fair draws” \(not in this statement; main\.tex:4\)/)
+  assert.doesNotMatch(statedMd, /assumed in Lean, not proved/)
+  // TeX in the words is Markdown's to typeset: no HTML escape inside it, and no tag either.
+  assert.match(said({ role: 'printed', printed: [{ words: '$a<b>c$ & <i>' }] }), /“\$a\\lt b\\gt c\$ &amp; &lt;i&gt;”/)
+  const strongerMd = said({ role: 'stronger', printed: [{ words: 'a < b' }], adds: ['b < c'] })
+  assert.match(strongerMd, /⚠ Lean assumes more than the paper states:<\/span>.*MeasurableSelection<\/span>, “a &lt; b”; Lean adds: b &lt; c/)
+  assert.doesNotMatch(strongerMd, /assumed in Lean, not proved/)
+  assert.match(said({ notPrinted: ['a < b'] }), /assumed in Lean, not proved:.*MeasurableSelection<\/span> \(the Lean quotes words the paper doesn't state here or in its running text: “a &lt; b”\)/)
   // Wrapped Lean code, shortened prefixes with full-name hover tooltips, hover-revealed boilerplate lines.
   assert.match(md, /white-space: pre-wrap; overflow-wrap: anywhere;/)
   assert.match(md, /<span class="lean-ns" title="PanelRevision\.Checks\.TwoWayRow">TwoWayRow<\/span>/)

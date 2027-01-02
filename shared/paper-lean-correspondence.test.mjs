@@ -647,3 +647,69 @@ test("each Prop declaration in an assumption's block is that assumption, not onl
   assert.ok(edges.agree.includes('main\u0000as:b'), JSON.stringify(edges))
   assert.deepEqual(edges.paperOnly, [])
 })
+
+test('a hypothesis whose printed words the Lean quotes is no warning, and everything the paper does not say still is', () => {
+  const tex = String.raw`Every name is in capitals.
+\documentclass{article}
+We take every weight to be rational.
+\newcommand{\startlemma}{\begin{quote}}
+\begin{document}
+The draws $X_1, X_2, \ldots$ are independent and
+identically distributed.
+\begin{lemma}\label{lem:small}
+If $\mathcal{F}$ is a small class with a bounded range, $X = Y$.
+\end{lemma}
+\begin{proof} Suppose that the law is discrete. \end{proof}
+\begin{lemma}\label{lem:other} Let the class be countable. Then $Y = Z$. \end{lemma}
+\begin{quote} An aside. \end{quote}
+\input{supplement}
+\end{document}
+`
+  const supplement = String.raw`\documentclass{article}
+A preamble remark.
+\begin{document}
+Ties are broken at random.
+\end{document}
+`
+  const block = (...said) => String.raw`def IID : Prop := True
+def Small : Prop := True
+/-- Every f is measurable, and its range is bounded. -/
+def Bounded : Prop := True
+
+-- ---- \ref{lem:small} ----
+-- > If $\mathcal{F}$ is a small class with a bounded range, $X = Y$.
+${said.map(line => `-- hypothesis: ${line}\n`).join('')}theorem small (i : IID) (s : Small) (e : Bounded) : True := trivial
+`
+  const small = (said, text = tex) => Object.fromEntries(at(paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: file => ({ 'main.tex': text, 'supplement.tex': supplement })[file] ?? null, theoremMap: {}, body: true }],
+    companions: [{ file: 'checks/A.lean', content: block(...said) }],
+  }).rows, 'lem:small').lean.leanOnly.map(item => [item.name, item]))
+  const roles = (...args) => Object.values(small(...args)).map(item => item.role)
+  const both = [String.raw`Small — $\mathcal{F}$ is a small class`, 'IID — independent and identically distributed']
+
+  assert.deepEqual(roles([]), ['hypothesis', 'hypothesis', 'hypothesis'])
+  // The lemma's own words, and words of the paper's running text, which are
+  // placed. Nothing was quoted for the stronger Bounded: it keeps the warning.
+  const found = small(both)
+  assert.deepEqual(found.Small.printed, [{ words: String.raw`$\mathcal{F}$ is a small class` }])
+  assert.deepEqual(found.IID.printed, [{ words: 'independent and identically distributed', elsewhere: { file: 'main.tex', line: 6 } }])
+  assert.deepEqual(roles(both), ['printed', 'printed', 'hypothesis'])
+
+  // A whole paper that this one inputs is running text too.
+  assert.deepEqual(small(['IID — broken at random']).IID.printed, [{ words: 'broken at random', elsewhere: { file: 'supplement.tex', line: 4 } }])
+
+  // Words the paper doesn't print, prints only in another lemma, in a proof or
+  // in the preamble, or only as a piece of a word, take no warning away.
+  for (const words of ['every f is measurable', 'the class be countable', 'the law is discrete', 'every weight to be rational', 'name is in capitals', 'A preamble remark', 'An aside', 'bounded ran', '$'])
+    assert.deepEqual([small([`Bounded — ${words}`]).Bounded.role, small([`Bounded — ${words}`]).Bounded.notPrinted], ['hypothesis', [words]], words)
+  // What Lean adds to the printed words is a warning that says so, and a quote
+  // the paper doesn't have is none the better for it.
+  const more = small(['Bounded — a bounded range — adds: every f is measurable']).Bounded
+  assert.deepEqual([more.role, more.printed, more.adds], ['stronger', [{ words: 'a bounded range' }], ['every f is measurable']])
+  assert.equal(small(['Bounded — a bounded range — adds:']).Bounded.role, 'stronger')
+  assert.equal(small(['Bounded — a closed range — adds: every f is measurable']).Bounded.role, 'hypothesis')
+  // A true quote beside a false one doesn't cover it.
+  assert.equal(small(['Bounded — a bounded range', 'Bounded — every f is measurable']).Bounded.role, 'hypothesis')
+  // The warning is back when the paper stops saying it.
+  assert.deepEqual(roles(both, tex.replace('is a small class', 'is any class')), ['printed', 'hypothesis', 'hypothesis'])
+})

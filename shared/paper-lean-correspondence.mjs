@@ -107,6 +107,27 @@ function scanStructure(text) {
   return { environments, headings }
 }
 
+/** The running text of a TeX target: what it says for the whole paper. What a
+ * statement, a proof or any other environment says holds only there, so each is
+ * blanked, as is the preamble; lists and displays stay part of the text. */
+function runningText({ text }) {
+  const without = (from, ranges) => ranges.reduce((out, [start, end]) => out.slice(0, start) + out.slice(start, end).replace(/[^\n]/g, '\0') + out.slice(end), from)
+  // Preambles first, also of a whole paper this one inputs: a \begin in a
+  // macro's definition opens nothing.
+  const body = without(text, [...text.matchAll(/\\begin\s*\{document\}/g)].map(({ index }, i, all) => {
+    const from = i && text.indexOf('\\documentclass', all[i - 1].index)
+    return [from < 0 ? index : from, index]
+  }))
+  return without(body, scanStructure(body).environments
+    .filter(env => !/^(document|itemize|enumerate|description)$/.test(env.name) && !EQUATION.test(env.name)).map(env => [env.start, env.end]))
+}
+
+/** Where `words` stand in `text`, whole words only and however the lines break; -1 if nowhere. */
+function placeOfWords(text, words) {
+  const pattern = words.trim().split(/[\s~]+/).filter(Boolean).map(word => word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s~]+')
+  return pattern && /\p{L}/u.test(words) ? text.search(new RegExp(`(?<![\\p{L}\\p{N}\\\\])${pattern}(?![\\p{L}\\p{N}])`, 'u')) : -1
+}
+
 const REF = /\\(ref|cref|Cref|eqref|autoref|labelcref|crefrange|Crefrange|cpageref)\*?\s*\{([^{}]+)\}(?:\s*\{([^{}]+)\})?/g
 const DASH = /^\s*(?:~?(?:--|–|—|-)~?|\\textendash\s*)\s*(?=\\(?:ref|cref|Cref|eqref)\*?\s*\{)/
 
@@ -429,10 +450,18 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         const about = said && resolveWritten(said[1])
         if (about) differs[key(about)] = said[2]
       }
+      // `-- hypothesis: <declaration> — <printed words>`: the author's account
+      // of where the paper itself states a hypothesis this theorem takes; with
+      // `— adds: <what>` after it, of what Lean's assumes beyond those words.
+      const printedHypotheses = lines.slice(block.startLine - 1, block.endLine).flatMap(line => {
+        const said = /^\s*--\s*hypothesis:\s*(\S+)\s+(?:—|--|-)\s+(.+?)(?:\s+(?:—|--|-)\s+adds:\s*(.*?))?\s*$/.exec(line)
+        return said ? [{ name: said[1], words: said[2], ...(said[3] === undefined ? {} : { adds: said[3] || 'more than that' }) }] : []
+      })
       const print = printOf(item, block)
       const entry = { path: companion.file, startLine: block.startLine, endLine: block.endLine, part: block.part || null,
         ...(print ? { print } : {}),
         ...(Object.keys(differs).length ? { differs } : {}),
+        ...(printedHypotheses.length ? { printedHypotheses } : {}),
         kind: provedBy ? 'theorem' : main?.kind || 'none', ...(provedBy ? { provedBy: true } : {}), name: main?.name || null, qualified: main?.qualified || null, declarations: inBlock.map(d => d.name), declared: inBlock.map(d => ({ name: d.name, qualified: d.qualified, ...printedAtAbove(lines, d.line) })),
         source: lines.slice(block.startLine - 1, block.endLine).join('\n'),
         // The main declaration alone, with the docstring just above it.
@@ -568,6 +597,24 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
     const own = cites.filter(c => c !== k)
     return { cites: own, ...(Object.keys(citeVia).length ? { citeVia } : {}) }
   }
+  // Where the paper prints the words a Lean block quotes for a hypothesis: in
+  // the item's own statement, or in the running text of any of its TeX roots.
+  const running = new Map()
+  const printedWords = (item, words) => {
+    if (item.anchor) return placeOfWords(item.words, words) < 0 ? null : { words }
+    const own = targets.find(t => t.target === item.target)
+    for (const t of [own, ...targets.filter(t => t !== own && t.format !== 'qmd')]) {
+      if (!running.has(t.target)) {
+        const linear = linearizeTex(t.root, t.read)
+        running.set(t.target, { linear, text: runningText(linear) })
+      }
+      const { linear, text } = running.get(t.target)
+      if (t === own && placeOfWords(linear.text.slice(item.range.start, item.range.end), words) >= 0) return { words }
+      const at = placeOfWords(text, words)
+      if (at >= 0) return { words, elsewhere: sourcePosition(linear, at, t.read) }
+    }
+    return null
+  }
   const body = scanned[0].items.filter(item => item.body && ROOT_KINDS.has(item.kind))
   const rows = []
   const seen = new Map()
@@ -613,7 +660,13 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
         // in the words structure fields use ("Lean convention (not printed)",
         // "not an assumption"): shown quietly, never as an unproved assumption.
         const role = !d.prop ? 'setting' : doc && LEAN_ONLY.test(doc) ? 'convention' : 'hypothesis'
-        return { name: d.name, role, path: d.path, line: d.line, doc }
+        const found = { name: d.name, role, path: d.path, line: d.line, doc }
+        // The author's quote counts only while the paper still prints it.
+        const quoted = role === 'hypothesis' ? lean.flatMap(b => b.printedHypotheses || []).filter(h => h.name === d.name || h.name === d.qualified) : []
+        if (!quoted.length) return found
+        const printed = quoted.map(h => printedWords(item, h.words))
+        const adds = quoted.flatMap(h => h.adds ? [h.adds] : [])
+        return printed.every(Boolean) ? { ...found, role: adds.length ? 'stronger' : 'printed', printed, ...(adds.length ? { adds } : {}) } : { ...found, notPrinted: quoted.filter((h, i) => !printed[i]).map(h => h.words) }
       })
     // Each under the structure that declares it, not the block's first declaration.
     const hiddenFields = lean.flatMap(b => b.fields.filter(f => f.leanOnly).map(f => ({ structure: f.structure || b.name, field: f.name, path: b.path, line: f.line, comment: f.comment })))
