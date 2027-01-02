@@ -3775,11 +3775,18 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   row-gap: 0;
   line-height: 1;
 }
+.fleet-agents-shape .fleet-agents-col-model[data-agy-start] .fleet-agents-model-text {
+  padding-bottom: 3px;
+  margin-bottom: -3px;
+}
 .fleet-agents-shape .fleet-agents-start {
   grid-column: 1 / -1;
   font-size: var(--fleet-font-micro);
   font-style: normal;
-  white-space: normal;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 .fleet-agents-shape .fleet-agents-machine-icon {
   display: inline-flex;
