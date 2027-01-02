@@ -238,13 +238,13 @@ test('someone new chooses a machine, changes the project and starts an agent wit
   const mint = panel.getByRole('button', { name: 'Mint agent ↵' })
   await panel.getByText('Choose a machine first: air or mini').first().waitFor({ state: 'visible' })
   assert.equal(await panel.getByText('spawn machine is not configured').count(), 0)
-  assert.equal(await mint.isDisabled(), true)
+  assert.equal(await mint.getAttribute('aria-disabled') === 'true', true)
   if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-1.png` })
 
   await panel.locator('.fleet-agents-mint-option', { hasText: /^machine:/ }).click()
   await panel.locator('.fleet-agents-mint-choice', { hasText: /^mini$/ }).click()
   assert.equal(await field.inputValue(), 'machine:mini', 'the suggested name is not written where the project goes')
-  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
   if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-2.png` })
 
   await panel.locator('.fleet-agents-mint-field', { hasText: /^project$/ }).click()
@@ -268,7 +268,7 @@ test('an archived project is not swapped for another one', async t => {
   for (const name of ['name', 'model', 'option']) {
     await panel.locator('.fleet-agents-mint-field', { hasText: new RegExp(`^${name}$`) }).click()
     assert.doesNotMatch(await field.inputValue(), /class-book|notes/, name)
-    assert.equal(await mint.isDisabled(), true, name)
+    assert.equal(await mint.getAttribute('aria-disabled') === 'true', true, name)
   }
   await field.fill('')
   await panel.getByText('Choose a project: paper is archived or not on this machine').first().waitFor({ state: 'visible' })
@@ -281,7 +281,7 @@ test('an archived project is not swapped for another one', async t => {
 
   await panel.locator('.fleet-agents-mint-field', { hasText: /^project$/ }).click()
   await panel.locator('[aria-label="project choices"] .fleet-agents-mint-choice', { hasText: /^notes$/ }).click()
-  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
   await mint.click()
   await page.waitForTimeout(300)
   assert.deepEqual(launches.map(launch => launch.project), ['notes'])
@@ -302,7 +302,7 @@ test('every model is in one list, and the one chosen decides the machines, the e
   const options = panel.locator('[aria-label="mint options"]'), choices = panel.locator('[aria-label="option choices"] .fleet-agents-mint-choice')
   const shot = async name => { if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-${name}.png` }) }
   const machines = async text => { await field.fill(`${text} machine:`); await choices.first().waitFor({ state: 'visible' }); return choices.allTextContents() }
-  const ready = async () => page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  const ready = async () => page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
 
   await field.fill('notes proof-reader ')
   const models = panel.locator('[aria-label="model choices"] .fleet-agents-mint-choice')
@@ -325,6 +325,9 @@ test('every model is in one list, and the one chosen decides the machines, the e
   assert.equal(await panel.locator('.fleet-agents-mint-choice', { hasText: 'author.three' }).count(), 0)
   await field.fill('notes proof-reader neon effort:high seat:author.two')
   await ready(); await mint.click(); await page.waitForTimeout(300)
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
+  assert.equal(await field.inputValue(), '', 'the next one starts empty')
+  await panel.getByRole('button', { name: 'Mint', exact: true }).click()
   assert.deepEqual([launches[0].machine, launches[0].model, launches[0].effort, launches[0].project], [{ name: 'agy', account: 'author.two' }, 'neon', 'high', 'notes'])
 
   // On google nothing is left to set but the name.
@@ -334,12 +337,22 @@ test('every model is in one list, and the one chosen decides the machines, the e
   assert.doesNotMatch(await options.innerText(), /effort|seat/)
   await shot('google')
   await field.fill('notes proof-reader neon machine:google effort:high')
-  await panel.getByText('neon on google takes no effort').first().waitFor({ state: 'visible' })
-  assert.equal(await mint.isDisabled(), true)
+  // Nothing is said while it is being typed, and then in words, once somebody tries.
+  const said = panel.getByText('neon on google takes no effort')
+  await page.waitForFunction(button => button.getAttribute('aria-disabled') === 'true', await mint.elementHandle())
+  assert.equal(await said.count(), 0); assert.equal(await field.getAttribute('aria-invalid'), null)
+  await field.press('Enter')
+  await said.first().waitFor({ state: 'visible' })
+  assert.equal(await field.getAttribute('aria-invalid'), 'true')
+  await shot('said')
+  assert.equal(await mint.getAttribute('aria-disabled') === 'true', true)
 
   await field.fill('notes proof-reader neon machine:mini')
+  await page.waitForTimeout(100)
+  assert.equal(await panel.getByRole('alert').count(), 0, 'an edit takes it back')
+  await mint.click({ force: true }) // it can be pressed, and then says why not
   await panel.getByText("neon isn't on mini. It's on agy, google").first().waitFor({ state: 'visible' })
-  assert.equal(await mint.isDisabled(), true)
+  assert.equal(await mint.getAttribute('aria-disabled') === 'true', true)
   await field.press('Enter'); await page.waitForTimeout(150)
   assert.equal(launches.length, 1)
 })
@@ -359,7 +372,7 @@ test('with a machine typed its own models are offered, and outside the machines 
   await models.filter({ hasText: /^sonnet$/ }).waitFor({ state: 'visible' })
   assert.deepEqual((await models.allTextContents()).sort(), ['opus', 'sonnet'])
   await field.fill('machine:cloud no-project phone-zoom sonnet')
-  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
   await mint.click(); await page.waitForTimeout(300)
   const { type, machine, name, model, project } = launches[0]
   assert.deepEqual({ type, machine, name, model, project }, { type: 'cloud-launch', machine: 'cloud', name: 'phone-zoom', model: 'sonnet', project: undefined })
@@ -391,7 +404,7 @@ test('each Claude model shows the account it would start on, and Fable\'s own li
   await panel.getByText(/Seat team is exhausted.*weekly fable 0% left/).waitFor({ state: 'visible' })
   if (process.env.TLDA_TEST_SHOT) await page.screenshot({ path: `${process.env.TLDA_TEST_SHOT}-fable.png` })
   await field.fill('seat:team paper kitty opus')
-  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
   assert.equal(await panel.getByText(/is exhausted/).count(), 0)
   await mint.click()
   await page.waitForTimeout(300)
@@ -412,7 +425,7 @@ test('with every account out, an agent with no seat picked still starts, and the
   await field.fill('seat:max paper kitty opus')
   await panel.getByText(/Seat max is exhausted/).waitFor({ state: 'visible' })
   await field.fill('paper kitty opus')
-  await page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+  await page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
   await mint.click()
   await page.waitForTimeout(300)
   assert.deepEqual(launches.map(launch => [launch.model, launch.claudeCenter]), [['opus', undefined]])
@@ -425,7 +438,7 @@ test('an agent outside the machines is a row like any other at once, and one tha
     await view.panel.getByRole('button', { name: 'Mint', exact: true }).click()
     await view.panel.locator('.fleet-agents-spawn-search').fill('paper reader neon machine:google')
     const mint = view.panel.getByRole('button', { name: 'Mint agent ↵' })
-    await view.page.waitForFunction(button => !button.disabled, await mint.elementHandle())
+    await view.page.waitForFunction(button => button.getAttribute('aria-disabled') !== 'true', await mint.elementHandle())
     await mint.click()
     return view
   }
@@ -433,5 +446,5 @@ test('an agent outside the machines is a row like any other at once, and one tha
   await panel.locator('.fleet-agents-row', { hasText: 'reader-jr' }).waitFor({ state: 'visible' })
   assert.doesNotMatch(await panel.innerText(), /first message|cloud|Ready/i)
   const refused = await mintReader({ ok: false, status: 'failed', error: 'refused: no room' })
-  await refused.panel.locator('.fleet-agents-row', { hasText: 'reader' }).getByText('refused: no room').waitFor({ state: 'visible' })
+  await refused.panel.locator('.fleet-agents-row', { hasText: 'reader' }).getByText("Didn't start: refused: no room").waitFor({ state: 'visible' })
 })

@@ -71,7 +71,7 @@ import {
 import { type SpawnModelCatalogEntry, familyPlacementLeads, fleetAgentModelLabel, fleetAgentModelCatalogOrder, fleetAgentVisibleName, fleetTableDeadRowToAgent, orderFleetAgentDirectory, placedActivityCell, projectFleetAgentDirectoryContext } from './FleetAgentDirectoryModel'
 import { FleetAgentHoverHost, useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import { getSpawnMailbox, ensureFleetAgentsHeld, launchCloudAgent, subscribe } from '../fleet/fleet-data.mjs'
-import { confirmedMintAgent, mintOutcome, type MintOutcome } from '../fleet/mint-outcome'
+import { confirmedMintAgent, mintOutcome, NO_ANSWER_YET, type MintOutcome } from '../fleet/mint-outcome'
 import { AgentPanelFilterPicker, AgentFilterGlyph, MintGlyph, type AgentFilterField } from './AgentPanelFilterPicker'
 import { EMPTY_AGENT_PANEL_FILTER, agentPanelFilterSummary, awakeCountLabel, initialAgentPanelFilter, isProjectOnlyFilter, type AgentPanelFilter } from './agent-panel-filter'
 import { useAgentPanelFilter } from './useAgentPanelFilter'
@@ -916,7 +916,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
         // unknown outcome into a second launch either.
         const unconfirmed = (outside && !error?.fleetServerRejected) ||
           /^(unknown-outcome|registration-incomplete): /.test(error?.message)
-        const message = (unconfirmed && outside ? 'Launch not confirmed. ' : '') + String(error?.message || error || 'Mint failed')
+        const message = (unconfirmed && outside ? `${NO_ANSWER_YET} ` : '') + String(error?.message || error || 'Mint failed')
         setOptimisticAgents(rows => rows.map(row => row.optimisticId === opt.optimisticId
           ? { ...row, status: unconfirmed ? 'unconfirmed' : 'error', errorMessage: message } : row))
       })
@@ -1275,6 +1275,8 @@ function FleetAgentsInner({ shape }: { shape: any }) {
   )
   // Picker refusals stay by the button. Once requested, a launch owns its own status.
   const [spawnError, setSpawnError] = useState('')
+  // What is half typed is not wrong yet: the form says what is missing once somebody tries.
+  const [tried, setTried] = useState(false)
   const outsideOptions = outside ? Object.keys(parsedSpawn.options || {}).filter(key => !mintOptions[key]) : []
   const notThere = !!(typedModel && machineTyped && resolvedTypedMintMachine && modelMachines.has(resolvedTypedMintMachine)
     && machinesForModel.length && !machinesForModel.includes(resolvedTypedMintMachine))
@@ -1284,17 +1286,19 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     : outsideOptions.length ? `${selectedSpawnModel} on ${mintMachine} takes no ${outsideOptions.join(' or ')}` : ''
   const spawnInvalid = !!machineError || projectInvalid || !!spawnValidationError || (!needsCheckout && !!spawnError) || mintProjectsLoading || !!mintProjectsError || !projectList.length || (needsCheckout && !preview)
   const spawnTooltip = machineError || spawnError || mintListError || spawnValidationError || (mintProjectsLoading ? 'Loading mint projects' : !projectList.length ? 'No active projects available' : needsCheckout ? checkout?.error || cloneLabel || 'Checking hosted revision…' : 'Mint agent')
+  const saysWhy = !!spawnError || (tried && spawnInvalid)
+  // Before that, only what an empty form needs to begin with, and how a clone is going.
+  const hint = spawnInvalid && (!spawnDoc.trim() || needsCheckout) ? spawnTooltip : spawnNotice
   const submitSpawn = useCallback(async (opts?: { force?: boolean; clone?: boolean }) => {
     if (checkoutAttempt.current) return
-    if (needsCheckout && (!opts?.clone || !preview || spawnInvalid)) return
-    if (machineError) return
+    if (spawnInvalid) { setTried(true); spawnInputRef.current?.focus(); return }
+    if (needsCheckout && (!opts?.clone || !preview)) return
     const force = opts?.force === true
     if (selectedSeatVerdict?.refuse && !force) {
       // Refused here, before an optimistic card: the alert below offers "Mint anyway".
       spawnInputRef.current?.focus()
       return
     }
-    if (notThere || (outside && outsideOptions.length)) return
     if (!canSubmitSpawn(spawnDoc, projectList, outside ? defaultMintProject : currentDoc)) {
       setSpawnError(projectProblem(spawnDoc, currentDoc))
       spawnInputRef.current?.focus()
@@ -1345,8 +1349,10 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     }
     setOptimisticAgents(prev => [...prev, optimistic])
     requestMint(optimistic)
+    // The next agent does not begin with this one's words.
+    setMint(mintSelection(''))
     closeFieldSelector()
-  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, machineError, chosenMintMachine, seatIsDeclared, chosenSeat, notThere, outside, outsideOptions.length, defaultMintProject, catName, needsCheckout, preview, spawnInvalid])
+  }, [spawnDoc, projectList, currentDoc, parsedSpawn, defaultSpawnModel, requestMint, closeFieldSelector, selectedSeatVerdict, chosenMintMachine, seatIsDeclared, chosenSeat, outside, defaultMintProject, catName, needsCheckout, preview, spawnInvalid])
   const dropdownOpen = spawnFocused && !dropdownDismissed && dropdownChoice !== undefined
   const spawnDefaults = useMemo<[string, string, string]>(() => [
     defaultMintProject,
@@ -1357,6 +1363,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     checkoutAttempt.current = null
     setCloning(false)
     setMint(selection)
+    setTried(false)
     setSpawnError('')
     setSpawnNotice('')
     setDropdownChoice(undefined)
@@ -1585,7 +1592,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                       onMouseDown={(e) => { e.preventDefault(); chooseSpawnField(moveToMintField(spawnDoc, index + 1, spawnDefaults)) }}
                     >{label}</button>
                   ))}
-                  {!needsCheckout && <button type="button" className="fleet-agents-mint-field" disabled={spawnInvalid} title={spawnTooltip}
+                  {!needsCheckout && <button type="button" className="fleet-agents-mint-field" aria-disabled={spawnInvalid} title={spawnTooltip}
                     onMouseDown={e => e.preventDefault()} onClick={() => submitSpawn()}>Mint agent ↵</button>}
                 </div>
                 <div className="fleet-agents-mint-choices" aria-label={`${SEG_LABELS[segPos - 1] || 'field'} choices`}>
@@ -1649,9 +1656,9 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                     </button>
                   </div>
                 ) : null}
-                {(spawnInvalid || spawnError || spawnNotice) && (
-                  <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (!spawnInvalid && !spawnError ? ' fleet-agents-spawn-notice' : '')} role={spawnInvalid || spawnError ? 'alert' : 'status'}>
-                    {spawnInvalid || spawnError ? spawnTooltip : spawnNotice}
+                {(saysWhy || hint) && (
+                  <span id="fleet-agents-spawn-error" className={'fleet-agents-spawn-error' + (saysWhy ? '' : ' fleet-agents-spawn-notice')} role={saysWhy ? 'alert' : 'status'}>
+                    {saysWhy ? spawnTooltip : hint}
                   </span>
                 )}
               </div>
@@ -1659,12 +1666,12 @@ function FleetAgentsInner({ shape }: { shape: any }) {
             <span className="fleet-agents-spawn-input-wrap">
               <input
                 ref={spawnInputRef}
-                className={'fleet-agents-spawn-search' + (spawnFocused && !filterOpen && spawnInvalid ? ' is-invalid' : '')}
+                className="fleet-agents-spawn-search"
                 value={fieldMode === 'filter' ? filterQuery : spawnDoc}
                 title={filterOpen ? 'Type to narrow filter values' : spawnFocused ? spawnTooltip : undefined}
                 aria-label={!fieldOpen ? 'Filter agents' : fieldMode === 'filter' ? `Find ${filterField} filter values` : 'Mint agent'}
-                aria-invalid={(spawnFocused && !filterOpen && spawnInvalid) || undefined}
-                aria-describedby={spawnFocused && !filterOpen && (spawnInvalid || spawnError) ? 'fleet-agents-spawn-error' : undefined}
+                aria-invalid={(spawnFocused && !filterOpen && saysWhy) || undefined}
+                aria-describedby={spawnFocused && !filterOpen && (saysWhy || hint) ? 'fleet-agents-spawn-error' : undefined}
                 autoCapitalize="off"
                 autoComplete="off"
                 autoCorrect="off"
@@ -1829,7 +1836,8 @@ function OptimisticAgentRow({
   const isError = opt.status === 'error'
   const unconfirmed = opt.status === 'unconfirmed'
   const detail = opt.status === 'spawning' ? opt.errorMessage || opt.progressMessage
-    : isError || unconfirmed ? opt.errorMessage || 'Launch not confirmed' : undefined
+    : isError ? `Didn't start: ${opt.errorMessage || 'no reason was given'}`
+    : unconfirmed ? opt.errorMessage || NO_ANSWER_YET : undefined
   const nameText = opt.assignedName || opt.name || '…'
   // Only the server-reserved identity is a real chat target.
   const canDrag = !isError && !!opt.agentId
@@ -1872,7 +1880,6 @@ function OptimisticAgentRow({
         <span className="fleet-agents-col-seen">now</span>
         <span className="fleet-agents-col-task" style={{ opacity: 0.6 }}>
           {opt.status === 'spawning' && !detail && `minting ${modelStr}`}
-          {opt.status === 'completed' && 'Launched; waiting for roster'}
         </span>
         <span className="fleet-agents-col-labels">
           {showActions && isError && (
