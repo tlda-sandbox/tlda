@@ -268,7 +268,8 @@ whole save; a save then goes out without a name.
 
 Each part writes its durable records into the broker buffer on disk itself and
 tells the small process to publish them. When a part ends, the server is told
-that the outcome of its open requests is unknown; they are not repeated. The
+that the outcome of its open requests is unknown; they are not repeated. New
+requests for it are refused until it is back, never kept for later. The
 next process of that part gets a fresh welcome, and papers compares each
 checkout with what the server has accepted and sends what is missing. Parts end
 when the daemon does, and a lock per part keeps a new one from starting before
