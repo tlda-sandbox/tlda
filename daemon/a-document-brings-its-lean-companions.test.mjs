@@ -56,6 +56,11 @@ test('the Lean files of a main document are in the revision and its build tree, 
 // Declared documents are all documents of the project, so this is no reason to refuse
 // every save. It used to be: "document dependency graph contains a cycle".
 test('two declared documents that reach each other still sync, each with its own files', async t => {
-  const { revision } = await submit(t, ['main.tex', 'supplement.tex'], { 'main.tex': files['main.tex'].replace('\\end{document}', '\\input{supplement}\n\\end{document}') })
-  assert.deepEqual(revision.filter(file => file.startsWith('checks/')), checks)
+  const own = 'checks/supplement/More.lean'
+  const { revision, buildTree } = await submit(t, ['main.tex', 'supplement.tex'], {
+    'main.tex': files['main.tex'].replace('\\end{document}', '\\input{supplement}\n\\end{document}'),
+    'supplement.tex': wrapper('\\begin{lemma}\\label{lem:more}y\\end{lemma}\n\\input{main}'),
+    [own]: '-- ---- \\ref{supplement/lem:more} ----\ntheorem more : True := trivial\n',
+  })
+  for (const [name, listed] of Object.entries({ revision, buildTree })) assert.deepEqual(listed.filter(file => file.startsWith('checks/')), [...checks, own].sort(), name)
 })
