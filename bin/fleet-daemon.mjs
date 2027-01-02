@@ -139,7 +139,7 @@ import { createAgentRouteResolver } from '../daemon/agent-route.mjs'
 import { createProjectWorkingAgents } from '../daemon/project-working-agents.mjs'
 import { createDaemonApi, observeDaemonHttp2, readFleetEvent } from '../daemon/server-http.mjs'
 import { createLocalArtifacts } from '../daemon/local-artifacts.mjs'
-import { createPromptPlan } from '../daemon/prompt-plan.mjs'
+import { createPromptMonitor } from '../daemon/prompt-monitor.mjs'
 import { createAgentStatus } from '../daemon/agent-status.mjs'
 import { createAgentLiveness, PROCESS as LIVENESS_PROCESS } from '../daemon/agent-liveness.mjs'
 import { createEvidenceAdmission } from '../daemon/agent-evidence.mjs'
@@ -1643,7 +1643,7 @@ const remoteEvidence = createRemoteEvidence({
   isBound: agentId => Boolean(permissionLedger.getProcessBindingSummary(agentId, `${MACHINE_ID}:${ACTIVE_ENV}`)),
 })
 
-const promptPlan = createPromptPlan({
+const promptMonitor = createPromptMonitor({
   tmuxArgs: TMUX_ARGS,
   log,
   sendMsg,
@@ -1713,10 +1713,10 @@ terminalRpc = createTerminalRpc({
   },
   guardAutomaticHibernation,
   pendingMove: id => mintStore.getByFleetId(id)?.launchRecipe?.move?.id,
-  detectPrompt: promptPlan.detectPrompt,
-  stripAnsi: promptPlan.stripAnsi,
-  promptCooldowns: promptPlan.promptCooldowns,
-  surfacedPrompts: promptPlan.surfacedPrompts,
+  detectPrompt: promptMonitor.detectPrompt,
+  stripAnsi: promptMonitor.stripAnsi,
+  promptCooldowns: promptMonitor.promptCooldowns,
+  surfacedPrompts: promptMonitor.surfacedPrompts,
   alivenessCache,
   thinkingSpinnerRe: THINKING_SPINNER_RE,
   interruptHintRe: INTERRUPT_HINT_RE,
@@ -1732,9 +1732,6 @@ terminalRpc = createTerminalRpc({
     agentLiveness.noteSessionKilled(agentId)
     void agentMoves.asleep(agentId)
   },
-  onPlanModeSeen: promptPlan.scheduleCheckForPlanModePrompt,
-  onPlanModeGone: promptPlan.clearPlanMode,
-  hasPlanMode: promptPlan.hasPlanMode,
   validateTmuxOwner: ({ agentId, sessionId, tmuxSession }) => {
     const row = permissionLedger.get(agentId)
     if (!row) throw new Error(`tmux endpoint ownership rejected: no daemon ledger row for ${agentId}`)
@@ -3682,7 +3679,7 @@ async function handleServerMessage(msg) {
     jsonlIngestor.retryPendingNativeSubagents()
     gooseSupervisor.startActivityPolling()
     agySupervisor.startActivityPolling()
-    promptPlan.startAutoAcceptSweep()
+    promptMonitor.startAutoAcceptSweep()
     log.info(`daemon-ready pid=${process.pid} server=${SERVER} machine_id=${MACHINE_ID} env_name=${ACTIVE_ENV} projects=${projects.length} watchers=started`)
     return
   }

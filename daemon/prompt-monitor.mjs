@@ -1,5 +1,4 @@
 import { execFile } from 'child_process'
-import fs from 'fs'
 import { promisify } from 'util'
 import { shouldPromptSweepAgent } from '../agent-runtime/status-classifier.mjs'
 import { classifyPaneBlockReason } from '../shared/silent-agent-diagnosis.mjs'
@@ -54,8 +53,26 @@ function extractPromptBody(stripped) {
   return bodyLines.join('\n').slice(0, 1000)
 }
 
+// Both the sweep and the terminal watcher include scrollback. Only a menu
+// that still ends the capture (apart from its keyboard hints) is waiting.
+function awaitingProceedChoice(text) {
+  const question = 'Would you like to proceed?'
+  const at = text.lastIndexOf(question)
+  if (at < 0) return false
+  const rows = text.slice(at + question.length).split(/[\r\n]/).map(line => line.trim()).filter(Boolean)
+  if (!/^(?:[❯>]\s*)?1\.\s*Yes\b/i.test(rows[0] || '')) return false
+  return rows.slice(1).every(row =>
+    /^(?:[❯>]\s*)?\d+\.\s/.test(row) || /^(?:ctrl[-+]\w|enter|esc|tab) to /i.test(row))
+}
+
 export function detectPrompt(paneText) {
   const stripped = typeof paneText === 'string' ? stripAnsi(paneText) : ''
+
+  // This numbered choice needs a person at the terminal. Its menu may
+  // include several different ways to say yes, so don't offer y/n buttons.
+  if (awaitingProceedChoice(stripped)) {
+    return { type: 'surface', reason: 'Waiting for an answer to “Would you like to proceed?”' }
+  }
 
   const updateContinuation = stripped.match(CODEX_UPDATE_CONTINUE_RE)
   if (updateContinuation && !CHOICE_OR_PERMISSION_RE.test(updateContinuation[0])) {
@@ -93,7 +110,7 @@ export function detectPrompt(paneText) {
   return { type: 'none' }
 }
 
-export function createPromptPlan({
+export function createPromptMonitor({
   tmuxArgs,
   log,
   sendMsg,
@@ -108,85 +125,9 @@ export function createPromptPlan({
   const TMUX_ARGS = tmuxArgs || []
   const promptCooldowns = new Map()
   const surfacedPrompts = new Map()
-  const planModeHashes = new Map()
-  const pendingPlanChecks = new Map()
   let autoAcceptInterval = null
   let sweepInFlight = false
   let sweepAgain = false
-
-  async function checkForPlanModePrompt(agentId) {
-    pendingPlanChecks.delete(agentId)
-    const agent = getAgents().find(a => a.id === agentId)
-    if (!agent?.tmux_session) return
-
-    let pane
-    try {
-      const { stdout } = await run('tmux',
-        [...TMUX_ARGS, 'capture-pane', '-t', exactTmuxWindowTarget(agent.tmux_session), '-p', '-e', '-S', '-150'],
-        { timeout: 5000, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 })
-      pane = stripAnsi(stdout)
-    } catch (e) {
-      log.error(`plan-mode capture ${agentId}: ${e.message}`)
-      return
-    }
-
-    if (!pane.includes("Here is Claude's plan") || !pane.includes('Would you like to')) return
-    if (planModeHashes.has(agentId)) return
-    planModeHashes.set(agentId, true)
-
-    let planText = ''
-    const planFileMatch = pane.match(/\/[^\s]*\.claude\/plans\/[^\s]+\.md/)
-    if (planFileMatch) {
-      try {
-        planText = fs.readFileSync(planFileMatch[0], 'utf8').trim()
-        log.info(`plan-mode: read plan file ${planFileMatch[0]}`)
-      } catch (e) {
-        // Plan file discovery is opportunistic; pane parsing still handles inline text.
-        log.warn(`plan-mode: couldn't read plan file ${planFileMatch[0]}: ${e.message}`)
-      }
-    }
-
-    if (!planText) {
-      const lines = pane.split('\n')
-      const dividerIdx = []
-      for (let i = 0; i < lines.length; i++) {
-        if (/^[\s╌]{10,}$/.test(lines[i].trim()) || lines[i].includes('╌╌╌╌')) {
-          dividerIdx.push(i)
-        }
-      }
-      for (let d = 0; d < dividerIdx.length - 1; d++) {
-        const between = lines.slice(dividerIdx[d] + 1, dividerIdx[d + 1]).join('\n').trim()
-        if (between.length > 20) {
-          planText = between
-          break
-        }
-      }
-    }
-
-    if (!planText) {
-      const startIdx = pane.indexOf("Here is Claude's plan")
-      const endIdx = pane.indexOf('Would you like to')
-      if (startIdx >= 0 && endIdx > startIdx) {
-        planText = pane.slice(startIdx + "Here is Claude's plan".length, endIdx).trim()
-      }
-    }
-
-    if (!planText) planText = '(Plan text could not be extracted - check the agent terminal)'
-
-    sendMsg({
-      type: 'plan-mode-prompt',
-      agent_id: agentId,
-      plan_text: planText,
-      tmux_session: agent.tmux_session,
-    })
-    log.info(`plan-mode-prompt sent for agent ${agentId}`)
-  }
-
-  function scheduleCheckForPlanModePrompt(agentId) {
-    if (pendingPlanChecks.has(agentId)) return
-    const handle = setTimeout(() => checkForPlanModePrompt(agentId), 1500)
-    pendingPlanChecks.set(agentId, handle)
-  }
 
   async function runAutoAcceptSweep() {
     if (sweepInFlight) {
@@ -214,7 +155,6 @@ export function createPromptPlan({
           try {
             if (!panes.has(agent.tmux_session)) continue
             const stdout = panes.get(agent.tmux_session)
-            const stripped = stripAnsi(stdout)
             const result = detectPrompt(stdout)
             if (result.type === 'auto-accept') {
               const lastAccept = promptCooldowns.get(agent.tmux_session)
@@ -239,11 +179,6 @@ export function createPromptPlan({
             } else {
               surfacedPrompts.delete(agent.tmux_session)
             }
-            if (stripped.includes("Here is Claude's plan") && stripped.includes('Would you like to')) {
-              scheduleCheckForPlanModePrompt(agent.id)
-            } else {
-              planModeHashes.delete(agent.id)
-            }
           } catch {
             // Session gone or capture failed; the next sweep can retry if needed.
           }
@@ -265,12 +200,9 @@ export function createPromptPlan({
 
   return {
     detectPrompt,
-    hasPlanMode: agentId => planModeHashes.has(agentId),
     promptCooldowns,
-    scheduleCheckForPlanModePrompt,
     startAutoAcceptSweep,
     stripAnsi,
     surfacedPrompts,
-    clearPlanMode: agentId => planModeHashes.delete(agentId),
   }
 }

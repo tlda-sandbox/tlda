@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { detectPrompt, stripAnsi } from './prompt-monitor.mjs'
 import { createTerminalRpc } from './terminal-rpc.mjs'
 
-function fixture(t) {
+function fixture(t, snapshot = '') {
   const bindings = new Map()
   const ptys = []
   const calls = []
@@ -11,7 +12,8 @@ function fixture(t) {
     onSessionInventoryChanged() {},
     log: { info() {}, warn() {} },
     sendMsg: frame => frames.push(frame),
-    stripAnsi: text => text,
+    detectPrompt,
+    stripAnsi,
     resolveTerminalAgent: ({ agentId }) => bindings.get(agentId),
     ptyModuleImpl: {
       spawn: () => {
@@ -23,6 +25,7 @@ function fixture(t) {
     },
     execFileImpl: async (_cmd, args) => {
       calls.push(args)
+      if (args.includes('capture-pane')) return { stdout: snapshot }
       return { stdout: args.includes('display-message') ? '120 40' : '' }
     },
   })
@@ -32,6 +35,24 @@ function fixture(t) {
     start: id => rpc.handlers['start-terminal-watch']({ agent_id: id }),
     stop: id => rpc.handlers['stop-terminal-watch']({ agent_id: id }) }
 }
+
+test('a watched terminal reports each unanswered menu once, even with an answered menu in scrollback', async t => {
+  const menu = 'Would you like to proceed?\n❯ 1. Yes, clear context\n   2. No'
+  const f = fixture(t, menu)
+  f.bind('fleet:first')
+  await f.start('fleet:first')
+  const notices = () => f.frames.filter(frame => frame.type === 'terminal_attention').map(frame => frame.reason)
+  const waiting = 'Waiting for an answer to “Would you like to proceed?”'
+  assert.deepEqual(notices(), [waiting])
+  const pty = f.ptys[0]
+  pty.data('\r\nctrl-g to edit in vim\r\n')
+  pty.data('✻ Working…\r\n❯\r\n⏵⏵ bypass permissions on · esc to interrupt\r\n')
+  assert.deepEqual(notices(), [waiting])
+  pty.data(menu)
+  assert.deepEqual(notices(), [waiting, waiting])
+  pty.data('\r\n⏺ Read(notes.md)\r\nDo you want to proceed?\r\n❯ 1. Yes\r\n   2. No')
+  assert.deepEqual(notices(), [waiting, waiting, 'permission prompt: Read(notes.md)'])
+})
 
 test('unavailable terminal start still fails, but stopping its absent watch is a no-op', async t => {
   const f = fixture(t)
