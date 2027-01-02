@@ -93,6 +93,8 @@ jobs:
           git archive --format=tar.gz "$commit" > "$stage/app.tar.gz"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update -qq
+          version=$(sed -n 's/^PLAYWRIGHT_VERSION=//p' "$stage/setup.sh")
+          sudo "$(command -v npx)" --yes "playwright@$version" install-deps chromium webkit > /dev/null
           # The check machine has TeX. Only the checks with a paper need it.
           if [[ "$rest" != "--try "* ]]; then
             sudo apt-get install -y -qq --no-install-recommends texlive-latex-extra texlive-fonts-recommended texlive-science texlive-bibtex-extra texlive-extra-utils texlive-binaries lmodern cm-super dvisvgm ghostscript > /dev/null
