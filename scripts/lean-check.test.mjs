@@ -3,7 +3,12 @@
 // evidence for the synthetic paper is recorded separately.
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
+import { mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { checkRecord, companionEndpoints, probeHeader, probedSource, probeLines, toolchainName, usesFrom, usesProbe } from './lean-check.mjs'
 import { leanCheckStatus } from '../shared/lean-check-record.mjs'
 
@@ -379,4 +384,12 @@ test('--terms keeps the notation pass\'s term types in the record or as their ow
   assert.ok(existsSync(path) && out.includes(join('kept', `${sha256}.lean-terms.json`)), 'the run says where it wrote them')
   assert.deepEqual(leanTermsOf({ sha256, read: () => readFileSync(path, 'utf8') }), ordered)
   assert.equal(JSON.parse(readFileSync(path, 'utf8')).toolchain, 'leanprover/lean4:v4.36.0')
+})
+
+test('the command works the same when its path leads through a link, as /tmp does on a Mac', t => {
+  const dir = mkdtempSync(join(tmpdir(), 'lean-check-link-')); t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const repo = fileURLToPath(new URL('..', import.meta.url)); symlinkSync(repo, join(dir, 'tlda')); writeFileSync(join(dir, 'Main.lean'), companion)
+  for (const [name, root] of [['straight', repo], ['linked', join(dir, 'tlda')]]) execFileSync(process.execPath, [join(root, 'scripts/lean-check.mjs'), 'Main.lean', '--emit-probe', name], { cwd: dir })
+  const written = name => readdirSync(join(dir, name), { recursive: true }).sort()
+  assert.ok(written('straight').length); assert.deepEqual(written('linked'), written('straight'))
 })
