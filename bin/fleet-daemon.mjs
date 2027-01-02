@@ -222,7 +222,7 @@ const commands = net.createServer({ allowHalfOpen: true }, socket => {
   socket.on('end', async () => {
     try {
       const request = JSON.parse(raw || '{}')
-      const result = await switchboard.local(String(request.op || '').trim(), request.params || {}, (event, data = {}) => write('write', { event, data }))
+      const result = await switchboard.local(String(request.op || '').trim(), request.params || {}, (event, data = {}) => write('write', { event, data }), () => !socket.destroyed)
       write('end', { ok: true, result })
     } catch (error) { write('end', { ok: false, error: error?.message || String(error) }) }
   })

@@ -21,12 +21,12 @@ function setup(t, options = {}) {
     start: async () => {}, close: async () => { sent.push('goodbye') },
   }
   const board = createSwitchboard({
-    bootId: 7, installPath: '/install', log: { info() {}, warn() {} }, hello: () => ({ machine_id: 'box' }), holdMs: 60, ...options,
+    bootId: 7, installPath: '/install', log: { info() {}, warn() {} }, hello: () => ({ machine_id: 'box' }), holdMs: 60, askAgainMs: 10, ...options,
     onEvicted: (...args) => evicted.push(args), onReady: () => ready.push(true),
     createConnection: given => { handlers = given; return connection },
     // A part: what it got, and its end of the calls.
     createPart: (name, given) => {
-      const part = played[name] = { got: [], pid: name === 'papers' ? 101 : 201, running: false, operations: {}, stopped: null,
+      const part = played[name] = { got: [], pid: name === 'papers' ? 101 : 201, running: false, operations: { ping: () => true }, stopped: null,
         say: message => given.onMessage(message),
         begin(ops, local = []) {
           part.running = true
@@ -113,32 +113,72 @@ test('the server is not told that no folder is linked because the papers\' part 
   for (const hello of s.hellos()) assert.deepEqual(hello.source_bindings, [{ project: 'paper' }])
 })
 
-test('a request a part died with is answered as unknown, one that may be done twice goes to the next', async t => {
+test('a part that was ready first is welcomed however long the papers take', async t => {
+  const s = setup(t, { askBindingsMs: 20 })
+  s.agents.begin([])
+  s.connect()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(s.hellos().length, 0)
+  s.papers.begin([])
+  await until('welcomes for both', () => {
+    for (const { connection_attempt_id } of s.hellos()) s.receive({ type: 'daemon-welcome', connection_attempt_id })
+    return s.papers.frames().length && s.agents.frames().length
+  })
+  await new Promise(resolve => setTimeout(resolve, 60))
+  for (const { connection_attempt_id } of s.hellos()) s.receive({ type: 'daemon-welcome', connection_attempt_id })
+  assert.deepEqual([s.papers.frames().length, s.agents.frames().length], [1, 1], 'once each')
+})
+
+test('papers that are there and do not answer hold up nobody for ever', async t => {
+  const s = setup(t, { askBindingsMs: 20 })
+  let answers = () => new Promise(() => {})
+  s.papers.operations.bindingRecords = () => answers()
+  s.papers.begin([]); s.agents.begin([])
+  s.connect()
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(s.hellos().length, 0)
+  answers = () => [{ project: 'first' }]
+  await until('hello', () => s.hellos().length > 0)
+  assert.deepEqual(s.hellos()[0].source_bindings, [{ project: 'first' }])
+  // Stuck again: another part that comes back is told with the last list, and
+  // the server gets the present one as soon as there is an answer.
+  answers = () => new Promise(() => {})
+  const before = s.hellos().length
+  s.agents.die(); s.agents.begin([])
+  await until('hello', () => s.hellos().length > before)
+  assert.deepEqual(s.hellos().at(-1).source_bindings, [{ project: 'first' }])
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.equal(s.hellos().length, before + 1, 'not said again while nothing is known')
+  answers = () => [{ project: 'second' }]
+  await until('the present list', () => s.hellos().length > before + 1)
+  assert.deepEqual(s.hellos().at(-1).source_bindings, [{ project: 'second' }])
+  await new Promise(resolve => setTimeout(resolve, 60))
+  assert.equal(s.hellos().length, before + 2)
+})
+
+test('a request a part died with is answered as unknown, also when it is sent again', t => {
   const s = setup(t)
   s.papers.begin(['submit']); s.agents.begin(['mint', 'send-key'])
-  const mint = { type: 'rpc', id: 'm', op: 'mint', model: 'x' }, done = { type: 'rpc', id: 'd', op: 'mint' }, key = { type: 'rpc', id: 'k', op: 'send-key', key: 'C-End' }
-  for (const frame of [mint, done, key]) s.receive(frame)
+  const mint = { type: 'rpc', id: 'm', op: 'mint', model: 'x' }, done = { type: 'rpc', id: 'd', op: 'mint' }
+  for (const frame of [mint, done]) s.receive(frame)
   s.agents.say({ answered: 'd' })
   s.agents.die()
   const [reply] = s.replies()
   assert.equal(s.replies().length, 1)
   assert.deepEqual([reply.id, reply.reason, reply.request_fingerprint], ['m', 'indeterminate-after-restart', rpcRequestFingerprint(mint)])
   assert.match(reply.error, /agents part .* has exited \(SIGKILL\) .*unknown, and it was not repeated/)
-  // The papers' requests go on meanwhile, and one for the agents waits.
+  s.receive(mint); s.receive(done)
+  assert.deepEqual(s.replies().slice(1).map(r => [r.id, r.reason]), [['m', 'indeterminate-after-restart'], ['d', 'indeterminate-after-restart']])
+  // The papers' requests go on meanwhile.
   s.receive({ type: 'rpc', id: 'p', op: 'submit' })
-  s.receive({ type: 'rpc', id: 'w', op: 'mint' })
   assert.equal(s.papers.frames().at(-1).id, 'p')
-  s.agents.got.length = 0
-  s.agents.begin(['mint', 'send-key'])
-  assert.deepEqual(s.agents.frames().map(f => f.id), ['k', 'w'])
 })
 
-test('a request for a part that stays away is refused and not carried out later', async t => {
+test('a request for a part that is away is refused at once and not carried out later', t => {
   const s = setup(t)
   s.papers.begin([]); s.agents.begin(['mint']); s.agents.die()
-  s.receive({ type: 'rpc', id: 'm', op: 'mint' })
-  await new Promise(resolve => setTimeout(resolve, 90))
-  assert.deepEqual(s.replies().map(r => [r.id, r.reason]), [['m', 'daemon-part-down']])
+  s.receive({ type: 'rpc', id: 'mode', op: 'set-agent-interaction-mode' })
+  assert.deepEqual(s.replies().map(r => [r.id, r.reason]), [['mode', 'daemon-part-down']])
   assert.match(s.replies()[0].error, /not running; request was not executed/)
   s.agents.got.length = 0
   s.agents.begin(['mint'])
@@ -173,13 +213,29 @@ test('a command on this machine reaches the part that has it, also when the othe
   await assert.rejects(s.board.local('no such thing', {}, () => {}), /unsupported local daemon op: no such thing/)
 })
 
-test('stopping refuses what waits, stops both parts, and then says goodbye', async t => {
+test('a command whose caller has gone while the part was away is not carried out', async t => {
   const s = setup(t)
-  s.papers.begin(['submit'])
+  const ran = []
+  s.agents.operations.local = op => { ran.push(op) }
+  s.papers.begin([]); s.agents.begin([], ['mint']); s.agents.die()
+  let there = true
+  const gone = s.board.local('mint', {}, () => {}, () => there)
+  there = false
+  s.agents.begin([], ['mint'])
+  await assert.rejects(gone, /whoever asked has gone; request was not executed/)
+  await s.board.local('mint', {}, () => {}, () => true)
+  assert.deepEqual(ran, ['mint'])
+})
+
+test('stopping stops both parts and then says goodbye; a part still answers for its requests', async t => {
+  const s = setup(t)
+  s.papers.begin(['submit']); s.agents.begin(['mint'])
+  const stopped = s.board.stop('SIGTERM')
   s.receive({ type: 'rpc', id: 'm', op: 'mint' })
-  await s.board.stop('SIGTERM')
+  s.receive({ type: 'head-changed', project: 'p' })
+  await stopped
   assert.deepEqual([s.papers.stopped, s.agents.stopped], ['SIGTERM', 'SIGTERM'])
-  assert.deepEqual(s.replies().map(r => [r.id, r.reason]), [['m', 'daemon-shutting-down']])
+  assert.deepEqual([s.papers.frames(), s.agents.frames().map(f => f.id)], [[], ['m']])
   assert.equal(s.sent.at(-1), 'goodbye')
   await assert.rejects(s.board.local('submit', {}, () => {}), /shutting down; request was not executed/)
 })
