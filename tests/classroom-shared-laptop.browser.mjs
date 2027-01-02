@@ -25,7 +25,7 @@ fs.writeFileSync(path.join(book, 'handouts/hw-handout.zip'), zipSync({ 'hw/hw.qm
 
 const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: path.join(dir, 'files'), roomsRoot: path.join(dir, 'rooms'), clientLogFile: path.join(dir, 'log'), publicationManifestPath: path.join(dir, 'pub/manifest.json') })
 await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
-const site = await classroomSite({ dist, port: () => backend.server.address().port }), { origin } = site, { store } = backend
+const site = await classroomSite({ port: () => backend.server.address().port }), { origin } = site, { store } = backend
 store.upsertCourse({ id: 'garden', title: 'Gardening', preferredName: 'Fern' })
 store.upsertAssignment({ id: 'hw', courseId: 'garden', title: 'Beds', dueAt: '2999-01-21T23:59:00-05:00', bookPageFile: 'homework/hw.html' })
 

@@ -2,7 +2,7 @@
 // ZIP students download, into a folder a private class server can publish from.
 //
 //   node tests/helpers/copy-homework-page.mjs <site> <homework name> <folder>
-//   node tests/helpers/copy-homework-page.mjs https://qtm285.github.io/test-site homework-conditioning /tmp/homework
+//   node tests/helpers/copy-homework-page.mjs https://skipstats.now/pic-test homework-conditioning /tmp/homework
 import fs from 'node:fs'
 import path from 'node:path'
 

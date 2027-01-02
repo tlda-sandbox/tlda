@@ -532,7 +532,6 @@ export function createClassroomDraftManager({
     draftPaths,
     corrections,
     posted,
-    withPage,
     resolvePage,
     resolveArchive,
     ensureStudentDraft,
@@ -895,14 +894,13 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
   })
 }
 
-/** The class website's page for joining this homework's class, which leads back to the homework as posted. */
+/** The class website's page for joining this homework's class, which leads back to the homework. */
 function joinClassUrl(reader, assignment) {
   if (!reader) return null
   const url = new URL('app.html', reader)
   url.searchParams.set('workspace', 'classroom-register')
   url.searchParams.set('course', assignment.courseId)
-  const page = normalizeBookPage(assignment.bookPageFile)
-  if (page) url.searchParams.set('location', `static/book/${page}`)
+  url.searchParams.set('homework', assignment.id)
   return url.href
 }
 
@@ -968,7 +966,7 @@ export function createClassroomDraftPageRouter({
     // earlier one, is sent to join it. What the page itself loads is refused.
     const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
     const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
-      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], await draftManager.withPage(wanted)) : null
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
     if (joining) {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
       return res.redirect(302, joining)

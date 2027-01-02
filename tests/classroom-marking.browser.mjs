@@ -3,7 +3,7 @@
 // pencil, given back, seen by its student, changed, and handed in again.
 //
 // Usage:
-//   node tests/classroom-marking.browser.mjs [--dist /path/to/dist] [--shots <folder>]
+//   node tests/classroom-marking.browser.mjs [--shots <folder>]
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -15,8 +15,8 @@ import { classroomSite } from './helpers/classroom-site.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const flag = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? null : process.argv[at + 1] }
-const dist = path.resolve(flag('dist') || 'dist'), shots = flag('shots')
-if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build, or pass --dist <folder>.`)
+const dist = path.resolve('dist'), shots = flag('shots')
+if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build.`)
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'marking-'))
 let backend, behind
@@ -27,7 +27,7 @@ const start = async () => {
 }
 await start()
 
-const site = await classroomSite({ dist, port: () => behind })
+const site = await classroomSite({ port: () => behind })
 const { origin } = site
 
 const { store } = backend
@@ -53,7 +53,7 @@ try {
     page.setDefaultTimeout(20_000)
     const problems = []
     page.on('pageerror', error => problems.push(String(error)))
-    return { context, page, problems, open: () => page.goto(`${origin}/?course=garden&classroomToken=${token}`) }
+    return { context, page, problems, open: () => page.goto(`${origin}/app.html?course=garden&classroomToken=${token}`) }
   }
   const shape = (page, type) => page.locator(`.tl-shape[data-shape-type="${type}"]:visible`)
   const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }) }
@@ -199,7 +199,7 @@ try {
     })
     const plain = await context.newPage()
     plain.setDefaultTimeout(20_000)
-    await plain.goto(`https://class.example/?course=garden&classroomToken=${token}`)
+    await plain.goto(`https://class.example/app.html?course=garden&classroomToken=${token}`)
     await plain.locator('.classroom-gradebook tr', { hasText: 'Ada' }).locator('td button').first().click()
     await plain.getByText(wanted).waitFor()
     await plain.waitForTimeout(7000)
