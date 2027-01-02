@@ -114,3 +114,38 @@ test('a claim’s Lean is level with the claim, and stays so', { timeout: 200_00
   await have(['clm-more', 'clm-water'], 'a claim was taken out')
   assert.deepEqual(faults, [])
 })
+
+test('in a project with several chapters, each has its own Lean beside it', { timeout: 200_000, skip: !quarto && 'Quarto isn’t here' }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'quarto-lean-chapters-')), cleanups = []
+  t.after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(dir, { recursive: true, force: true }) })
+  const app = await startServer(dir, cleanups)
+  const chapter = (title, id, words) => `---\ntitle: "${title}"\nformat: html\n---\n\n${filler}\n\n[${words}]{#${id}}.\n\n${filler}\n`
+  const files = new Map([
+    ['one.qmd', chapter('One', 'clm-one', 'Sun is good')], ['two.qmd', chapter('Two', 'clm-two', 'Shade is better')], ['three.qmd', `---\ntitle: Three\nformat: html\n---\n\nNo claims here.\n`],
+    ['checks/Both.lean', '-- ---- \\ref{clm-one} ----\n-- > Sun is good.\ntheorem one : True := trivial\n\n-- ---- \\ref{clm-two} ----\n-- > Shade is better.\ntheorem two : True := trivial\n'],
+  ])
+  await makeProject(app, 'chapters', files, { roots: ['one.qmd', 'two.qmd', 'three.qmd'], format: 'qmd' })
+  const engine = process.env.TLDA_TEST_BROWSER || 'chromium', proxy = process.env.HTTPS_PROXY && { server: process.env.HTTPS_PROXY, bypass: '127.0.0.1' }
+  const browser = await playwright[engine].launch(proxy ? { proxy } : {})
+  cleanups.push(() => browser.close())
+  const tab = await (await browser.newContext({ viewport: { width: 1920, height: 1080 }, ignoreHTTPSErrors: true })).newPage()
+  const faults = []
+  tab.on('pageerror', error => faults.push(error.message))
+  await tab.goto(`${app.base}/?project=chapters&name=tester`, { waitUntil: 'domcontentloaded' })
+  await tab.waitForFunction(() => window.__tldraw_editor__?.store.allRecords().filter(({ typeName, props }) => typeName === 'shape' && /-paper-lean\//.test(props.url || '')).length === 2, null, { timeout: 60_000 })
+  const look = name => tab.evaluate(name => {
+    const editor = window.__tldraw_editor__, shapes = editor.getCurrentPageShapes(), page = shapes.find(({ props }) => new RegExp(`/${name}\\.html`).test(props.url || ''))
+    const sections = shapes.filter(({ props }) => /-paper-lean\//.test(props.url || '')), claim = document.querySelector(`iframe[src*="/${name}.html"]`)?.contentDocument?.querySelector('[id^=clm-]')
+    return { page: Boolean(page), sections: sections.map(({ props }) => /-(clm-\w+)\.html/.exec(props.url)?.[1]), off: page && claim && sections[0] ? Math.round(sections[0].y - page.y - claim.getBoundingClientRect().top * page.props.w / document.querySelector(`iframe[src*="/${name}.html"]`).contentWindow.innerWidth) : null }
+  }, name)
+  const open = name => tab.evaluate(name => { const editor = window.__tldraw_editor__, shape = editor.store.allRecords().find(({ typeName, props }) => typeName === 'shape' && new RegExp(`/${name}\\.html`).test(props.url || '')); editor.setCurrentPage(shape.parentId) }, name)
+  // There and back again, as somebody does who reads both.
+  for (const [name, id] of [['one', 'clm-one'], ['two', 'clm-two'], ['three', null], ['one', 'clm-one'], ['two', 'clm-two']]) {
+    await open(name)
+    let now
+    for (let i = 0; i < 60; i++) { now = await look(name); if (now.page && (id ? Math.abs(now.off ?? 99) < 2 : !now.sections.length)) break; await tab.waitForTimeout(250) }
+    assert.deepEqual(now.sections, id ? [id] : [], name)
+    if (id) assert.ok(Math.abs(now.off ?? 99) < 2, `${name}: ${JSON.stringify(now)}`)
+  }
+  assert.deepEqual(faults, [])
+})

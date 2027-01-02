@@ -108,6 +108,8 @@ export const paperLeanHandleId = (project: string) => createShapeId(`paper-lean-
 export function watchBesidePaper(
   editor: Editor, parts: SvgPage[], paper: SvgPage[], project: string,
   onOwner: (ready: (owner: ManagedSurfaceOwner) => void) => void | (() => void),
+  // Each chapter of a project has a handle of its own, on its own page of the canvas.
+  handleKey = project,
 ) {
   // A rebuild re-watches the column: the previous watch leaves its handle for
   // this one to take over, so a drag in progress is not cut off, and the
@@ -135,7 +137,7 @@ export function watchBesidePaper(
 
   let handle: ColumnHandle | null = null
   let disposed = false
-  const handleId = paperLeanHandleId(project)
+  const handleId = paperLeanHandleId(handleKey)
   const paperMidX = (Math.min(...paper.map(page => page.bounds.minX)) + Math.max(...paper.map(page => page.bounds.maxX))) / 2
   let columnWidth = Math.max(...sections.map(section => section.bounds.w))
   const sideAt = (x: number): RailSide => x + columnWidth / 2 < paperMidX ? 'right' : 'left'
@@ -244,7 +246,7 @@ export function watchBesidePaper(
     const source = `paper-lean:${project}`
     handle = new ColumnHandle(editor, {
       id: handleId,
-      meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${project}`, bounds, owner, source }))),
+      meta: bounds => pageColumnHandleShapeMeta(requestManagedSurface(window, createPageColumnHandleSurfaceRequest({ columnKey: `paper-lean-${handleKey}`, bounds, owner, source }))),
       onDrag: (dx, dy) => {
         offset.dx += dx
         offset.dy += dy

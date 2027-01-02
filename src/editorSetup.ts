@@ -29,6 +29,8 @@ import { beginHighlightCard, cancelHighlightVoice, highlightSnapped } from './hi
 import { BESIDE_PAPER_ROLE, placeBesidePaper } from './loaders/besidePaper'
 import type { HtmlPageEntry } from './loaders/htmlLoader'
 import { compareColumnRightEdge, paperLeanHandleId, watchBesidePaper } from './besidePaperRestack'
+import type { ManagedSurfaceOwner } from './wm/managed-surfaces'
+import type { SvgPage } from './loaders/types'
 import { getDeviceId, getHumanId, isDeviceReady, savePerson, subscribe, whenDeviceReady } from './fleet/fleet-data.mjs'
 import { checkLeanLinks, installLeanLinks } from './leanLinks'
 import { installLeanJudgments } from './leanJudgments'
@@ -714,6 +716,9 @@ async function reconcileHtmlPageLayout(editor: Editor, document: SvgDocument, ge
  * check lives here rather than at the call sites so a third caller can't miss
  * it.
  */
+/** Ends following the open chapter, once its project's Lean is listed again. */
+const shownPaper = new WeakMap<Editor, () => void>()
+
 async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
   // A Quarto page can have its Lean beside it, and that is all this lists for it.
   const ownPages = Boolean(document.format && FORMATS_WITH_OWN_PAGE_INFO.has(document.format))
@@ -730,10 +735,7 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     let pageInfos: HtmlPageEntry[] = await res.json()
     if (!Array.isArray(pageInfos)) return
     if (ownPages) {
-      // Beside the first page that has any.
-      const beside = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && part.paperPage?.file)
-      const first = document.pages.find(page => beside.some(part => part.paperPage!.file === page.file))
-      pageInfos = beside.filter(part => part.paperPage!.file === first?.file)
+      pageInfos = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && document.pages.some(page => page.file === part.paperPage?.file))
       if (!pageInfos.length && !document.partPages?.length) return
     }
     const unindexed = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && !part.paperLeanEntries)
@@ -748,17 +750,20 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     }
     const partsDoc = createHtmlDocumentFromPageInfo(partsName, basePath, pageInfos, { reuseDefaultPage: false })
     // The paper's Lean is read beside the paper, on the paper's own page.
-    const paperShape = document.pages[0] ? editor.getShape(document.pages[0].shapeId) : undefined
-    partsDoc.pages = placeBesidePaper(partsDoc.pages, document.pages, paperShape ? String(paperShape.parentId) : null, {
-      compareColumnRight: compareColumnRightEdge(editor),
-    })
+    const pageOf = (page?: SvgPage) => { const shape = page && editor.getShape(page.shapeId as TLShapeId); return shape ? String(shape.parentId) : null }
+    // A paper is one, over all its pages. Of a Quarto project every page is, a chapter for example.
+    const papers = ownPages
+      ? document.pages.flatMap(page => { const parts = partsDoc.pages.filter(part => part.paperPage?.file === page.file); return parts.length ? [{ pages: [page], parts }] : [] })
+      : [{ pages: document.pages, parts: partsDoc.pages }]
+    for (const paper of papers) paper.parts = placeBesidePaper(paper.parts, paper.pages, pageOf(paper.pages[0]), { compareColumnRight: compareColumnRightEdge(editor) })
+    partsDoc.pages = papers.flatMap(paper => paper.parts)
     document.partPages = partsDoc.pages
     const formerNames = document.formerNames ?? []
     createHtmlShapes(editor, {
       ...document, name: partsName, formerNames: formerNames.map(name => `${name}--parts`), pages: partsDoc.pages, format: 'html',
     }, { reuseDefaultPage: false })
     removeDocumentPageShapes(editor, formerNames.map(paperLeanHandleId).filter(id => editor.getShape(id)))
-    watchBesidePaper(editor, partsDoc.pages, document.pages, document.name, show => {
+    const onOwner = (show: (owner: ManagedSurfaceOwner) => void) => {
       // The column can be measured before the app learns who owns its drag handle.
       const showWhenReady = () => {
         if (isDeviceReady() && getHumanId() && getDeviceId()) show({ userId: getHumanId(), deviceId: getDeviceId() })
@@ -766,7 +771,26 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
       if (isDeviceReady()) showWhenReady()
       else void whenDeviceReady().then(showWhenReady)
       return subscribe('identity', null, showWhenReady)
-    })
+    }
+    shownPaper.get(editor)?.()
+    shownPaper.delete(editor)
+    if (papers.length < 2) watchBesidePaper(editor, papers[0]?.parts ?? [], papers[0]?.pages ?? document.pages, document.name, onOwner)
+    else {
+      // The column is that of the chapter that is open.
+      let open: string | undefined
+      const stop = react('the open chapter’s Lean', () => {
+        const pageId = editor.getCurrentPageId()
+        if (pageId === open) return
+        open = pageId
+        const index = papers.findIndex(paper => pageOf(paper.pages[0]) === pageId)
+        queueMicrotask(() => {
+          if (editor.isDisposed || open !== pageId) return
+          watchBesidePaper(editor, papers[index]?.parts ?? [], papers[index]?.pages ?? document.pages, document.name, onOwner, index > 0 ? `${document.name}-${papers[index].pages[0].file}` : document.name)
+        })
+      })
+      shownPaper.set(editor, stop)
+      editor.disposables.add(stop)
+    }
     // A paper or Lean end that no longer reads as it did lapses its pair.
     void checkLeanLinks(editor, file => readProjectSource(document.name, file))
   } catch (e) {

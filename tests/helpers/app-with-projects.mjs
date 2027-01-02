@@ -99,8 +99,8 @@ async function waitForBuild(base, name, prevBuiltAt, output) {
 }
 
 /** A project with these files, built, and the app that has it. */
-export async function makeProject({ base, output }, name, files, { title = name, root = [...files.keys()][0], format } = {}) {
-  const made = await apiJson(base, 'POST', '/api/projects', { name, title, documentRoots: [{ path: root, format }] })
+export async function makeProject({ base, output }, name, files, { title = name, root = [...files.keys()][0], roots = [root], format } = {}) {
+  const made = await apiJson(base, 'POST', '/api/projects', { name, title, documentRoots: roots.map(path => ({ path, format })) })
   if (made.status !== 201) throw new Error(`${name} was not made: ${made.text}`)
   const sent = await apiJson(base, 'POST', `/api/projects/${encodeURIComponent(name)}/source-room/files`, { sourceManifest: [...files.keys()], expectedRevision: null, editedBy: 'browser-test',
     files: [...files].map(([path, bytes]) => ({ path, encoding: 'base64', content: Buffer.from(bytes).toString('base64') })) })
