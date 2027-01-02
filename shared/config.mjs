@@ -11,6 +11,7 @@ import { parseDurationMs } from './inbox-attention.mjs'
 import { join } from 'path'
 import { homedir } from 'os'
 import { parse as parseYaml, parseDocument, stringify as stringifyYaml } from 'yaml'
+import { parseYamlFileText } from './parse-yaml-file.mjs'
 import { resolveStrictEnvironmentAuthority, validateServerConfigTopLevel } from './daemon-config-schema.mjs'
 import { resolveRuntimeRootForEnv } from './runtime-root.mjs'
 import { brokerYamlLines, writeNatsServerConf } from './broker-conf.mjs'
@@ -98,7 +99,7 @@ function missingConfigError(file) {
 function loadDaemonYaml() {
   if (!existsSync(DAEMON_FILE)) throw missingConfigError(DAEMON_FILE)
   try {
-    return parseYaml(readFileSync(DAEMON_FILE, 'utf8')) || {}
+    return parseYamlFileText(DAEMON_FILE, readFileSync(DAEMON_FILE, 'utf8')) || {}
   } catch (e) {
     throw new Error(`daemon.yaml is malformed: ${e.message}`)
   }
@@ -107,7 +108,7 @@ function loadDaemonYaml() {
 export function loadServerConfig() {
   if (!existsSync(SERVER_FILE)) throw missingConfigError(SERVER_FILE)
   try {
-    return validateServerConfigTopLevel(parseYaml(readFileSync(SERVER_FILE, 'utf8')) || {}, 'server.yaml')
+    return validateServerConfigTopLevel(parseYamlFileText(SERVER_FILE, readFileSync(SERVER_FILE, 'utf8')) || {}, 'server.yaml')
   } catch (e) {
     throw new Error(`server.yaml is malformed: ${e.message}`)
   }
