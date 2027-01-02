@@ -708,7 +708,7 @@ export function useAgentDirectoryOrder(
 
   // Each agent's sortable copy, kept while its row object and bucket are the same.
   const sortableRef = useRef<Parameters<typeof sortableAgent>[0]>(new WeakMap())
-  const previousRenderedOrder = useRef<{ sort: AgentPanelView['sort']; asc: boolean; ranks: Map<string, number> } | null>(null)
+  const previousRenderedOrder = useRef<(AgentPanelView & { ranks: Map<string, number>; times: Map<string, number> }) | null>(null)
 
   // Rows are memoized (FleetAgentListItem), so they no longer re-render on every
   // agents update; their relative times ("now", "3m", "activity unavailable:45s")
@@ -743,13 +743,19 @@ export function useAgentDirectoryOrder(
       modelCatalog: agent => orderKeys.modelCatalog.get(agent.id) || null,
       task: taskOf,
       project: agent => orderKeys.projects.get(agent.id) || '',
-    }, { activity: { now, prevOrder } })
+    }, { activity: { now, prevOrder, previousTimes: previous?.times } })
   }, [directoryContext, view, orderKeys, tasks, getTasksForAgent, rowClock])
-  // Remember the order actually shown, including positions held during a grab.
+  // Keep pending activity eligible for promotion when the grab is released.
   const shownAgents = useHeldOrder(sortedAgents, holding, `${view.sort}:${view.asc}`, agentId, arrivals)
   useLayoutEffect(() => {
-    previousRenderedOrder.current = { sort: view.sort, asc: view.asc, ranks: new Map(shownAgents.map((agent, index) => [agent.id, index])) }
-  }, [shownAgents, view.sort, view.asc])
+    const previous = previousRenderedOrder.current
+    if (holding && previous?.sort === view.sort && previous.asc === view.asc) return
+    previousRenderedOrder.current = {
+      sort: view.sort, asc: view.asc,
+      ranks: new Map(shownAgents.map((agent, index) => [agent.id, index])),
+      times: new Map(listedAgents.map(agent => [agent.id, agent.last_active ? Date.parse(agent.last_active) || 0 : 0])),
+    }
+  }, [shownAgents, listedAgents, view.sort, view.asc, holding])
   return { shownAgents, rowClock, getTasksForAgent }
 }
 

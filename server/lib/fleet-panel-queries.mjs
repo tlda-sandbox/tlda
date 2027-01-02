@@ -52,7 +52,7 @@ export function agentActivityPage(db, agentId, { since = null, until = null, cur
   const match = rows.find(row => {
     let metadata
     try { metadata = row.metadata ? JSON.parse(row.metadata) : null } catch { metadata = null }
-    return isActualFleetActivity(row.type, metadata, row.text)
+    return isActualFleetActivity(row.type, metadata, row.text, agentId)
   })
   const tail = rows.at(-1)
   return {

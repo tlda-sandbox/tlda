@@ -40,7 +40,7 @@ export function agentPanelSortDescription(view: Pick<AgentPanelView, 'sort' | 'a
   }
 }
 
-type ActivityOrderAgent = { id: string; _ts: number }
+type ActivityOrderAgent = { id: string; _ts?: number }
 
 export function fleetAgentActivityBin(ts: number | undefined, now = Date.now()): number | null {
   if (!ts || !Number.isFinite(ts)) return null
@@ -56,7 +56,49 @@ export function compareFleetAgentActivityBins(a: number | null, b: number | null
   return direction * (b - a)
 }
 
-export type AgentPanelActivitySort = { now: number; prevOrder?: ReadonlyMap<string, number> }
+export type AgentPanelActivitySort = {
+  now: number
+  prevOrder?: ReadonlyMap<string, number>
+  previousTimes?: ReadonlyMap<string, number>
+}
+
+const ACTIVE_PAUSE_MS = 3 * 60_000
+
+/** Keep working agents in place. Only a new spell of work can move a row
+ * past quiet rows. Two "now" labels aging into different minutes cannot. */
+export function updateActivityOrder<T extends ActivityOrderAgent & { last_active?: unknown }>(
+  agents: T[], asc: boolean, activity: AgentPanelActivitySort,
+): T[] {
+  const { now, prevOrder, previousTimes } = activity
+  const rank = (a: T) => prevOrder?.get(a.id) ?? Infinity
+  const bin = (a: T) => a._ts && now - a._ts < ACTIVE_PAUSE_MS ? 0 : fleetAgentActivityBin(a._ts, now)
+  const rows = [...agents].sort((a, b) => rank(a) - rank(b)
+    || agentPanelActivityOrder(a, b, asc ? 1 : -1, activity))
+  // Existing rows advance toward the newer end. Insert arrivals from the
+  // bottom in either direction. Stop at the first tie in the displayed list.
+  const insert = (i: number, step: number, direction: number, end: number) => {
+    const agent = rows[i]
+    const current = bin(agent)
+    let j = i
+    while (j - step >= 0 && j - step < end && compareFleetAgentActivityBins(current, bin(rows[j - step]), direction) < 0) {
+      rows[j] = rows[j - step]
+      j -= step
+    }
+    rows[j] = agent
+  }
+  const step = asc ? -1 : 1
+  const firstNew = rows.findIndex(a => !prevOrder?.has(a.id))
+  const kept = firstNew < 0 ? rows.length : firstNew
+  for (let i = asc ? kept - 1 : 0; i >= 0 && i < kept; i += step) {
+    const agent = rows[i]
+    // A presence update can refresh last_seen. A late log can advance
+    // last_active without the agent having resumed work just now.
+    if (!agent.last_active || !agent._ts || now - agent._ts >= ACTIVE_PAUSE_MS) continue
+    if (agent._ts - (previousTimes?.get(agent.id) ?? 0) >= ACTIVE_PAUSE_MS) insert(i, step, -1, kept)
+  }
+  for (let i = kept; i < rows.length; i++) insert(i, 1, asc ? 1 : -1, rows.length)
+  return rows
+}
 
 /** Rows in the same displayed bin retain their previous rendered order. */
 export function agentPanelActivityOrder(a: ActivityOrderAgent, b: ActivityOrderAgent, direction = -1, activity?: AgentPanelActivitySort): number {
@@ -68,7 +110,7 @@ export function agentPanelActivityOrder(a: ActivityOrderAgent, b: ActivityOrderA
   const aPrevious = activity?.prevOrder?.get(a.id) ?? Infinity
   const bPrevious = activity?.prevOrder?.get(b.id) ?? Infinity
   if (aPrevious !== bPrevious) return aPrevious - bPrevious
-  return (aBin === null ? 0 : direction * (a._ts - b._ts)) || a.id.localeCompare(b.id)
+  return (aBin === null ? 0 : direction * ((a._ts ?? 0) - (b._ts ?? 0))) || a.id.localeCompare(b.id)
 }
 
 /** What each column shows for an agent, as its sort reads it. Empty means the cell is blank. */
