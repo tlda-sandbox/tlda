@@ -38,8 +38,8 @@ import { PDF_HEIGHT } from '../layoutConstants'
 import { onBuildStatusSignal, type BuildError } from '../useYjsSync'
 import { loadLookup } from '../synctexLookup'
 import { pdfToCanvas, SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
-import { getSvgText, setSvgText } from '../stores/svgTextStore'
-import { getPageUrl } from '../stores/pageUrlStore'
+import { getSvgText } from '../stores/svgTextStore'
+import { loadMissingPage } from '../missingPageSvg'
 import { createOwnedFleetPanelShape, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { createFleetDocviewSurface, type FleetDocviewSurfaceState } from '../wm/fleet-docview-layer'
@@ -51,6 +51,7 @@ import { FleetHudRenderGate } from './useIsInViewport'
 import { isLeanVerificationDocView, resolveDocViewTargetShapeId } from './docViewTarget'
 import { isFleetDocviewContentShape } from './fleet-docview-shape-predicate'
 import { DocViewSpacetimeBody, DocViewTimeControls } from './DocViewSpacetime'
+import { DocViewVersionBody } from './DocViewVersion'
 import { useDocViewPlayback } from '../recording/useDocViewPlayback'
 import { timeControlsMode, type TimeControlsMode } from '../recording/docViewPlayback'
 
@@ -98,7 +99,7 @@ export class FleetDocViewShapeUtil extends BaseBoxShapeUtil<any> {
     // means nobody has chosen, which `timeControlsMode` reads as the surface's
     // default. Baking the default in at creation would freeze a classroom's
     // answer onto a shape that later opens somewhere else.
-    return { w: DEFAULT_W, h: DEFAULT_H, sources: DEFAULT_REF_SOURCES, label: '', page: 0, yTop: 0, yBottom: 0, title: '', userId: '', deviceId: '', targetShapeId: '', useFullBounds: false, timeControls: '', recordingId: '' }
+    return { w: DEFAULT_W, h: DEFAULT_H, sources: DEFAULT_REF_SOURCES, label: '', page: 0, yTop: 0, yBottom: 0, title: '', userId: '', deviceId: '', targetShapeId: '', useFullBounds: false, timeControls: '', recordingId: '', version: '' }
   }
   override onTranslate = (initial: any, current: any) => nudgeFleetPanelTranslate(this.editor, initial, current)
   override onResize = (shape: any, info: any) => nudgeFleetPanelResize(this.editor, shape, info)
@@ -184,6 +185,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     useFullBounds: useFullBoundsRaw,
   } = shape.props
   const explicitTargetShapeId = typeof targetShapeIdRaw === 'string' ? targetShapeIdRaw : ''
+  // A saved version of the paper, by its hash; the place is `page` and `yTop`.
+  const version: string = shape.props.recordingId || explicitTargetShapeId ? '' : shape.props.version || ''
   const leanVerification = isLeanVerificationDocView(shape)
   const documentView = parseSources(sourcesRaw).includes('document')
   const targetShapeId = documentView ? '' : resolveDocViewTargetShapeId({
@@ -270,7 +273,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
   // The clip reports its camera in an effect. Capture the previous visit
   // before the new target gets a chance to report its landing.
   useLayoutEffect(() => {
-    if (!page && !label && !targetShapeId) return
+    // Back and Forward are over places in the paper as it is now.
+    if (version || (!page && !label && !targetShapeId)) return
     const entry: NavEntry = { label, page, yTop, yBottom, title, targetShapeId: explicitTargetShapeId, useFullBounds }
     const departed = clipCamera.current
     setHistory(prev => {
@@ -290,7 +294,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       entries.push({ entry, camera: null })
       return { entries, index: entries.length - 1 }
     })
-  }, [label, page, yTop, yBottom, title, explicitTargetShapeId, targetShapeId, useFullBounds])
+  }, [label, page, yTop, yBottom, title, explicitTargetShapeId, targetShapeId, useFullBounds, version])
 
   // --- Proof info ---
   const [proofInfo, setProofInfo] = useState<any>(null)
@@ -449,17 +453,11 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     if (getSvgText(sid)) { setSvgReady(true); return }
     // Not loaded — fetch and set ready when done
     setSvgReady(false)
-    const url = getPageUrl(boundsPageIdx)
-    if (!url) return
-    fetch(url)
-      .then(r => r.ok ? r.text() : null)
-      .then(text => {
-        if (text) {
-          setSvgText(sid, text)
-          setSvgReady(true)
-        }
-      })
+    let gone = false
+    loadMissingPage(sid, boundsPageIdx, () => !gone)
+      .then(there => { if (there && !gone) setSvgReady(true) })
       .catch(e => console.warn('[doc-view] SVG fetch failed:', e.message))
+    return () => { gone = true }
   }, [boundsPageIdx, doc])
 
   const activeSource: Source | null =
@@ -492,7 +490,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
     mainEditor.updateShape({ id: shape.id, type: shape.type, props })
   }
-  const canNavigate = !documentView && !replaying && activeSource !== 'errors' && historyIdx >= 0
+  const canNavigate = !documentView && !replaying && !version && activeSource !== 'errors' && historyIdx >= 0
   const revisit = (index: number) => {
     const entries = [...history]
     entries[historyIdx] = { entry: history[historyIdx].entry, camera: clipCamera.current }
@@ -606,6 +604,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
                       sources: JSON.stringify(newSources),
                       targetShapeId: '',
                       useFullBounds: false,
+                      ...(version && { version: '' }),
                     },
                   })
                 }}
@@ -634,7 +633,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               id: newId,
               type: 'fleet-docview',
               x: shape.x + w / 2 + 5, y: shape.y, isLocked: false,
-              props: { w: w / 2 - 5, h, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds },
+              props: { w: w / 2 - 5, h, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds, ...(version && { version }) },
             })
             if (!createdId) return
             if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
@@ -652,7 +651,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               id: newId,
               type: 'fleet-docview',
               x: shape.x, y: shape.y + h / 2 + 5, isLocked: false,
-              props: { w, h: h / 2 - 5, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds },
+              props: { w, h: h / 2 - 5, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds, ...(version && { version }) },
             })
             if (!createdId) return
             if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
@@ -696,7 +695,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               title="Next error"
             >→</button>
           </>
-        ) : (
+        ) : !version && (
           <>
             <button
               className="fleet-layout-btn"
@@ -802,6 +801,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       >
         {replaying ? (
           <DocViewSpacetimeBody playback={playback} height={panelH} />
+        ) : version && doc ? (
+          <DocViewVersionBody key={`${doc.projectName}/${version}/${page}`} projectName={doc.projectName} version={version} page={page} yTop={yTop} title={title} width={w} height={panelH} />
         ) : bounds && docviewSurface && mainEditor && (documentView || targetShapeId || svgReady) ? (
           <CanvasClipPanel
             mainEditor={mainEditor}
@@ -829,7 +830,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
              sources.length === 0 ? 'no sources' : 'waiting…'}
           </div>
         )}
-        {!replaying && <JumpControls
+        {!replaying && !version && <JumpControls
           onBack={canNavigate && historyIdx > 0 ? () => revisit(historyIdx - 1) : undefined}
           onCenter={canNavigate && docviewSurface ? recenter : undefined}
           onForward={canNavigate && historyIdx + 1 < history.length ? () => revisit(historyIdx + 1) : undefined}

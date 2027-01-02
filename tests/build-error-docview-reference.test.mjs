@@ -51,6 +51,16 @@ test('reference updates reach only docviews subscribed to ref and preserve their
   ])
 })
 
+test('a reference replaces an old version that a docview shows', () => {
+  const updates = []
+  const editor = {
+    getCurrentPageShapes: () => [{ id: 'shape:old', type: 'fleet-docview', props: { sources: '["ref"]', version: '1a2b3c4', page: 3 } }],
+    updateShape: update => updates.push(update),
+  }
+  updateReferenceDocviews(editor, { label: 'sec:x', page: 2, yTop: 0, yBottom: 0, title: '' }, () => true)
+  assert.deepEqual([updates[0].props.version, updates[0].props.page], ['', 2])
+})
+
 // A click on a located error must arrive at the location. It retargets an
 // open ref docview; with none open, a TeX error centers the canvas on its
 // place and a.qmd error opens a card of its rendered page. It never opens an

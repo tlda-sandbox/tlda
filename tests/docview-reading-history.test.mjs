@@ -128,6 +128,8 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
     stopEventPropagation: event => event.stopPropagation(),
     FleetPanelButtonGroup: ({ children }) => React.createElement('div', null, children),
     DocViewTimeControls: () => null,
+    FleetDiagonalArrow: () => null,
+    DocViewVersionBody: props => React.createElement('article', { 'data-version': props.version, 'data-page': props.page }),
     CanvasClipPanel: props => {
       clip = props
       return React.createElement('output', {
@@ -151,6 +153,8 @@ async function panel(t, { format = 'html', strict = false, props = {} } = {}) {
     async expire() { await act(() => { for (const callback of [...timeouts.values()]) callback() }) },
     async remove() { await act(() => store.remove([shape.id])) },
     disabled: title => button(title).disabled,
+    version: () => { const el = dom.window.document.querySelector('article'); return el && [el.dataset.version, el.dataset.page] },
+    has: title => !!dom.window.document.querySelector(`button[title^="${title}"]`),
     shown: () => { const el = dom.window.document.querySelector('output'); return el && { target: el.dataset.target, bounds: JSON.parse(el.dataset.bounds) } },
     async update(next) { await act(() => editor.updateShape({ id: shape.id, type: shape.type, props: next })) },
     async lock() { await act(() => editor.updateShape({ id: shape.id, type: shape.type, isLocked: true })) },
@@ -307,6 +311,21 @@ test('ordinary page references retain their prior region and unlock only the int
   assert.equal(p.props().w, 400)
   await p.arrow('Forward')
   assert.deepEqual(p.shown(), second)
+})
+
+test('a page of a saved version is no visit: Back after a live reference goes to live places only', async t => {
+  const p = await panel(t, { format: 'pdf', props: { page: 1, label: 'first', yTop: 10, yBottom: 100 } })
+  const first = p.shown()
+  await p.update({ version: '1a2b3c4', page: 3, label: '', yTop: 0, yBottom: 0, title: 'old' })
+  assert.deepEqual([p.version(), p.shown()], [['1a2b3c4', '3'], null])
+  // It goes to a place in the paper as it is now, which this page isn't.
+  assert.equal(p.has('Click: go to location'), false)
+  await p.update({ version: '', page: 2, label: 'second', yTop: 30, yBottom: 140, title: 'Second' })
+  assert.equal(p.version(), null)
+  assert.equal(p.has('Click: go to location'), true)
+  await p.arrow('Back')
+  assert.deepEqual([p.version(), p.shown()], [null, first])
+  assert.equal(p.disabled('Back'), true)
 })
 
 for (const targetShapeId of ['', undefined]) {

@@ -14,7 +14,7 @@ const baseProps = {
   sources: '["ref"]',
 }
 
-for (const [name, value] of [['timeControls', 'full'], ['recordingId', 'recording-1']]) {
+for (const [name, value] of [['timeControls', 'full'], ['recordingId', 'recording-1'], ['version', '1a2b3c4']]) {
   test(`fleet docview schema accepts persisted ${name}`, () => {
     const props = { ...baseProps, [name]: value }
     assert.deepEqual(T.object(fleetDocviewProps).validate(props), props)

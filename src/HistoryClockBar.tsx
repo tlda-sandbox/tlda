@@ -10,6 +10,7 @@ import {
   setShowsCorrections,
   subscribeHistoryClock,
 } from './historyClock'
+import { HistoryBeside } from './HistoryBeside'
 import { HistoryTourCard } from './HistoryTourCard'
 // The version bar's look; this is the same kind of control.
 import './overlays/ShadowHistoryOverlay.css'
@@ -98,6 +99,7 @@ export function HistoryClockBar() {
   const place = clock.total ? clock.position / clock.total : 0
   return (
     <>
+    {tour && <HistoryBeside tour={tour} />}
     {tour && <HistoryTourCard tour={tour} />}
     <div className="history-clock-dock">
       <div className="shadow-scrubber-bar history-clock" role="group" aria-label="History clock">
