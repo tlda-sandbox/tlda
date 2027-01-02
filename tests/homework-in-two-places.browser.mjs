@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div class="cell"><div class="sourceCode cell-code"><pre class="sourceCode r"><code class="sourceCode r">beds &lt;- read.csv("data/beds.csv")</code></pre></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -502,6 +502,38 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
   await handedIn.waitForLoadState()
   assert.equal(await handedIn.locator('#ans-exr-one img').evaluate(image => image.naturalWidth), 1)
+})
+
+test('Run is where a hand finds it: straight across from the code, or after a tap on it, in the homework’s own code too', { timeout: 60_000 }, async () => {
+  const one = student()
+  await one.editor(source => source.replace('```{r}\n#| label: cell-two', 'Words above the code.\n\n```{r}\n#| label: cell-two'))
+  const page = await one.open(await device())
+  const given = on(page).locator('.nb-cell[data-locked]').first(), own = on(page).locator('#ans-exr-two .nb-cell')
+  for (const cell of [given, own]) {
+    const run = cell.locator('button[aria-label="Run"]'), code = cell.locator('.nb-code').last()
+    await bring(cell)
+    if (size.hasTouch) await press(code)
+    else {
+      await page.mouse.move(2, 2)
+      const from = await code.boundingBox(), to = await run.boundingBox()
+      await page.mouse.move(from.x + 60, from.y + from.height / 2)
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 30 })
+    }
+    assert.ok(await until(() => run.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) && getComputedStyle(button.parentElement).opacity === '1'
+    }), 3000), 'Run is not under the pointer')
+  }
+  if (size.hasTouch) return
+  // The gap above a chunk is still where new text goes.
+  const code = await own.locator('.nb-code').last().boundingBox()
+  await page.mouse.move(code.x + 60, code.y + 5)
+  await page.mouse.move(code.x + 60, code.y - 12, { steps: 5 })
+  await page.mouse.down()
+  await page.mouse.up()
+  await on(page).locator('#ans-exr-two .cm-content').waitFor({ timeout: 5000 })
+  await page.keyboard.type('More of them.')
+  assert.ok(await until(async () => /Words above the code\.\n\nMore of them\.\n\n```\{r\}\n#\| label: cell-two/.test(await one.saved())), await one.saved())
 })
 
 test('a plot goes into its answer at a press, and into the Library with it', { timeout: 90_000 }, async () => {
@@ -1234,8 +1266,9 @@ test('handing in while the canvas is behind has what was erased and drawn here, 
   }
   const strokesIn = svg => svg.match(/<path d="M[^"]* L/g)?.length || 0
   const atServer = async () => {
-    const [path] = pictureIn(await one.saved(), 'exr-one'), files = await one.files()
-    return path ? strokesIn(strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array())) : 0
+    // Both from one download: a stroke that is still arriving gives its picture another name.
+    const files = await one.files(), names = Object.keys(files), [path] = pictureIn(strFromU8(files[names.find(name => name.endsWith('.qmd'))]), 'exr-one')
+    return path ? strokesIn(strFromU8(files[names.find(name => name.endsWith(path))] || new Uint8Array())) : 0
   }
   const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
   const inReview = async () => {
