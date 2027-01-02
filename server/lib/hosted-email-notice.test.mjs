@@ -218,3 +218,49 @@ test('mail kept waiting for more than a day still gets its email, before anybody
   for (let hours = 0; hours < 24; hours++) { f.clock += HOUR; await f.service.emailUnread() }
   assert.equal(f.emails.length, 4, 'then the first reminder')
 })
+
+test('retiring a chat does not give its emails back, also after a restart', async t => {
+  const f = await setup(t, { chatLogin: { emailsPerDay: 1 } }), other = await f.call('login')
+  f.clock += 10 * MINUTE
+  await f.mail(f.chat.recipient_id)
+  assert.equal(f.emails.length, 1)
+  await f.store.markDead(f.chat.recipient_id)
+  await f.start()
+  f.clock += HOUR
+  assert.equal((await f.mail(other.recipient_id)).status, 'daily-limit')
+  f.clock += 23 * HOUR; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2)
+})
+
+test('a chat that took its mail is writing until it acknowledges it, however quiet, also after a restart', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.mail(id)
+  const { messages, fetched_receipt } = await f.call('inbox', { session_key: key })
+  await f.start()
+  f.clock += 40 * MINUTE
+  assert.equal((await f.mail(id, 'one more')).status, 'chat-at-work')
+  const again = await f.call('inbox', { session_key: key })
+  await f.call('ack_inbox', { session_key: key, fetched_receipt: again.fetched_receipt, event_ids: messages.map(message => message.id) })
+  assert.equal(f.emails.length, 1); assert.ok(fetched_receipt)
+  f.clock += 6 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2, 'acknowledged, and the newer message is still there')
+})
+
+test('a run that died with its mail is given up after an hour and a half', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.mail(id); await f.call('inbox', { session_key: key })
+  f.clock += 89 * MINUTE; assert.equal((await f.mail(id)).status, 'chat-at-work')
+  f.clock += 2 * MINUTE; assert.equal((await f.mail(id)).status, 'already-emailed')
+  f.clock += 30 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2, 'two hours after the first')
+})
+
+test('mail can be acknowledged after an hour and a half of writing, and not with a receipt older than two', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.mail(id)
+  const taken = await f.call('inbox', { session_key: key }), args = { session_key: key, fetched_receipt: taken.fetched_receipt, event_ids: taken.messages.map(message => message.id) }
+  f.clock += 31 * MINUTE + 2 * HOUR
+  await assert.rejects(f.call('ack_inbox', args), /Call inbox again/)
+  f.clock -= HOUR
+  assert.deepEqual((await f.call('ack_inbox', args)).event_ids, args.event_ids)
+})

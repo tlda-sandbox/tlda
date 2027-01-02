@@ -385,8 +385,10 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
     const id = subscriptionIdentity(binding, params)
     return await mutate(binding.key, async () => { await fleetStore.removeHostedEventSubscription(id, binding.key); return {} })
   }
+  // A web chat acknowledges its mail after answering it, and can write for half
+  // an hour and more without a call.
   function receipt(binding, ids) {
-    const encoded = Buffer.from(JSON.stringify({ binding: binding.key, ids, expires: now() + 900000 })).toString('base64url')
+    const encoded = Buffer.from(JSON.stringify({ binding: binding.key, ids, expires: now() + (binding.chatSession ? 2 * 60 * 60 * 1000 : 900000) })).toString('base64url')
     return encoded + '.' + createHmac('sha256', receiptKey).update('inbox:' + encoded).digest('base64url')
   }
   async function tool(binding, name, args = {}) {
@@ -452,6 +454,7 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
         : isOutsideChat(binding) ? await chatPolicy.readInbox(binding, { limit, view })
         : { messages: await fleetStore.getInboxDeliveriesLimited(binding.recipientId, limit, undefined, { view }),
           unreadCount: await fleetStore.getInboxDeliveryCount(binding.recipientId) }
+      if (messages.length && emailFor(binding)) await emailNotice.tookMail(binding.recipientId)
       return { ...publicBinding(binding), messages: messages.map(noted), view, unread_count: unreadCount, has_more: unreadCount > messages.length, fetched_receipt: receipt(binding, messages.map(row => row.id)) }
     }
     if (name === 'ack_inbox') {
@@ -464,10 +467,11 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
       if (parts.length !== 2 || !equal(expected, signature)) throw rpcError(-32602, 'Invalid fetched receipt')
       let fetched
       try { fetched = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) } catch { throw rpcError(-32602, 'Invalid fetched receipt') }
-      if (fetched.binding !== binding.key || fetched.expires <= now() || !Array.isArray(args.event_ids) || args.event_ids.length > 100 || args.event_ids.some(id => !Number.isSafeInteger(id) || !fetched.ids.includes(id))) throw rpcError(-32602, 'Acknowledgment must name only items in this unexpired fetched receipt')
+      if (fetched.binding !== binding.key || fetched.expires <= now() || !Array.isArray(args.event_ids) || args.event_ids.length > 100 || args.event_ids.some(id => !Number.isSafeInteger(id) || !fetched.ids.includes(id))) throw rpcError(-32602, 'Acknowledgment must name only items in this unexpired fetched receipt. Call inbox again for a new receipt')
       const readIds = await fleetStore.markEventsRead(binding.recipientId, args.event_ids)
       const agent = await fleetStore.getAgent(binding.recipientId)
       if (!binding.paperAssistant && agent?.parent_agent_id) await fleetStore.acknowledgeNativeSubagentNotifications(agent.parent_agent_id, binding.recipientId, args.event_ids)
+      if (emailFor(binding)) await emailNotice.acknowledged(binding.recipientId)
       if (readIds.length) await onRead(binding.recipientId, readIds)
       return { event_ids: readIds }
     }
@@ -704,7 +708,8 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   const emailFor = binding => {
     const { email: to, emailScriptFile: file, emailsPerDay } = (binding?.chatSession && bindings.get(binding.loginRecipientId)?.chatLogin) || {}
     if (!file && !(to && sendEmail)) return null
-    return { to, file, emailsPerDay, agents: [...bindings.values()].filter(other => other.chatSession && other.loginRecipientId === binding.loginRecipientId).map(other => other.recipientId) }
+    // Every chat it ever had: retiring one does not unsend its emails.
+    return { to, file, emailsPerDay, agents: () => fleetStore.listHostedOwnerLabelRecipientIds(config.namespace, chatLoginOwner(bindings.get(binding.loginRecipientId))) }
   }
   const emailNotice = createHostedEmailNotice({ fleetStore, send: route => route.file ? sendByScript({ ...route, get: fetchScript }) : sendEmail(route), readableUnread: binding => chatPolicy.countReadableUnread(binding), now, log })
   // Mail left unread, mail that came while a chat was at work, and mail from
