@@ -38,8 +38,8 @@ import { PDF_HEIGHT } from '../layoutConstants'
 import { onBuildStatusSignal, type BuildError } from '../useYjsSync'
 import { loadLookup } from '../synctexLookup'
 import { pdfToCanvas, SYNCTEX_VIEWBOX_OFFSET } from '../synctexAnchor'
-import { getSvgText, setSvgText } from '../stores/svgTextStore'
-import { getPageUrl } from '../stores/pageUrlStore'
+import { getSvgText } from '../stores/svgTextStore'
+import { loadMissingPage } from '../missingPageSvg'
 import { createOwnedFleetPanelShape, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { createFleetDocviewSurface, type FleetDocviewSurfaceState } from '../wm/fleet-docview-layer'
@@ -453,18 +453,11 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     if (getSvgText(sid)) { setSvgReady(true); return }
     // Not loaded — fetch and set ready when done
     setSvgReady(false)
-    const url = getPageUrl(boundsPageIdx)
-    if (!url) return
-    fetch(url)
-      .then(r => r.ok ? r.text() : null)
-      .then(text => {
-        if (text) {
-          // The page may have come by itself meanwhile, in a newer build.
-          if (!getSvgText(sid)) setSvgText(sid, text)
-          setSvgReady(true)
-        }
-      })
+    let gone = false
+    loadMissingPage(sid, boundsPageIdx, () => !gone)
+      .then(there => { if (there && !gone) setSvgReady(true) })
       .catch(e => console.warn('[doc-view] SVG fetch failed:', e.message))
+    return () => { gone = true }
   }, [boundsPageIdx, doc])
 
   const activeSource: Source | null =

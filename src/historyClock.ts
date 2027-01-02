@@ -119,11 +119,15 @@ export function previewDating(project: string): string {
   return day ? calendarDay.format(Date.parse(day)) : ''
 }
 
+/** Whether a history copy brought this version's pages along. */
+export function isCopiedVersion(project: string, version: string): boolean {
+  return !!historyConfig?.papers?.some(paper => paper.project === project && paper.version === version)
+}
+
 /** A page file as a saved version of a project had it. A history copy has its versions beside the output; a tlda renders them from history. */
 export function savedVersionUrl(project: string, version: string, file: string): string {
   const base = `/docs/${encodeURIComponent(project)}/`
-  const own = historyConfig?.papers?.some(paper => paper.project === project && paper.version === version)
-  return `${base}${own ? `at-${version}` : `history/shadow-${version.slice(0, 7)}`}/${file}`
+  return `${base}${isCopiedVersion(project, version) ? `at-${version}` : `history/shadow-${version.slice(0, 7)}`}/${file}`
 }
 
 export function getHistoryClock(): HistoryClock | null { return snapshot }

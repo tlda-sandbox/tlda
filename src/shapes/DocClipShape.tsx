@@ -22,8 +22,8 @@ import { CanvasClipPanel, type ClipBounds } from '../CanvasClipPanel'
 import { isDocumentClipContentShape } from '../canvas-clip-shape-predicate'
 import { ProjectContext } from '../PanelContext'
 import { PDF_HEIGHT } from '../layoutConstants'
-import { getSvgText, setSvgText } from '../stores/svgTextStore'
-import { getPageUrl } from '../stores/pageUrlStore'
+import { getSvgText } from '../stores/svgTextStore'
+import { loadMissingPage } from '../missingPageSvg'
 import { ensureViewLayer, getEditorWMCore } from '../wm/editor-wm'
 import { docClipLayerId } from '../wm/shape-surface-layers'
 
@@ -104,18 +104,11 @@ function DocClipComponent({ shape }: { shape: any }) {
     if (!sid) { setSvgReady(false); return }
     if (getSvgText(sid)) { setSvgReady(true); return }
     setSvgReady(false)
-    const url = getPageUrl(pageIdx)
-    if (!url) return
-    fetch(url)
-      .then(r => r.ok ? r.text() : null)
-      .then(text => {
-        if (text) {
-          // The page may have come by itself meanwhile, in a newer build.
-          if (!getSvgText(sid)) setSvgText(sid, text)
-          setSvgReady(true)
-        }
-      })
+    let gone = false
+    loadMissingPage(sid, pageIdx, () => !gone)
+      .then(there => { if (there && !gone) setSvgReady(true) })
       .catch(e => console.warn('[doc-clip] SVG fetch failed:', e.message))
+    return () => { gone = true }
   }, [doc, page])
 
     const wmSurface = useMemo(() => {
