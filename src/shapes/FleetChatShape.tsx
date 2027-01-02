@@ -83,6 +83,7 @@ import {
   type RoomyPickerProps,
   type ConversationalDetailItem,
 } from './ConversationalChatChrome'
+import { FrontInboxContext } from './FrontInboxContext'
 // @ts-ignore — vanilla JS module
 import { getAgents, getHumanId, getHumanName, getDeviceId, getLastViewingContext, isDeviceReady, updateEventById, sendViewingContext, setViewingEnrichFn, setFleetEventsLiveTailPinned, clearFleetEventsLiveTailPinned, oldestBufferedEventCursor, requestEarlierBufferedChatHistory, chatTailWindowHandler, emptyChatOnlyState, recordBrowserActivityRendered, fleetDurable, fleetEphemeral, sendKey, getLastEventId, convertChatEvent, noteRenameFilterRewrite } from '../fleet/fleet-data.mjs'
 import { openOutlineLink } from '../outlineLink'
@@ -656,6 +657,7 @@ type TerminalOutputFrame = {
 // Hover mode: read-only snapshot that resets on each server push.
 // Pinned mode: stays open, shows input bar for sending commands, resizable.
 type TerminalHoverPaneProps = {
+  overChat?: boolean
   agentId: string
   agentName: string
   pinned: boolean
@@ -683,25 +685,33 @@ function TerminalHoverPane(props: TerminalHoverPaneProps) {
     >
       <span>Terminal failed to load: {error}</span>
       <button type="button" onClick={retry}>Retry</button>
+      {props.overChat && <button type="button" onClick={props.onDismiss}>Close</button>}
     </div>,
     document.body,
   )
 }
 
-function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllowed: advertisedTerminalInputAllowed, anchorRef, onDismiss, onMouseEnter, onMouseLeave, Terminal }: TerminalHoverPaneProps & { Terminal: typeof import('xterm').Terminal }) {
+function TerminalHoverPaneLoaded({ agentId, agentName, pinned, overChat, terminalInputAllowed: advertisedTerminalInputAllowed, anchorRef, onDismiss, onMouseEnter, onMouseLeave, Terminal }: TerminalHoverPaneProps & { Terminal: typeof import('xterm').Terminal }) {
   // The pane is portaled to <body> so it's OUTSIDE the chat shape's opacity group
   // (the chat sits at a semi-transparent resting opacity; a child can't be more
   // opaque than its parent). Rendered fixed, anchored to the chat input's bottom
   // edge, re-measured each frame so it tracks the panel as the canvas pans/zooms.
-  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number } | null>(null)
+  const [anchor, setAnchor] = useState<{ left: number; top: number; width: number; height?: number } | null>(null)
   useEffect(() => {
     const remeasure = () => {
-      const el = anchorRef.current
+      const el = overChat ? anchorRef.current?.closest('.fleet-chat-shape') : anchorRef.current
       if (el) {
         const r = el.getBoundingClientRect()
-        setAnchor(prev => (prev && prev.left === r.left && prev.top === r.bottom && prev.width === r.width)
-          ? prev
-          : { left: r.left, top: r.bottom, width: r.width })
+        const viewport = window.visualViewport
+        let box: { left: number; top: number; width: number; height?: number } = { left: r.left, top: r.bottom, width: r.width }
+        if (overChat && isPhoneViewport()) {
+          box = { left: viewport?.offsetLeft ?? 0, top: viewport?.offsetTop ?? 0, width: viewport?.width ?? innerWidth, height: viewport?.height ?? innerHeight }
+        } else if (overChat) {
+          const width = Math.min(r.width, 860)
+          const height = Math.min(r.height, 560, viewport?.height ?? innerHeight)
+          box = { left: r.left + (r.width - width) / 2, top: r.top + (r.height - height) / 2, width, height }
+        }
+        setAnchor(prev => prev && prev.left === box.left && prev.top === box.top && prev.width === box.width && prev.height === box.height ? prev : box)
       }
     }
     let raf = 0
@@ -729,7 +739,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
       window.removeEventListener('resize', remeasure)
       window.removeEventListener('scroll', remeasure, true)
     }
-  }, [anchorRef])
+  }, [anchorRef, overChat])
   const containerRef = useRef<HTMLDivElement>(null)
   const bodyRef = useRef<HTMLDivElement>(null)
   const termRef = useRef<Terminal | null>(null)
@@ -982,12 +992,14 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
     <div className="fleet-chat-shape" style={{ display: 'contents' }}>
     <div
       ref={paneRef}
+      data-over-chat={overChat || undefined}
       className={`fleet-terminal-hover-pane${pinned ? ' fleet-terminal-hover-pane-pinned' : ''}`}
       style={{
         position: 'fixed',
         left: anchor?.left ?? 0,
         top: anchor?.top ?? 0,
         width: anchor?.width ?? 0,
+        height: anchor?.height,
         right: 'auto',
         visibility: anchor ? 'visible' : 'hidden',
       }}
@@ -1011,7 +1023,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
       <div
         ref={bodyRef}
         className="fleet-terminal-hover-body"
-        style={{ height, flex: 'none' }}
+        style={overChat ? { flex: 1, minHeight: 0 } : { height, flex: 'none' }}
       >
         {/* Live scaled screen for the hover/pinned peek. */}
         <div
@@ -1092,7 +1104,7 @@ function TerminalHoverPaneLoaded({ agentId, agentName, pinned, terminalInputAllo
           </button>
         </div>
       )}
-      {pinned && (
+      {pinned && !overChat && (
         <div
           className="fleet-terminal-hover-resize-handle"
           onPointerDown={handleResizePointerDown}
@@ -3685,7 +3697,7 @@ function FleetChatInner({
   const filterOpenRef = useRef(filterOpen)
   filterOpenRef.current = filterOpen
   const [filterOpenByPill, setFilterOpenByPill] = useState(false)
-  const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag()
+  const { startDrag: startUnreadRailDrag, grabbing: unreadRailGrabbing } = usePillDrag(surface !== 'index')
 
   // Keep a ref to the current filter so the rename effect can read it without a stale closure
   const filterRef = useRef(filter)
@@ -10205,6 +10217,14 @@ function useSendGesture(
   return { micRef, sendRef, pointed, dragTier, gestures, onSendClick }
 }
 
+export function RoomySendArrow() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
+    </svg>
+  )
+}
+
 function RoomySendButton({ inputRef, hasTargets, hasText, dictating, sendingVoice, onEmpty, onSubmit, onInterruptTier }: {
   inputRef: React.RefObject<HTMLTextAreaElement | null>
   hasTargets: boolean
@@ -10235,11 +10255,7 @@ function RoomySendButton({ inputRef, hasTargets, hasText, dictating, sendingVoic
       {...gestures}
       onClick={onSendClick}
     >
-      {sendingVoice ? '…' : (
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <path d="M3.75 8h8.5M8.5 4.25L12.25 8L8.5 11.75" />
-        </svg>
-      )}
+      {sendingVoice ? '…' : <RoomySendArrow />}
       {dragTier > 0 && <span className="send-hint-tier">{INTERRUPT_TIER_LABEL[dragTier]}</span>}
     </button>
   )
@@ -10448,6 +10464,8 @@ export function FleetUnreadAgentRailView({
   grabbing?: boolean
 }) {
   const [railState, setRailState] = useState<UnreadRailState>(INITIAL_UNREAD_RAIL_STATE)
+  const inbox = useContext(FrontInboxContext)
+  const [terminal, setTerminal] = useState<UnreadRailRow | null>(null)
   const [hovering, setHovering] = useState(false)
   const [people, setPeople] = useState<{ rows: readonly UnreadRailRow[]; failed?: boolean }>({ rows: NO_RAIL_ROWS })
   const [findText, setFindText] = useState('')
@@ -10459,7 +10477,7 @@ export function FleetUnreadAgentRailView({
   const setPickerOpen = useCallback((open: boolean) => {
     setRailState(prev => sizeUnreadRail(prev, open ? 'enlarged' : 'folded'))
   }, [])
-  const move = useAgentProjectMove(chatAgent, mode !== 'folded')
+  const move = useAgentProjectMove(chatAgent, mode !== 'folded', undefined, !!roomy)
   const choosing = enlarged && move.choosing
   const typed = enlarged ? findText.trim().toLowerCase() : ''
   const finding = choosing ? '' : typed
@@ -10509,10 +10527,16 @@ export function FleetUnreadAgentRailView({
   const focusFind = !roomy || choosing
   // Escape closes the list. Without this the chat takes it as an interrupt.
   useEffect(() => {
-    if (!enlarged) return
+    if (!enlarged || inbox?.taskOpen) return
     if (focusFind && !_isTouchDevice) findRef.current?.focus()
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
+      if (terminal) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        setTerminal(null)
+        return
+      }
       const focus = document.activeElement
       const host = railRef.current || findRef.current
       if (focus && focus !== document.body && !host?.closest('.fleet-chat-shape')?.contains(focus)) return
@@ -10523,7 +10547,7 @@ export function FleetUnreadAgentRailView({
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [enlarged, choosing, move.setChoosing, focusFind])
+  }, [enlarged, choosing, move.setChoosing, focusFind, terminal, inbox?.taskOpen])
 
   // Unread first, then everybody else. While a pointer is on the list, or it's
   // enlarged, names keep their places: one that's read stays, and new ones go
@@ -10543,7 +10567,13 @@ export function FleetUnreadAgentRailView({
     return [...rows, ...local, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
   }, [enlarged, rows, chatAgents, people.rows])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
-  const heldRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  const railRows = useHeldRows(everybody, held, '', unreadRailRowId)
+  // Refresh on the next opening. An arriving contact must not appear
+  // under a finger in a list that's already open.
+  const opening = useRef<{ rows: readonly UnreadRailRow[]; partners?: Set<string> } | null>(null)
+  if (!enlarged || (!roomy && !inbox)) opening.current = null
+  else opening.current ??= { rows: railRows, partners: inbox?.partners }
+  const heldRows = opening.current?.rows ?? railRows
   // Names in the list match as you type; the rest follow from the server.
   const matches = useMemo(() => {
     if (!finding) return heldRows
@@ -10556,7 +10586,7 @@ export function FleetUnreadAgentRailView({
   // Roomy, show the current conversation first, even while people load.
   const shownRows = useMemo(() => {
     const id = roomy?.agentId
-    if (!id || !enlarged || finding) return ordered
+    if (!id || !enlarged) return ordered
     const current = ordered.find(row => row.id === id)
     const agent = chatAgent?.id === id ? chatAgent : chatAgents?.find(agent => agent.id === id)
     if (!current && !agent) return ordered
@@ -10577,11 +10607,15 @@ export function FleetUnreadAgentRailView({
     stopEventPropagation(e)
     setRailState((prev) => sizeUnreadRail(prev, next))
   }
-  const pick = (row: UnreadRailRow) => {
-    onSelectAgent(row.exactName, unreadRailRowId(row))
+  const select = (name: string, id: string) => {
+    onSelectAgent(name, id)
     // Found who they wanted: the full list goes. The compact one stays for the next unread.
     setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
   }
+  const pick = (row: UnreadRailRow) => select(row.exactName, unreadRailRowId(row))
+  const directoryRows = opening.current?.partners
+    ? shownRows.filter(row => row.id === roomy?.agentId || !opening.current?.partners?.has(row.id))
+    : shownRows
   const find = enlarged && (
     <input
       ref={findRef}
@@ -10603,7 +10637,7 @@ export function FleetUnreadAgentRailView({
           if (roomy) return
           const project = moveProjectRows(move.options, typed).find(p => p.canStart)
           if (project) void move.pick(project)
-        } else if (shownRows[0]) pick(shownRows[0])
+        } else if (ordered[0]) pick(ordered[0])
       }}
     />
   )
@@ -10611,21 +10645,29 @@ export function FleetUnreadAgentRailView({
     const emptyText = failed ? 'Couldn’t load' : finding
       ? found.text === finding ? 'No matches' : ''
       : people.rows === NO_RAIL_ROWS ? '' : 'No conversations yet.'
-    return (
+    return <>
       <ConversationalHeader
         {...roomy}
         pickerOpen={enlarged}
         setPickerOpen={setPickerOpen}
-        rows={shownRows}
+        rows={directoryRows}
         unreadIds={unreadIds}
         move={move}
         projectQuery={typed}
         onChooseProject={chooseProject}
         find={find}
         emptyText={emptyText}
-        onSelectAgent={pick}
+        onSelectAgent={select}
+        onDragName={(event, row, complete) => startDrag(event, 'agent', row.exactName, row.displayName, row.color, undefined, complete)}
+        onTerminal={setTerminal}
+        terminalOpen={!!terminal}
       />
-    )
+      {terminal && enlarged && <TerminalHoverPane
+        agentId={terminal.id} agentName={terminal.exactName} pinned overChat
+        terminalInputAllowed={effectiveTerminalInputAllowed(terminal.agent)}
+        anchorRef={findRef} onDismiss={() => setTerminal(null)}
+        onMouseEnter={() => {}} onMouseLeave={() => {}} />}
+    </>
   }
   return (
     <div
@@ -10672,7 +10714,8 @@ export function FleetUnreadAgentRailView({
       </div>
       {mode !== 'folded' && (
         <div className="fleet-unread-rail-rows" onPointerDown={stopEventPropagation} onTouchStart={stopEventPropagation} onTouchEnd={stopEventPropagation}>
-          {choosing ? <AgentMoveProjects move={move} finding={typed} /> : shownRows.map((row) => (
+          {enlarged && !choosing && inbox?.list({ query: finding, pick: select })}
+          {choosing ? <AgentMoveProjects move={move} finding={typed} /> : directoryRows.map((row) => (
             <div key={unreadRailRowId(row)} className="fleet-unread-rail-row">
               {enlarged && <span className="fleet-unread-rail-dot" data-unread={unreadIds.has(unreadRailRowId(row)) || undefined} />}
               <FleetAgentDirectoryNameColumn

@@ -73,6 +73,11 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
           return opened
         }
         const chat = page.locator('.fleet-chat-shape--roomy:visible').first()
+        const frame = await chat.evaluate(el => {
+          const css = getComputedStyle(el)
+          return css.borderTopWidth === '0px' ? '' : css.borderTopColor
+        })
+        if (frame && frame !== 'rgba(0, 0, 0, 0)') problems.push(`Roomy chat has a visible ${frame} frame`)
         const gap = await chat.evaluate(el => el.querySelector('.fleet-chat-log-anchored').getBoundingClientRect().top - el.getBoundingClientRect().top)
         if (Math.abs(gap) > 1) problems.push(`The log starts ${gap}px below the chat`)
         const button = '.fleet-chat-shape--roomy:visible .conv-picker-trigger'
@@ -97,7 +102,7 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
               sizes.disconnect()
               return { expected, seen: [...widths] }
             }
-            requestAnimationFrame(() => { window.firstPickerName = list.querySelector('button')?.textContent || '' })
+            requestAnimationFrame(() => { window.firstPickerName = menu.querySelector('.conv-contact .conv-popover-item-title')?.textContent || '' })
           })
           first.observe(el, { childList: true, subtree: true })
         })
@@ -106,7 +111,7 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
         await page.waitForFunction(() => window.firstPickerName != null, null, { timeout: 3000 })
         const first = await page.evaluate(() => window.firstPickerName)
         if (first !== HELPER.name) problems.push(`Conversations opened with “${first}” instead of ${HELPER.name}`)
-        // Include the later reply about moving the agent to another project.
+        // Allow time for the contacts and Inbox subscriptions to reply.
         await sleep(2000)
         const { expected, seen } = await page.evaluate(() => window.pickerWidths())
         if (seen.length !== 1 || seen[0] !== expected) problems.push(`Conversations was ${seen.join(' then ')}px wide, expected ${expected}px throughout`)
@@ -132,7 +137,7 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
           const message = 'Honey from the south hives'
           await checkName(OTHER_HELPER.name)
           await reader.press(button)
-          const recipient = await menu.locator('.conv-agent-list button').first().innerText()
+          const recipient = await menu.locator('.conv-contact .conv-popover-item-title').first().innerText()
           if (recipient !== OTHER_HELPER.name) problems.push(`First name was ${recipient} after addressing ${OTHER_HELPER.name}`)
           await page.keyboard.press('Escape')
           await menu.waitFor({ state: 'hidden' })
@@ -148,7 +153,9 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
           }
           await field.blur()
         }
-        await covers('☰', '.phone-toc-btn:visible', '.doc-panel-open')
+        const settings = await covers('☰', '.phone-toc-btn:visible', '.doc-panel-open')
+        const gapBelow = await settings.evaluate(el => innerHeight - el.getBoundingClientRect().bottom)
+        if (Math.abs(gapBelow) > 1) problems.push(`Settings ends ${gapBelow} px above the bottom`)
       } catch (error) { problems.push(error.message.slice(0, 700)) }
       if (problems.length) await report.evidence(name + ' in ' + place, reader, problems)
       outcome.places.push({ where: place, problems, ok: !problems.length })

@@ -1174,7 +1174,15 @@ export async function findAgentsByName(text: string): Promise<any[]> {
   const found = (await searchFleet(text, 30, { eventType: 'agent', throwOnError: true }))
     .filter(row => row?.friendly_name && isSomebodyElse(String(row.agentId || '')))
     .map(row => ({ id: String(row.agentId), friendly_name: row.friendly_name, dead: !!row.status?.dead }))
-  return [...found.filter(agent => !agent.dead), ...found.filter(agent => agent.dead)]
+  // Search returns names. Resolve the same project, human and terminal
+  // fields as the month of contacts before a result becomes tappable.
+  const held = new Map(getHeldFleetAgents().map(agent => [agent.id, agent]))
+  const missing = found.filter(row => !held.has(row.id)).map(row => row.id)
+  if (missing.length) {
+    for (const agent of await lookUpFleetAgents(missing)) held.set(agent.id, agent)
+  }
+  const agents = found.map(row => held.get(row.id) || row)
+  return [...agents.filter(agent => !agent.dead), ...agents.filter(agent => agent.dead)]
 }
 
 export async function fetchSharedDocs(): Promise<Array<{ doc: string; title: string; path: string; agent: string; agent_name: string; shared_at: string }>> {

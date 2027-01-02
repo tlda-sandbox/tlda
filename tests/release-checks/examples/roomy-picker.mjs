@@ -43,6 +43,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     await shot(label)
     assert.ok(dimensions.hit && dimensions.height >= (screen === 'laptop' ? 32 : 44))
     assert.ok(dimensions.above >= -1 && dimensions.below >= -1)
+    if (screen === 'iphone' && label === 'picker') assert.ok(dimensions.below <= 5, 'A long phone list uses the space down to the composer')
     assert.ok(dimensions.list >= 44 && dimensions.scroll <= 1 && dimensions.separate)
     assert.ok(dimensions.result && dimensions.choices === 3)
   }
@@ -72,7 +73,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
     } finally {
       await keyboard(false)
     }
-    await list(panel).locator('button').nth(25).waitFor()
+    await panel.locator('.conv-contact-name').nth(25).waitFor()
   }
   const checkScope = async (chat, scope) => {
     const add = chat.locator('.conv-add-btn')
@@ -132,7 +133,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
       const size = { ...SCREENS.ipad.panel, x: 640, y: 60, h }
       assert.ok(await placePanel(page, { panel: size, mode: 'quiet', mine: 'checks-one' }))
       await pick(panel)
-      await list(panel).locator('button').nth(25).waitFor()
+      await panel.locator('.conv-contact-name').nth(25).waitFor()
       await fit(panel, 'paper-' + h)
       await typeOnShortScreen(panel, 'typing-' + h)
       await page.keyboard.press('Escape')
@@ -185,7 +186,7 @@ export default async function check({ page, screen, copy, origin, people, shot }
   await pick(chat)
   assert.ok((await selected(chat).innerText()).includes('With work folded'))
   const names = list(chat)
-  await names.locator('button').nth(25).waitFor()
+  await chat.locator('.conv-contact-name').nth(25).waitFor()
   assert.ok(await names.locator('.conv-popover-unread-dot').count() > 0)
   const find = search(chat)
   const positions = async () => [(await find.boundingBox()).y, (await selected(chat).boundingBox()).y]

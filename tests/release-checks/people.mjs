@@ -88,7 +88,7 @@ export async function openPeople({ origin, appDir, dir }) {
   const helperLine = await openLine({ origin, appDir })
   const seatAgent = async (line, agent) => {
     const seat = { agent_id: agent.id, machine_id: MACHINE, env_name: ENVIRONMENT, kind: 'claude' }
-    await line.ask('reserve-shell', { ...seat, name: agent.name })
+    await line.ask('reserve-shell', { ...seat, name: agent.name, metadata: agent.metadata })
     await line.ask('login', seat)
   }
   await seatAgent(helperLine, HELPER)
@@ -112,8 +112,8 @@ export async function openPeople({ origin, appDir, dir }) {
   return {
     passage, passagesOf, picture,
     /** One more agent. By default it talks to the gardener, outside the reader's inbox. */
-    addAgent: async (name, id = `fleet:0c4ed${String(++extras).padStart(3, '0')}`) => {
-      const agent = { id, name }
+    addAgent: async (name, id = `fleet:0c4ed${String(++extras).padStart(3, '0')}`, metadata) => {
+      const agent = { id, name, metadata }
       const line = await openLine({ origin, appDir })
       extraLines.push(line)
       await seatAgent(line, agent)

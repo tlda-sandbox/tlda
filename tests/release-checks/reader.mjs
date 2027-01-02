@@ -2,6 +2,45 @@
 // what is painted on every frame.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 
+export async function dragToCanvas(page, item, target, mode, beforeRelease) {
+  const box = await item.boundingBox()
+  const from = [box.x + box.width / 2, box.y + box.height / 2]
+  if (mode === 'mouse') {
+    await page.mouse.move(...from)
+    await page.mouse.down()
+    await page.mouse.move(...target, { steps: 16 })
+    try { await beforeRelease?.(point => page.mouse.move(...point, { steps: 8 })) }
+    finally { await page.mouse.up() }
+    return
+  }
+  // WebKit's driver can tap but cannot slide a finger. Exercise the hold and
+  // drag handlers there, and the full browser gesture under Chromium.
+  const session = mode === 'chromium-touch' ? await page.context().newCDPSession(page) : null
+  const send = (type, position) => {
+    const [x, y] = position
+    if (session) return session.send('Input.dispatchTouchEvent', {
+      type: 'touch' + type, touchPoints: type === 'End' ? [] : [{ x, y, id: 1 }],
+    })
+    return item.evaluate((node, { type, x, y }) => {
+      node.dispatchEvent(new PointerEvent({ Start: 'pointerdown', Move: 'pointermove', End: 'pointerup' }[type], {
+        bubbles: true, cancelable: true, pointerId: 17, pointerType: 'touch', isPrimary: true,
+        button: type === 'Move' ? -1 : 0, buttons: type === 'End' ? 0 : 1, clientX: x, clientY: y,
+      }))
+    }, { type, x, y })
+  }
+  try {
+    await send('Start', from)
+    await page.waitForTimeout(320)
+    for (let step = 1; step <= 12; step++) {
+      await send('Move', from.map((v, i) => v + (target[i] - v) * step / 12))
+      await page.waitForTimeout(16)
+    }
+    let end = target
+    await beforeRelease?.(point => { end = point; return send('Move', point) })
+    await send('End', end)
+  } finally { await session?.detach() }
+}
+
 export const SCREENS = {
   laptop: { engine: 'chromium', label: 'Chromium, laptop', context: { viewport: { width: 1440, height: 900 } }, panel: { x: 110, y: 90, w: 560, h: 620 } },
   ipad: { engine: 'webkit', label: 'WebKit, iPad', context: { viewport: { width: 1194, height: 834 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true }, panel: { x: 110, y: 90, w: 520, h: 600 } },

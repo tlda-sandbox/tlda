@@ -72,6 +72,7 @@ import {
   resolveMessageDeepLink,
   type MessageDeepLinkState,
 } from './fleet/StandaloneChatPanel'
+import { FleetInboxInner } from './shapes/FleetInboxShape'
 import { DocumentPanel, PhoneOverlay } from './DocumentPanel'
 import { PrefsTab } from './panels/PrefsTab'
 import { JoinVoiceVideoToggle } from './panels/TocTab'
@@ -2522,6 +2523,9 @@ function DocumentPicker({
           to be here are gone with it. See src/fleet/StandaloneChatPanel.tsx.
           One chat however the page is laid out, so changing that keeps its place. */}
       <IndexChatPanel
+        inbox={(shape, links, renderChat) => <FleetInboxInner shape={shape} index={{
+          links, renderChat, projects: baseEntries.map(([name, config]) => ({ name, title: config.name || name })),
+        }} />}
         filter={chromeChatFilter}
         trafficMode={(!roomy && conversationalActive) || (messageLinkActive && !selectedAgentFilter) ? 'normal' : defaultIndexTrafficMode}
         homeMessage={initialMessageLink?.status === 'ready' ? initialMessageLink.homeMessage : undefined}

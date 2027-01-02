@@ -388,7 +388,7 @@ export type FleetPillDropData = {
   pagePoint: { x: number; y: number }
 }
 
-export function usePillDrag() {
+export function usePillDrag(canvasDrop = true) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
   const dragRef = useRef<DragState | null>(null)
@@ -513,7 +513,7 @@ export function usePillDrag() {
           kind: 'fleet-pill',
           data: { editor, pillId: drag.pillId, pillType: drag.pillType, value: drag.value, displayName: drag.displayName, pagePoint: pagePos },
         }, { x: ev.clientX, y: ev.clientY })
-        if (!handled) {
+        if (!handled && canvasDrop) {
           dropPillOnTarget(editor, drag.pillId as TLShapeId, drag.value, pagePos, frame)
         }
         editor.run(() => {
@@ -532,7 +532,7 @@ export function usePillDrag() {
     dragRef.current = initialDrag
     setGrabbing(true)
     return cancelClaim
-  }, [cancelDrag, editor, frame, restoreHeldTouchAction, clearDirectoryTouch])
+  }, [cancelDrag, editor, frame, restoreHeldTouchAction, clearDirectoryTouch, canvasDrop])
 
   const startDrag = useCallback((
     e: React.PointerEvent,

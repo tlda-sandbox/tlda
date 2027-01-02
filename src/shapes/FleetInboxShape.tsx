@@ -32,13 +32,14 @@ import { usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { registerWMDropTarget, type WMDropPayload } from '../wm/drop-targets'
 import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 // @ts-ignore — vanilla JS module
-import { inboxNoteTask, inboxTaskTransfer, notesClaimedByTasks, projectOwnedFleetTasks } from './fleet-task-inbox.mjs'
-// FleetTaskDetail still has its own composer: a task's reply box is not a chat
-// thread, and nothing about it changed.
+import { inboxNoteTask, inboxTaskTransfer, notesClaimedByTasks, openTasksForOwner } from './fleet-task-inbox.mjs'
 import { ChatComposer } from './ChatComposer'
-import { tldaRenderMarkdown, useChatMessageLinks, useChatMessagePresses } from './FleetChatShape'
+import { RoomySendArrow, tldaRenderMarkdown, useChatMessageLinks, useChatMessagePresses } from './FleetChatShape'
 import { autoDereferenceChatHtml } from '../fleet/reference-preview.mjs'
-import { chatRecordReference } from '../tlda-ui/chatLinks'
+import { chatRecordReference, type ChatLinkActions } from '../tlda-ui/chatLinks'
+import { indexChatLinks } from '../fleet/index-chat-links'
+import { FrontInboxContext, type InboxPicker, type PickerProject } from './FrontInboxContext'
+import { toFleetAgentDirectoryRow } from './FleetAgentDirectoryModel'
 import { taskMessages } from '../../shared/task-brief.mjs'
 import { StandaloneChatPanel, resolveMessageDeepLink, type MessageDeepLinkState } from '../fleet/StandaloneChatPanel'
 import { STORE_HTTP } from '../activeConfig'
@@ -291,10 +292,16 @@ export class FleetInboxShapeUtil extends BaseBoxShapeUtil<any> {
 // the same kind of panel-sized window as UNREAD_RAIL_PAGE in FleetChatShape.
 const INBOX_PAGE = 200
 
-function FleetInboxInner({ shape }: { shape: any }) {
+type IndexInbox = {
+  projects: PickerProject[]
+  links: Partial<ChatLinkActions>
+  renderChat: (links: Partial<ChatLinkActions>) => React.ReactNode
+}
+
+export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInbox }) {
   const editor = useEditor()
   const docCtx = useContext(ProjectContext)
-  const projectName = docCtx?.projectName || ''
+  const projectName = index ? '' : docCtx?.projectName || ''
   const { w, h } = shape.props
 
   // Where this doc's labels are (proof-info.json `labelRegions`), for links in
@@ -340,7 +347,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const tasks = useFleetTasks()
   const resolveParticipant = useMemo(() => fleetParticipantResolver(agents, myId, myName), [agents, myId, myName])
   // Drag a partner name → spawn a filtered chat (same pill drag as the agents panel).
-  const { startDrag } = usePillDrag()
+  const { startDrag } = usePillDrag(!index)
 
   // Scope to messages to/from me. The DNF filter resolves my labels (name + id).
   const filter = useMemo<[string, string][][] | null>(
@@ -374,7 +381,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
     )
   }, [filter, bufferKey, myId, myName])
   // Which thread is open (partnerId), or null = thread list.
-  const conversationScope = myId ? JSON.stringify(['inbox', projectName, shape.id, myId]) : null
+  const conversationScope = myId && !index ? JSON.stringify(['inbox', projectName, shape.id, myId]) : null
   const storedPartner = useMemo(() => {
     const value = conversationScope && loadPanelState(conversationScope, 'openPartner')
     return typeof value === 'string' && value ? value : null
@@ -457,7 +464,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const unreadIsFloor = olderUnloaded
 
   const ownedFleetTasks = useMemo<OwnedFleetTask[]>(() => {
-    return projectOwnedFleetTasks(tasks, myId)
+    return openTasksForOwner(tasks, myId)
   }, [tasks, myId])
   const assignTask = useCallback((task: OwnedFleetTask, agent: string) => {
     if (!myId) return
@@ -494,6 +501,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const docNotes = useValue(
     'doc-notes',
     () => {
+      if (index) return []
       const me = (typeof window !== 'undefined' && (window as any).__tldraw_editor__) || editor
       const shapes = me.getCurrentPageShapes().filter((s: any) => s.type === 'math-note' && s.meta?.addressed !== true)
       return shapes
@@ -515,7 +523,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
         .sort((a: any, b: any) => a._y - b._y)
         .map(({ _y, ...n }: any) => n as DocNote)
     },
-    [editor],
+    [editor, !!index],
   )
 
   const { addToast } = useToasts()
@@ -625,7 +633,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const activeTitle = activeThread
     ? activeThread.partnerName
     : activeItem?.kind === 'fleet-task'
-      ? previewText(activeItem.task.description.split('\n')[0])
+      ? taskTitle(activeItem.task)
       : activeItem?.kind === 'note'
         ? 'note'
         : null
@@ -646,13 +654,46 @@ function FleetInboxInner({ shape }: { shape: any }) {
   const [styleVars, setStyleVars] = useState(() => readabilityStyleVars())
   useEffect(() => subscribePref(() => setStyleVars(readabilityStyleVars())), [])
 
-  return (
-    <HTMLContainer
-      style={{ width: w, height: h, pointerEvents: 'all', overflow: 'visible' }}
-    >
+  const indexLinks = useMemo(() => ({
+    ...index?.links,
+    openTask: (id: string) => {
+      if (!ownedFleetTasks.some(task => task.id === id)) {
+        showError(`Task ${id} isn’t in your open tasks.`)
+        return
+      }
+      setTaskChat(null)
+      setOpenItemKey(`fleet-task:${id}`)
+    },
+  }), [index?.links, ownedFleetTasks, showError])
+
+  const back = (event: React.SyntheticEvent) => {
+    stopEventPropagation(event)
+    if (taskChat) { setTaskChat(null); return }
+    setOpenPartner(null)
+    setOpenItemKey(null)
+  }
+  const list = (picker?: InboxPicker) => (
+    <InboxList
+      sortMode={sortMode}
+      timeItems={timeItems}
+      fleetTasks={ownedFleetTasks}
+      onAssignTask={assignTask}
+      onCaptureNote={captureNote}
+      threads={visibleThreads}
+      notes={visibleDocNotes}
+      onOpen={picker ? t => { markThreadRead(t); picker.pick(t.friendly, t.partnerId) } : openThread}
+      onOpenMarkdownTag={openInboxMarkdownTag}
+      onOpenItem={setOpenItemKey}
+      onStartDrag={startDrag}
+      picker={picker}
+      agents={agents}
+    />
+  )
+  const roomy = !!index && getChatLook() === 'roomy'
+  const panel = (
       <div
         ref={containerRef}
-        className="fleet-shape fleet-inbox-shape"
+        className={`fleet-shape fleet-inbox-shape${roomy ? ' fleet-chat-shape--roomy' : ''}`}
         // A row or button here handles the lift itself and keeps it from the
         // canvas. The canvas then has to miss the press too: its context menu
         // starts a long-press timer on a finger or pen going down, and opened
@@ -676,18 +717,21 @@ function FleetInboxInner({ shape }: { shape: any }) {
           color: 'var(--text, #8888a0)',
         }}
       >
-        <FleetPanelButtonGroup editor={editor} shape={shape} />
+        {!index && <FleetPanelButtonGroup editor={editor} shape={shape} />}
 
         {/* Header */}
         <div className="fleet-inbox-header" onPointerDown={(e) => stopEventPropagation(e)}>
           {activeThread || activeItem ? (
-            <button className="fleet-inbox-back" onPointerUp={(e) => {
-              stopEventPropagation(e)
-              if (taskChat) { setTaskChat(null); return }
-              setOpenPartner(null)
-              setOpenItemKey(null)
-            }}>
-              {taskChat ? '← task' : '← inbox'}
+            // On the front page this sits over Compact's size button. Keep
+            // Back in place through the click WebKit sends after touchend.
+            <button className={roomy ? 'fleet-inbox-back conv-circle-btn' : 'fleet-inbox-back'}
+              aria-label={roomy ? (taskChat ? 'Back to task' : 'Back to Inbox') : undefined}
+              onPointerUp={index ? undefined : back} onClick={index ? back : undefined}>
+              {roomy ? (
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M13.5 8h-11M7 3.5 2.5 8 7 12.5" />
+                </svg>
+              ) : taskChat ? '← task' : '← inbox'}
             </button>
           ) : (
             <>
@@ -695,7 +739,7 @@ function FleetInboxInner({ shape }: { shape: any }) {
             </>
           )}
           {activeThread || activeItem ? (
-            activeThread ? (
+            roomy ? null : activeThread ? (
               <span
                 className={`fleet-inbox-thread-name fleet-inbox-pill ${activeThread.nickClass}`}
                 style={{ cursor: 'grab', touchAction: 'none' }}
@@ -756,33 +800,32 @@ function FleetInboxInner({ shape }: { shape: any }) {
         {activeItem?.kind === 'fleet-task' && (
           <div style={{ display: taskChat ? 'none' : 'contents' }}>
             <FleetTaskDetail key={activeItem.task.id} task={activeItem.task} myId={myId} onAssign={assignTask}
-              inboxId={shape.id} onOpenChat={setTaskChat} />
+              inboxId={shape.id} onOpenChat={setTaskChat} indexLinks={index && indexLinks} roomy={roomy} />
           </div>
         )}
         {activeChat ? (
-          <ConversationView thread={activeChat} myName={myName} />
+          <ConversationView thread={activeChat} myName={myName} index={!!index} />
         ) : activeItem?.kind === 'fleet-task' ? null : activeItem ? (
           <div className="fleet-inbox-modal-pop-wrap">
             <ItemDetail item={activeItem} inboxId={shape.id} labels={proofInfo?.labelRegions} />
           </div>
-        ) : (
-          <InboxList
-            sortMode={sortMode}
-            timeItems={timeItems}
-            fleetTasks={ownedFleetTasks}
-            onAssignTask={assignTask}
-            onCaptureNote={captureNote}
-            threads={visibleThreads}
-            notes={visibleDocNotes}
-            onOpen={openThread}
-            onOpenMarkdownTag={openInboxMarkdownTag}
-            onOpenItem={setOpenItemKey}
-            onStartDrag={startDrag}
-          />
-        )}
+        ) : list()}
       </div>
-    </HTMLContainer>
   )
+  if (!index) return <HTMLContainer style={{ width: w, height: h, pointerEvents: 'all', overflow: 'visible' }}>{panel}</HTMLContainer>
+
+  // Opening a task must not replace the index chat, its picker or its draft.
+  return <>
+    <FrontInboxContext.Provider value={{
+      projects: index.projects, taskOpen: !!activeItem, list,
+      partners: new Set(visibleThreads.map(thread => thread.partnerId)),
+    }}>
+      <div className="index-inbox-chat" inert={!!activeItem} style={{ display: 'contents' }}>
+        {index.renderChat(indexLinks)}
+      </div>
+    </FrontInboxContext.Provider>
+    {activeItem && <div className="index-inbox-detail" style={{ position: 'absolute', inset: 0 }}>{panel}</div>}
+  </>
 }
 
 // Scroll like a chat: TLDraw grabs the wheel in the capture phase for canvas
@@ -825,6 +868,10 @@ type StartDrag = (
 // --- Row components — one per kind, shared by both the grouped and the
 // interleaved renderers so the two views can't visually drift. ---
 
+function taskTitle(task: OwnedFleetTask) {
+  return previewText(task.description.split('\n')[0])
+}
+
 function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssign: (task: OwnedFleetTask, agent: string) => void; onOpen?: () => void }) {
   const targetRef = useRef<HTMLDivElement>(null)
   const [dropAgent, setDropAgent] = useState<string | null>(null)
@@ -855,7 +902,7 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
       } : undefined}>
       <div className="fleet-inbox-task-row">
         <span className="fleet-inbox-task-icon">●</span>
-        <span className="fleet-inbox-task-text">{previewText(task.description.split('\n')[0])}</span>
+        <span className="fleet-inbox-task-text">{taskTitle(task)}</span>
         {task.choice && (
           <button
             type="button"
@@ -952,6 +999,8 @@ function MessageRow({
 }
 
 interface InboxListProps {
+  picker?: InboxPicker
+  agents: any[]
   sortMode: SortMode
   timeItems: InboxItem[]
   fleetTasks: OwnedFleetTask[]
@@ -966,21 +1015,60 @@ interface InboxListProps {
 }
 
 function InboxList(props: InboxListProps) {
-  const { sortMode, timeItems, fleetTasks, onAssignTask, onCaptureNote, threads, notes, onOpen, onOpenMarkdownTag, onOpenItem, onStartDrag } = props
+  const { sortMode, onAssignTask, onCaptureNote, notes, onOpen, onOpenMarkdownTag, onOpenItem, onStartDrag, picker } = props
   const listRef = useRef<HTMLDivElement>(null)
   useWheelScroll(listRef)
 
+  // An open picker holds its places. Keep task actions tied to the live
+  // owner and status even if the task has changed while the menu was up.
+  const [initial] = useState(() => {
+    if (!picker) return null
+    const agents = new Map(props.agents.map(a => [a.id, a]))
+    return {
+      tasks: props.fleetTasks.map(t => t.id),
+      threads: props.threads,
+      items: props.timeItems,
+      rows: new Map(props.threads.map(t => [t.partnerId, toFleetAgentDirectoryRow(
+        agents.get(t.partnerId) ?? { id: t.partnerId, friendly_name: t.friendly },
+      )])),
+    }
+  })
+  const query = picker?.query || ''
+  const { threads, fleetTasks, timeItems } = useMemo(() => {
+    if (!initial) return props
+    const matching = new Map(props.fleetTasks.filter(t => t.description.split('\n')[0].toLowerCase().includes(query))
+      .map(t => [t.id, t]))
+    const threads = initial.threads.filter(t => t.partnerId !== picker?.current
+      && [t.friendly, t.partnerName].some(name => name.toLowerCase().includes(query)))
+    const partners = new Set(threads.map(t => t.partnerId))
+    const fleetTasks = initial.tasks.flatMap<OwnedFleetTask>(id => matching.get(id) ?? [])
+    const timeItems = initial.items.flatMap<InboxItem>(it => {
+      if (it.kind === 'message' && partners.has(it.thread.partnerId)) return [it]
+      if (it.kind !== 'fleet-task') return []
+      const task = matching.get(it.task.id)
+      return task ? [{ ...it, task }] : []
+    })
+    return { threads, fleetTasks, timeItems }
+  }, [initial, picker?.current, query, props.fleetTasks, props.threads, props.timeItems])
   const empty = fleetTasks.length === 0 && threads.length === 0 && notes.length === 0
 
+  const renderThread = (t: Thread) => {
+    if (picker?.renderThread) {
+      const row = initial!.rows.get(t.partnerId)!
+      return <div key={t.partnerId}>{picker.renderThread(row, t.preview, !!t.unread, () => onOpen(t))}</div>
+    }
+    return <MessageRow key={t.partnerId} t={picker ? { ...t, markdownTag: undefined } : t}
+      onOpen={onOpen} onOpenMarkdownTag={onOpenMarkdownTag} onStartDrag={onStartDrag} />
+  }
   const renderItem = (it: InboxItem) => {
     if (it.kind === 'fleet-task') return <FleetTaskRow key={it.key} task={it.task} onAssign={onAssignTask} onOpen={() => onOpenItem(it.key)} />
     if (it.kind === 'note') return <NoteRow key={it.key} n={it.note} onOpen={() => onOpenItem(it.key)} onCapture={onCaptureNote} />
-    return <MessageRow key={it.key} t={it.thread} onOpen={onOpen} onOpenMarkdownTag={onOpenMarkdownTag} onStartDrag={onStartDrag} />
+    return renderThread(it.thread)
   }
 
   return (
-    <div ref={listRef} className="fleet-inbox-list">
-      {empty && <div className="fleet-inbox-empty">no messages yet</div>}
+    <div ref={picker ? undefined : listRef} className="fleet-inbox-list">
+      {empty && !picker && <div className="fleet-inbox-empty">no messages yet</div>}
 
       {sortMode === 'time' ? (
         // Interleaved stream — every kind, newest first.
@@ -1003,7 +1091,7 @@ function InboxList(props: InboxListProps) {
           {threads.length > 0 && (
             <div className="fleet-inbox-messages">
               <div className="fleet-inbox-group-label">Messages</div>
-              {threads.map((t) => <MessageRow key={t.partnerId} t={t} onOpen={onOpen} onOpenMarkdownTag={onOpenMarkdownTag} onStartDrag={onStartDrag} />)}
+              {threads.map(renderThread)}
             </div>
           )}
         </>
@@ -1056,7 +1144,7 @@ function ItemDetail({ item, inboxId, labels }: InboxNoteContext & { item: PaperD
  * The filter is the DM filter the chat panel's own DM mode uses, so a thread
  * here and the same conversation in a chat panel are the same query.
  */
-function ConversationView({ thread, myName }: { thread: Correspondent | LinkedMessage; myName: string }) {
+function ConversationView({ thread, myName, index }: { thread: Correspondent | LinkedMessage; myName: string; index: boolean }) {
   const editor = useEditor()
   const frame = useFleetInteractionFrame()
   // A message link uses the same conversation and starting row as ?message=.
@@ -1077,8 +1165,9 @@ function ConversationView({ thread, myName }: { thread: Correspondent | LinkedMe
       homeMessage={homeMessage}
       trafficMode={getChatLook() === 'roomy' ? initialMode : 'normal'}
       panelKey={`inbox:${key}`}
-      surface="canvas"
-      senderDragCanvas={{ editor, frame }}
+      surface={index ? 'index' : 'canvas'}
+      links={index ? indexChatLinks : undefined}
+      senderDragCanvas={index ? undefined : { editor, frame }}
     />
   )
 }
@@ -1120,7 +1209,9 @@ function TaskMessage({ text, author, at, agents, macros, children }: {
 }
 
 // A task can stay mounted when a name opens a conversation over it.
-export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat }: {
+export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat, indexLinks, roomy }: {
+  roomy?: boolean
+  indexLinks?: Partial<ChatLinkActions>
   task: OwnedFleetTask
   myId: string | null
   onAssign: (task: OwnedFleetTask, agent: string) => void
@@ -1137,14 +1228,14 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat }: {
   const agents = useFleetChatAgents()
   const doc = useContext(ProjectContext)
   const macros = useProjectPreambleMacros(doc?.projectName)
-  const { startDrag, grabbing } = usePillDrag()
+  const { startDrag, grabbing } = usePillDrag(!indexLinks)
   const pendingMessage = useRef<AbortController | null>(null)
   useEffect(() => () => pendingMessage.current?.abort(), [])
   const onOpenAgent = useCallback((agent: string) => {
     pendingMessage.current?.abort()
     onOpenChat(agent)
   }, [onOpenChat])
-  const links = useMemo(() => ({ openAgent: onOpenAgent }), [onOpenAgent])
+  const links = useMemo(() => ({ ...indexLinks, openAgent: onOpenAgent }), [indexLinks, onOpenAgent])
   const { handleDocLinkClick } = useChatMessageLinks(inboxId, targetRef, links)
   const parts = useMemo(() => taskMessages(task.message || task.description, task.delegatedBy, task.delegatedAt),
     [task.message, task.description, task.delegatedBy, task.delegatedAt])
@@ -1254,11 +1345,35 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat }: {
 
   const sendTargets = useMemo(() => [task.id], [task.id])
   const agentNames = useMemo(() => ({ [task.id]: task.description }), [task.description, task.id])
+  const field = (
+    <ChatComposer
+      sendTargets={sendTargets}
+      agentNames={agentNames}
+      onSend={(text) => { void report(text, false) }}
+      onAlternateSend={(text) => { void report(text, true) }}
+      voiceTargetSnapshotRef={voiceTargetSnapshotRef}
+      isTouchDevice={_isTouchDevice}
+      draftKey={`inbox-task:${task.id}`}
+      className="fleet-inbox-composer-textarea"
+      placeholder={task.choice ? 'Type an answer' : 'report'}
+      style={roomy ? { ...COMPOSER_STYLE, maxHeight: 168 } : COMPOSER_STYLE}
+    />
+  )
+  const close = (e: React.SyntheticEvent) => {
+    stopEventPropagation(e)
+    voiceTargetSnapshotRef.current?.().submitAlternate?.()
+  }
+  const reportClose = (
+    <button type="button" className="fleet-inbox-task-report-close" disabled={sending}
+      onPointerUp={roomy ? undefined : close} onClick={roomy ? close : undefined}
+    >{task.choice ? 'Answer' : 'report + close'}</button>
+  )
 
   return (
     <>
       <div ref={targetRef} className="fleet-inbox-conv fleet-inbox-task-ledger fleet-chat-shape fleet-chat-shape--roomy"
         onPointerDown={press}>
+        {roomy && <div className="fleet-inbox-detail-title">{taskTitle(task)}</div>}
         <div ref={setTaskLogEl} className="fleet-chat-log">
         {dropAgent && <div className="fleet-inbox-task-byline">Assign to {dropAgent}</div>}
         <TaskMessage {...parts[0]} agents={agents} macros={macros}>
@@ -1284,27 +1399,24 @@ export function FleetTaskDetail({ task, myId, onAssign, inboxId, onOpenChat }: {
         </div>
         {error && <div className="fleet-inbox-task-ledger-error">{error}</div>}
       </div>
-      <div className="fleet-inbox-composer-slot fleet-inbox-task-composer" onPointerDown={(e) => stopEventPropagation(e)}>
-        <ChatComposer
-          sendTargets={sendTargets}
-          agentNames={agentNames}
-          onSend={(text) => { void report(text, false) }}
-          onAlternateSend={(text) => { void report(text, true) }}
-          voiceTargetSnapshotRef={voiceTargetSnapshotRef}
-          isTouchDevice={_isTouchDevice}
-          draftKey={`inbox-task:${task.id}`}
-          className="fleet-inbox-composer-textarea"
-          placeholder={task.choice ? 'Type an answer' : 'report'}
-          style={COMPOSER_STYLE}
-        />
-        <button
-          className="fleet-inbox-task-report-close"
-          disabled={sending}
-          onPointerUp={(e) => {
-            stopEventPropagation(e)
-            voiceTargetSnapshotRef.current?.().submitAlternate?.()
-          }}
-        >{task.choice ? 'Answer' : 'report + close'}</button>
+      <div className={roomy ? 'fleet-chat-input-area fleet-inbox-task-composer' : 'fleet-inbox-composer-slot fleet-inbox-task-composer'}
+        onPointerDown={stopEventPropagation}>
+        {roomy ? (
+          <div className="conv-composer-capsule">
+            <div className="conv-composer-row">
+              <div className="conv-composer-field-slot">{field}</div>
+              <div className="conv-composer-right-slot">
+                {reportClose}
+                {!task.choice && (
+                  <button type="button" className="conv-slot-btn conv-send-btn" aria-label="Report" title="Report"
+                    disabled={sending} onClick={() => voiceTargetSnapshotRef.current?.().submitCurrent()}>
+                    <RoomySendArrow />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        ) : <>{field}{reportClose}</>}
       </div>
     </>
   )

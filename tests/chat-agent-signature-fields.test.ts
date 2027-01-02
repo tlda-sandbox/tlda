@@ -12,6 +12,7 @@ import { fleetParticipantResolver } from '../src/fleet/participant-resolver'
 const base = { id: 'fleet:a1', friendly_name: 'writer', pretty_name: 'Writer', human: false, labels: ['team'], runtime_status: { kind: 'ai', status: 'awake' } }
 const shown = (agent: any) => ({
   label: agentDisplayLabel(agent),
+  project: agent.metadata?.project || agent.metadata?.doc || agent.project,
   // A name typed after an agent key offers the agent's friendly names.
   suggestions: JSON.stringify(searchAutocompleteSuggestions('from:wr', 7, { agents: [agent] } as any)),
   // Thread partners resolve by friendly name or by a unique label.
@@ -27,6 +28,7 @@ for (const [field, value] of [
   ['friendly_name', 'writer-2'],
   ['labels', ['team', 'docs']],
   ['human', true],
+  ['metadata', { project: 'orchard' }],
   ['runtime_status', { kind: 'ai', status: 'hibernating' }],
 ] as const) {
   test(`a change to ${field} that changes what is shown changes the signature`, () => {
