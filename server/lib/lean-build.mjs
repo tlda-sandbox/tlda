@@ -33,7 +33,7 @@ export function createLeanBuildRequest({ bindingsFor, repository, send, bot = nu
       : { ...known, state: 'queued', waits_for: 'bot', text: `The Lean bot isn't running${agent?.last_seen ? `; it was last heard at ${agent.last_seen}` : ''}. The request is kept.` }
   }
   return async function request(args, requester) {
-    validateLeanBuild(args, { allowLookup: true })
+    validateLeanBuild(args, { allowLookup: true, allowPackage: isBots(args?.project) })
     const { project, file, sourceRevision } = args
     function dispatch(operation, params) {
       const bindings = bindingsFor(project)
