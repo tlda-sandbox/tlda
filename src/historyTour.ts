@@ -13,7 +13,7 @@
 import type { Editor, TLShapeId } from 'tldraw'
 import { setCameraForApp } from './appCameraMoves'
 import { getHistoryClock, getHistoryPaper, historyConfig, paperAt, positionOfTime, subscribeHistoryClock } from './historyClock'
-import { dispatchFleetHudToggle, getMainEditor } from './wm/editor-host-bridge'
+import { dispatchFleetHudToggle, FLEET_HUD_RESET_EVENT, getMainEditor } from './wm/editor-host-bridge'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
 import { hudPanels, hudPlacement, isFirstPanel, rememberHudPlacement } from './shapes/fleet-placement'
 import { createHudPanel } from './shapes/fleet-utils'
@@ -433,7 +433,21 @@ export function startTour(): () => void {
     if (cameraAt && layoutAt && editor && editor === watched && lastInput < shownAt) show(editor, cameraAt, { camera: state.camera, layout: state.layout, glide: false })
   }
   window.addEventListener('resize', onResize)
+  // While a paper opens, tlda lays out its own panels and has the HUD place them
+  // anew, sometimes after the guide. Then the guide's go back to their places. A
+  // viewer who asks for that has pressed something, and keeps what they get.
+  let replacing: ReturnType<typeof setTimeout> | undefined
+  const onReset = () => {
+    clearTimeout(replacing)
+    replacing = setTimeout(() => {
+      const editor = getMainEditor()
+      if (layoutAt && state.layout && editor && editor === watched && lastInput < shownAt) show(editor, layoutAt, { layout: true, opening: true })
+    }, 50)
+  }
+  window.addEventListener(FLEET_HUD_RESET_EVENT, onReset)
   return () => {
+    window.removeEventListener(FLEET_HUD_RESET_EVENT, onReset)
+    clearTimeout(replacing)
     clearInterval(ready)
     offClock()
     for (const type of INPUTS) window.removeEventListener(type, onInput, { capture: true })
