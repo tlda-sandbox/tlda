@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div class="cell"><div class="sourceCode cell-code"><pre class="sourceCode r"><code class="sourceCode r">beds &lt;- read.csv("data/beds.csv")</code></pre></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -507,8 +507,17 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
 test('Run is where a hand finds it: straight across from the code, or after a tap on it, in the homework’s own code too', { timeout: 60_000 }, async () => {
   const one = student()
   await one.editor(source => source.replace('```{r}\n#| label: cell-two', 'Words above the code.\n\n```{r}\n#| label: cell-two'))
-  const page = await one.open(await device())
-  const given = on(page).locator('.nb-cell[data-locked]').first(), own = on(page).locator('#ans-exr-two .nb-cell')
+  const context = await device()
+  // The homework's own code, which this page shows and the others do not.
+  const shown = `<div class="cell"><div class="sourceCode cell-code"><pre class="sourceCode r"><code class="sourceCode r">beds &lt;- read.csv("data/beds.csv")</code></pre></div></div><div id="exr-two" `
+  await context.route(/\/draft\/page(?:$|[/?])/, async route => {
+    const response = await route.fetch()
+    if (!/html/.test(response.headers()['content-type'])) return route.fulfill({ response })
+    await route.fulfill({ response, body: (await response.text()).replace('<div id="exr-two" ', () => shown) })
+  })
+  const page = await one.open(context)
+  assert.equal(await on(page).locator('.nb-cell[data-locked] .nb-code:visible').count(), 1)
+  const given = on(page).locator('.nb-cell[data-locked]:has(.nb-code:visible)').first(), own = on(page).locator('#ans-exr-two .nb-cell')
   for (const cell of [given, own]) {
     const run = cell.locator('button[aria-label="Run"]'), code = cell.locator('.nb-code').last()
     await bring(cell)
@@ -1339,8 +1348,17 @@ test('handing in while the canvas is behind has what was erased and drawn here, 
     const { drawing } = tldaNotebook
     Object.defineProperty(drawing, 'drawn', { get: () => () => new Map([['exr-one', { error: 'made up', shapes: ['shape:a'] }]]), set() {} })
   })
+  // The rest of that stroke has come, and this page has heard of it.
+  await sleep(2000)
+  // Where another device's stroke gets there just then, it says so, and the next press hands that in too.
+  await page.route('**/homework.zip?own=*', async route => { await one.editor(source => source.replace('Typed first.', 'Typed first, and elsewhere.')); await route.continue() }, { times: 1 })
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   await button('.nb-hand-in')
-  assert.ok(await until(async () => /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await bar.innerText())
+  assert.ok(await until(async () => await receipt.innerText() === 'Not handed in. This homework changed while it was being handed in.', 20_000), await receipt.innerText())
+  assert.equal(await bar.count(), 0)
+  await until(async () => /and elsewhere/.test(await on(page).locator('#ans-exr-one').innerText()))
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => await bar.count() && /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await receipt.innerText())
 })
 
 test('a Review that took longer than handing in does not take the receipt’s place, and keeps no pictures', { timeout: 90_000 }, async () => {
