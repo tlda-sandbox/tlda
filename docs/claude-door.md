@@ -16,7 +16,7 @@ owner's browser ── tailnet ────────────────�
 
 | Part | Where | What it can do |
 | --- | --- | --- |
-| Tunnel (`cloudflared`) | the door's Mac, user `_claudetunnel` | Calls Cloudflare, and hands five kinds of request to the door for each configured hostname: `/mcp`, `/token` and the discovery documents. |
+| Tunnel (`cloudflared`) | the door's Mac, user `_claudetunnel` | Calls Cloudflare, and hands five kinds of request to the door for each configured hostname: `/mcp`, `/token` and the discovery documents, and `/authorize` for Muse's. |
 | Door (`claude-door/door.mjs`) | the door's Mac, user `_claudedoor` | Signs each visitor in with its own OAuth provider and checks the sign-in on every call. Chooses the visitor by the `Host` header (any other host gets 404). Can open a connection to the front door only. |
 | Front door (`scripts/hosted-front-door.mjs`) | tlda's server, everyday user | Accepts each visitor's dedicated token, passes `POST /mcp/hosted` with the matching bearer token, and passes nothing else. |
 
@@ -64,7 +64,8 @@ passkey (`/save-passkey`), which needs a one-time code printed by
 nothing. Every connection needs a new touch, and is refused unless
 the owner said in the last ten minutes which app to expect: on `/expect`, with the
 passkey, or with `door connect` (for Claude) or `door gemini` (for Gemini). Each
-time accepts one connection, for that app alone. A passkey shows that the owner was
+time accepts one connection, for that app alone, and only one that was started
+afterwards. A passkey shows that the owner was
 there, not that they started the connection, so without this an agent could start one
 and send the owner the link. `/expect` is a blank choice that no link can fill in, and
 it lists only the apps that are installed. To allow another app, or another return
@@ -195,7 +196,7 @@ Set `FRONT_DOOR_ADDRESS` in `/Library/tlda-claude-door/etc/door.env` to the new
 address, or to `127.0.0.1` with `SERVER_PORT` set to tlda's own port there if the
 server moves to the door's Mac, and run `door start`. Take the published front door off the old server with
 `tailscale serve --tcp=5199 off`. The sign-ins, passkeys, web addresses and
-tunnel stay with the door, so Claude and Gemini do not have to connect again as long as
+tunnel stay with the door, so Claude, Gemini and Muse do not have to connect again as long as
 the connector tokens move with the server.
 
 ## Commands
@@ -205,25 +206,25 @@ followed by one of these. They work over `ssh -t` as well.
 
 | Command | What it does |
 | --- | --- |
-| `cut` | Closes the tunnel, stops the door and ends every sign-in for both Claude and Gemini. It closes even if `door.env` has a mistake in it, and says if the sign-ins have to wait. It stays closed through a restart of the computer. |
+| `cut` | Closes the tunnel, stops the door and ends every sign-in of every app. It closes even if `door.env` has a mistake in it, and says if the sign-ins have to wait. It stays closed through a restart of the computer. |
 | `start` | Opens it, or restarts it to take up new settings. Sign-ins survive a restart and are ended only by `cut` or `lost-passkey`. |
 | `connect` | Accepts one new connection from Claude within ten minutes. Needed again only if Claude loses its sign-in, which happens after 30 days unused. |
 | `gemini` | Prompts for and validates Gemini's exact Google callback URL, generates (or reuses) its client secret, restarts the door, prints its DNS record, Client ID and Client Secret, and opens Gemini's ten-minute window. Safe to run again. |
 | `add-passkey` | Prints a code that saves one passkey. |
-| `lost-passkey` | Forgets every passkey, cancels a code that was not used, and ends every sign-in for both Claude and Gemini. Then `add-passkey`, `connect`, and `gemini` again. |
+| `lost-passkey` | Forgets every passkey, cancels a code that was not used, and ends every sign-in of every app. Then `add-passkey`, and connect each app again, starting at `/expect`. |
 | `address` | Makes the tunnel and Claude's DNS record if they are missing. Asks for a Cloudflare token. |
 | `remove` | Takes all of it off this computer. See [Remove](#remove). |
-| `status` | What is running, whether each web address reaches the door, and how many sign-ins (for Claude and Gemini) and passkeys there are. |
+| `status` | What is running, whether each web address reaches the door, and how many sign-ins (for each app) and passkeys there are. |
 
 ## Checks
 
 ```sh
-node tests/claude-door.browser.mjs          # the door alone (Claude + Gemini + isolation), in Chromium
+node tests/claude-door.browser.mjs          # the door alone (Claude, Gemini, Muse and what keeps them apart), in Chromium
 node tests/claude-door-chain.browser.mjs    # with the real tlda server; --keep leaves it running to attack
-tests/claude-door-mac.sh                    # what confines it, plus update from bec8e6434 and door gemini; a disposable Mac only
+tests/claude-door-mac.sh                    # what confines it, plus update from bec8e6434, door gemini and Muse; a disposable Mac only
 ```
 
-They do not cover claude.ai or gemini.google.com themselves, a working tunnel,
+They do not cover claude.ai, gemini.google.com or Muse themselves, a working tunnel,
 or Tailscale's own network interface: the Mac test uses a stand-in of the same kind.
 
 ## Remove
@@ -232,11 +233,11 @@ or Tailscale's own network interface: the Mac test uses a stand-in of the same k
 programs, keys and sign-ins off this computer. It also cleans up after an install that did
 not finish. These are elsewhere, and are done by hand:
 
-- At Cloudflare: the DNS record(s) for `<DOOR_NAME>` (and `<GEMINI_NAME>`), the tunnel
+- At Cloudflare: the DNS record(s) for `<DOOR_NAME>` (and `<GEMINI_NAME>`, `<MUSE_NAME>`), the tunnel
   (`tlda-claude-door-` and a date), and the API token if it still exists.
 - `tailscale serve --https=8447 off` on this Mac, and
   `tailscale serve --tcp=5199 off` on tlda's server.
-- The connector(s) in Claude and Gemini settings.
+- The connector(s) in the settings of Claude, Gemini and Muse.
 - The binding(s) and token(s) on tlda's server, if nothing else uses them, and the
   prepared folder.
 
@@ -244,8 +245,8 @@ not finish. These are elsewhere, and are done by hand:
 
 | From | To | Held by |
 | --- | --- | --- |
-| Internet | Cloudflare, and through it `/mcp`, `/token` and discovery on the door for `<DOOR_NAME>` (and `<GEMINI_NAME>` if set) | Tunnel settings on this Mac (`etc/tunnel.yml`), then the door's `Host` check (unknown hosts get 404), per-visitor `cf-connecting-ip` ranges (Anthropic for Claude, Google's MCP and user-triggered-fetcher IPv4 ranges for Gemini), and exact path list |
-| Tailnet | The sign-in pages (`/auth`, `/connect/…`, `/gemini/auth`, `/gemini/connect/…`, `/save-passkey`) | `tailscale serve`, then the door's check of the owner's login (Funnel refused) |
+| Internet | Cloudflare, and through it `/mcp`, `/token` and discovery on the door for `<DOOR_NAME>` (and `<GEMINI_NAME>`, `<MUSE_NAME>` if set), and `/authorize` for `<MUSE_NAME>` alone, which only sends the browser on to the private page | Tunnel settings on this Mac (`etc/tunnel.yml`), then the door's `Host` check (unknown hosts get 404), per-visitor `cf-connecting-ip` ranges (Anthropic for Claude, Google's MCP and user-triggered-fetcher IPv4 ranges for Gemini, none for Muse), and exact path list |
+| Tailnet | The sign-in pages (`/auth`, `/connect/…`, `/gemini/auth`, `/gemini/connect/…`, `/muse/auth`, `/muse/connect/…`, `/expect`, `/save-passkey`) | `tailscale serve`, then the door's check of the owner's login (Funnel refused) |
 | Tailnet | The front door, if it is on another computer | Each visitor's dedicated 64-hex connector token (checked in constant time) |
 | This Mac's users | Both of the door's ports | The sign-in, the passkey and the per-visitor ten-minute window; a local program can write the headers that name the caller |
 | `_claudetunnel` | Cloudflare's tunnel addresses on port 7844, its name server (`1.1.1.1`) on port 853, and the door's public port | Firewall and sandbox (unchanged; no new ports). The sandbox holds the ports but not Cloudflare's addresses. Some names are looked up by the system for it. |
@@ -275,7 +276,7 @@ nothing starts while tlda is down.
 ## What somebody gets by taking over
 
 - **Cloudflare, or the owner's Cloudflare account.** They read everything Claude,
-  Gemini, and tlda say to each other, and can put false answers in front of them.
+  Gemini, Muse and tlda say to each other, and can put false answers in front of them.
   They also see OAuth tokens (and Gemini's client secret on `/token` calls) and
   can use them to do what that visitor's chat binding allows, until `door cut`.
   They cannot start a connection of their own, which needs the per-visitor
@@ -288,9 +289,12 @@ nothing starts while tlda is down.
 - **The sign-in page.** Whoever runs as the everyday user can publish it to the
   internet or put another page at its address. A stranger gets a refusal. A false
   page can catch a one-time code while the owner types it, and save a passkey with
-  it, but still needs a window that only the administrator password opens. `door
-  status` lists the saved passkeys. A passkey cannot be used from another address.
-- **Claude's or Gemini's side:** the owner's account at Anthropic or Google, or
+  it. That passkey could then open a window at `/expect` and approve a connection to
+  an account of the stranger's own, at one of the installed apps. Codes come only from
+  `door add-passkey`, so this is possible only while the owner saves a new passkey.
+  After saving one, run `door status`, which lists them: there has to be exactly one
+  more. If not, run `door lost-passkey`. A passkey cannot be used from another address.
+- **Claude's, Gemini's or Muse's side:** the owner's account at Anthropic, Google or Meta, or
   a chat that reads something malicious. It can message agents that run commands
   within its binding's scope (`chatMessages: own` blocks class/excluded/newer
   agents for Gemini). It can also pass on what it has read through another tool
@@ -300,9 +304,9 @@ nothing starts while tlda is down.
   nor any project outside `chatProjects`. Because Gemini's refresh token does
   not rotate at each use, a stolen refresh token is not detected by replay; it
   expires after 30 days or immediately on `door cut`.
-- **The door itself.** Both connector tokens (`upstream_token` and
-  `upstream_token_gemini`), so chats of their own at the front door, and
-  everything Claude and Gemini send. Not tlda's own port, other computers or files.
+- **The door itself.** Every connector token (`upstream_token`, `upstream_token_gemini`
+  and `upstream_token_muse`), so chats of their own at the front door, and
+  everything Claude, Gemini and Muse send. Not tlda's own port, other computers or files.
 
 `oidc-provider`, Node and `cloudflared` need updates like any other dependency.
 Installing one takes the administrator password.

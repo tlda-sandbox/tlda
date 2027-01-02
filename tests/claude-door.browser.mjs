@@ -84,9 +84,9 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
     await page.goto(await begin(claude())); await page.waitForSelector('#go')
     assert.match(await press(), /not expecting a connection/)
     assert.equal(sight.returned, null)
-    store.expectConnection(); clock = 11 * 60_000; assert.equal(store.connectionExpected(), false); clock = 0
+    store.expectConnection(); clock = 11 * 60_000; assert.equal(store.connectionExpected(), null); clock = 0
     store.expectConnection(); assert.deepEqual([store.spendConnection(), store.spendConnection()], [true, false])
-    store.expectConnection(); store.cancelSignIns(); assert.equal(store.connectionExpected(), false)
+    store.expectConnection(); store.cancelSignIns(); assert.equal(store.connectionExpected(), null)
     delete mine.saved.tokens; await approve(mine)
   })
   await t.test('a second connection in the same browser needs a new touch', async () => {
@@ -523,10 +523,10 @@ test('Muse has an entrance of its own, without published addresses, and the owne
     assert.equal((await ask('options', { who: 'muse' }, { 'tailscale-user-login': 'other@example.org' })).status, 403)
     const { challenge } = JSON.parse((await ask('options', { who: 'claude' })).text)
     assert.equal((await ask('verify', { who: 'muse', challenge, credential: {} })).status, 409, 'a touch for one app does not open another')
-    assert.equal(store.connectionExpected('muse'), false)
+    assert.equal(store.connectionExpected('muse'), null)
     await choose('muse')
-    assert.equal(store.connectionExpected('muse'), true); assert.equal(store.connectionExpected('claude'), false)
-    clock = 11 * 60_000; assert.equal(store.connectionExpected('muse'), false); clock = 0
+    assert.ok(store.connectionExpected('muse')); assert.equal(store.connectionExpected('claude'), null)
+    clock = 11 * 60_000; assert.equal(store.connectionExpected('muse'), null); clock = 0
     store.cancelSignIns()
   })
   await t.test('all its sign-in addresses are on its own domain, and the page says what it agrees to', async () => {
@@ -536,8 +536,17 @@ test('Muse has an entrance of its own, without published addresses, and the owne
     assert.equal((await knockClaude('GET', '/authorize?client_id=x')).status, 404, 'Claude has none')
     await page.goto(await begin(muse())); await page.waitForSelector('#go')
     const text = await page.textContent('body')
-    assert.match(text, /Muse will be able to read/); assert.ok(text.includes('agent.meta.ai'))
+    assert.match(text, /Muse will be able to read/); assert.ok(text.includes(MUSE_REDIRECT)); assert.match(text, /whichever Muse account you started from/)
     assert.match(await press(), /not expecting a connection/)
+  })
+  await t.test('a request that was waiting before the owner\'s word is not what they meant', async () => {
+    await page.goto(await begin(muse())); await page.waitForSelector('#go')
+    const old = page.url()
+    clock = 2_000; store.expectConnection(10 * 60_000, 'muse'); clock = 0
+    assert.match(await press(), /older than your word to expect Muse/)
+    assert.ok(store.connectionExpected('muse'), 'the word still holds for the one they start now')
+    await page.goto(old); await page.waitForSelector('#go'); assert.match(await press(), /older than your word/, 'and the old page stays refused')
+    store.cancelSignIns()
   })
   await t.test('without PKCE, or with another return address, there is no button', async () => {
     for (const change of [url => { url.searchParams.delete('code_challenge'); url.searchParams.delete('code_challenge_method') }, url => url.searchParams.set('code_challenge_method', 'plain'),
@@ -550,7 +559,7 @@ test('Muse has an entrance of its own, without published addresses, and the owne
   })
   await t.test('it connects, renews, reaches tlda as Muse only, and is cut', async () => {
     const mine = muse(); await approve(mine)
-    assert.equal(store.connectionExpected('muse'), false, 'one connection for one choice')
+    assert.equal(store.connectionExpected('muse'), null, 'one connection for one choice')
     assert.equal((await call(mine.saved.tokens.access_token)).status, 200)
     assert.deepEqual(seen, [`Bearer ${museToken}`])
     assert.ok(logs.includes('[claude-door] muse calls from 203.0.113.50'))

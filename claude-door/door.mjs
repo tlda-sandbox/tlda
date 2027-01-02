@@ -84,7 +84,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     connectPrefix: '/connect',
     cookieNames: null,
     connectHint: 'Press Connect in Claude again.',
-    windowHint: 'If you just pressed Connect in Claude yourself, expect Claude first (see above) and try again.',
+    windowHint: 'If you just pressed Connect in Claude yourself, expect Claude first (see above) and press Connect again.',
   }]
 
   if (gemini) {
@@ -120,7 +120,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       connectPrefix: '/gemini/connect',
       cookieNames: { session: '_gemini_session', interaction: '_gemini_interaction', resume: '_gemini_interaction_resume' },
       connectHint: 'Start connecting Gemini again.',
-      windowHint: 'If you just started connecting Gemini yourself, expect Gemini first (see above) and try again.',
+      windowHint: 'If you just started connecting Gemini yourself, expect Gemini first (see above) and start connecting it again.',
     })
   }
 
@@ -150,7 +150,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       connectPrefix: '/muse/connect',
       cookieNames: { session: '_muse_session', interaction: '_muse_interaction', resume: '_muse_interaction_resume' },
       connectHint: 'Start connecting Muse again.',
-      windowHint: 'If you just started connecting Muse yourself, expect Muse first (see above) and try again.',
+      windowHint: 'If you just started connecting Muse yourself, expect Muse first (see above) and start connecting it again.',
     })
   }
   for (const spec of specs) spec.windowHint = spec.windowHint.replace('(see above)', `at ${priv.origin}/expect`)
@@ -352,7 +352,11 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       return res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end(ended)
     }
     if (!step) return res.writeHead(200, PAGE_HEADERS).end(connectPage(visitor))
-    if (!store.connectionExpected(visitor.id)) refuse(`tlda is not expecting a connection, so nothing was connected. ${visitor.windowHint} If somebody sent you this link, close it.`, 403)
+    const expectedSince = store.connectionExpected(visitor.id)
+    if (expectedSince === null) refuse(`tlda is not expecting a connection, so nothing was connected. ${visitor.windowHint} If somebody sent you this link, close it.`, 403)
+    // The owner's word is for what they start after it. A request that was waiting
+    // already, in an old tab or started by somebody else, is not meant.
+    if (interaction.iat < Math.floor(expectedSince / 1000)) refuse(`This request is older than your word to expect ${visitor.label}, so nothing was connected. Close this page and start connecting ${visitor.label} again.`, 403)
     const body = await parse(req), purpose = `connect ${visitor.id} ${uid}`
     if (step === 'options') return askPasskey(res, purpose)
     const passkey = checkPasskey(purpose, body)

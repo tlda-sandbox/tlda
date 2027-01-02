@@ -203,8 +203,8 @@ chat that holds it by the `attachment_id` from that notice. A chat is woken only
 mail it may read. `reattach` gives the agent a new `attachment_id`, so the subscription
 of the chat it left ends and cannot be renewed, and the chat that took it over sets up
 its own. Whoever holds the bearer could still `reattach` any of this connector's chats.
-Leave `initializeClient` out for such a connector: events exist only in MCP 2026-07-28, and
-a client that opens with `initialize` gets the tools without them.
+Leave `initializeClient` out for a connector using events. tlda serves events only on
+its MCP 2026-07-28 path.
 
 Every tool result other than `inbox` says
 when the chat has unread mail.

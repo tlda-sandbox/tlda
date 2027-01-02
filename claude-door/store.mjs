@@ -5,6 +5,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 
 const sha256 = value => createHash('sha256').update(value).digest('hex')
+// How long the owner's word to expect a connection holds.
+const WINDOW_MS = 10 * 60_000
 const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ'
 
 export function openDoorStore(file, now = Date.now) {
@@ -97,12 +99,15 @@ export function openDoorStore(file, now = Date.now) {
     // A passkey shows the owner was there, not that they started this
     // connection. So the office says when to expect one, per visitor, and gets
     // exactly one. Claude keeps the original single-row `expected` table.
-    expectConnection: (ttlMs = 10 * 60_000, visitor = 'claude') => visitor === 'claude'
+    expectConnection: (ttlMs = WINDOW_MS, visitor = 'claude') => visitor === 'claude'
       ? db.prepare('INSERT OR REPLACE INTO expected VALUES (1,?)').run(now() + ttlMs)
       : db.prepare('INSERT OR REPLACE INTO expected_visitor VALUES (?,?)').run(String(visitor), now() + ttlMs),
-    connectionExpected: (visitor = 'claude') => visitor === 'claude'
-      ? !!db.prepare('SELECT 1 FROM expected WHERE expires_at > ?').get(now())
-      : !!db.prepare('SELECT 1 FROM expected_visitor WHERE visitor=? AND expires_at > ?').get(String(visitor), now()),
+    /** When the owner last said to expect this visitor, or null if that is over. */
+    connectionExpected(visitor = 'claude') {
+      const row = visitor === 'claude' ? db.prepare('SELECT expires_at FROM expected WHERE expires_at > ?').get(now())
+        : db.prepare('SELECT expires_at FROM expected_visitor WHERE visitor=? AND expires_at > ?').get(String(visitor), now())
+      return row ? row.expires_at - WINDOW_MS : null
+    },
     spendConnection: (visitor = 'claude') => visitor === 'claude'
       ? db.prepare('DELETE FROM expected WHERE expires_at > ?').run(now()).changes === 1
       : db.prepare('DELETE FROM expected_visitor WHERE visitor=? AND expires_at > ?').run(String(visitor), now()).changes === 1,

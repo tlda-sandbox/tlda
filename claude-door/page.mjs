@@ -2,7 +2,7 @@
 // because current browsers convert the JSON themselves.
 import { createHash } from 'node:crypto'
 
-const STYLE = 'body{font:17px/1.5 system-ui,sans-serif;max-width:26rem;margin:12vh auto;padding:0 1.25rem;color:#1c1c1e;background:#fff}h1{font-size:1.4rem}label{display:block;padding:.5rem 0}input[type=radio]{width:auto;margin:0 .6rem 0 0}button,input:not([type=radio]){font:inherit;padding:.6rem 1rem;border-radius:.5rem;border:1px solid #8886;width:100%;box-sizing:border-box;margin:.35rem 0}button{background:#1c1c1e;color:#fff;border:0}#said{min-height:3em}small{color:#666}@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f2f2f7}button{background:#f2f2f7;color:#1c1c1e}input{background:#2c2c2e;color:inherit}small{color:#aaa}}'
+const STYLE = 'body{font:17px/1.5 system-ui,sans-serif;max-width:26rem;margin:12vh auto;padding:0 1.25rem;color:#1c1c1e;background:#fff}h1{font-size:1.4rem}label{display:block;padding:.5rem 0}input[type=radio]{width:auto;margin:0 .6rem 0 0}button,input:not([type=radio]){font:inherit;padding:.6rem 1rem;border-radius:.5rem;border:1px solid #8886;width:100%;box-sizing:border-box;margin:.35rem 0}button{background:#1c1c1e;color:#fff;border:0}code{overflow-wrap:anywhere;font-size:.85em}#said{min-height:3em}small{color:#666}@media(prefers-color-scheme:dark){body{background:#1c1c1e;color:#f2f2f7}button{background:#f2f2f7;color:#1c1c1e}input{background:#2c2c2e;color:inherit}small{color:#aaa}}'
 const SCRIPT = `
 const said = document.getElementById('said'), go = document.getElementById('go'), code = document.getElementById('code')
 const post = async (path, body) => {
@@ -48,7 +48,8 @@ const CONNECT = {
 }
 export const connectPage = ({ id, label, redirectUri }) => page(`Connect ${label} to tlda`,
   `<p><b>If you continue:</b> ${CONNECT[id][1]}</p>
-<p>${label} (<b>${CONNECT[id][0]}</b>) gets the answer at <b>${new URL(redirectUri).host}</b>, the address set when tlda was installed.</p>
+<p>${label} (<b>${CONNECT[id][0]}</b>) gets the answer at the one address set for it in tlda: <code>${redirectUri}</code></p>
+<p>This connects whichever ${label} account you started from. tlda can't see which one that is, so check that it's <b>yours</b>.</p>
 <p><b>Only continue if you just started connecting ${label} yourself.</b> If somebody sent you this link, close it.</p>
 <button id="go">Connect with your passkey</button>`)
 export const expectPage = visitors => page('Which app are you connecting?',
