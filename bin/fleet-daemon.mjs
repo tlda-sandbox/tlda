@@ -112,6 +112,7 @@ import { createGitSyncManager, syncRefusalIsCritical } from '../daemon/git-sync-
 import { inspectCompletedBookItem, closeCompletedBookItem, editCompletedBookItem, auditServerSourceHead } from '../daemon/completed-book-item.mjs'
 import { createGitProjectSync, proposalNeedsRebase } from '../daemon/git-project-sync.mjs'
 import { createDaemonGitExecutor } from '../daemon/git-executor.mjs'
+import { setProgramRunner } from '../shared/run-program.mjs'
 import { rebuildLinkedProject } from '../daemon/project-rebuild.mjs'
 import { validateProjectLinkRestore } from '../daemon/project-link-restore.mjs'
 import { checkoutDestination, linkMintCheckout } from '../daemon/mint-checkout.mjs'
@@ -200,7 +201,7 @@ import {
 } from '../shared/project-worlds.mjs'
 import { agentCapFromConfig, createAgentCapGate } from '../daemon/agent-cap.mjs'
 import { createLaunchPressureThrottle, mintPressureReporter } from '../daemon/launch-pressure-throttle.mjs'
-import { loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
+import { createBoundProjectRetry, loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
 import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
 import { claudeSessionLogin, mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
@@ -733,6 +734,10 @@ const museServeIngest = createMuseServeIngest({
 })
 
 // ---------- source watching ----------
+// tmux, ps and the sandbox's Git setup run on a worker of their own, so that a
+// long source operation never stands before them (shared/run-program.mjs).
+const daemonProgramExecutor = createDaemonGitExecutor({ niced: false })
+setProgramRunner(daemonProgramExecutor.execFile)
 const daemonGitExecutor = createDaemonGitExecutor({
   onSlowCommand: detail => recordSourceTiming('source-command-latency', detail),
 })
@@ -910,15 +915,36 @@ function applyProjectWorldOwnership(reason, viewing = null) {
   reportInvalidProjectSourceOwners(projectSourceOwners)
   projects = serverProjects.filter(project => projectBelongsToEnvironment(project, ACTIVE_ENV, projectSourceOwners))
   sourceSync.sync(projects, { viewing }).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
-  log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length} projects in ${ACTIVE_ENV}`)
+  const missing = boundProjectRetry.missing()
+  log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length + missing.length} projects in ${ACTIVE_ENV}`
+    + (missing.length ? `; ${missing.length} could not be read and will be tried again: ${missing.join(', ')}` : ''))
 }
 
+const boundProjectRetry = createBoundProjectRetry({
+  log,
+  load: async (names, onFailure) => shutdownStarted || !_serverReady ? [] : readBoundProjects(names, onFailure, () => {}),
+  onLoaded: loaded => {
+    if (shutdownStarted) return
+    const names = new Set(loaded.map(project => project.name))
+    serverProjects = [...serverProjects.filter(project => !names.has(project.name)), ...loaded]
+    applyProjectWorldOwnership('metadata-retry')
+  },
+})
+
 async function loadLocallyBoundProjects() {
+  const failures = new Map()
+  const loaded = await readBoundProjects(sourceSync.boundProjectNames(), (name, error) => failures.set(name, error), sendMsg)
+  boundProjectRetry.begin(failures)
+  return loaded
+}
+
+function readBoundProjects(names, onFailure, sendWarning) {
   return loadBoundProjectMetadata({
-    boundProjectNames: () => sourceSync.boundProjectNames(),
+    boundProjectNames: () => names,
+    onFailure,
     fetchProject: (name, { signal }) => daemonApi('GET', `/api/projects/${encodeURIComponent(name)}`, null, { signal, requireJson: true }),
     waitForMetadataRetry: http2Recovery.waitForMetadataRetry,
-    sendWarning: sendMsg,
+    sendWarning,
     log,
   })
 }
@@ -3722,6 +3748,7 @@ async function shutdown(signal, exitCode = 0) {
   if (shutdownStarted) return
   shutdownStarted = true
   http2Recovery.close()
+  boundProjectRetry.stop()
   _serverReady = false
   // Log WHY we're dying so the next post-mortem isn't a scavenger hunt.
   log.info(`shutdown via ${signal || 'unknown'} signal; saving cursors and exiting`)
@@ -3732,6 +3759,9 @@ async function shutdown(signal, exitCode = 0) {
     log.warn(`source shutdown failed: ${error?.message || error}`)
   })
   void daemonGitExecutor.close(signal || 'shutdown')
+  // A program under way may finish and give its result within the time exit has;
+  // later ones start directly.
+  setProgramRunner(null)
   // Keep the durable transport available until Agy's final settled prose is
   // buffered, as with the former synchronous flush. Then bound broker close.
   try { await agySupervisor?.stopActivityPolling?.() } catch (error) {

@@ -2,8 +2,7 @@ import { resolveModelSpec } from '../models.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { execFile } from 'node:child_process'
-import { promisify } from 'node:util'
+import { runProgram as execFileP } from '../../shared/run-program.mjs'
 import { activeEnvName, repoRoot } from '../identity.mjs'
 import { playwrightMcpAllowedForGrant, playwrightMcpBrowserArgs } from '../playwright-mcp-browser.mjs'
 import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
@@ -11,11 +10,10 @@ import { SYSTEM_MARKER } from '../../shared/terminal-system-markers.mjs'
 import { museSessionIdFromPath, museTranscriptPathForSession, resolveTranscript } from '../../agent-runtime/resolve-transcript.mjs'
 import { soleOwnedRuntime } from '../process-tree.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
-import { agentModeHookCommand, laneHookBridgeCommand, resolveLaneArtifacts } from './lane-hooks.mjs'
+import { agentModeHookCommand, laneHasPostToolHooks, laneHookBridgeCommand, resolveLaneArtifacts } from './lane-hooks.mjs'
 import { stableRuntimePath } from '../stable-runtime-path.mjs'
 import { loadModelGuidance } from '../model-guidance.mjs'
 
-const execFileP = promisify(execFile)
 
 function replaceSymlink(targetPath, sourcePath) {
   if (!sourcePath) return
@@ -319,7 +317,7 @@ function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, mod
       hooks: [{ type: 'command', command: withHookEnv(laneHookBridgeCommand({ event: 'PreToolUse', harness: 'muse', agentConfigDir: effectiveAgentConfigDir })), timeout: 15 }],
     }] : []),
   ]
-  const postToolHooks = effectiveAgentConfigDir ? [{
+  const postToolHooks = effectiveAgentConfigDir && laneHasPostToolHooks(effectiveAgentConfigDir) ? [{
     matcher: '',
     hooks: [{ type: 'command', command: withHookEnv(laneHookBridgeCommand({ event: 'PostToolUse', harness: 'muse', agentConfigDir: effectiveAgentConfigDir })), timeout: 15 }],
   }] : []

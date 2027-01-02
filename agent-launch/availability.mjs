@@ -1,8 +1,7 @@
-import { execFile } from 'node:child_process'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { promisify } from 'node:util'
 import { listModels } from './models.mjs'
 import { readDaemonConfig, readDaemonConfigForCwd, withDaemonModelAliases } from './permission-ledger.mjs'
 import { claudeAccountTokens, codexHomeFor } from './launch-credentials.mjs'
@@ -25,8 +24,8 @@ const seatUsage = createSeatUsageCache({
 
 export const observeClaudeUsage = seatUsage.observeClaude
 
-const execFileP = promisify(execFile)
 const DEFAULT_TIMEOUT_MS = 2500
+const PATHS_TIMEOUT_MS = 10000
 const CURSOR_AGENT_COMMAND = path.join(os.homedir(), '.local/bin/cursor-agent')
 
 function okResult(extra = {}) {
@@ -52,14 +51,19 @@ async function run(command, args = [], { timeoutMs = DEFAULT_TIMEOUT_MS, env = p
       stdout: e.stdout || '',
       stderr: e.stderr || '',
       status: typeof e.code === 'number' ? e.code : null,
-      error: e.message,
+      error: e.killed ? `no answer within ${timeoutMs / 1000} seconds` : e.message,
     }
   }
 }
 
-async function commandPath(command, deps) {
-  const r = await deps.run('zsh', ['-lc', `command -v ${command}`])
-  return r.ok ? r.stdout.trim().split('\n')[0] || null : null
+// Where the login shell finds each program. One shell for all of them: six at once
+// ran out of time together on a busy machine, and every program read as missing.
+async function commandPaths(names, deps) {
+  const r = await deps.run('zsh', ['-lc', `for name in ${names.join(' ')}; do print -r -- "tlda-path $name $(command -v $name)"; done`], { timeoutMs: PATHS_TIMEOUT_MS })
+  const found = new Map([...r.stdout.matchAll(/^tlda-path (\S+) (\S.*)$/gm)].map(([, name, file]) => [name, file]))
+  // Not having looked is not the same as not having found it.
+  const missing = r.ok ? failResult('binary-missing') : failResult('not-looked-up', `The login shell gave ${(r.error || r.stderr || 'an error').trim()}`.slice(0, 200))
+  return { paths: names.map(name => found.get(name) || null), missing }
 }
 
 function hasCodexAuth(authFile) {
@@ -124,8 +128,8 @@ async function hasGooseAuth(deps) {
   return failResult('not-authenticated', 'OPENROUTER_API_KEY is absent from login shell environment')
 }
 
-async function cursorStatus(binaryPath, deps) {
-  if (!binaryPath) return { binary: failResult('binary-missing') }
+async function cursorStatus(binaryPath, deps, missing) {
+  if (!binaryPath) return { binary: missing }
   const version = await deps.run(binaryPath, ['--version'])
   const authenticated = version.ok
     ? okResult({ source: 'cursor-agent --version' })
@@ -206,20 +210,13 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     // A caller's own env (muse usage under the launch's XDG_CONFIG_HOME) is kept.
     run: deps.run || ((command, args, opts = {}) => run(command, args, { ...opts, env: opts.env || env })),
   }
-  const [claudePath, codexPath, goosePath, cursorPath, musePath, agyPath] = await Promise.all([
-    commandPath('claude', runner),
-    commandPath('codex', runner),
-    commandPath('goose', runner),
-    commandPath(CURSOR_AGENT_COMMAND, runner),
-    commandPath('muse', runner),
-    commandPath('agy', runner),
-  ])
+  const { paths: [claudePath, codexPath, goosePath, cursorPath, musePath, agyPath], missing } = await commandPaths(['claude', 'codex', 'goose', CURSOR_AGENT_COMMAND, 'muse', 'agy'], runner)
   const [claudeAuth, gooseAuth] = await Promise.all([
-    claudePath ? hasClaudeAuth(runner) : Promise.resolve(failResult('binary-missing')),
-    goosePath ? hasGooseAuth(runner) : Promise.resolve(failResult('binary-missing')),
+    claudePath ? hasClaudeAuth(runner) : Promise.resolve(missing),
+    goosePath ? hasGooseAuth(runner) : Promise.resolve(missing),
   ])
   // The login a Codex launch from this config reads: its lane's CODEX_HOME.
-  const codexAuth = codexPath ? hasCodexAuth(deps.codexAuthFile || path.join(codexHomeFor(config, env), 'auth.json')) : failResult('binary-missing')
+  const codexAuth = codexPath ? hasCodexAuth(deps.codexAuthFile || path.join(codexHomeFor(config, env), 'auth.json')) : missing
   const claudeAccountsAuth = claudeAccountAuth(config, deps.readFile || (file => fs.readFileSync(file, 'utf8')))
   // agy keeps its token profile under the operator HOME with no documented
   // offline-readable marker, so auth is proven by doing: `agy models` exits 0
@@ -230,13 +227,13 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     ? await runner.run(agyPath, ['models'], { timeoutMs: 15000 }).then(
       r => r.ok ? okResult({ source: 'agy models' }) : failResult('auth-unknown', (r.stderr || r.stdout || r.error || '').trim().slice(0, 200) || null),
     )
-    : failResult('binary-missing')
+    : missing
   const museConfigHome = listModels(config).models.find(model => model.kind === 'muse')?.harnessOptions?.env?.XDG_CONFIG_HOME || env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config')
   const museApiKey = musePath ? await loginShellEnv('META_API_KEY', runner) : ''
   const museAuth = musePath
     ? (museApiKey ? okResult({ source: 'META_API_KEY' }) : hasMuseAuth(deps.museAuthFile || path.join(museConfigHome, 'muse', 'auth.json')))
-    : failResult('binary-missing')
-  const cursor = await cursorStatus(cursorPath, runner)
+    : missing
+  const cursor = await cursorStatus(cursorPath, runner, missing)
   const cursorAvailable = !!(cursor.binary?.ok && cursor.authenticated?.ok)
   // Whose each account is, for a chooser: the asker's own first, then those that
   // are nobody else's, then other people's. The default is the asker's own.
@@ -250,21 +247,21 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
   const harnesses = {
     agy: {
       kind: 'agy',
-      binary: agyPath ? okResult({ path: agyPath }) : failResult('binary-missing'),
+      binary: agyPath ? okResult({ path: agyPath }) : missing,
       authenticated: agyAuth,
       available: !!(agyPath && agyAuth.ok),
       models: modelRows('agy', config),
     },
     muse: {
       kind: 'muse',
-      binary: musePath ? okResult({ path: musePath }) : failResult('binary-missing'),
+      binary: musePath ? okResult({ path: musePath }) : missing,
       authenticated: museAuth,
       available: !!(musePath && museAuth.ok),
       models: modelRows('muse', config),
     },
     claude: {
       kind: 'claude',
-      binary: claudePath ? okResult({ path: claudePath }) : failResult('binary-missing'),
+      binary: claudePath ? okResult({ path: claudePath }) : missing,
       authenticated: claudeAuth,
       // The declared accounts a launch can select. The login above is the one
       // a launch uses when it selects none.
@@ -276,14 +273,14 @@ export async function probeSpawnAvailability({ cwd = null, env = process.env, no
     },
     codex: {
       kind: 'codex',
-      binary: codexPath ? okResult({ path: codexPath }) : failResult('binary-missing'),
+      binary: codexPath ? okResult({ path: codexPath }) : missing,
       authenticated: codexAuth,
       available: !!(codexPath && codexAuth.ok),
       models: modelRows('codex', config),
     },
     goose: {
       kind: 'goose',
-      binary: goosePath ? okResult({ path: goosePath }) : failResult('binary-missing'),
+      binary: goosePath ? okResult({ path: goosePath }) : missing,
       authenticated: gooseAuth,
       available: !!(goosePath && gooseAuth.ok),
       models: modelRows('goose', config, { cursorAvailable }),

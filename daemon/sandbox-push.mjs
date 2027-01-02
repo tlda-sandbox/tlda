@@ -1,13 +1,11 @@
 import { promises as fs } from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { execFile as execFileCb } from 'node:child_process'
-import { promisify } from 'node:util'
+import { runProgram as execFile } from '../shared/run-program.mjs'
 import { fileURLToPath } from 'node:url'
 import lockfile from 'proper-lockfile'
 import { installationToken as githubAppInstallationToken } from '../shared/github-app.mjs'
 
-const execFile = promisify(execFileCb)
 const worker = fileURLToPath(import.meta.url)
 const begin = '# BEGIN tlda sandbox branch push\n'
 const end = '# END tlda sandbox branch push\n'

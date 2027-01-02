@@ -526,7 +526,11 @@ function viewUploadCache(recordPath, artifactId) {
       const url = `/api/projects/${encodeURIComponent(doc)}/source/${encodeURIComponent(sourceFile)}`
         + (args.sourceRevision ? `?revision=${encodeURIComponent(args.sourceRevision)}` : '');
       // A subsequent lean_build can pin the exact source this agent read.
-      if (!withIdentity && !args.sourceRevision && args.include !== 'location' && !stampedMap && !sourceFile.endsWith('.lean')) return serverFetch(url);
+      if (!withIdentity && !args.sourceRevision && args.include !== 'location' && !stampedMap && !sourceFile.endsWith('.lean')) {
+        const text = await serverFetch(url);
+        // A JSON file, such as a Lean check's record, arrives parsed. It is read as it is written.
+        if (typeof text === 'string') return text;
+      }
       const response = await serverFetch(url, { raw: true });
       if (!response.ok) throw Object.assign(new Error(`HTTP ${response.status} reading ${sourceFile}`), { status: response.status });
       sourceRevision = response.headers.get('X-TLDA-Source-Revision');

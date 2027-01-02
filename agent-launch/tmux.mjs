@@ -1,8 +1,7 @@
-import { execFile } from 'child_process'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
-import { promisify } from 'util'
 import { randomUUID } from 'node:crypto'
 import { recordKickoffFailure } from './launch-result.mjs'
 import { exactTmuxTarget, exactTmuxTargets, exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
@@ -11,7 +10,6 @@ import { AGY_STANDBY_MARKER, AGY_WAKE_LOGIN_TEXT } from './harness/agy.mjs'
 import { parseProcessTree, walkSubtree } from './process-tree.mjs'
 import { acquirePaneInputLock } from '../shared/pane-input-lock.mjs'
 
-const execFileP = promisify(execFile)
 const AGENT_NICE_INCREMENT = 5
 
 // One whole-box process snapshot, for runtime censuses. Under heavy load a

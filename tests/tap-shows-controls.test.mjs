@@ -29,6 +29,9 @@ test('a finger’s tap on a panel marks it, nothing else does, and a double tap 
   assert.deepEqual(press('[data-fleet-chrome-owner] button'), ['a'], 'its own buttons, drawn outside it')
   assert.deepEqual(pressed, ['close'])
   assert.deepEqual(press('#b'), ['b'], 'another panel takes over')
+  window.document.querySelector('#b').classList.add('fleet-inbox-shape')
+  window.document.querySelector('#b').innerHTML = '<div class="fleet-inbox-conv-panel"><div class="fleet-shape" id="chat"><p></p></div></div>'
+  assert.deepEqual(press('#chat p'), ['b'], 'an embedded conversation reveals its Inbox buttons')
   assert.deepEqual(press('main'), [], 'the page')
   window.close()
 })

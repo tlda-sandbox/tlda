@@ -1,12 +1,10 @@
-import { execFile } from 'child_process'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import fs from 'fs'
-import { promisify } from 'util'
 import { shouldPromptSweepAgent } from '../agent-runtime/status-classifier.mjs'
 import { classifyPaneBlockReason } from '../shared/silent-agent-diagnosis.mjs'
 import { exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
 import { captureTmuxPanes } from './tmux-pane-batch.mjs'
 
-const execFileP = promisify(execFile)
 
 const MEMORY_PATH_RE = /\.claude\/projects\/[^/]+\/memory\//
 const RADIO_PROMPT_RE = /[❯>]\s*1\.\s*Yes/

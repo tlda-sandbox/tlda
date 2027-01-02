@@ -1,12 +1,10 @@
-import { execFile } from 'child_process'
-import { promisify } from 'util'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import { classifyPane, claudeLimitNotice, paneReadyForInput, paneAllowsCompletedTurn, shouldDisarm, THINKING_SCAN_LINES } from '../agent-runtime/status-classifier.mjs'
 import { claudeLimitReset } from '../agent-runtime/claude-status.mjs'
 import { isObservableDaemonProcessBinding } from '../agent-runtime/daemon-process-binding.mjs'
 import { captureTmuxPanes } from './tmux-pane-batch.mjs'
 import { BACKGROUND_TASK_CAP_MS } from './harness-background-work.mjs'
 
-const execFileP = promisify(execFile)
 
 const STATUS = Object.freeze({
   THINKING: 'thinking',

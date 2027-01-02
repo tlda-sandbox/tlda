@@ -126,7 +126,7 @@ export function ConversationalHeader({
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [pickerOpen, setPickerOpen, terminalOpen, inbox?.taskOpen])
 
-  const contact = (row: FleetAgentDirectoryRowModel, preview = '', unread = false, open = () => onSelectAgent(row.exactName, row.id)) => {
+  const contact = (row: FleetAgentDirectoryRowModel, preview = '', open = () => onSelectAgent(row.exactName, row.id)) => {
     const selected = row.id === agentId
     const project = row.project || row.labels.find((s: string) => s.startsWith('project:'))?.slice(8)
     const agent = !row.human && !row.agent?.dead && row.id !== 'fleet:tlda'
@@ -140,7 +140,7 @@ export function ConversationalHeader({
             onPointerDown={event => onDragName(event, row, () => { dragged.current = true })}>{row.exactName}</span>
           {(project || preview) && <span className="conv-contact-project">{project}{preview && <span>{project && '  '}{preview}</span>}</span>}
         </span>
-        {!selected && (unread || unreadIds.has(row.id)) && <span className="conv-popover-unread-dot" aria-hidden="true" />}
+        {!selected && (inbox?.newByPartner.has(row.id) || unreadIds.has(row.id)) && <span className="conv-popover-unread-dot" aria-hidden="true" />}
       </button>
       {agent && <button type="button" className="conv-contact-action" aria-label={`Open terminal for ${row.exactName}`}
         title="Open terminal" onClick={() => onTerminal(row)}>

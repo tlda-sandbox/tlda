@@ -121,6 +121,12 @@ body.fleet-hud-open .fleet-hud-wrap {
 .fleet-hud-wrap .clip-panel-fullvp .tl-shape[data-shape-type="fleet-report-artifact"] * {
   pointer-events: auto !important;
 }
+/* The bars sit over the message field. Taps must reach the same textarea
+   between bars and on a bar, even while the waveform is fading out. */
+.fleet-hud-wrap .clip-panel-fullvp .tl-shape .conv-composer-field-slot .conv-wave,
+.fleet-hud-wrap .clip-panel-fullvp .tl-shape .conv-composer-field-slot .conv-wave * {
+  pointer-events: none !important;
+}
 /* CodeMirror draws its cursors in a layer over the text that must not take
    clicks. The blanket auto above gave Vim's block cursor the click, so a click
    on the cursor focused the scroller instead of the text and keys went nowhere. */

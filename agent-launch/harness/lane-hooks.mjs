@@ -60,6 +60,15 @@ export function laneHookBridgeCommand({
   return parts.join(' ')
 }
 
+/**
+ * Whether a lane has any check to run after a tool. The bridge is a Node
+ * program per tool call, so a lane without one is not given it. The checks
+ * before a tool can refuse it, so their bridge is always installed.
+ */
+export function laneHasPostToolHooks(agentConfigDir) {
+  return resolveLaneArtifacts(agentConfigDir).hooks.PostToolUse.length > 0
+}
+
 function readJsonObject(file) {
   try {
     if (!file || !fs.existsSync(file)) return null

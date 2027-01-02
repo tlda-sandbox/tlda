@@ -2688,9 +2688,8 @@ function targetHandleTargetsKey(targetHandle) {
 // the message they were said into, not the new one, and not nowhere.
 let _leftBehind = null // { epoch, written, interimWords, apply }
 
-function noteWordsLeftBehind() {
+function noteWordsLeftBehind(textarea) {
   _leftBehind = null
-  const textarea = _activeTextarea
   if (_documentRecording || _backend !== 'deepgram' || !_recording || !textarea) return
   _leftBehind = {
     epoch: _speechEpoch,
@@ -2768,6 +2767,9 @@ export function setVoiceTarget(textarea, targetHandle) {
     keepTranscriptTail()
   }
   _voiceDumping = false
+  // Roomy keeps speech outside its textarea until this handoff. A final
+  // returned after the tap still belongs in that original field.
+  const previousField = _accumulator?.field || _activeTextarea
   const taken = _accumulator?.onTaken
   _accumulator = null
   taken?.()
@@ -2777,7 +2779,7 @@ export function setVoiceTarget(textarea, targetHandle) {
   }
   if (textarea !== _activeTextarea || sameTextareaTargetSwitch) {
     const wasRecording = _recording
-    noteWordsLeftBehind()
+    noteWordsLeftBehind(previousField)
     vlog(sameTextareaTargetSwitch ? 'setVoiceTarget: switching recipient on active textarea' : 'setVoiceTarget: switching chat', {
       wasRecording,
       backend: _backend,
@@ -2925,9 +2927,10 @@ export function setVoiceAccumulator(sink) {
   keepTranscriptTail()
   const wasRecording = _recording
   _voiceDumping = false
-  // A pen-down only changes the destination. Keep the live connection and
-  // retire browser callbacks through their normal epoch change on stop.
-  const keepRecording = wasRecording && sink.highlight
+  // When a Roomy field takes a live mic, setVoiceTarget already separated
+  // the two recipients. Only the way we display the new words changes here.
+  const sameField = wasRecording && sink.field && sink.field === _activeTextarea
+  const keepRecording = wasRecording && (sink.highlight || sameField)
   if (_recognition && !keepRecording) {
     try {
       _recognition.onresult = null
@@ -2947,7 +2950,7 @@ export function setVoiceAccumulator(sink) {
   _activeTargetHasTargetsKey = false
   _state = 'edit'
   _lastUserEditAt = 0
-  advanceSpeechEpoch('accumulator')
+  if (!sameField) advanceSpeechEpoch('accumulator')
   _left = _interim = _right = ''
   _span = null
   _asmPrevLeft = ''
@@ -2962,7 +2965,9 @@ export function setVoiceAccumulator(sink) {
     onTaken: sink.onTaken || null,
     highlight: sink.highlight,
   }
-  if (keepRecording) {
+  if (sameField) {
+    showRecordingHud()
+  } else if (keepRecording) {
     _lastUserEditAt = 0
     if (_backend === 'deepgram') resetDeepgramTextState()
     else if (_backend === 'whisper-stream') flushWhisperBridge()
@@ -6911,6 +6916,9 @@ export { sendCurrentText, stopRecording }
 
 export function isRecording() { return _recording }
 export function getActiveVoiceTextarea() { return _activeTextarea }
+export function isRecordingInto(field) {
+  return _recording && !_documentRecording && !!field && field === _activeTextarea
+}
 export function isVoiceAccumulatorActive() { return Boolean(_accumulator) }
 export function hasActiveVoiceTarget() {
   return Boolean(_documentRecording || (_activeTextarea && _activeTextarea.isConnected !== false) || _accumulator || _voiceDumping)

@@ -6,7 +6,7 @@ import { randomUUID } from 'crypto'
 import { Worker } from 'worker_threads'
 import { fileURLToPath } from 'url'
 import Database from 'better-sqlite3'
-import YAML from 'yaml'
+import { parseYamlFileText } from '../shared/parse-yaml-file.mjs'
 import {
   compilePermissionGrant,
   normalizePermissionGrant,
@@ -127,7 +127,7 @@ function runHistoricalPermissionGrantMigration(dbPath) {
 function readYamlFile(file, label) {
   if (!fs.existsSync(file)) return {}
   try {
-    return YAML.parse(fs.readFileSync(file, 'utf8')) || {}
+    return parseYamlFileText(file, fs.readFileSync(file, 'utf8')) || {}
   } catch (e) {
     throw new Error(`cannot read ${label} ${file}: ${e.message}`)
   }

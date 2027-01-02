@@ -29,22 +29,11 @@ import { terminalGlyphHtml } from './terminal-glyph.mjs'
 import { DEFAULT_MINT_MODE, MODE_GLYPHS, MODE_LABELS, isEnforcedHarness } from '../../shared/agent-mode.mjs'
 import { timeShort as timeShortAt } from '../../shared/time-short.mjs'
 import { hasHistoryClock, historyNow } from '../historyClock.ts'
-import { isChatEventVisible } from './fleet-chat-visibility.mjs'
+import { isChatEventVisible, recipientIds } from './fleet-chat-visibility.mjs'
 
 export const timeShort = ts => timeShortAt(ts, new Date(historyNow()))
 
 const BIG_CHAT_GAP_SECONDS = 1800
-
-// The agents a message was addressed to. Group send made this a SET carried by
-// ONE event: a one-recipient message is an array of length 1, and there is no
-// primary recipient.
-function recipientIds(m) {
-  // Who it was addressed to. `recipients` also carries everyone who merely
-  // heard it, so prefer the addressed list when the event has one.
-  if (Array.isArray(m?.addressed_to)) return m.addressed_to.filter(Boolean)
-  if (Array.isArray(m?.metadata?.addressed_to)) return m.metadata.addressed_to.filter(Boolean)
-  return Array.isArray(m?.recipients) ? m.recipients.filter(Boolean) : []
-}
 
 // --- Pure helpers (copied from utils.mjs) ---
 

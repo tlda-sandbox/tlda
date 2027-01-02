@@ -1,9 +1,7 @@
-import { execFile } from 'node:child_process'
+import { runProgram as execFileP } from '../shared/run-program.mjs'
 import { randomUUID } from 'node:crypto'
-import { promisify } from 'node:util'
 import { exactTmuxWindowTarget } from '../shared/tmux-target.mjs'
 
-const execFileP = promisify(execFile)
 const quote = value => `'${String(value).replaceAll("'", "'\\''")}'`
 
 // Each conditional has its own command queue: a vanished pane aborts only
