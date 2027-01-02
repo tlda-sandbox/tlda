@@ -9,6 +9,7 @@ import {
   setShowsCorrections,
   subscribeHistoryClock,
 } from './historyClock'
+import { HistoryTourCard } from './HistoryTourCard'
 // The version bar's look; this is the same kind of control.
 import './overlays/ShadowHistoryOverlay.css'
 import './HistoryClockBar.css'
@@ -18,22 +19,40 @@ const day = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }
 
 type Tour = typeof import('./historyTour')
 
-function TourCard({ tour }: { tour: Tour }) {
-  const { riding, cards, card } = useSyncExternalStore(tour.subscribeTour, tour.getTourState)
-  if (!riding || !cards || !card) return null
-  return <div className="history-tour-card" role="status">{card}</div>
-}
+// What the guide may move. Not the reader's own camera link, which shares a
+// viewport with other people; only its look is the same.
+const LINKS = {
+  camera: { name: 'Camera', on: 'The guide moves the paper. Click to keep it where you put it.', off: 'The paper stays where you put it. Click to go back to the guide\'s place in it.' },
+  layout: { name: 'Layout', on: 'The guide arranges the panels. Click to keep them as you have them.', off: 'The panels stay as you have them. Click to go back to the guide\'s layout.' },
+} as const
 
 function TourButtons({ tour }: { tour: Tour }) {
-  const { riding, cards } = useSyncExternalStore(tour.subscribeTour, tour.getTourState)
+  const state = useSyncExternalStore(tour.subscribeTour, tour.getTourState)
   return (
     <span className="history-tour-buttons">
-      {riding
-        ? <button type="button" className="shadow-scrubber-action" aria-pressed={cards} onClick={() => tour.setTourCards(!cards)}>{cards ? 'Hide cards' : 'Show cards'}</button>
-        : <>
-            <button type="button" className="shadow-scrubber-action" onClick={() => tour.rideTour('here')}>Join tour here</button>
-            <button type="button" className="shadow-scrubber-action" onClick={() => tour.rideTour('left')}>Back to where I left</button>
-          </>}
+      <button type="button" className="shadow-scrubber-action history-cards" aria-pressed={state.cards} onClick={() => tour.setTourCards(!state.cards)}>{state.cards ? 'Hide cards' : 'Show cards'}</button>
+      {(['camera', 'layout'] as const).map(link => {
+        const { name, on, off } = LINKS[link]
+        return (
+          <button
+            key={link}
+            type="button"
+            className={`shadow-scrubber-action history-link${state[link] ? ' active' : ''}`}
+            aria-pressed={state[link]}
+            aria-label={`${name} linked to the guide`}
+            title={state[link] ? on : off}
+            onClick={() => tour.setTourLink(link, !state[link])}
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {link === 'camera'
+                ? <path d="M12 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM20 14a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM4.2 13.1 3 9.5M19.8 13.1 21 9.5" />
+                : <path d="M4 4h7v16H4zM15 4h5v7h-5zM15 15h5v5h-5z" />}
+              {!state[link] && <path d="M3 21 21 3" />}
+            </svg>
+            {name}
+          </button>
+        )
+      })}
     </span>
   )
 }
@@ -72,8 +91,9 @@ export function HistoryClockBar() {
   const now = new Date(clock.time)
   const place = clock.total ? clock.position / clock.total : 0
   return (
+    <>
+    {tour && <HistoryTourCard tour={tour} />}
     <div className="history-clock-dock">
-      {tour && <TourCard tour={tour} />}
       <div className="shadow-scrubber-bar history-clock" role="group" aria-label="History clock">
         <button
           type="button"
@@ -111,5 +131,6 @@ export function HistoryClockBar() {
         {tour?.tourHasStops && <TourButtons tour={tour} />}
       </div>
     </div>
+    </>
   )
 }
