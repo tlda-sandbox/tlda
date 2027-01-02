@@ -35,6 +35,7 @@ export function ChatComposer({
   draftFollows,
   voiceTargetSnapshotRef,
   onAlternateSend,
+  onVoiceEnter,
   claimVoiceOnMount = false,
 }: {
   sendTargets: string[]
@@ -56,6 +57,7 @@ export function ChatComposer({
   draftFollows?: boolean
   voiceTargetSnapshotRef?: React.MutableRefObject<(() => VoiceTargetHandle) | null>
   onAlternateSend?: ComposerSend
+  onVoiceEnter?: () => void
   claimVoiceOnMount?: boolean
 }) {
   return (
@@ -77,6 +79,7 @@ export function ChatComposer({
       draftFollows={draftFollows}
       voiceTargetSnapshotRef={voiceTargetSnapshotRef}
       onAlternateSend={onAlternateSend}
+      onVoiceEnter={onVoiceEnter}
       keyPolicy="chat"
       voiceKind="chat"
       submitViaVoiceFinal

@@ -241,7 +241,7 @@ const BRIDGE_INSTANCE = randomUUID()
 
 wss.on('connection', (browserWs) => {
   console.log(`[deepgram-sdk-bridge] browser connected (${wss.clients.size} total)`)
-  sendToBrowser(browserWs, { type: 'hello', implementation: 'sdk', instance: BRIDGE_INSTANCE, recordingTranscript: 1, participantTranscripts: 1 })
+  sendToBrowser(browserWs, { type: 'hello', implementation: 'sdk', instance: BRIDGE_INSTANCE, recordingTranscript: 1, participantTranscripts: 1, finalPositions: 1 })
 
   const client = new DeepgramClient({ apiKey: API_KEY })
   let dg = null

@@ -145,7 +145,7 @@ for (const sequence of ['stop', 'stop then send', 'send then stop', 'stop then s
 
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
 
-async function pressEnterDuring(text, audioBytes = 0) {
+async function pressEnterDuring(text, audioBytes = 0, options = {}) {
   const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
   __test.resetForVoiceTest()
   __test.forceDeepgram()
@@ -153,29 +153,111 @@ async function pressEnterDuring(text, audioBytes = 0) {
   document.body.replaceChildren()
   const textarea = document.body.appendChild(document.createElement('textarea'))
   setVoiceTarget(textarea, { getSendTargets: () => ['fleet:test'], getAgentNames: () => ({ 'fleet:test': 'test' }) })
-  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+  const relay = { readyState: 1, bufferedAmount: 0, send() {} }
+  __test.setRelaySocket(relay)
   const epoch = __test.state().speechEpoch
   const hear = (text, flags = {}) => __test.deepgramMessage({ type: 'transcript', epoch, text, is_final: false, speech_final: false, from_finalize: false, ...flags })
   const sent = []
   hear(text)
   if (audioBytes) __test.sendAudioChunk(new ArrayBuffer(audioBytes))
-  assert.equal(submitWhenVoiceFinal(() => sent.push(textarea.value)), true)
-  return { hear, sent, done: () => __test.setRecording(false) }
+  assert.equal(submitWhenVoiceFinal(() => sent.push(textarea.value), options), true)
+  return { hear, sent, relay, textarea, done: () => __test.setRecording(false) }
 }
 
-test('an early Finalize answer cannot send the first part of a sentence', async () => {
+test('an early Finalize answer cannot send the first part of a sentence', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
   const { hear, sent, done } = await pressEnterDuring('I think I', 32000)
   try {
-    await wait(87)
+    t.mock.timers.tick(87)
     hear('I think I', { is_final: true, from_finalize: true, finalizedPcmBytes: 16000 })
     assert.deepEqual(sent, [])
-    await wait(75)
+    t.mock.timers.tick(75)
     hear('need the rest', { is_final: true, finalizedPcmBytes: 30000 })
-    await wait(600)
+    t.mock.timers.tick(600)
     assert.deepEqual(sent, [])
     hear('of it.', { is_final: true, finalizedPcmBytes: 32000 })
     assert.deepEqual(sent, ['I think I need the rest of it.'])
   } finally { done() }
+})
+
+test('the last clause can take longer than the old timeout', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { hear, sent, textarea, done } = await pressEnterDuring('The first', 32000)
+  try {
+    hear('The first.', { is_final: true, from_finalize: true, finalizedPcmBytes: 16000 })
+    hear('The second', { finalizedPcmBytes: null })
+    t.mock.timers.tick(2100)
+    assert.deepEqual(sent, [])
+    assert.equal(textarea.value, 'The first. The second')
+    hear('The second is here.', { is_final: true, finalizedPcmBytes: 32000 })
+    assert.deepEqual(sent, ['The first. The second is here.'])
+  } finally { done() }
+})
+
+test('a bridge without positions still completes a marked final', async () => {
+  const { hear, sent, done } = await pressEnterDuring('Old bridge', 32000)
+  try {
+    hear('Old bridge.', { is_final: true, from_finalize: true })
+    assert.deepEqual(sent, ['Old bridge.'])
+  } finally { done() }
+})
+
+test('a missing position on a bridge with positions cannot complete the send', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  let held = 0
+  const { hear, sent, textarea, done } = await pressEnterDuring('Still waiting', 32000, { onUnsent: () => held++ })
+  try {
+    hear('Still waiting.', { is_final: true, from_finalize: true, finalizedPcmBytes: null })
+    t.mock.timers.tick(1500)
+    t.mock.timers.tick(8500)
+    assert.equal(held, 1)
+    assert.equal(textarea.value, 'Still waiting.')
+    assert.deepEqual(sent, [])
+  } finally { done() }
+})
+
+test('an interrupted connection keeps words without sending', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  let held = 0
+  const { sent, relay, textarea, done } = await pressEnterDuring('All of these words', 32000, { onUnsent: () => held++ })
+  try {
+    relay.readyState = 3
+    t.mock.timers.tick(1500)
+    t.mock.timers.tick(8500)
+    assert.equal(held, 1)
+    assert.equal(textarea.value, 'All of these words')
+    assert.deepEqual(sent, [])
+  } finally { done() }
+})
+
+test('unanswered sound with no interim never sends the typed draft by itself', async t => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
+  const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
+  // Sound durations and old timeout delays for eight Enter presses with no interim.
+  for (const [ms, delay] of [[3200, 1500], [320, 1501], [448, 1501], [10432, 1500],
+    [491, 1501], [149, 1499], [235, 1501], [320, 1508]]) {
+    __test.resetForVoiceTest()
+    __test.forceDeepgram()
+    __test.setRecording(true)
+    const field = document.body.appendChild(document.createElement('textarea'))
+    field.value = 'The draft'
+    setVoiceTarget(field, { getSendTargets: () => ['fleet:test'] })
+    __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+    __test.deepgramMessage({ type: 'hello', finalPositions: 1 })
+    __test.sendAudioChunk(new ArrayBuffer(32 * ms))
+    __test.speechHeardAt(Date.now(), ms)
+    let held = 0
+    assert.equal(submitWhenVoiceFinal(() => assert.fail('partial send'), {
+      draftKey: 'a', onUnsent: () => held++,
+    }), true)
+    t.mock.timers.tick(delay)
+    assert.equal(held, 0)
+    t.mock.timers.tick(10_000 - delay)
+    assert.equal(held, 1)
+    assert.equal(field.value, 'The draft')
+    field.remove()
+  }
+  __test.resetForVoiceTest()
 })
 
 test('a final for silence can finish a pending send only after its audio is covered', async () => {

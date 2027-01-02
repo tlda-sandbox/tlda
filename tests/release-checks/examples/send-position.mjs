@@ -57,6 +57,7 @@ export default async function check({ page, context, screen, copy, origin, peopl
         await page.waitForTimeout(240)
         assert.equal(await send.getAttribute('aria-busy'), 'true', method + ' ' + gap)
         assert.deepEqual(await send.boundingBox(), rest)
+        assert.ok((await chat.locator('.conv-pending-words').innerText()).includes(words[0]))
         if (gap < 0) await shot('mid-word')
       }
       for (let i = 0; i < 50; i++) {
@@ -76,5 +77,18 @@ export default async function check({ page, context, screen, copy, origin, peopl
     assert.deepEqual(sent.map(e => [e.from, e.recipients, e.text.toLowerCase()]),
       cases.map(([, , text]) => [READER.id, [HELPER.id], text]))
     assert.equal(trace.filter(line => line.includes('recording covered')).length, 5)
+    const release = speech.holdReplies()
+    try {
+      await speech.say(['apples', 'baskets'])
+      await page.keyboard.press('Enter')
+      await page.waitForTimeout(1800)
+      assert.equal(await send.getAttribute('aria-busy'), 'true')
+      await chat.getByText('Still waiting for words. Message not sent.').waitFor({ timeout: 12000 })
+      assert.equal(await send.getAttribute('aria-busy'), 'false')
+      await shot('unanswered')
+    } finally { release() }
+    await page.waitForTimeout(1500)
+    assert.equal((await people.storedFromReader('apples')).filter(row => row.id > end).length, 0)
+    assert.equal((await chat.locator('.conv-pending-words').innerText()).trim(), 'apples baskets')
   } finally { save('positions.json', { observed, trace }) }
 }

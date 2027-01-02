@@ -163,7 +163,7 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
     receivedBytes = heardThrough = 0
     socket = ws; liveEpoch = { value: 0 }; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []
     ws.onClose(() => { if (socket === ws) socket = null })
-    ws.send(JSON.stringify({ type: 'hello', implementation: 'sdk', instance: 'checks', recordingTranscript: 1, participantTranscripts: 1 }))
+    ws.send(JSON.stringify({ type: 'hello', implementation: 'sdk', instance: 'checks', recordingTranscript: 1, participantTranscripts: 1, finalPositions: 1 }))
     ws.onMessage(message => {
       if (typeof message !== 'string') { hear(new Int16Array(new Uint8Array(message).buffer)); return }
       const asked = JSON.parse(message)
