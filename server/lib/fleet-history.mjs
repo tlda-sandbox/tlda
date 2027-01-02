@@ -1,8 +1,22 @@
+import { parsedMetadata } from '../../shared/fleet-event-activity.mjs'
+
 // A panel renders oldest first. Read receipts belong to the viewer and
 // historical names to the instant each message was sent.
 export async function resolveSubscriptionEvents(store, newestFirst, reader) {
   const rows = await store.resolveChatRows(newestFirst.slice().reverse(), reader)
   return stampFleetNames(store, rows)
+}
+
+export function ownerActivityHiddenIdsFor(store) {
+  return (events, ownerId) => {
+    const prose = events.filter(event => {
+      if (event?.type !== 'activity') return false
+      const metadata = parsedMetadata(event.metadata)
+      return metadata?.tool === '_text' && metadata.textPhase !== 'progress'
+    })
+    if (!prose.length) return []
+    return store.ownerActivityHiddenIds(prose.map(({ id, timestamp, from, from_id }) => ({ id, timestamp, from: from_id ?? from })), ownerId)
+  }
 }
 
 // Name provenance: stamp each event/result row with the friendly name its

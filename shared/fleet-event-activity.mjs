@@ -1,6 +1,6 @@
 const USAGE_LIMIT_REFUSAL_RE = /^You['’]ve hit your (?:session|usage|weekly|\d+-hour) limit\b/i
 
-function parsedMetadata(metadata) {
+export function parsedMetadata(metadata) {
   if (typeof metadata !== 'string') return metadata
   try { return JSON.parse(metadata) } catch { return null }
 }
