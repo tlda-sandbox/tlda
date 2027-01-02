@@ -8,7 +8,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { stableRuntimePath } from '../agent-launch/stable-runtime-path.mjs'
-import { reachedFiles, restartScope } from '../scripts/restart-scope.mjs'
+import { PARTS, reachedFiles, restartScope } from '../scripts/restart-scope.mjs'
 
 const root = resolve(fileURLToPath(import.meta.url), '../..')
 const script = join(root, 'scripts/restart-scope.mjs')
@@ -89,17 +89,35 @@ test('in this repository, every file the running parts import is reached', async
   const require = createRequire(import.meta.url)
   const esbuild = createRequire(require.resolve('vite'))('esbuild')
   const git = (args, input) => execFileSync('git', ['-C', root, ...args], { input, maxBuffer: 1024 ** 3 })
-  for (const [entries, entry] of [
-    [['server/unified-server.mjs', 'server/classroom-server.mjs', 'bin/build-executor.mjs', 'bin/preview-integration-watch.mjs'], path => /^server\/[^/]+\.mjs$/.test(path) || ['bin/build-executor.mjs', 'bin/preview-integration-watch.mjs'].includes(path)],
-    [['bin/fleet-daemon.mjs'], path => path === 'bin/fleet-daemon.mjs'],
-    [['mcp-server/index.mjs', 'cli/tlda.mjs'], path => ['mcp-server/index.mjs', 'cli/tlda.mjs'].includes(path)],
+  const tracked = new Set(git(['ls-tree', '-r', '--name-only', 'HEAD']).toString().split('\n'))
+  // Dynamic import templates (e.g. `../agent-launch/harness/${harness}.mjs`)
+  // expand in esbuild as a directory glob that matches sibling *.test.mjs files
+  // never loaded at runtime; stub them so test-only imports stay out of the graph.
+  const skipTests = {
+    name: 'skip-tests',
+    setup(build) {
+      build.onLoad({ filter: /\.(?:test|browser)\.[a-z]+$/ }, () => ({ contents: '', loader: 'js' }))
+    },
+  }
+  const serverEntries = ['server/unified-server.mjs', 'server/classroom-server.mjs', 'bin/build-executor.mjs', 'bin/preview-integration-watch.mjs', 'scripts/hosted-front-door.mjs']
+  const daemonEntries = ['bin/fleet-daemon.mjs', 'daemon/agents-process.mjs', 'daemon/papers-process.mjs']
+  const toolEntries = ['mcp-server/index.mjs', 'cli/tlda.mjs']
+  for (const [label, entries, entry, elsewhere] of [
+    ['server', serverEntries, PARTS.server.entry, PARTS.server.elsewhere],
+    ['daemon (exact entries)', daemonEntries, path => daemonEntries.includes(path), PARTS.daemon.elsewhere],
+    ['daemon (part)', daemonEntries, PARTS.daemon.entry, PARTS.daemon.elsewhere],
+    ['mcp+cli', toolEntries, path => toolEntries.includes(path), undefined],
+    ['release (part)', [...daemonEntries, ...toolEntries], PARTS.release.entry, PARTS.release.elsewhere],
   ]) {
-    const built = await esbuild.build({ entryPoints: entries, absWorkingDir: root, bundle: true, write: false, metafile: true, platform: 'node', format: 'esm', packages: 'external', outdir: join(root, 'unwritten'), logLevel: 'silent', external: ['*.node', '*.wasm'] })
+    const built = await esbuild.build({
+      entryPoints: entries, absWorkingDir: root, bundle: true, write: false, metafile: true,
+      platform: 'node', format: 'esm', packages: 'external', outdir: join(root, 'unwritten'),
+      logLevel: 'silent', external: ['*.node', '*.wasm'], plugins: [skipTests],
+    })
     const imported = Object.keys(built.metafile.inputs)
-    assert.ok(imported.length > 20, `${entries[0]} imports ${imported.length} files`)
-    const reached = reachedFiles({ git, sha: 'HEAD', entry })
-    const tracked = new Set(git(['ls-tree', '-r', '--name-only', 'HEAD']).toString().split('\n'))
-    assert.deepEqual(imported.filter(path => tracked.has(path) && !/\.test\.mjs$/.test(path) && !reached.has(path)), [], `${entries[0]}: imported but not reached`)
+    assert.ok(imported.length > 20, `${label} imports ${imported.length} files`)
+    const reached = reachedFiles({ git, sha: 'HEAD', entry, elsewhere })
+    assert.deepEqual(imported.filter(path => tracked.has(path) && !/\.(?:test|browser)\.[a-z]+$/.test(path) && !reached.has(path)), [], `${label}: imported but not reached`)
   }
 })
 

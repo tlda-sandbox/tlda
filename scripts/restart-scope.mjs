@@ -37,7 +37,7 @@ const SERVER_ENTRY = /^server\/(?:unified-server|classroom-server|classroom-app|
 // Used only by the server role's own machine, its images, or the class's extension.
 const ROLE_ONLY = path => /^(?:scripts\/imac-role|extensions)\//.test(path) || /^(?:Dockerfile[^/]*|\.dockerignore)$/.test(path)
 
-const PARTS = {
+export const PARTS = {
   // The role's server processes, all started from one checkout.
   server: {
     entry: path => /^server\/[^/]+\.mjs$/.test(path)
@@ -56,7 +56,7 @@ const PARTS = {
   // A machine's installed release as a whole: what the daemon runs, and the
   // command line and tools its agents run from the same directory.
   release: {
-    entry: path => path === 'bin/fleet-daemon.mjs' || /^(?:daemon|agent-launch|agent-runtime|mcp-server|cli)\//.test(path),
+    entry: path => path === 'bin/fleet-daemon.mjs' || /^(?:daemon|agent-launch|agent-runtime|migrations|mcp-server|cli)\//.test(path),
     elsewhere: path => SERVER_ENTRY.test(path),
     judged: path => PAGE(path) || ROLE_ONLY(path) || /^(?:server|shared)\//.test(path),
   },
