@@ -41,6 +41,18 @@ async function runVoidR(session, code) {
   }
 }
 
+/** The public copy of the packages, if it is the very file the class server has: a whole room fetches it at once. */
+async function postedPackages({ dataFile, posted, sha256 }) {
+  if (!posted || !sha256) return null
+  try {
+    const response = await fetch(new URL(dataFile, posted).href)
+    if (!response.ok) return null
+    const bytes = await response.arrayBuffer()
+    const sum = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))].map(byte => byte.toString(16).padStart(2, '0')).join('')
+    return sum === sha256 ? bytes : null
+  } catch { return null }
+}
+
 export async function mountSharedPackageImage(session, scriptUrl, sharedImage, required = false) {
   if (mountedPackageSessions.has(session)) return
   if (
@@ -57,13 +69,14 @@ export async function mountSharedPackageImage(session, scriptUrl, sharedImage, r
   try {
     const dataUrl = new URL(sharedImage.dataFile, scriptUrl).href
     const metaUrl = new URL(sharedImage.metadataFile, scriptUrl).href
-    const [dataRes, metaRes] = await Promise.all([fetch(dataUrl), fetch(metaUrl)])
-    for (const response of [dataRes, metaRes]) {
+    const load = async url => {
+      const response = await fetch(url)
       if (!response.ok) throw new Error(`Could not load ${response.url} (HTTP ${response.status}).`)
+      return response
     }
     const [compressed, metadata] = await Promise.all([
-      dataRes.arrayBuffer(),
-      metaRes.json(),
+      postedPackages(sharedImage).then(async bytes => bytes || (await load(dataUrl)).arrayBuffer()),
+      load(metaUrl).then(response => response.json()),
     ])
     const bytes = metadata.gzip
       ? await new Response(

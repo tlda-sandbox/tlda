@@ -11,6 +11,8 @@ import {
 } from '../core/webr-parallel.mjs'
 import { NotebookWebRWorkerPool, mountResourcesInWebR } from './webr-workers.mjs'
 
+const NO_R = 'R can’t be reached right now, so code doesn’t run on this page. You can go on writing, and it’s saved as usual. Try again in a few minutes, or run the code in Positron.'
+
 const captureTables = `local({
   tables <- list()
   for (expression in parse(text = code)) {
@@ -229,7 +231,8 @@ export function createNotebookR(setupByQuestion, {
       throw new Error('Quarto is still loading the R runtime. Try Run again.')
     }
     const url = new URL('webr.mjs', WEBR_CDN_BASE_URL).href
-    const { WebR } = await import(/* @vite-ignore */ url)
+    // A browser may remember that an address failed, so the second try has one of its own.
+    const { WebR } = await import(/* @vite-ignore */ url).catch(() => import(/* @vite-ignore */ `${url}?again=${Date.now()}`)).catch(() => { throw new Error(NO_R) })
     const webR = new WebR({ baseUrl: WEBR_CDN_BASE_URL })
     try {
       await webR.init()

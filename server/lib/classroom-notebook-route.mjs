@@ -266,11 +266,28 @@ function extractSeedFromArchive(archiveBytes, assignmentId) {
   return { qmdFile: chosen.path, files: seededFiles, parts: homeworkParts(chosen.bytes.toString('utf8'), files) }
 }
 
-/** The R packages posted beside the page's own R runtime, when the course posts them. */
-async function pageSharedImage(page) {
+const sums = new Map()
+/** A file's SHA-256, worked out again only when the file changes. */
+async function sumOf(file) {
+  const { mtimeMs, size } = await stat(file), known = sums.get(file)
+  if (known?.mtimeMs === mtimeMs && known.size === size) return known.sum
+  const sum = crypto.createHash('sha256').update(await readFile(file)).digest('hex')
+  sums.set(file, { mtimeMs, size, sum })
+  return sum
+}
+
+/**
+ * The R packages posted beside the page's own R runtime, when the course posts
+ * them. `posted` is where the public copy is, for a page that checks its `sha256`.
+ */
+async function pageSharedImage(page, site) {
   const runtime = page && /<script\b[^>]*\bsrc=["']([^"']*\/)live-runtime\.js["']/i.exec(page.html)?.[1]
   if (!runtime || /^(?:[a-z]+:|\/)/i.test(runtime)) return null
-  try { return await findSharedImageInDir(resolveContainedPath(page.rootDir, posix.join(posix.dirname(page.relPage), runtime))) }
+  const folder = posix.join(posix.dirname(page.relPage), runtime)
+  try {
+    const here = resolveContainedPath(page.rootDir, folder), found = await findSharedImageInDir(here)
+    return found && site ? { ...found, posted: `${site}/book/${folder}`, sha256: await sumOf(join(here, found.dataFile)) } : found
+  }
   catch { return null }
 }
 
@@ -456,6 +473,13 @@ export function createClassroomDraftManager({
 
   const withPage = assignment => withPostedPage(assignment, publicationDir())
 
+  /** Where these pages are posted for everybody, if their manifest says. */
+  async function postedSite() {
+    const text = publicationDir() && await readFile(join(publicationDir(), 'manifest.json'), 'utf8').catch(() => null)
+    const sites = Object.values((text && JSON.parse(text).documents) || {}).map(document => document?.classSiteUrl)
+    return sites.find(url => /^https:\/\//.test(url || ''))?.replace(/\/$/, '') || null
+  }
+
   async function resolvePage(assignment) {
     assignment = await withPage(assignment)
     return resolveHandoutPage
@@ -554,6 +578,7 @@ export function createClassroomDraftManager({
     corrections,
     posted,
     resolvePage,
+    postedSite,
     resolveArchive,
     ensureStudentDraft,
     resolveGitDraftForToken,
@@ -634,7 +659,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         defaultFence: defaultClassroomChunkInfo(source),
         questions: readClassroomQmdAnswerIds(source),
         runContext,
-        sharedImage: await pageSharedImage(await draftManager.resolvePage(assignment)),
+        sharedImage: await pageSharedImage(await draftManager.resolvePage(assignment), await draftManager.postedSite()),
         resources: files.filter(path => RUN_FILE.test(path)),
         corrected: await draftManager.corrections(assignment, studentId, source).catch(error => { console.error(`[classroom] Corrections to ${assignment.id} were not read: ${error.message}`); return null }),
       })
@@ -1162,6 +1187,8 @@ export function createClassroomDraftPageRouter({
       if (/\.html?$/i.test(target)) {
         assertCleanStudentPage(readFileSync(target, 'utf8'), `${assignment.id}:${requested}`)
       }
+      // Kept by the browser, which asks each time whether it is still the same: R's packages are 20 MB.
+      res.set('Cache-Control', 'private, no-cache')
       return res.sendFile(target, { dotfiles: 'allow' })
     } catch (error) { next(error) }
   })
