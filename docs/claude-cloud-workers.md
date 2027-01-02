@@ -220,16 +220,15 @@ delegate({ mint: { machine: "cloud", model: "sonnet", name }, message, success_c
 
 `cloud` is the machine marked `default: true` in `cloudMachines`, or the only one
 with a launch routine; a full cloud machine name works too. `delegate(help: true)`
-and the app's start form list `cloud` with its models. Without a name the agent is
+and the app's start form list `cloud` with its models, and the other places outside
+the connected machines: [`agy`](cloud-fleet-workers.md#antigravity-fleet-launch) and
+[`google`](hosted-events.md#starting-one-from-tlda). Without a name the agent is
 named from its job, and a taken name gets a variant, which the reply says. A cloud
 agent takes only a name and a model: other mint settings are refused. Its first
 turn only tells it to log in and read its inbox; the job is a tracked task,
 attached as soon as the routine answers with the session, and retracted if the
 session fails to start. A project chosen in the form is a label only, since the
 box starts with only the tlda checkout.
-
-The model `gemini-web` starts no box: see [Starting one from
-tlda](hosted-events.md#starting-one-from-tlda).
 
 The `cloud_launch` MCP tool starts one with a written first turn instead of a
 task: `machine`, `name` and `prompt`, and an optional `model`; a taken name is

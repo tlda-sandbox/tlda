@@ -88,12 +88,12 @@ export function cloudLaunchRoutines(launch) {
   return [[CLOUD_DEFAULT_MODEL, own], ...Object.entries(models || {})]
 }
 
-// The configured machine a mint's `machine` names: a full cloud machine name, or
-// "cloud", where the model says whose cloud: Gemini's machine for a Gemini
-// model, else the default Claude one. Null for anything else (a daemon key).
+// The configured machine a mint's `machine` names: a full cloud machine name, "agy"
+// for Gemini's in Antigravity, or "cloud" for the default Claude one. An agent may
+// still say "cloud" with a Gemini model. Null for anything else (a daemon key).
 export function resolveCloudMachine(machines, name, model) {
-  if (name !== 'cloud') return typeof name === 'string' && Object.hasOwn(machines, name) ? name : null
-  if (agyCloudModel(model)) {
+  if (name !== 'cloud' && name !== 'agy') return typeof name === 'string' && Object.hasOwn(machines, name) ? name : null
+  if (name === 'agy' || agyCloudModel(model)) {
     const gemini = agyLaunchMachines(machines)
     if (gemini.length === 1) return gemini[0]
     throw new Error(gemini.length
@@ -111,7 +111,7 @@ export function resolveCloudMachine(machines, name, model) {
 
 const agyLaunchMachines = machines => Object.keys(machines).filter(machine => machines[machine].provider === 'agy' && machines[machine].launch)
 
-// The Gemini models "cloud" offers now, or null: `connected` says whether a
+// The Gemini models "agy" offers now, or null: `connected` says whether a
 // launcher daemon is there to start one.
 export function geminiCloudOffer(machines, connected) {
   const names = agyLaunchMachines(machines)

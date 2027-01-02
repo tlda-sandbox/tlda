@@ -274,7 +274,7 @@ test('an unanswered or dropped launch is an unknown outcome; a server category a
 function health(t, body) {
   t.mock.method(globalThis, 'fetch', async () => new Response(JSON.stringify({ ok: true, machines: ['mini:testing'], ...body }), { headers: { 'content-type': 'application/json' } }))
 }
-const CLOUD = { cloud: { machine: 'claude-cloud-a', models: ['opus', 'sonnet'], defaultModel: 'opus' }, cloudMachines: ['claude-cloud-a'] }
+const CLOUD = { places: { cloud: { kind: 'claude', models: [{ alias: 'opus' }, { alias: 'sonnet' }], defaultModel: 'opus' } }, cloudMachines: ['claude-cloud-a'] }
 const minted = { ok: true, agent_id: 'fleet:minted', name: 'phone-zoom-decks', assigned_name: 'phone-zoom-decks', model: 'sonnet', task_id: 'task-1', mailbox_id: 'mailbox-1', session_url: 'https://claude.ai/code/session_x' }
 
 for (const machine of ['cloud', 'claude-cloud-a']) test(`delegate mint on ${machine} starts one agent with its task, named from the job`, async t => {

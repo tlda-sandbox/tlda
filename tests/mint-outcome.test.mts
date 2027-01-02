@@ -47,7 +47,7 @@ test('queued, unknown and expired requests remain unconfirmed rather than failed
   for (const response of [{ ok: true, queued: true }, { status: 'unknown' }, { status: 'expired', error: 'deadline exceeded' }, { status: 'failed', expired: true }]) {
     const outcome = mintOutcome(response)
     assert.equal(outcome.status, 'unconfirmed')
-    assert.match(outcome.errorMessage!, /not confirmed/)
+    assert.match(outcome.errorMessage!, /^No answer yet|^Waiting to be sent/)
     assert.equal(confirmedMintAgent(outcome, [agent]), undefined)
   }
 })

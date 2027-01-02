@@ -138,9 +138,10 @@ test('a web chat started from tlda has its name and task before it comes, and a 
     // As the form and delegate do it: the agent and its task are there first, and
     // the chat takes it over by its name.
     const auth = { authorization: 'Bearer ' + readWrite }
-    assert.deepEqual((await (await fetch(`${base}/api/health`, { headers: auth })).json()).cloud.web, ['gemini-web'])
-    const offered = await (await fetch(`${base}/api/fleet/spawn-availability?machine=cloud&target=fresh-spawn-current`, { headers: auth })).json()
-    assert.deepEqual(offered.capabilities.harnesses.web.models, [{ alias: 'gemini-web', description: 'Gemini on the web' }])
+    assert.deepEqual((await (await fetch(`${base}/api/health`, { headers: auth })).json()).places.google.models.map(model => model.alias), ['carbon', 'neon', 'helium'])
+    const offered = await (await fetch(`${base}/api/fleet/spawn-availability?machine=google&target=fresh-spawn-current`, { headers: auth })).json()
+    assert.deepEqual(offered.capabilities.harnesses.web.models, [{ alias: 'carbon' }, { alias: 'neon' }, { alias: 'helium' }])
+    assert.equal(offered.capabilities.harnesses.claude, undefined, 'and nothing of another place')
     const pending = new Map(); let serial = 0
     const wire = await new Promise((done, fail) => {
       const link = new ResilientWS({ url: () => base.replace('http:', 'ws:') + '/ws/fleet', label: 'web-chat-wire', connectAttemptTimeoutMs: 5000, headers: () => auth,
@@ -154,7 +155,7 @@ test('a web chat started from tlda has its name and task before it comes, and a 
     await rpc('register', { agent_id: 'fleet:person', name: 'person', human: true })
     await rpc('login', { name: 'person' })
     await assert.rejects(rpc('web-chats', {}), /for a bot logged in/, 'nor a person')
-    const launch = body => rpc('cloud-launch', { machine: 'cloud', model: 'gemini-web', operation_id: randomBytes(8).toString('hex'), ...body })
+    const launch = body => rpc('cloud-launch', { machine: 'google', model: 'neon', operation_id: randomBytes(8).toString('hex'), ...body })
     const made = await launch({ name: 'reader', delegate: { description: 'Read the proof', message: 'Read it closely.' } })
     assert.equal(made.status, 'completed'); assert.equal(made.assigned_name, 'reader'); assert.ok(made.task_id)
     const reader = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'reattach', { agent: 'reader' })

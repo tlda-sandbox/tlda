@@ -37,18 +37,21 @@ async function setup(t, { chatLogin, binding } = {}) {
     await f.service.notify(to, { sourceEventId: id })
     return id
   }
-  f.start = name => f.service.startWebChat({ model: 'gemini-web', name, launchedBy: 'fleet:peer' })
+  f.start = (name, model) => f.service.startWebChat({ place: 'google', ...(model ? { model } : {}), name, launchedBy: 'fleet:peer' })
   f.line = async id => webChatLine(await store.getAgent(id), f.clock)
   return f
 }
 
 test('its row says where it is, from the start to a stop', async t => {
   const f = await setup(t)
-  assert.deepEqual(f.service.webChatModels(), ['gemini-web'])
+  assert.deepEqual(f.service.webChatPlaces(), ['google'])
   const { agent_id: id } = await f.start('reader')
   const row = await f.store.getAgent(id)
-  assert.equal(row.friendly_name, 'reader'); assert.equal(row.metadata.model, 'gemini-web')
-  assert.equal(await f.line(id), 'Your first message starts it')
+  assert.equal(row.friendly_name, 'reader'); assert.equal(row.metadata.model, 'carbon')
+  assert.equal(await f.line(id), null, 'a new one is an ordinary row')
+  await f.start('other', 'helium')
+  assert.deepEqual((await f.service.webChats()).map(chat => [chat.name, chat.model]).sort(), [['other', 'helium'], ['reader', 'carbon']], 'the bot is told the model')
+  await assert.rejects(f.start('third', 'opus'), /refused: google has carbon, neon, helium, not opus/)
   await f.mail(id)
   assert.equal(await f.line(id), 'Starting, takes about ten minutes')
   f.clock += 21 * MINUTE
@@ -69,7 +72,7 @@ test('its row says where it is, from the start to a stop', async t => {
 test('what a bot is told: names, ids and times, only of mail the chat may read, and never text', async t => {
   const f = await setup(t), { agent_id: id } = await f.start('reader')
   await f.mail(id, 'from before its date', Date.parse('2026-12-01T00:00:00Z'))
-  assert.deepEqual(await f.service.webChats(), [{ agent_id: id, name: 'reader', connector, unread: [], called_at: null, mail_taken: null }])
+  assert.deepEqual(await f.service.webChats(), [{ agent_id: id, name: 'reader', connector, model: 'carbon', unread: [], called_at: null, mail_taken: null }])
   const a = await f.mail(id, 'the secret plan'); f.clock += MINUTE; const b = await f.mail(id, 'more')
   let [chat] = await f.service.webChats()
   assert.deepEqual(chat.unread.map(mail => mail.id), [a, b]); assert.equal(chat.unread[1].at, new Date(f.clock).toISOString())
@@ -103,8 +106,8 @@ test('mail can be acknowledged two hours after it was fetched, and not later', a
 
 test('starting one is refused without a connector for it, or when the connector is full', async t => {
   const off = await setup(t, { chatLogin: { prefix: 'claude-ai' } })
-  assert.deepEqual(off.service.webChatModels(), [])
-  await assert.rejects(off.start('x'), /^Error: refused: this server has no connector for gemini-web/)
+  assert.deepEqual(off.service.webChatPlaces(), [])
+  await assert.rejects(off.start('x'), /^Error: refused: this server has no connector for google/)
   const full = await setup(t, { chatLogin: { maxAgents: 1 } })
   await full.start('a')
   await assert.rejects(full.start('b'), /refused: 1 of these chats/)

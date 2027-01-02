@@ -918,11 +918,12 @@ function requireCloudHuman(humanId) {
   }
 }
 
-// `seat` is the Google account a Gemini agent runs on. It travels inside the
-// machine, so a server that does not know it refuses instead of ignoring it.
-export async function launchCloudAgent(humanId, { name, model, effort, seat, project }) {
+// `machine` is a place outside the connected machines: cloud, agy or google. `seat` is
+// the Google account a Gemini agent runs on. It travels inside the machine, so a server
+// that does not know it refuses instead of ignoring it.
+export async function launchCloudAgent(humanId, { machine, name, model, effort, seat, project }) {
   requireCloudHuman(humanId)
-  return browserFleetTransport.ephemeral('cloud-launch', { machine: seat ? { name: 'cloud', account: seat } : 'cloud', name, model,
+  return browserFleetTransport.ephemeral('cloud-launch', { machine: seat ? { name: machine, account: seat } : machine, name, model,
     ...(effort ? { effort } : {}), ...(project ? { project } : {}) }, { deadlineMs: WS_REQUEST_IDLE_MS })
 }
 
