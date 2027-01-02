@@ -170,6 +170,19 @@ test('work opens live, ends on idle or stop, and after quiet an answer stays vis
   assert.equal(roomyConversation([incoming], 'discussion', { now: time + 4000 }).lines[0].text, words._text)
 })
 
+test('a progress note on an idle reload stays in completed work', () => {
+  const progress = { ...words, _isProgressText: true }
+  const time = Date.parse(progress.timestamp)
+  const idle = roomyConversation([progress], 'discussion-thinking', { reader, now: time + 30 * 60_000 })
+  assert.equal(idle.lines[0]._roomyWork, 'Worked')
+  assert.equal(idle.live.size, 0)
+  const busy = roomyConversation([progress], 'discussion-thinking', {
+    reader, now: time + 100, working: new Map([['gardener', time - 100]]),
+  })
+  assert.equal(busy.lines[0]._roomyWork, 'Working')
+  assert.ok(busy.live.has('gardener'))
+})
+
 test('the work line holds through bursts, incomplete sentences and repeats, then clears on idle', () => {
   const reading = (n: number) => ({ ...tool, _toolName: 'Read', _toolInput: { file_path: `notes/section-${n}.tex` } })
   const first = workLineAt('a', reading(0), undefined, 0)

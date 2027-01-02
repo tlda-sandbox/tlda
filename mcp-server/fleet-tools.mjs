@@ -3196,6 +3196,7 @@ export async function resolveInboxMessage(message, resolvers) {
     .map(r => imageDescribeById.get(String(r.att.id)));
   const imageBlock = unreferencedDescribes.length ? `\n${unreferencedDescribes.join('\n')}` : '';
   const reminder = message.metadata?.chatReminder ? `\n${markLines(message.metadata.chatReminder, '⚠️')}` : '';
+  const presence = message.ownerPresence ? `\n${message.ownerPresence}` : '';
   const pendingFootnote = renderedPendingPlaceholder || hasPendingAttachmentPlaceholders(message.metadata, readerId)
     ? `\n\n${PENDING_ATTACHMENT_FOOTNOTE}`
     : '';
@@ -3252,7 +3253,7 @@ export async function resolveInboxMessage(message, resolvers) {
     // `breaks:true`).
     // The sender's text is quoted line by line, so nothing in it can read as
     // another message's header. The stored message is unchanged.
-    line: `${oneLine(headerLine)}\n${viewSummary}${markLines(`${imgResolvedText}${imageBlock}`)}${pendingFootnote}${reminder}`,
+    line: `${oneLine(headerLine)}\n${viewSummary}${markLines(`${imgResolvedText}${imageBlock}`)}${pendingFootnote}${reminder}${presence}`,
   };
 }
 

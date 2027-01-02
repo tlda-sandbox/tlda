@@ -404,7 +404,7 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     const current = atEnd && !ended.has(from)
     const running = current && since != null && !reply
     let answer
-    if (last._isText && !reply && !afterReply) {
+    if (last._isText && !last._isProgressText && !reply && !afterReply) {
       const received = last._liveActivityReceivedAt ?? (running ? Date.parse(last.timestamp) : 0)
       const due = received + 4000
       if (current && received && now < due && !shown.has(last._dbId)) {
@@ -419,7 +419,7 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     const start = work[0]
     const elapsed = Date.parse((answer || reply || last).timestamp) - Date.parse(start.timestamp)
     const minutes = Math.round(elapsed / 60_000)
-    const active = !answer && !reply && (running || (current && last._isText && !afterReply))
+    const active = !answer && !reply && (running || (current && last._isText && !last._isProgressText && !afterReply))
     if (active) {
       thinking.delete(from)
       const next = workLineAt(String(start._dbId ?? start.timestamp), last, previousLines?.get(from), now)
@@ -465,7 +465,7 @@ export function roomyConversation(events: any[], focus: FocusSalience, {
     turns.set(from, turn)
     // Quiet can end before the turn does. Never take a line back once
     // the reader has seen it on this visit.
-    if (event._isText && shown.has(event._dbId)) finish(from)
+    if (event._isText && !event._isProgressText && shown.has(event._dbId)) finish(from)
   }
   for (const from of turns.keys()) finish(from, true)
   const lines = []

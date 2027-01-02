@@ -224,7 +224,7 @@ import { arePrefChanges } from '../shared/pref-changes.mjs'
 import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
-import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
+import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, ownerActivityHiddenIdsFor, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
 import { FleetStoreClient } from './lib/fleet-store-client.mjs'
 import { FleetSearchClient } from './lib/fleet-search-client.mjs'
 import { appendSlowQueryLine } from './lib/slowquery-log.mjs'
@@ -247,8 +247,8 @@ import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs
 import { createMintProgressNotice, recordMintPressure } from './lib/mint-owner-notice.mjs'
 import { startupProblemText, whoStarted } from './lib/agent-startup-problem.mjs'
 import { createViewingPresence } from './lib/viewing-presence.mjs'
-import { createPresenceContext } from './lib/presence-context.mjs'
-import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
+import { createInboxPresence } from './lib/presence-context.mjs'
+import { createAgentHookHandler } from './lib/agent-hook.mjs'
 import { pendingNativeSubagentNotifications, sanitizeNativeSubagentNamePart } from './lib/native-subagent-notifications.mjs'
 import { resolveSpawnMachine, mintableProjects, machineProjectChoices, SPAWN_MACHINE_PREF_KEY } from './lib/spawn-routing.mjs'
 import { admitNeverJoinedVerdict, notifyOwningDaemonOfFailure } from './lib/never-joined-admission.mjs'
@@ -1049,16 +1049,6 @@ const guestPeople = createGuestPeople({
     // They were here before there was a row to say so on.
     await fleetStore.recordRuntimeState(guest.id, { kind: RUNTIME_KIND.HUMAN, status: RUNTIME_STATUS.HERE })
   },
-})
-
-// The presence line handed to agents by their hooks (/api/fleet/hook-status).
-// Defined here, before broadcastEvent can run, because broadcastEvent feeds it.
-const presenceContext = createPresenceContext({
-  liveHumans: () => fleetStore.liveHumans(),
-  lookupHuman: (agentId, humanIds) => fleetStore.resolveMostRecentSpokenHuman(agentId, humanIds),
-  isHere: humanId => humanPresence.connectionCount(humanId) > 0,
-  presenceSince: humanId => runtimeStatusStore.evidenceFor(humanId)?.human_presence_at_ms ?? null,
-  viewingFor: humanId => viewingPresence.latestFor(humanId),
 })
 
 // Awake, projected from the agent ROW. It used to take an id and call back
@@ -1908,6 +1898,8 @@ setShadowMirrorHandler(mirrorShadowViaDaemon)
 //
 const readSubscriptionCatchUp = createCatchUpReader(fleetSearchStore)
 const filterSubscriptions = createFilterSubscriptions({
+  ownerId: SERVER_OWNER_ID,
+  ownerActivityHiddenIds: ownerActivityHiddenIdsFor(fleetStore),
   getAgentsByIds: async (agentIds) => {
     const ids = [...new Set((agentIds || []).filter(Boolean))]
     if (!ids.length) return []
@@ -2059,7 +2051,6 @@ function broadcastEvent(type, data, options = {}) {
       // firing the store listener. It clears a refusal just like a tool call.
       rebroadcastOnUsageLimitChange(data)
       if (isActualFleetActivity(data?.type, data?.metadata, data?.text)) noteAgentActivity(data?.from_id || data?.from)
-      presenceContext.observe(data).catch(error => console.error(`[presence] observe failed for event ${data?.id}: ${error?.message || error}`))
     }
     const directRecipients = new Set(data?.recipients || [])
     const immediateObservers = new Set((data?.metadata?.subscription_deliveries || [])
@@ -6141,12 +6132,6 @@ async function emitSkillDismissCard(agentId, dismissed, reason) {
 // script exits 0 on any response, so the error surfaces here, not in the
 // agent's turn.
 //
-// The response also carries `presence`: the line describing the human this
-// agent works with (server/lib/presence-context.mjs), which the hook hands the
-// agent as context. Only an authenticated caller gets it. Turn start and
-// session start carry no activity edge, are not forwarded, and always get the
-// line; a tool call gets it only when it changed.
-
 // Every harness hook posts here with curl, straight from the hook command
 // (agent-launch/harness/agent-hook-command.mjs): the raw hook payload in, the
 // harness's stdout out (server/lib/agent-hook.mjs). The hook prints whatever
@@ -6159,7 +6144,6 @@ const handleAgentHook = createAgentHookHandler({
     if (!seat) throw new Error('agent has no daemon route')
     return sendDaemonEphemeral(seat.daemon_key, 'hook-evidence', evidence)
   },
-  presenceLineFor: (agentId, options) => presenceContext.lineFor(agentId, options),
   nativeNotificationsFor: async agentId => pendingNativeSubagentNotifications({
     fleetStore,
     sendDaemonEphemeral,
@@ -6177,7 +6161,6 @@ app.post('/api/fleet/agent-hook', async (req, res) => {
       agentId,
       event: req.body,
       presenceOnly: req.query.mode === 'presence-only',
-      authenticated: !!resolveIdentity(extractToken(req)),
     })
     if (out) res.type('application/json').send(out)
     else res.status(204).end()
@@ -6194,17 +6177,13 @@ app.post('/api/fleet/hook-status', async (req, res) => {
   const agent = await fleetStore.getAgent?.(agentId)
   const { seat, error: seatError } = await agentRouteOrError(agent)
   if (!seat) { res.status(404).json({ ok: false, error: seatError }); return }
-  const presence = PRESENCE_HOOK_EVENTS.has(req.body.hook_event_name) && resolveIdentity(extractToken(req))
-    ? presenceContext.lineFor(agentId, { force: PRESENCE_FORCED_HOOK_EVENTS.has(req.body.hook_event_name) })
-      .catch(error => { console.error(`hook-status presence failed: agent=${agentId} error=${error?.message || error}`); return null })
-    : Promise.resolve(null)
-  if (!req.body.activity) { res.json({ ok: true, presence: await presence }); return }
+  if (!req.body.activity) { res.json({ ok: true }); return }
   try {
     const receipt = await sendDaemonEphemeral(seat.daemon_key, 'hook-evidence', { ...req.body, agent_id: agentId })
-    res.json({ ok: true, admitted: receipt?.admitted ?? null, presence: await presence })
+    res.json({ ok: true, admitted: receipt?.admitted ?? null })
   } catch (error) {
     console.error(`hook-status forward failed: agent=${agentId} daemon=${seat.daemon_key} error=${error?.message || error}`)
-    res.status(502).json({ ok: false, error: 'owning daemon unreachable', presence: await presence })
+    res.status(502).json({ ok: false, error: 'owning daemon unreachable' })
   }
 })
 
@@ -8329,9 +8308,19 @@ function clearEphemeralState(agentId) {
   _contextState.delete(agentId)
 }
 const inboxEnv = getActiveEnvName()
-const addInboxGuidance = createInboxGuidanceHints({
+const addGuidanceHints = createInboxGuidanceHints({
   config: serverRuntimeConfig.inboxGuidanceHints, ownerId: SERVER_OWNER_ID, sendProjectSourceDaemon,
 })
+const addInboxPresence = createInboxPresence({
+  ownerId: SERVER_OWNER_ID,
+  ownerName: SERVER_OWNER_NAME,
+  isHere: humanId => humanPresence.connectionCount(humanId) > 0,
+  presenceSince: humanId => runtimeStatusStore.evidenceFor(humanId)?.human_presence_at_ms ?? null,
+  viewingFor: humanId => viewingPresence.latestFor(humanId),
+})
+async function addInboxGuidance(messages, agentId, peek) {
+  return addInboxPresence(await addGuidanceHints(messages, agentId, peek), agentId)
+}
 const fleetRouter = createFleetRouter({
   inboxEnv,
   addInboxGuidance,
