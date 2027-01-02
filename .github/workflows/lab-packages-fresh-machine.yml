@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, windows-latest]
+        os: [macos-26-intel, windows-latest]
         cvxr: [none, older]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -44,7 +44,7 @@ jobs:
         run: |
           cd "$RUNNER_TEMP"
           if [ "$RUNNER_OS" = macOS ]; then
-            curl -fsSLo app.dmg https://cdn.posit.co/positron/releases/mac/arm64/Positron-2026.10.0-297-arm64.dmg
+            A=$(uname -m | sed s/x86_64/x64/); curl -fsSLo app.dmg "https://cdn.posit.co/positron/releases/mac/$A/Positron-2026.10.0-297-$A.dmg"
             hdiutil attach -quiet -nobrowse -mountpoint "$RUNNER_TEMP/dmg" app.dmg
             cp -R dmg/Positron.app /Applications/
             APP=/Applications/Positron.app
@@ -66,7 +66,7 @@ jobs:
       - name: The older CVXR
         if: ${{ matrix.cvxr == 'older' }}
         run: |
-          Rscript -e 'options(repos = "https://cloud.r-project.org"); install.packages("remotes"); remotes::install_version("CVXR", "1.0-15", upgrade = "never"); cat("CVXR", format(packageVersion("CVXR")), "\n")'
+          Rscript -e 'options(repos = "https://cloud.r-project.org"); install.packages("remotes"); install.packages(c("gmp", "Rmpfr", "R6", "Rcpp", "RcppEigen", "bit64", "ECOSolveR", "scs", "osqp"), type = .Platform$pkgType); remotes::install_version("CVXR", "1.0-15", upgrade = "never"); cat("CVXR", format(packageVersion("CVXR")), "\n")'
       - name: The lab's first two chunks
         run: |
           Rscript -e '.libPaths(); for (p in c("tidyverse", "CVXR", "knitr", "rmarkdown")) cat(p, if (nzchar(system.file(package = p))) format(packageVersion(p)) else "not installed", "\n")'

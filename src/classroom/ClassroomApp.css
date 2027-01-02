@@ -126,3 +126,12 @@ html[data-theme="dark"] .classroom-account-popover{box-shadow:0 2px 8px rgb(0 0 
   .classroom-app[data-notebook] .classroom-account-chip > svg { width: 18px; height: 18px; }
   .classroom-app[data-notebook]:not(:has(.classroom-draw-tools[aria-expanded='true'])) :is(.classroom-course, .classroom-playback-pill-container) { display: none; }
 }
+.classroom-homeworks{font-variant-numeric:tabular-nums}
+/* Wide enough for the date while it is being changed, so that nothing moves aside for it. */
+.classroom-homeworks tbody tr>td:first-of-type{width:400px;min-width:400px}
+.classroom-homeworks form{width:400px}
+.classroom-homeworks form p{margin:6px 0 0}
+.classroom-homeworks input{font:inherit;box-sizing:border-box}
+.classroom-homeworks th input{width:100%;min-width:14em}
+.classroom-homeworks-said{min-height:1.8em}
+@media (max-width:600px){.classroom-homeworks tbody tr>td:first-of-type{width:auto;min-width:0}.classroom-homeworks form{width:auto}.classroom-homeworks th input{width:0;min-width:100%}}

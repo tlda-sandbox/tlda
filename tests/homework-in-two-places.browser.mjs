@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createServer, request } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 1.2</strong></span></p><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 1.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -350,6 +350,60 @@ test('where the browser can keep nothing, a homework whose student has gone is c
   }))
 })
 
+test('somebody who had begun a homework is told which exercise was corrected, and their own copy stays as it was', { timeout: 90_000 }, async () => {
+  const before = student(), after = student(), context = await device(), page = await before.open(context)
+  await write(page, 'begun before the correction')
+  assert.ok(await until(async () => (await before.saved()).includes('begun before')))
+  const book = join(dir, 'pub/static/book/homework'), zip = join(book, 'handouts/hw-handout.zip'), posted = join(book, 'hw.html')
+  const said = page => on(page).locator('.nb-corrected')
+  const open = async page => { await page.reload(); await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 }); await sleep(500) }
+  await open(page)
+  assert.equal(await said(page).count(), 0)
+  try {
+    // Posted again with only its header changed, it has not been corrected.
+    writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(qmd.replace('title: Homework', 'title: Homework 0')) }))
+    await open(page)
+    assert.equal(await said(page).count(), 0)
+    // The day its files came, and not the day somebody first opens it.
+    const arrived = new Date(Math.floor(Date.now() / 1000) * 1000 - 3 * 86_400_000), day = arrived.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+    const correct = (...changes) => { const now = text => changes.reduce((text, [from, to]) => text.replace(from, to), text); writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(now(qmd)) })); utimesSync(zip, arrived, arrived); writeFileSync(posted, now(html)) }
+    const notice = (plain ? on(page) : page).locator('.nb-notice')
+    assert.equal(await notice.count(), 0)
+    correct(['Compute.', 'Compute the mean.'])
+    // A page that was open all along is told, and nothing on it moves. Two ask for the day at once.
+    await notice.filter({ hasText: 'This homework was corrected. Reload the page to see it.' }).waitFor({ timeout: 12_000 })
+    const asked = await Promise.all(Array.from({ length: 6 }, async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/source`, { headers: { 'x-tlda-student-token': before.token } })).json()).corrected?.at))
+    assert.deepEqual(new Set(asked), new Set([arrived.toISOString()]))
+    await Promise.all([page.waitForEvent('load'), notice.getByRole('button', { name: 'Reload' }).click()])
+    await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 }); await sleep(500)
+    assert.deepEqual(await said(page).allInnerTexts(), [`Exercise 36.2 was corrected on ${day}, after you started. See it`, `Corrected on ${day}, after you started.`])
+    assert.match(await on(page).locator('#exr-two').innerText(), /Compute the mean\./, 'the corrected question is not on the page')
+    assert.ok((await before.saved()).includes('begun before') && !(await before.saved()).includes('Compute the mean.'), 'their own file was changed')
+    assert.equal(await said(await after.open(await device())).count(), 0, 'somebody who begins now is told of it too')
+    await said(page).first().getByRole('button').click()
+    await open(page)
+    assert.equal(await said(page).count(), 0, 'it is said again after they looked')
+    // Code they were given to start from is theirs, so the posted one is a page of its own.
+    correct(['Compute.', 'Compute the mean.'], ['double(mean(beds$size))', 'double(median(beds$size))'])
+    await open(page)
+    assert.match((await said(page).allInnerTexts())[1], /What you were given to start from changed, too\. See it as posted/)
+    const [corrected] = await Promise.all([context.waitForEvent('page'), said(page).first().getByRole('link').click()])
+    await corrected.waitForLoadState()
+    assert.equal(new URL(corrected.url()).hash, '#exr-two')
+    assert.match(await corrected.locator('#exr-two').innerText(), /Compute the mean\./)
+    assert.equal(await corrected.locator('.nb-bar, .cm-content').count(), 0, 'the posted page can be typed on')
+    // Code that loads the data, and the data: what they run is what they began with, so they are told.
+    writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(qmd.replace('beds <- read.csv("data/beds.csv")', 'beds <- 10 * read.csv("data/beds.csv")')), 'hw/data/beds.csv': strToU8('size\n40\n60\n') }))
+    utimesSync(zip, arrived, arrived)
+    await open(page)
+    assert.deepEqual(await said(page).allInnerTexts(), [`The code at the start and the data in beds.csv were corrected on ${day}, after you started. Yours still runs the old code and data. See it as posted`])
+    await runCode(page)
+    const output = on(page).locator('#ans-exr-two .nb-output')
+    assert.ok(await until(async () => /\[1\]/.test(await output.innerText()), 45_000))
+    assert.match(await output.innerText(), /\[1\] 10\b/, 'it does not run what it says it runs')
+  } finally { writeFileSync(zip, zipSync(handout)); writeFileSync(posted, html) }
+})
+
 test('code in an answer finds what the homework defined above it, and its data', { timeout: 60_000 }, async () => {
   const page = await student().open(await device())
   const answer = on(page).locator('#ans-exr-two')
@@ -449,7 +503,7 @@ test('handing in says what is missing and asks nothing, and a lost answer is not
   const notes = page.locator('.nb-review-notes')
   assert.ok(await until(async () => await one.handIns() === 1), 'it was not handed in')
   // What came with the homework is no answer, and is nothing the student should have run.
-  const all = '3 without an answer: question 1, 1.2, 1.3'
+  const all = '3 without an answer: question 1, 36.2, 36.3'
   const said = async () => { if (width <= 600) { assert.equal((await notes.innerText()).trim(), '3 without an answer'); await notes.locator('summary').click() } return (await notes.locator('p').allInnerTexts()).join('\n') }
   assert.ok(await until(() => notes.isVisible()))
   assert.equal(await said(), all)
@@ -460,7 +514,7 @@ test('handing in says what is missing and asks nothing, and a lost answer is not
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-review'))
   await notes.waitFor()
   assert.equal(await said(), all)
-  await notes.getByRole('link', { name: '1.2' }).click()
+  await notes.getByRole('link', { name: '36.2' }).click()
   if (width <= 600) assert.equal(await notes.getByRole('link').first().isVisible(), false)
   const below = async () => (await on(page).locator('#exr-two').boundingBox()).y - (await page.locator('.nb-review-bar').boundingBox()).height
   if (!plain) assert.ok(await until(async () => Math.abs(await below() - 12) < 6), `question 2 is at ${await below()}`)
@@ -492,7 +546,7 @@ test('handing in says what is missing and asks nothing, and a lost answer is not
   assert.ok(await until(async () => await one.handIns() === 3), 'the button at the end did nothing')
   await notes.waitFor()
   if (width <= 600) { assert.equal((await notes.innerText()).trim(), '1 without an answer · 1 not run'); await notes.locator('summary').click() }
-  assert.deepEqual(await notes.locator('p').allInnerTexts(), ['1 without an answer: 1.3', '1 not run: 1.2'])
+  assert.deepEqual(await notes.locator('p').allInnerTexts(), ['1 without an answer: 36.3', '1 not run: 36.2'])
 })
 
 test('a hand-in repeated after its answer was lost does not take the place of a later one, or of its mark', { timeout: 60_000 }, async () => {

@@ -38,14 +38,16 @@ fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({ 'securit
 // R reads this whichever way the editor was started.
 const renviron = path.join(execFileSync('Rscript', ['-e', 'cat(path.expand("~"))'], { encoding: 'utf8' }).trim(), '.Renviron')
 if (process.env.NO_INTERNET) fs.writeFileSync(renviron, 'http_proxy=http://127.0.0.1:9\nhttps_proxy=http://127.0.0.1:9\nno_proxy=\n')
+// A Mac still closing the one before opens no window for this one.
+if (app.endsWith('.app')) for (let i = 0; i < 30 && spawnSync('pkill', ['-9', '-f', `${app}/Contents`]).status === 0; i++) await sleep(1000)
 const port = 9300 + Math.floor(Math.random() * 500)
 const args = ['--password-store=basic', `--remote-debugging-port=${port}`, ...(process.env.EDITOR_ARGS || '').split(' ').filter(Boolean), ...(other ? [path.resolve(other)] : []), qmd]
 const child = app.endsWith('.app') ? spawn('open', ['-na', app, '--args', ...args], { stdio: 'inherit' }) : spawn(app, args, { stdio: 'ignore', detached: process.platform !== 'win32' })
 
 let browser, page
-for (let i = 0; i < 120 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null) }
+for (let i = 0; i < 300 && !browser; i++) { await sleep(500); browser = await chromium.connectOverCDP(`http://127.0.0.1:${port}`).catch(() => null) }
 if (!browser) { console.log('Positron never opened.'); process.exit(1) }
-for (let i = 0; i < 120; i++) {
+for (let i = 0; i < 300; i++) {
   page = browser.contexts().flatMap(context => context.pages()).find(candidate => candidate.url().includes('workbench'))
   if (page && await page.locator('.tabs-container .tab').count().catch(() => 0)) break
   await sleep(500)
@@ -92,7 +94,27 @@ for (const [i, chunk] of wanted.entries()) {
   await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
   const pressed = Date.now()
   await page.keyboard.press(`${command}+Shift+Enter`)
-  if (!i) { await until(async () => !/no session running/.test(await page.locator('.part.panel').innerText().catch(() => '')), 60_000); await sleep(10_000) }
+  if (!i) {
+    // A slow computer may not have found R yet, and then the key starts nothing.
+    // So it is pressed again, as a person would, and last of all Start Session.
+    // Only R's own greeting or prompt says that it runs: the Console can be empty for a while first.
+    const idle = async () => !/R version \d|^\s*[>+]\s/m.test(await page.locator('.part.panel').innerText().catch(() => ''))
+    let presses = 1
+    for (; !await until(async () => !await idle(), 45_000) && presses < 5; presses++) {
+      await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
+      await page.keyboard.press(`${command}+Shift+Enter`)
+    }
+    if (await idle()) {
+      await page.locator('.part.panel').getByText('Start Session').click()
+      await sleep(8000)
+      await shot('2-start-session')
+      console.log('  Start Session offers:', (await page.locator('.quick-input-widget').innerText().catch(() => 'nothing')).replace(/\s+/g, ' ').slice(0, 400))
+      report(false, `R starts when a chunk is run, pressed ${presses} times`)
+      process.exit(1)
+    }
+    if (presses > 1) console.log(`  R started only after Run was pressed ${presses} times.`)
+    await sleep(10_000)
+  }
   await sleep(3000)
   const marker = path.join(done, String(i)).replaceAll('\\', '/')
   await ask(`writeLines(getwd(), "${marker}")`)

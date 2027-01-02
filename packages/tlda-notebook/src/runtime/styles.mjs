@@ -72,6 +72,9 @@ export const NOTEBOOK_STYLES = `
 /* On a phone the corner is over the text, so the title starts below it. */
 @media (max-width: 600px) { .nb-corner-room { padding-top: 3.2rem !important; } }
 .nb-copied-from { margin: .4rem 0 0; color: var(--nb-muted); }
+.nb-corrected { margin: 0 0 .6rem; }
+.nb-corrected .nb-text-button { color: var(--bs-link-color, LinkText); }
+.callout .nb-corrected { margin: 0 0 .4rem; color: var(--nb-muted); font-size: .8em; }
 .nb-end-bar { margin: 1.2rem 0 2rem; }
 @media (max-width: 600px) { .nb-hand-in-corner { display: none; } }
 /* What goes in, in the place of what it is written with. */

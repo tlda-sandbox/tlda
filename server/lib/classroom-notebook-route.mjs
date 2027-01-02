@@ -31,6 +31,7 @@ import {
   saveClassroomDraftSource,
   zipClassroomDraft,
 } from './classroom-draft-source.mjs'
+import { correctedParts, firstSeen, homeworkParts } from './classroom-homework-corrections.mjs'
 import { classroomRunContext } from './classroom-run-context.mjs'
 import { findSharedImageInDir } from './deck-r-context.mjs'
 import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
@@ -67,6 +68,35 @@ function normalizeBookPage(bookPageFile) {
   const clean = bookPageFile.replace(/^\/+/, '').replace(/^(?:app|_book|static\/book|static)\//, '')
   if (!clean || clean.split('/').some(part => !part || part === '.' || part === '..')) return null
   return clean
+}
+
+const postedNames = new Map()
+/** The homework a posted page's own .qmd says it is, read again only when the page changes. */
+async function postedHomeworkName(file) {
+  const { mtimeMs, size } = await stat(file)
+  const known = postedNames.get(file)
+  if (known?.mtimeMs === mtimeMs && known.size === size) return known.name
+  const source = /<script\b[^>]*\bapplication\/x-quarto-qmd\b[^>]*>([\s\S]*?)<\/script>/i.exec(await readFile(file, 'utf8'))?.[1] || ''
+  const header = /^\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] || ''
+  const name = /^tlda-classroom-assignment[ \t]*:[ \t]*(["']?)(.+?)\1[ \t]*$/m.exec(header)?.[2] || null
+  postedNames.set(file, { mtimeMs, size, name })
+  return name
+}
+
+/**
+ * The homework with its page. One that was given only a name and a due date has
+ * the posted page whose .qmd carries that name, also when it is posted later.
+ */
+async function withPostedPage(assignment, publicationDir) {
+  if (!assignment || assignment.bookPageFile || !publicationDir) return assignment
+  for (const root of ['static/book', 'static', '.']) {
+    const folder = join(publicationDir, root, 'homework')
+    const pages = (await readdir(folder).catch(() => [])).filter(name => name.endsWith('.html') && !SOLUTIONS_PATH_RE.test(name)).sort()
+    for (const name of pages) {
+      if (await postedHomeworkName(join(folder, name)) === assignment.id) return { ...assignment, bookPageFile: `homework/${name}` }
+    }
+  }
+  return assignment
 }
 
 function escapeAttr(value) {
@@ -233,7 +263,7 @@ function extractSeedFromArchive(archiveBytes, assignmentId) {
   const seededFiles = files.map(file =>
     file.path === chosen.path ? { path: file.path, bytes: Buffer.from(preparedSource, 'utf8') } : file,
   )
-  return { qmdFile: chosen.path, files: seededFiles }
+  return { qmdFile: chosen.path, files: seededFiles, parts: homeworkParts(chosen.bytes.toString('utf8'), files) }
 }
 
 /** The R packages posted beside the page's own R runtime, when the course posts them. */
@@ -422,13 +452,19 @@ export function createClassroomDraftManager({
     return { dir, repoPath: join(dir, 'draft.git'), metaPath: join(dir, 'meta.json') }
   }
 
+  const publicationDir = () => typeof handoutDeps.classroomPublicationDir === 'function' ? handoutDeps.classroomPublicationDir() : handoutDeps.classroomPublicationDir
+
+  const withPage = assignment => withPostedPage(assignment, publicationDir())
+
   async function resolvePage(assignment) {
+    assignment = await withPage(assignment)
     return resolveHandoutPage
       ? resolveHandoutPage(assignment)
       : resolveAssignmentHandoutPage(assignment, handoutDeps)
   }
 
   async function resolveArchive(assignment) {
+    assignment = await withPage(assignment)
     return resolveHandoutArchive
       ? resolveHandoutArchive(assignment)
       : resolveAssignmentHandoutArchive(assignment, handoutDeps)
@@ -464,15 +500,43 @@ export function createClassroomDraftManager({
       if (!archive) {
         throw Object.assign(new Error(`No student handout archive is available yet for assignment "${assignment.id}".`), { status: 409 })
       }
-      const { qmdFile, files } = extractSeedFromArchive(archive, assignment.id)
+      const { qmdFile, files, parts: began } = extractSeedFromArchive(archive, assignment.id)
       await mkdir(dir, { recursive: true, mode: 0o700 })
       await initClassroomDraftRepo(repoPath, files)
-      await writeFile(metaPath, JSON.stringify({ qmdFile }) + '\n', { mode: 0o600 })
+      await writeFile(metaPath, JSON.stringify({ qmdFile, began }) + '\n', { mode: 0o600 })
       return { repoPath, qmdFile }
     })()
     inflightInit.set(key, task)
     try { return await task }
     finally { inflightInit.delete(key) }
+  }
+
+  const postedHomeworks = new Map()
+  /** The homework as it is posted now: its parts, a name for this version, and when its files came. Read again only when they change. */
+  async function posted(assignment) {
+    const page = normalizeBookPage((await withPage(assignment))?.bookPageFile)
+    for (const root of page && publicationDir() ? ['static/book', 'static', '.'] : []) {
+      const file = join(publicationDir(), root, 'homework/handouts', `${basename(page, '.html')}-handout.zip`)
+      const found = await stat(file).catch(() => null)
+      if (!found) continue
+      const known = postedHomeworks.get(file)
+      if (known?.mtimeMs === found.mtimeMs && known.size === found.size) return known
+      const { parts } = extractSeedFromArchive(await readFile(file), assignment.id)
+      const now = { mtimeMs: found.mtimeMs, size: found.size, parts, version: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16) }
+      postedHomeworks.set(file, now)
+      return now
+    }
+    return null
+  }
+
+  /** What was corrected in this homework since the student began it, or null. */
+  async function corrections(assignment, studentId, source) {
+    const { began } = JSON.parse(await readFile(draftPaths(assignment.id, studentId).metaPath, 'utf8'))
+    const now = began && await posted(assignment)
+    if (!now) return null
+    const at = await firstSeen(join(draftsRoot, 'classroom-posted', `${draftKey(assignment.id, '')}.json`), now.version, now.mtimeMs)
+    const corrected = correctedParts({ began, posted: now.parts, own: homeworkParts(source) })
+    return Object.values(corrected).some(parts => parts.length) ? { at, version: now.version, ...corrected } : null
   }
 
   async function resolveGitDraftForToken(token, assignmentId) {
@@ -486,6 +550,9 @@ export function createClassroomDraftManager({
 
   return {
     draftPaths,
+    corrections,
+    posted,
+    withPage,
     resolvePage,
     resolveArchive,
     ensureStudentDraft,
@@ -548,6 +615,9 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       const studentId = req.classroomPrincipal.studentId
       const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
       res.set('Cache-Control', 'private, no-store')
+      // So that a page left open learns that its homework was corrected.
+      const version = await draftManager.posted(assignment).then(now => now?.version, () => null)
+      if (version) res.set('x-tlda-homework', version)
       // An open page asks every few seconds whether anything changed.
       if (req.query?.since && req.query.since === await classroomDraftRevision(repoPath)) return res.sendStatus(204)
       const { revision, source } = await readPreparedSource(repoPath, qmdFile)
@@ -566,6 +636,7 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
         runContext,
         sharedImage: await pageSharedImage(await draftManager.resolvePage(assignment)),
         resources: files.filter(path => RUN_FILE.test(path)),
+        corrected: await draftManager.corrections(assignment, studentId, source).catch(error => { console.error(`[classroom] Corrections to ${assignment.id} were not read: ${error.message}`); return null }),
       })
     } catch (error) {
       if (error.status) return res.status(error.status).json({ error: error.message })
@@ -925,7 +996,7 @@ export function createClassroomDraftPageRouter({
     // earlier one, is sent to join it. What the page itself loads is refused.
     const opening = req.method === 'GET' && (req.path === '/' || /\.html$/i.test(req.path))
     const joining = opening && wanted && (!principal || (principal.role === 'student' && principal.courseId !== wanted.courseId))
-      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], wanted) : null
+      ? joinClassUrl(req.app?.locals?.classroomReaderUrls?.[0], await draftManager.withPage(wanted)) : null
     if (joining) {
       res.set({ 'Cache-Control': 'private, no-store', 'Referrer-Policy': 'no-referrer' })
       return res.redirect(302, joining)
@@ -1033,6 +1104,8 @@ export function createClassroomDraftPageRouter({
           // falls back to browser-only storage inside Classroom.
           .replace(/<script\b[^>]*\bdata-hw-notebook\b[^>]*>[\s\S]*?<\/script>\s*/gi, '')
           .replace(/<script\b(?![^>]*\bdata-api-base\b)[^>]*\bsrc=["'][^"']*(?:^|\/)classroom-notebook\.js(?:[?#][^"']*)?["'][^>]*>[\s\S]*?<\/script>\s*/gi, '')
+        // The homework as it is posted now, to read beside one begun before.
+        if (req.query?.posted) { res.set(isolated); return res.type('html').send(studentHtml) }
         const apiBase = `/api/classroom/assignments/${encodeURIComponent(assignment.id)}/draft`
         const scriptSrc = bundleFilePath
           ? `/classroom/assignments/${encodeURIComponent(assignment.id)}/draft/classroom-notebook.js`

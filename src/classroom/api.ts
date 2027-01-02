@@ -246,6 +246,13 @@ export const classroomApi = {
   saveClassList: (courseId: string, text: string) => request<{ people: { name: string; email: string }[]; unread: string[] }>(`/courses/${encodeURIComponent(courseId)}/class-list`, {
     method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }),
   }),
+  addHomework: (courseId: string, homework: { id: string; title: string; dueAt: string }) => request<Assignment>(`/courses/${encodeURIComponent(courseId)}/assignments`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...homework, isNew: true }),
+  }),
+  setDueDate: (courseId: string, id: string, dueAt: string) => request<Assignment>(`/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(id)}/due`, {
+    method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ dueAt }),
+  }),
+  removeUnusedHomework: (courseId: string, id: string) => request<{ removed: boolean }>(`/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   status: (courseId: string) => request<CourseStatus>(`/courses/${encodeURIComponent(courseId)}/status`),
   // The course's assignments, which both a student and an instructor may read.
   // It is the only place that says which documents of a course are homework, so

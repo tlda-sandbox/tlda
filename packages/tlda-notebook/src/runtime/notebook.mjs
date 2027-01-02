@@ -1,6 +1,7 @@
 // The notebook: a rendered Quarto page whose pieces are edited where they
 // stand. A homework is this same page with everything but the answers locked.
 
+import { sayCorrected } from './corrected.mjs'
 import { matchRevisions, parseBlocks, walkBlocks, wordsOf } from '../core/blocks.mjs'
 import {
   canMergeCells, cellSource, createNotebookDocument, mergedCellSource, newChunk, splitCellSource,
@@ -96,11 +97,19 @@ export async function mountNotebook({
 
   // Work from another device that comes in before the page is ready is read with the rest below.
   let receive = null
+  // A page that is open shows the homework as it was when it opened.
+  let opened = null
+  const onPosted = version => {
+    if (opened && version && version !== opened) {
+      notices.error('This homework was corrected. Reload the page to see it.', { label: 'Reload', retry: () => void Promise.resolve(draft.settle?.()).catch(() => {}).then(() => window.top.location.reload()) })
+    }
+    opened = version || opened
+  }
   const draft = await adapter.openDraft((message, failed) => {
     status.value = endStatus.textContent = message
     retry.hidden = !failed
     for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
-  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive && review && !review.sent) void openReview(true) } })
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => { receive?.(text); if (receive && review && !review.sent) void openReview(true) }, onPosted })
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
@@ -1876,6 +1885,7 @@ export async function mountNotebook({
     if (doc.set(draft.document, { undoable: false })) reconcile(old, doc.blocks, body)
   }
   refresh()
+  sayCorrected({ corrected: draft.metadata?.corrected, body, bar, remember: adapter.cacheKey, show })
   const poll = Number(adapter.capabilities?.pollIntervalMs) || 0
   if (poll) {
     const look = async () => {

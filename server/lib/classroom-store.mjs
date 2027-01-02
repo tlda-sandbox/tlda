@@ -857,6 +857,15 @@ export class ClassroomStore {
       .run(id, courseId, title, dueAt, solutionsDocKey, solutionsVersion, templateDocKey, templateVersion, sourceDocKey, handoutDocKey, handoutFilter, solutionFilter, bookPageFile)
     return this.getAssignment(id)
   }
+  /** Move a homework's due date, and nothing else about it. */
+  setDueDate(courseId, id, dueAt) {
+    return this.db.prepare('UPDATE assignments SET due_at=? WHERE id=? AND course_id=?').run(dueAt, id, courseId).changes ? this.getAssignment(id) : null
+  }
+  /** Take away a homework nobody has handed in. Anything typed for it stays, and is there if it is added again. */
+  removeUnusedAssignment(courseId, id) {
+    return this.db.prepare(`DELETE FROM assignments WHERE id=? AND course_id=? AND NOT EXISTS (SELECT 1 FROM submissions WHERE assignment_id=assignments.id)
+      AND NOT EXISTS (SELECT 1 FROM hand_ins WHERE assignment_id=assignments.id)`).run(id, courseId).changes > 0
+  }
   getAssignment(id) { return this.db.prepare(`SELECT id,course_id AS courseId,title,due_at AS dueAt,solutions_doc_key AS solutionsDocKey,
     solutions_version AS solutionsVersion,template_doc_key AS templateDocKey,template_version AS templateVersion,template_file AS templateFile,template_source_file AS templateSourceFile,
     template_source_environment AS templateSourceEnvironment,template_archive_file AS templateArchiveFile,template_sha256 AS templateSha256,template_build_tree AS templateBuildTree,
