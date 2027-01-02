@@ -2,9 +2,11 @@
 // expected, and every file, one homework at a time.
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { promisify } from 'node:util'
 import { unzipSync, zipSync, strToU8, strFromU8 } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 
@@ -153,4 +155,23 @@ test('a homework given only its name and due date has the posted page that carri
   assert.match((await page('bo'))[1], /Count all the beds/)
   assert.match(await draft('bo'), /Count all the beds/)
   assert.doesNotMatch(await draft('ana'), /Count all/, 'work already begun keeps the homework it began from')
+})
+
+test('the commands that set a term up make the class, its homeworks and its schedule', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'term-'))
+  const backend = createClassroomBackend({ database: path.join(dir, 'c.db'), filesRoot: dir, roomsRoot: dir, clientLogFile: path.join(dir, 'log'), readerUrls: ['https://class.example/'] })
+  await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { await backend.close(); fs.rmSync(dir, { recursive: true, force: true }) })
+  const env = { ...process.env, TLDA_CONFIG_DIR: path.join(dir, 'config'), TLDA_TOKEN: process.env.TLDA_TOKEN_RW }
+  const cli = path.resolve(import.meta.dirname, '../cli/tlda.mjs')
+  const tlda = async (...args) => (await promisify(execFile)(process.execPath, [cli, ...args], { env })).stdout
+  await tlda('config', 'init')
+  const server = ['--server', `http://127.0.0.1:${backend.server.address().port}`], credential = path.join(dir, 'credential'), list = path.join(dir, 'term.json')
+  const term = [{ id: 'spring-beds', title: 'Homework 0', outAt: '2027-01-14T00:00:00-05:00', dueAt: '2027-01-21T23:59:00-05:00' }, { id: 'spring-rows', title: 'Homework 1', outAt: '2027-03-25T00:00:00-04:00', dueAt: '2027-04-01T23:59:00-04:00' }]
+  fs.writeFileSync(list, JSON.stringify(term))
+  await tlda('classroom', 'open', '--course', 'spring', '--course-title', 'Beds, Rows, and Soil', '--instructor-login', 'fern', '--instructor-preferred-name', 'Fern', '--instructor-token-out', credential, ...server)
+  await tlda('classroom', 'homework', '--course', 'spring', '--assignment', term[0].id, '--assignment-title', term[0].title, '--due', term[0].dueAt, '--instructor-token-file', credential, ...server)
+  assert.match(await tlda('classroom', 'schedule', '--course', 'spring', '--file', list, '--instructor-token-file', credential, ...server), /^2 homeworks on the schedule of spring\.$/m)
+  assert.deepEqual(backend.store.listAssignments('spring').map(({ id, title, dueAt }) => ({ id, title, dueAt })), [term[0]].map(({ id, title, dueAt }) => ({ id, title, dueAt })))
+  assert.deepEqual(backend.store.withoutPlace('spring', Date.parse('2027-03-20T00:00:00Z')).map(({ id }) => id), ['spring-rows'])
 })
