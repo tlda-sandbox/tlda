@@ -185,6 +185,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     useFullBounds: useFullBoundsRaw,
   } = shape.props
   const explicitTargetShapeId = typeof targetShapeIdRaw === 'string' ? targetShapeIdRaw : ''
+  // A saved version of the paper, by its hash; the place is `page` and `yTop`.
+  const version: string = shape.props.recordingId || explicitTargetShapeId ? '' : shape.props.version || ''
   const leanVerification = isLeanVerificationDocView(shape)
   const documentView = parseSources(sourcesRaw).includes('document')
   const targetShapeId = documentView ? '' : resolveDocViewTargetShapeId({
@@ -271,7 +273,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
   // The clip reports its camera in an effect. Capture the previous visit
   // before the new target gets a chance to report its landing.
   useLayoutEffect(() => {
-    if (!page && !label && !targetShapeId) return
+    // Back and Forward are over places in the paper as it is now.
+    if (version || (!page && !label && !targetShapeId)) return
     const entry: NavEntry = { label, page, yTop, yBottom, title, targetShapeId: explicitTargetShapeId, useFullBounds }
     const departed = clipCamera.current
     setHistory(prev => {
@@ -291,7 +294,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       entries.push({ entry, camera: null })
       return { entries, index: entries.length - 1 }
     })
-  }, [label, page, yTop, yBottom, title, explicitTargetShapeId, targetShapeId, useFullBounds])
+  }, [label, page, yTop, yBottom, title, explicitTargetShapeId, targetShapeId, useFullBounds, version])
 
   // --- Proof info ---
   const [proofInfo, setProofInfo] = useState<any>(null)
@@ -485,8 +488,6 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
   const selectedRecording: string | undefined = shape.props.recordingId || undefined
   const playback = useDocViewPlayback(recordingProject, selectedRecording)
   const replaying = !!selectedRecording
-  // A saved version of the paper, by its hash; the place is `page` and `yTop`.
-  const version: string = replaying ? '' : shape.props.version || ''
 
   const setShapeProps = (props: Record<string, unknown>) => {
     if (!mainEditor) return
@@ -609,6 +610,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
                       sources: JSON.stringify(newSources),
                       targetShapeId: '',
                       useFullBounds: false,
+                      ...(version && { version: '' }),
                     },
                   })
                 }}
@@ -637,7 +639,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               id: newId,
               type: 'fleet-docview',
               x: shape.x + w / 2 + 5, y: shape.y, isLocked: false,
-              props: { w: w / 2 - 5, h, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds },
+              props: { w: w / 2 - 5, h, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds, ...(version && { version }) },
             })
             if (!createdId) return
             if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
@@ -655,7 +657,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               id: newId,
               type: 'fleet-docview',
               x: shape.x, y: shape.y + h / 2 + 5, isLocked: false,
-              props: { w, h: h / 2 - 5, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds },
+              props: { w, h: h / 2 - 5, sources: sourcesRaw, label, page, yTop, yBottom, title, targetShapeId, useFullBounds, ...(version && { version }) },
             })
             if (!createdId) return
             if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
@@ -699,7 +701,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
               title="Next error"
             >→</button>
           </>
-        ) : (
+        ) : !version && (
           <>
             <button
               className="fleet-layout-btn"
@@ -806,7 +808,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
         {replaying ? (
           <DocViewSpacetimeBody playback={playback} height={panelH} />
         ) : version && doc ? (
-          <DocViewVersionBody projectName={doc.projectName} version={version} page={page} yTop={yTop} title={title} width={w} height={panelH} />
+          <DocViewVersionBody key={`${doc.projectName}/${version}/${page}`} projectName={doc.projectName} version={version} page={page} yTop={yTop} title={title} width={w} height={panelH} />
         ) : bounds && docviewSurface && mainEditor && (documentView || targetShapeId || svgReady) ? (
           <CanvasClipPanel
             mainEditor={mainEditor}

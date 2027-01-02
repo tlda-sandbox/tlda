@@ -1,9 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { stopEventPropagation } from 'tldraw'
-import { appendToken } from '../authToken'
-import { savedVersionUrl } from '../historyClock'
 import { PDF_HEIGHT } from '../layoutConstants'
-import { getPageUrl } from '../stores/pageUrlStore'
+import { loadSavedVersionPage } from '../savedVersionPage'
 import { scaleSvgPage, scopeSvgPageFonts } from '../svgPageSurface'
 import '../document-pages/svgPageInk.css'
 import './DocViewVersion.css'
@@ -28,16 +26,13 @@ export function DocViewVersionBody({ projectName, version, page, yTop, title, wi
   const host = useRef<HTMLDivElement>(null)
   const [shape, setShape] = useState<number | null>(null)
   const [problem, setProblem] = useState('')
-  const file = getPageUrl(page - 1)?.split('/').pop()
 
   useEffect(() => {
-    const abort = new AbortController()
+    let gone = false
     const load = async () => {
-      if (!file) throw new Error('the open paper has no such page')
-      const response = await fetch(appendToken(savedVersionUrl(projectName, version, file)), { signal: abort.signal })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const parsed = new DOMParser().parseFromString(await response.text(), 'image/svg+xml')
-      abort.signal.throwIfAborted()
+      const text = await loadSavedVersionPage(projectName, version, page)
+      if (gone) return
+      const parsed = new DOMParser().parseFromString(text, 'image/svg+xml')
       const svg = document.adoptNode(parsed.documentElement) as unknown as SVGSVGElement
       const [, , w, h] = (svg.getAttribute('viewBox') || '').trim().split(/[\s,]+/).map(Number)
       if (svg.localName !== 'svg' || !(w > 0 && h > 0)) throw new Error('it is not a page')
@@ -48,10 +43,10 @@ export function DocViewVersionBody({ projectName, version, page, yTop, title, wi
       setProblem('')
     }
     load().catch(error => {
-      if (!abort.signal.aborted) setProblem(`Page ${page} of version ${version} could not be shown: ${error.message}.`)
+      if (!gone) setProblem(`Page ${page} of version ${version} could not be shown: ${error.message}.`)
     })
-    return () => abort.abort()
-  }, [projectName, version, file, page])
+    return () => { gone = true }
+  }, [projectName, version, page])
 
   const pageHeight = shape ? width * shape : 0
   const top = yTop / PDF_HEIGHT * pageHeight
