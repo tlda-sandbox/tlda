@@ -250,6 +250,16 @@ operations such as source synchronization, agent lifecycle, terminal access,
 and artifact materialization. If the owning daemon route is unavailable, the
 operation fails. The server does not fall back to processing a local lookalike.
 
+The daemon runs as several processes. `bin/fleet-daemon.mjs` holds the server
+connection and looks after agents. It starts `daemon/papers-process.mjs`, which
+watches the linked folders, runs Git and submits saves, so work for agents does
+not delay a save. The daemon talks to it through `daemon/papers-client.mjs`.
+That process alone writes the source bindings file. If it ends, the daemon
+starts another; if the daemon ends, it ends too, and a lock keeps a second one
+from starting before the first has gone. A call under way when it ends fails
+with an unknown outcome and is not repeated. The next start compares each
+checkout with what the server has accepted and sends what is missing.
+
 ### A deployed sha says nothing about the code a daemon is running
 
 Each environment's daemon runs whatever `bin/fleet-daemon.mjs` its own LaunchAgent
