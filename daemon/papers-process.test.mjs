@@ -77,7 +77,7 @@ async function paper(t) {
 
 // The daemon's place: it starts the part, answers for the agents', and is the
 // server behind the buffer, which accepts what is proposed.
-function daemon(t, h, { onSubmitted = async () => {}, resolveProposalActor = () => ({ actor: 'fleet:writer', consume: () => {} }), prepareDirectoryMove = () => () => null } = {}) {
+function daemon(t, h, { onSubmitted = async () => {}, resolveProposalActor = () => ({ actor: 'fleet:writer', consume: () => {} }), prepareDirectoryMove = () => () => null, onWelcome = null } = {}) {
   const lines = [], sent = [], replies = new Map()
   const log = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, line => lines.push(`${level}: ${line}`)]))
   const buffer = new BrokerBuffer(h.settings.bufferFile)
@@ -100,6 +100,7 @@ function daemon(t, h, { onSubmitted = async () => {}, resolveProposalActor = () 
     onReady: () => {
       part.post({ state: { connected: true, maxPayload: null, inspect: { usable: true } }, connection: {} })
       part.post({ frame: { type: 'daemon-welcome' } })
+      onWelcome?.(part)
     },
     onMessage: message => {
       if (message.live) receive(message.live[1])
@@ -345,4 +346,66 @@ if (process.argv[2] === 'daemon') {
   await started
   h.save('after\n')
   await until('the save', () => h.history().at(-1) === 'after')
+})
+
+if (process.argv[2] !== 'daemon') test('welcome head-changed frames coalesce into startup sync: unchanged projects fast-path and server advances still land', async t => {
+  const h = await paper(t)
+  // First start: publish the initial accepted head and mirror it locally.
+  const first = daemon(t, h)
+  await first.start()
+  const rev1 = git(h.remote, 'for-each-ref', '--format=%(objectname)', 'refs/tlda/source/paper')
+  first.part.post({ frame: { type: 'head-changed', project: 'paper', revision: rev1 } })
+  await until('fetched ref synced', () => git(h.checkout, 'for-each-ref', '--format=%(objectname)', 'refs/tlda/fetched/paper') === rev1)
+  await first.part.stop('restart test')
+
+  // Second start: daemon-welcome immediately followed by head-changed for the unchanged revision.
+  const second = daemon(t, h, {
+    onWelcome: part => part.post({ frame: { type: 'head-changed', project: 'paper', revision: rev1 } }),
+  })
+  second.part.start()
+  await until('paper watched after welcome', async () => {
+    try { return (await second.local('project-source-status', {})).some(({ project }) => project === 'paper') } catch { return false }
+  })
+  // Give Phase 2 recovery time to complete (takes ~50ms) and confirm no spurious proposal was sent.
+  await sleep(400)
+  assert.equal(second.sent.filter(m => m.type === 'source-proposal-admit').length, 0, 'unchanged restart must not submit a proposal')
+  assert.equal(git(h.checkout, 'rev-parse', 'refs/tlda/project/paper'), rev1)
+  await second.part.stop('advance test')
+
+  // Advance server head from another checkout while papers-process is down.
+  const other = join(h.root, 'other')
+  git(h.root, 'clone', '-q', h.checkout, other)
+  git(other, 'checkout', '-q', 'tlda/paper')
+  git(other, 'remote', 'add', 'tlda', h.remote)
+  writeFileSync(join(other, 'main.tex'), 'from-server-while-down\n')
+  git(other, 'add', 'main.tex')
+  git(other, 'commit', '-qm', 'offline server edit')
+  const { createGitProjectSync } = await import('./git-project-sync.mjs')
+  const otherSync = createGitProjectSync({
+    sourceDir: other,
+    project: 'paper',
+    daemonId: 'other:test',
+    bindingId: 'other',
+    remote: h.remote,
+    documentRoots: ['main.tex'],
+    onSubmitted: async ({ revision }) => {
+      h.accept(revision)
+      return { ok: true, submissionId: revision, state: 'accepted' }
+    },
+    log: { info() {}, warn() {} },
+  })
+  await otherSync.recover()
+  const settled = await otherSync.editClusterSettled({ explicitOperation: 'edit' })
+  assert.equal(settled.ok, true)
+  const rev2 = git(h.remote, 'for-each-ref', '--format=%(objectname)', 'refs/tlda/source/paper')
+  assert.notEqual(rev2, rev1)
+
+  // Third start: welcome + immediate head-changed with rev2 must fast-forward the checkout.
+  const third = daemon(t, h, {
+    onWelcome: part => part.post({ frame: { type: 'head-changed', project: 'paper', revision: rev2 } }),
+  })
+  third.part.start()
+  await until('checkout fast-forwarded to rev2', () => readFileSync(join(h.checkout, 'main.tex'), 'utf8') === 'from-server-while-down\n')
+  assert.equal(git(h.checkout, 'rev-parse', 'refs/tlda/project/paper'), rev2)
+  await third.part.stop('done')
 })
