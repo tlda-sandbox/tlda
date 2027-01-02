@@ -67,7 +67,6 @@ export const CHAT_HISTORY_EVENT_TYPES = Object.freeze([
   'activity',
   'terminal_attention',
   'terminal_card',
-  'plan_approval',
   'kill-session',
   'interrupt',
   'amend',
