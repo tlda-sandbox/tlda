@@ -1,6 +1,6 @@
 import fs from 'fs'
 import path from 'path'
-import { builtinModules } from 'module'
+import { isBuiltin } from 'node:module'
 import { realpathSync } from 'node:fs'
 import { pathToFileURL } from 'node:url'
 
@@ -64,7 +64,6 @@ const SHIPPED_PATHS = [
   'extensions/tlda-classroom-positron/src/merge-answers.cjs',
 ]
 
-const BUILTINS = new Set([...builtinModules, ...builtinModules.map(name => `node:${name}`)])
 const RESOLVE_EXTENSIONS = ['', '.mjs', '.js', '.ts', '.mts', '.cjs', '/index.mjs', '/index.js', '/index.ts']
 
 // Anchored at a line-start `import`/`export`, which is what a static import
@@ -99,7 +98,7 @@ export function specifiersIn(source) {
 // `@scope/name/sub` -> `@scope/name`; `name/sub` -> `name`; relative -> null.
 export function packageOfSpecifier(specifier) {
   if (!specifier || specifier.startsWith('.') || specifier.startsWith('/')) return null
-  if (BUILTINS.has(specifier)) return null
+  if (isBuiltin(specifier)) return null
   const segments = specifier.split('/')
   return specifier.startsWith('@') ? segments.slice(0, 2).join('/') : segments[0]
 }
