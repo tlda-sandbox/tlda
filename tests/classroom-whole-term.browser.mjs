@@ -20,6 +20,7 @@ import * as playwright from 'playwright'
 import { strToU8, zipSync } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 import { classroomSite } from './helpers/classroom-site.mjs'
+import { press } from './helpers/press-in-homework.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const flag = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? null : process.argv[at + 1] }
@@ -85,7 +86,7 @@ try {
   const homework = page => page.frameLocator('.classroom-reader iframe')
   const answer = page => homework(page).locator(`#${box}`)
   const write = async (page, text) => {
-    await answer(page).locator('.nb-empty:visible, .cm-content, .nb-piece').last().click()
+    await press(answer(page).locator('.nb-empty:visible, .cm-content, .nb-piece').last())
     await answer(page).locator('.cm-content').waitFor()
     await page.keyboard.press('Control+End')
     await page.keyboard.type(text, { delay: 15 })
@@ -148,7 +149,7 @@ try {
     await sleep(3000)
     await shot(page, `${name}-2-down`)
     console.log(`   ${name} sees:`, (await homework(page).locator('body').innerText()).replace(/\s+/g, ' ').slice(0, 260))
-    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
+    await press(homework(page).getByRole('button', { name: 'Hand in', exact: true }).first())
     await until(async () => /^Not handed in\. The class server isn’t answering\. Your work is saved/.test(await homework(page).locator('.nb-receipt').first().innerText()), 'it says that it is not handed in, and that nothing is lost', 40_000)
     await shot(page, `${name}-3-hand-in-down`)
     assert.match(await answer(page).innerText(), new RegExp(`${name} typed this while it was down\\.`))
@@ -159,7 +160,7 @@ try {
 
   // Pressed again now that it is back, as the page says to.
   await Promise.all(students.map(async ({ name, first: { page } }) => {
-    await homework(page).getByRole('button', { name: 'Hand in', exact: true }).first().click()
+    await press(homework(page).getByRole('button', { name: 'Hand in', exact: true }).first())
     await until(async () => {
       // A homework with other questions in it says first that they have no answers yet.
       const anyway = page.getByRole('button', { name: 'Hand in anyway' })
