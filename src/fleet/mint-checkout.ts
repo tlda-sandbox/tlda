@@ -42,13 +42,13 @@ export function checkoutTime(date: string) {
 }
 
 export function checkoutWarnings(others: Preview['others'], names: Map<string, string>) {
-  if (!others.length) return 'Couldn’t check for changes on other machines.'
+  if (!others.length) return 'Couldn’t check other machines. Edits may be missing.'
   return others.filter(row => row.sync !== 'published').map(row => {
     const machine = names.get(row.machine) || row.machine
     if (row.sync === 'unproposed' || row.sync === 'not-accepted') {
       return `Changes on ${machine} that aren’t on tlda yet won’t come along.`
     }
-    return `Couldn’t check for changes on ${machine}.`
+    return `Couldn’t check ${machine}. Edits there may be missing.`
   }).join(' ')
 }
 
