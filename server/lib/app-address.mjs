@@ -48,7 +48,7 @@ export function addressShell(html, cfg) {
   const pair = cfg.appAddress
   if (!pair || cfg.store.http !== pair.origin) return html
   return html.replace(/<script type="module"[^>]*\bsrc="([^"]+)"[^>]*><\/script>/,
-    (_, src) => '<script type="module">\n' + [postAddressForm, receiveAddress, addressBoot].join('\n') +
+    (_, src) => '<script type="module" data-tlda-address-entry>\n' + [postAddressForm, receiveAddress, addressBoot].join('\n') +
       '\naddressBoot(window.__TLDA_CONFIG__.appAddress, () => import(' + encode(src) + '))\n</script>')
 }
 

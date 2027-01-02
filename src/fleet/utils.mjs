@@ -667,8 +667,9 @@ function docPlaceChip(href, label) {
 export function docPlaceChips(html) {
   // Authored links: `[text](/docs/...#L420)`, and bare URLs linkified above.
   html = html.replace(/<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g, (whole, href, inner) => {
-    const local = localAppLink(decodeMarkdownInput(href))
-    if (local !== decodeMarkdownInput(href)) {
+    const decoded = decodeMarkdownInput(href)
+    const local = localAppLink(decoded)
+    if (local !== decoded) {
       const next = esc(local)
       whole = whole.replace('href="' + href + '"', () => 'href="' + next + '"')
       href = next

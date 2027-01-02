@@ -39,12 +39,22 @@ test('unchanged, sent, edited and independently written drafts stay with their o
   const incoming = { edited: away, same: old, both: away, onlyAway: away }
   const original = { edited: 1, sent: 1, same: 1, both: 1 }
   assert.deepEqual(mergeAddressDrafts(stored, incoming, original, true), {
-    edited: away, same: old, both: { text: 'independent\n\nlast keystroke!', ts: 3 }, onlyHere: here, onlyAway: away,
+    edited: away, same: old, both: { text: 'independent\n\nlast keystroke!', ts: 4 }, onlyHere: here, onlyAway: away,
   })
   assert.equal(stored.sent.text, 'first')
 })
 
-test('a wrong tab, expired value, replay or frame cannot write browser data', async t => {
+test('a second returning tab cannot replace an independent draft or bring back one already sent', () => {
+  const original = { a: { text: 'stay', ts: 2 } }
+  const incoming = { a: { text: 'here', ts: 3 }, b: { text: 'sent since', ts: 4 } }
+  const merged = mergeAddressDrafts(original, incoming, {}, true)
+  delete merged.b
+  const again = mergeAddressDrafts(merged, incoming, { a: 3, b: 4 }, true)
+  assert.deepEqual(again, merged)
+  assert.equal(again.a.text, 'stay\n\nhere')
+})
+
+test('a wrong tab, expired value or frame cannot write browser data', async t => {
   const prior = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage')
   t.after(() => {
     delete globalThis.window
@@ -58,6 +68,35 @@ test('a wrong tab, expired value, replay or frame cannot write browser data', as
     Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, value: { getItem: () => JSON.stringify(state) } })
     await assert.rejects(transferAddress({ step: 'import' }, { nonce }), frame ? /own tab/ : /no current transfer/)
   }
+})
+
+test('the same receiving tab consumes its request before writing and cannot replay it', async t => {
+  const names = ['window', 'sessionStorage', 'localStorage', 'location']
+  const descriptors = names.map(name => Object.getOwnPropertyDescriptor(globalThis, name))
+  t.after(() => names.forEach((name, i) => {
+    if (descriptors[i]) Object.defineProperty(globalThis, name, descriptors[i])
+    else delete globalThis[name]
+  }))
+  const store = new Map()
+  let request = JSON.stringify({ nonce, until: Date.now() + 10000, path: '/chat#42' })
+  const replace = []
+  const values = [
+    {},
+    { getItem: () => request, removeItem: () => { request = null } },
+    { getItem: k => store.get(k) ?? null, setItem(k, v) { assert.equal(request, null); store.set(k, v) } },
+    { origin, replace: url => replace.push(url) },
+  ]
+  names.forEach((name, i) => Object.defineProperty(globalThis, name, { configurable: true, value: values[i] }))
+  window.top = window
+  const packet = { nonce, drafts: {}, original: {}, settings: { 'tlda-identity': 'reader', tlda_token: 'excluded' } }
+  const receive = () => transferAddress({ step: 'import', other: primary, returning: false }, packet)
+  await receive()
+  assert.equal(store.get('tlda-identity'), 'reader')
+  assert.ok(!store.has('tlda_token'))
+  const before = new Map(store)
+  await assert.rejects(receive(), /no current transfer/)
+  assert.deepEqual(store, before)
+  assert.deepEqual(replace, [origin + '/chat#42'])
 })
 
 test('only the active pair can post to the two private, uncached transfer pages', async t => {

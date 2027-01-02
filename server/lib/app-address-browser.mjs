@@ -21,7 +21,11 @@ export function receiveAddress(other, path) {
 }
 
 export async function addressBoot({ primary, origin, returnAt }, start) {
-  if (location.origin !== origin || window.top !== window) return start()
+  if (location.origin !== origin) return
+  if (window.top !== window) {
+    if (returnAt === null || Date.now() < returnAt) return start()
+    return
+  }
   const route = () => location.pathname + location.search + location.hash
   const warn = text => {
     let notice = document.getElementById('address-notice')
@@ -45,7 +49,7 @@ export async function addressBoot({ primary, origin, returnAt }, start) {
         const status = await response.json()
         if (!status.returning && status.returnAt === returnAt) {
           moving = false
-          setTimeout(() => check(), Math.max(1000, status.delay))
+          setTimeout(() => check(), Math.min(2147483647, Math.max(1000, status.delay)))
           if (!starting) return
         } else {
           const safe = new Event('tlda-before-address-change', { cancelable: true })
@@ -57,7 +61,11 @@ export async function addressBoot({ primary, origin, returnAt }, start) {
           if (!status.returning) return location.reload()
           const path = new URL(location.href)
           for (const key of ['name', 'token', 'classroomToken']) path.searchParams.delete(key)
-          return postAddressForm(primary, 'start', { path: path.pathname + path.search + path.hash })
+          const destination = path.pathname + path.search + path.hash
+          if (!localStorage.getItem('tlda:address-import') && !localStorage.getItem('tlda-chat-drafts')) {
+            return location.replace(primary + destination)
+          }
+          return postAddressForm(primary, 'start', { path: destination })
         }
       } catch {
         moving = false
@@ -100,7 +108,7 @@ export function mergeAddressDrafts(current, incoming, original, returning) {
     if (returning && prior && other.ts === prior && local?.ts !== prior) continue
     const saved = result.get(key)
     result.set(key, saved && saved.text !== other.text
-      ? { text: saved.text + '\n\n' + other.text, ts: Math.max(saved.ts, other.ts) }
+      ? { text: saved.text + '\n\n' + other.text, ts: Math.max(saved.ts, other.ts) + 1 }
       : other)
   }
   return Object.fromEntries(result)
@@ -142,6 +150,11 @@ export async function transferAddress({ step, other, returning }, data) {
   sessionStorage.removeItem('tlda:address-request')
   const target = new URL(pending.path, location.origin)
   if (target.origin !== location.origin || target.username || target.password) throw new Error('Invalid tlda destination.')
+  // Multiple tabs may return at the cutoff. The other tab can have one
+  // last edit, but an old bookmark must not bring back an already sent draft.
+  const repeated = get('tlda:address-import') === other
+  const previous = repeated ? JSON.parse(get(baseKey) || '{}') : data.original
+  if (repeated && !returning) return location.replace(target.href)
   const identity = get('tlda-identity')
   if (identity && data.settings['tlda-identity'] && identity !== data.settings['tlda-identity']) {
     throw new Error('This browser has different tlda identities at the two addresses. Neither was changed.')
@@ -149,9 +162,9 @@ export async function transferAddress({ step, other, returning }, data) {
   const writes = new Map()
   for (const key of names) {
     const value = data.settings[key]
-    if (typeof value === 'string' && (returning || get(key) === null)) writes.set(key, value)
+    if (!repeated && typeof value === 'string' && (returning || get(key) === null)) writes.set(key, value)
   }
-  if (data.recovery?.version === 1) {
+  if (!repeated && data.recovery?.version === 1) {
     const local = JSON.parse(get(recoveryKey) || '{}')
     writes.set(recoveryKey, JSON.stringify({
       version: 1, updatedAt: Date.now(), route: local.route ?? null,
@@ -160,12 +173,10 @@ export async function transferAddress({ step, other, returning }, data) {
       uncertainWrites: local.uncertainWrites || [],
     }))
   }
-  const drafts = mergeAddressDrafts(JSON.parse(get(draftsKey) || '{}'), data.drafts, data.original, returning)
+  const drafts = mergeAddressDrafts(JSON.parse(get(draftsKey) || '{}'), data.drafts, previous, returning)
   if (Object.keys(drafts).length > 50) throw new Error('The combined drafts exceed the 50-draft limit. Both sets are still saved separately.')
-  if (!returning) {
-    writes.set(baseKey, JSON.stringify(Object.fromEntries(Object.entries(data.drafts).map(([k, v]) => [k, v.ts]))))
-  }
   writes.set(draftsKey, JSON.stringify(drafts))
+  writes.set(baseKey, JSON.stringify(Object.fromEntries(Object.entries(data.drafts).map(([k, v]) => [k, v.ts]))))
   writes.set('tlda:address-import', other)
   for (const [key, value] of writes) {
     localStorage.setItem(key, value)

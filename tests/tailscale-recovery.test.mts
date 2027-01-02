@@ -311,6 +311,15 @@ test('platform detection, override persistence, .ts.net extraction, and tailnet 
   assert.equal(tailnet.tailnetHost, 'tlda.example-tailnet.ts.net')
   assert.equal(tailnet.backendOrigin, 'https://tlda.example-tailnet.ts.net')
 
+  const alternate = resolveTailnetBackend({
+    pages: 'store',
+    database: { http: 'https://reader.example.test' },
+    appAddress: { primary: 'https://tlda.example-tailnet.ts.net', origin: 'https://reader.example.test' },
+  })
+  assert.equal(alternate.enabled, true)
+  assert.equal(alternate.backendOrigin, 'https://reader.example.test')
+  assert.equal(alternate.tailnetHost, 'tlda.example-tailnet.ts.net')
+
   // Public file-mode classroom reader MUST NOT require Tailscale even if a backend URL is .ts.net
   const fileMode = resolveTailnetBackend({
     pages: 'files',
