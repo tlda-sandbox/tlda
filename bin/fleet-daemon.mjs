@@ -201,7 +201,7 @@ import {
 } from '../shared/project-worlds.mjs'
 import { agentCapFromConfig, createAgentCapGate } from '../daemon/agent-cap.mjs'
 import { createLaunchPressureThrottle, mintPressureReporter } from '../daemon/launch-pressure-throttle.mjs'
-import { loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
+import { createBoundProjectRetry, loadLocallyBoundProjects as loadBoundProjectMetadata } from '../daemon/locally-bound-projects.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
 import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
 import { claudeSessionLogin, mintSeatVerdictFrom } from '../daemon/mint-seat-verdict.mjs'
@@ -915,15 +915,36 @@ function applyProjectWorldOwnership(reason, viewing = null) {
   reportInvalidProjectSourceOwners(projectSourceOwners)
   projects = serverProjects.filter(project => projectBelongsToEnvironment(project, ACTIVE_ENV, projectSourceOwners))
   sourceSync.sync(projects, { viewing }).catch(error => log.error(`project Git sync failed (${reason}): ${error.message}`))
-  log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length} projects in ${ACTIVE_ENV}`)
+  const missing = boundProjectRetry.missing()
+  log.info(`project ownership applied (${reason}): ${projects.length}/${serverProjects.length + missing.length} projects in ${ACTIVE_ENV}`
+    + (missing.length ? `; ${missing.length} could not be read and will be tried again: ${missing.join(', ')}` : ''))
 }
 
+const boundProjectRetry = createBoundProjectRetry({
+  log,
+  load: async (names, onFailure) => shutdownStarted || !_serverReady ? [] : readBoundProjects(names, onFailure, () => {}),
+  onLoaded: loaded => {
+    if (shutdownStarted) return
+    const names = new Set(loaded.map(project => project.name))
+    serverProjects = [...serverProjects.filter(project => !names.has(project.name)), ...loaded]
+    applyProjectWorldOwnership('metadata-retry')
+  },
+})
+
 async function loadLocallyBoundProjects() {
+  const failures = new Map()
+  const loaded = await readBoundProjects(sourceSync.boundProjectNames(), (name, error) => failures.set(name, error), sendMsg)
+  boundProjectRetry.begin(failures)
+  return loaded
+}
+
+function readBoundProjects(names, onFailure, sendWarning) {
   return loadBoundProjectMetadata({
-    boundProjectNames: () => sourceSync.boundProjectNames(),
+    boundProjectNames: () => names,
+    onFailure,
     fetchProject: (name, { signal }) => daemonApi('GET', `/api/projects/${encodeURIComponent(name)}`, null, { signal, requireJson: true }),
     waitForMetadataRetry: http2Recovery.waitForMetadataRetry,
-    sendWarning: sendMsg,
+    sendWarning,
     log,
   })
 }
@@ -3727,6 +3748,7 @@ async function shutdown(signal, exitCode = 0) {
   if (shutdownStarted) return
   shutdownStarted = true
   http2Recovery.close()
+  boundProjectRetry.stop()
   _serverReady = false
   // Log WHY we're dying so the next post-mortem isn't a scavenger hunt.
   log.info(`shutdown via ${signal || 'unknown'} signal; saving cursors and exiting`)

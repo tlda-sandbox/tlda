@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { loadLocallyBoundProjects } from './locally-bound-projects.mjs'
+import { createBoundProjectRetry, loadLocallyBoundProjects } from './locally-bound-projects.mjs'
 
 test('a failed metadata GET omits the project and warns both locally and to the server', async () => {
   const warnings = []
@@ -62,4 +62,53 @@ test('requests run bounded and results keep binding order', async () => {
   assert.deepEqual(loaded.map(item => item.name), ['a', 'b', 'c', 'd', 'e'])
   assert.ok(peak <= 2, `peak inflight ${peak} exceeds concurrency 2`)
   assert.equal(peak, 2)
+})
+
+test('a failed read is made again by itself, less and less often, until every project is there', async () => {
+  const timers = []
+  const reads = []
+  const got = []
+  let up = new Set()
+  const retry = createBoundProjectRetry({
+    log: { warn() {} },
+    load: async (names, onFailure) => {
+      reads.push(names)
+      for (const name of names) if (!up.has(name)) onFailure(name, new Error('timed out'))
+      return names.filter(name => up.has(name)).map(name => ({ name }))
+    },
+    onLoaded: loaded => got.push(loaded.map(project => project.name)),
+    setTimer: (run, ms) => { const timer = { run, ms, live: true }; timers.push(timer); return timer },
+    clearTimer: timer => { timer.live = false },
+  })
+  const fire = async () => { const timer = timers.at(-1); assert.ok(timer.live); timer.live = false; await timer.run(); return timer.ms }
+  retry.begin(new Map([['a', new Error('timed out')], ['b', new Error('timed out')], ['gone', Object.assign(new Error('no'), { status: 404 })]]))
+  assert.deepEqual(retry.missing(), ['a', 'b'])
+  assert.equal(await fire(), 60_000)
+  assert.deepEqual(got, [])
+  up = new Set(['a'])
+  assert.equal(await fire(), 120_000)
+  assert.deepEqual(got, [['a']])
+  assert.deepEqual(retry.missing(), ['b'])
+  up = new Set(['a', 'b'])
+  assert.equal(await fire(), 240_000)
+  assert.deepEqual(reads, [['a', 'b'], ['a', 'b'], ['b']])
+  assert.deepEqual(retry.missing(), [])
+  assert.equal(timers.filter(timer => timer.live).length, 0, 'nothing waits once all are there')
+})
+
+test('a whole read while a retry is under way wins', async () => {
+  let answer
+  const got = []
+  let run
+  const retry = createBoundProjectRetry({
+    log: { warn() {} }, load: () => new Promise(resolve => { answer = resolve }), onLoaded: loaded => got.push(loaded),
+    setTimer: next => { run = next; return {} }, clearTimer() {},
+  })
+  retry.begin(new Map([['a', new Error('x')]]))
+  const running = run()
+  retry.begin(new Map())
+  answer([{ name: 'a' }])
+  await running
+  assert.deepEqual(got, [])
+  assert.deepEqual(retry.missing(), [])
 })
