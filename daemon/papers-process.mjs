@@ -15,6 +15,7 @@ import { createLogger } from '../shared/logger.mjs'
 import { setProgramRunner } from '../shared/run-program.mjs'
 import { createSourceTimingLog } from '../shared/source-timing-log.mjs'
 import { projectBelongsToWorld, readProjectWorlds } from '../shared/project-worlds.mjs'
+import { createEditAuthorLookup } from './edit-author.mjs'
 import { createDaemonGitExecutor } from './git-executor.mjs'
 import { createGitProjectSync } from './git-project-sync.mjs'
 import { createGitSyncManager } from './git-sync-manager.mjs'
@@ -92,18 +93,7 @@ async function start(settings) {
     // checkouts stopped. Unmapped directories belong everywhere.
     ownsSourceDir: sourceDir => projectBelongsToWorld({ sourceDir }, settings.envName, readProjectWorlds(settings.projectWorldsFile)),
     fetchViewing: (signal = null) => api('GET', '/api/fleet/viewing', null, { signal }),
-    // The daemon knows which agent wrote what. A save does not wait for it
-    // longer than this: it then goes ahead without a name, and says so.
-    resolveProposalActor: request => {
-      let timer
-      return Promise.race([
-        link.call('resolveProposalActor', request),
-        new Promise(resolve => { timer = setTimeout(() => {
-          log.warn(`${request.project}: saved without the name of who made the edit: the daemon gave no answer within ${ACTOR_WAIT_MS / 1000} s`)
-          resolve({ unknown: 'no-answer-from-daemon' })
-        }, ACTOR_WAIT_MS) }),
-      ]).finally(() => clearTimeout(timer))
-    },
+    resolveProposalActor: createEditAuthorLookup({ ask: ask('resolveProposalActor'), waitMs: ACTOR_WAIT_MS, log }),
     onProposalSubmitted: ask('onProposalSubmitted'),
     onDocumentsDropped: ask('onDocumentsDropped'),
     onSyncRefused: ask('onSyncRefused'),

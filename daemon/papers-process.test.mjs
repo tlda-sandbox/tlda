@@ -110,7 +110,9 @@ test('a save waits one second for the name of who made it, and then goes out wit
   const { start } = daemon(t, h, { resolveProposalActor: request => answer(request) })
   await start()
   await until('the first version', () => h.history().length === 1)
-  answer = () => new Promise(() => {})
+  let asked = 0
+  let reply
+  answer = () => { asked++; return new Promise(resolve => { reply = resolve }) }
   const startedAt = Date.now()
   h.save('second\n')
   await until('the save', () => h.history().at(-1) === 'second')
@@ -119,7 +121,10 @@ test('a save waits one second for the name of who made it, and then goes out wit
   const message = git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper')
   assert.match(message, /no-answer-from-daemon/)
   assert.doesNotMatch(message, /fleet:writer/)
+  assert.equal(asked, 1)
   answer = () => ({ actor: 'fleet:writer', consume: () => {} })
+  reply({ unknown: 'no-observed-edit' })
+  await sleep(100)
   h.save('third\n')
   await until('the next', () => h.history().at(-1) === 'third')
   assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /fleet:writer/)
