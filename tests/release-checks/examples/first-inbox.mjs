@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createDocument, drawChats } from './app-copy.mjs'
 import { HELPER, READER } from './people.mjs'
 
-// Open before the first tasks and month of contacts arrive. Only delay
+// Open before the first tasks and earlier unread chats arrive. Only delay
 // replies from the private server, leaving their contents untouched.
 export default async function check({ page, screen, copy, origin, people, save, shot }) {
   const press = item => screen === 'laptop' ? item.click() : item.tap()
@@ -27,7 +27,7 @@ export default async function check({ page, screen, copy, origin, people, save, 
     const replies = new Map()
     socket.onMessage(message => {
       const request = JSON.parse(String(message))
-      if (held.has(request.type)) replies.set(request.id, request.type)
+      if (held.has(request.type) && request.order !== 'friends') replies.set(request.id, request.type)
       if (request.type === 'subscribe-filter') results.filters.push(request.filter)
       server.send(message)
     })
@@ -64,11 +64,11 @@ export default async function check({ page, screen, copy, origin, people, save, 
     assert.deepEqual(await find.boundingBox(), top)
     await find.fill('')
     const notice = menu.locator('.conv-contact').filter({ hasText: 'wake completed' })
-    await notice.waitFor()
     results.before = await names()
     const absent = old.filter(name => !results.before.some(row => row.name === name))
     assert.ok(absent.length, 'At least one correspondent must need the older page')
     await deliver('agent-contacts')
+    await notice.waitFor()
     for (const name of absent) await menu.getByRole('menuitemradio', { name, exact: true }).waitFor()
     results.after = await names()
     assert.deepEqual(results.after.slice(0, results.before.length), results.before)

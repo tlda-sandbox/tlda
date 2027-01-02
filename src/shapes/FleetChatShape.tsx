@@ -10536,8 +10536,8 @@ export function FleetUnreadAgentRailView({
   roomy?: RoomyRailProps
   startDrag: UnreadRailStartDrag
   onSelectAgent: (name: string, id: string) => void
-  /** Everybody from the last month, newest first. Asked for only when the list is enlarged. */
-  loadPeople: () => Promise<any[]>
+  /** Asked for only when the list is enlarged. */
+  loadPeople: (order?: 'friends') => Promise<any[]>
   /** Anybody whose name contains this text. */
   findPeople: (text: string) => Promise<any[]>
   /** The agent this chat is with, when it's with just one. */
@@ -10591,16 +10591,21 @@ export function FleetUnreadAgentRailView({
     if (compactBefore.current) setRailState(finishUnreadRailDrag)
   }, [choosing])
 
-  // Who was here last time shows at once, and the answer updates it.
+  const tabbed = !!roomy && !!inbox
+  // Get one ranking for this opening. Never reorder Friends while it is open.
   useEffect(() => {
-    if (!enlarged) { setFindText(''); return }
+    if (!enlarged) {
+      setFindText('')
+      if (tabbed) setPeople({ agents: null })
+      return
+    }
     let open = true
-    loadPeople().then(
+    loadPeople(tabbed ? 'friends' : undefined).then(
       agents => { if (open) setPeople({ agents }) },
       () => { if (open) setPeople(last => ({ ...last, failed: true })) },
     )
     return () => { open = false }
-  }, [enlarged, loadPeople])
+  }, [enlarged, loadPeople, tabbed])
 
   useEffect(() => {
     if (!finding) return
@@ -10663,7 +10668,7 @@ export function FleetUnreadAgentRailView({
   const opening = useRef<{ rows: readonly UnreadRailRow[]; partners: Set<string> } | null>(null)
   const front = !!inbox
   const pending = enlarged && inbox && !inbox.ready
-  if (!enlarged || !inbox || pending) opening.current = null
+  if (!enlarged || !inbox || pending || tabbed) opening.current = null
   else opening.current ??= { rows: railRows, partners: inbox.partners }
   const firstRows = opening.current?.rows ?? railRows
   const heldRows = useMemo(() => {
@@ -10710,7 +10715,7 @@ export function FleetUnreadAgentRailView({
     setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
   }
   const pick = (row: UnreadRailRow) => select(row.exactName, unreadRailRowId(row))
-  const directoryRows = pending ? shownRows.filter(row => row.id === roomy?.agentId) : opening.current?.partners
+  const directoryRows = tabbed ? shownRows : pending ? shownRows.filter(row => row.id === roomy?.agentId) : opening.current?.partners
     ? shownRows.filter(row => row.id === roomy?.agentId || !opening.current?.partners?.has(row.id))
     : shownRows
   const find = enlarged && (
@@ -10739,15 +10744,17 @@ export function FleetUnreadAgentRailView({
     />
   )
   if (roomy) {
-    const emptyText = pending ? '' : failed ? 'Couldn’t load' : finding
+    const emptyText = pending && !tabbed ? '' : failed ? 'Couldn’t load' : finding
       ? found.text === finding ? 'No matches' : ''
-      : people.agents === null ? '' : 'No conversations yet.'
+      : people.agents === null ? '' : tabbed ? 'No frequent contacts yet.' : 'No conversations yet.'
     return <>
       <ConversationalHeader
         {...roomy}
         pickerOpen={enlarged}
         setPickerOpen={setPickerOpen}
         rows={directoryRows}
+        friends={peopleRows}
+        setFindText={setFindText}
         unreadIds={unreadIds}
         move={move}
         projectQuery={typed}

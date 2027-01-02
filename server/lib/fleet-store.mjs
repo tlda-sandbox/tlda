@@ -30,7 +30,7 @@ import { taskStateDigest } from '../../shared/task-state-digest.mjs';
 import { isAgyCloudSessionId, matchesAgyLaunchRoute } from '../../shared/cloud-session-identity.mjs';
 import { firingOfTimer, timerFiringNoticeId } from '../../shared/timer-firing.mjs';
 import { isActualFleetActivity, isUsageLimitRefusal } from '../../shared/fleet-event-activity.mjs';
-import { chatCounterpartsForCandidates, agentActivityPage } from './fleet-panel-queries.mjs';
+import { chatCounterpartsForCandidates, agentActivityPage, friendsOf, roomyInbox } from './fleet-panel-queries.mjs';
 
 import { createLiveStore } from '../../shared/live-store.ts';
 import { PSEUDO_LABELS, addressTerms, astReadsScopeIdentity, canonicalAstKey, dependencyTerms, parseFilter, evalExpr, evalExprDirectional, astReadsSubscriberLabels, labelsForAgent, walkAgentSetExpr } from '../../shared/fleet-labels.mjs';
@@ -1620,6 +1620,8 @@ export class FleetStore {
       CREATE INDEX IF NOT EXISTS idx_recipients_unread ON recipients(event_id) WHERE read = 0;
     `);
     this._indexUnreadByAgent();
+    // Start the Roomy tabs clean once per store. Nothing here marks mail read.
+    this.db.prepare("INSERT OR IGNORE INTO store_migrations(name, ran_at) VALUES ('roomy-inbox-tabs', ?)").run(new Date().toISOString());
 
     // ---- Name provenance (name-at-time) ----
     // friendly_name rotates (lineage phases, renames, aging out). To render any
@@ -7810,10 +7812,15 @@ export class FleetStore {
     return agentActivityPage(this.db, agentId, options);
   }
 
+  getRoomyInbox(reader) {
+    return roomyInbox(this.db, reader, this._hasIndex('idx_events_from_type_ts'));
+  }
+
   // Recent contacts outside the loaded chat page. Bound the index walk BEFORE
   // joining/grouping: a limit on the grouped result still scans all history and
   // blocks every other request on the store worker. Addressing remains historical.
-  getLatestContactsTo(recipientId) {
+  getLatestContactsTo(recipientId, order) {
+    if (order === 'friends') return friendsOf(this.db, recipientId, this._hasIndex('idx_events_from_type_ts'));
     return this.db.prepare(`
       WITH recent AS MATERIALIZED (
         SELECT event_id, timestamp

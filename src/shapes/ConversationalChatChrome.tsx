@@ -1,7 +1,8 @@
-import { useContext, useEffect, useLayoutEffect, useRef, type ReactNode } from 'react'
-import { FrontInboxContext, type PickerProject } from './FrontInboxContext'
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { FrontInboxContext, type InboxTab, type PickerProject } from './FrontInboxContext'
 import { useFleetProjectListing } from '../fleet-data-adapter'
-import { registerWMDropTarget } from '../wm/drop-targets'
+import { cancelWMDrop, finishWMDrop, registerWMDropTarget, updateWMDrop } from '../wm/drop-targets'
+import { dragCoordinator } from './dragCoordinator'
 import { AgentMoveHeading, AgentMoveLine, AgentMoveProjects, type AgentProjectMoveState } from './AgentProjectMove'
 import type { FocusSalience } from '../readabilityDefaults'
 import type { FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel'
@@ -30,6 +31,8 @@ export interface ConversationalDetailItem {
 export function ConversationalHeader({
   agentId,
   rows,
+  friends,
+  setFindText,
   unreadIds,
   find,
   emptyText,
@@ -50,6 +53,8 @@ export function ConversationalHeader({
   terminalOpen,
 }: RoomyPickerProps & {
   rows: readonly FleetAgentDirectoryRowModel[]
+  friends?: readonly FleetAgentDirectoryRowModel[]
+  setFindText: (text: string) => void
   unreadIds: ReadonlySet<string>
   move: AgentProjectMoveState
   projectQuery: string
@@ -69,12 +74,32 @@ export function ConversationalHeader({
   const inbox = useContext(FrontInboxContext)
   const dragged = useRef(false)
   const current = rows.find(row => row.id === agentId)
+  const [tab, setTab] = useState<InboxTab>('Chats')
+  const scroll = useRef(new Map<string, number>())
+  const section = projectQuery ? 'Find' : tab
+  const tabbed = !!inbox
+  const namesOnly = tabbed && section === 'Friends'
+  const [dropName, setDropName] = useState('')
+  const showTab = useCallback((label: InboxTab) => {
+    setFindText('')
+    setTab(label)
+  }, [setFindText])
+
+  useLayoutEffect(() => {
+    if (!tabbed) return
+    if (!pickerOpen) {
+      setTab('Chats')
+      scroll.current.clear()
+    } else if (namesRef.current) {
+      namesRef.current.scrollTop = projectQuery ? 0 : scroll.current.get(section) ?? 0
+    }
+  }, [pickerOpen, tabbed, section, projectQuery, move.choosing])
 
   // Fit the rows on opening. Filtering and incoming mail leave the three
   // actions where they were. Flex still shrinks the list for the keyboard.
   useLayoutEffect(() => {
     const names = namesRef.current
-    if (names) names.style.height = inbox && !inbox.ready ? '100%' : names.scrollHeight + 'px'
+    if (names) names.style.height = inbox ? '100%' : names.scrollHeight + 'px'
   }, [pickerOpen, move.choosing])
 
   // A name passing over the list must not open the chat filter underneath.
@@ -82,11 +107,68 @@ export function ConversationalHeader({
   useEffect(() => {
     const menu = menuRef.current
     if (!menu) return
-    return registerWMDropTarget(menu, {
-      accepts: (payload): payload is typeof payload => payload.kind === 'fleet-pill',
-      drop: () => {},
+    const nameAt = (point: { x: number; y: number }) => {
+      const hit = document.elementFromPoint(point.x, point.y)?.closest<HTMLElement>('[data-inbox-agent]')
+      return hit && menu.contains(hit) ? hit.dataset.inboxAgent || '' : ''
+    }
+    const stop = registerWMDropTarget(menu, {
+      accepts: (payload): payload is typeof payload => payload.kind === 'fleet-pill' || payload.kind === 'inbox-task',
+      preview: (payload, point) => {
+        if (payload.kind === 'inbox-task') setDropName(nameAt(point))
+      },
+      leave: () => setDropName(''),
+      drop: (payload, point) => {
+        const name = nameAt(point)
+        if (name && payload.kind === 'inbox-task') (payload.data as (name: string) => void)(name)
+      },
     })
-  }, [pickerOpen])
+    const tabs = [...menu.querySelectorAll<HTMLElement>('[data-inbox-tab]')].map(button => {
+      const label = button.dataset.inboxTab as InboxTab
+      let timer: number | undefined
+      const clear = () => { window.clearTimeout(timer); timer = undefined }
+      return registerWMDropTarget(button, {
+        accepts: (p): p is typeof p => label === 'Tasks' ? p.kind === 'fleet-pill' : p.kind === 'inbox-task',
+        preview: () => { timer ??= window.setTimeout(() => showTab(label), 350) },
+        leave: clear,
+        drop: clear,
+      })
+    })
+    return () => { for (const remove of tabs) remove(); stop() }
+  }, [pickerOpen, move.choosing, tabbed, showTab])
+
+  // Keep listening when the task row itself goes away as Friends opens.
+  // A quick vertical swipe still scrolls the list. Only a hold starts a drag.
+  const dragTask = (event: React.PointerEvent, assign: (name: string) => void) => {
+    if (event.button !== 0 || !event.isPrimary) return
+    const { clientX, clientY, pointerId, pointerType, timeStamp } = event
+    const payload = { kind: 'inbox-task', data: assign }
+    const blockPan = (e: TouchEvent) => {
+      if (e.touches.length === 1 && e.timeStamp - timeStamp >= 250 && e.cancelable) e.preventDefault()
+    }
+    const clean = () => {
+      window.removeEventListener('touchmove', blockPan, true)
+      document.removeEventListener('pointerup', clean, true)
+      document.removeEventListener('pointercancel', clean, true)
+      document.removeEventListener('pointermove', start, true)
+    }
+    const point = (e: PointerEvent) => ({ x: e.clientX, y: e.clientY })
+    const start = (e: PointerEvent) => {
+      if (e.pointerId !== pointerId || Math.hypot(e.clientX - clientX, e.clientY - clientY) < 6) return
+      if (pointerType === 'touch' && e.timeStamp - timeStamp < 250) { clean(); return }
+      document.removeEventListener('pointermove', start, true)
+      dragCoordinator.claim(
+        move => { updateWMDrop(payload, point(move)) },
+        up => { clean(); finishWMDrop(payload, point(up)) },
+        () => { clean(); cancelWMDrop() },
+        pointerId,
+      )
+      updateWMDrop(payload, point(e))
+    }
+    if (pointerType === 'touch') window.addEventListener('touchmove', blockPan, { capture: true, passive: false })
+    document.addEventListener('pointermove', start, true)
+    document.addEventListener('pointerup', clean, true)
+    document.addEventListener('pointercancel', clean, true)
+  }
 
   // The keyboard can resize and pan the visual viewport without resizing
   // the page. Limit the menu to the visible part of this particular panel.
@@ -126,21 +208,22 @@ export function ConversationalHeader({
     return () => document.removeEventListener('pointerdown', onPointerDown, true)
   }, [pickerOpen, setPickerOpen, terminalOpen, inbox?.taskOpen])
 
-  const contact = (row: FleetAgentDirectoryRowModel, preview = '', open = () => onSelectAgent(row.exactName, row.id)) => {
+  const contact = (row: FleetAgentDirectoryRowModel, preview = '') => {
     const selected = row.id === agentId
     const project = row.project || row.labels.find((s: string) => s.startsWith('project:'))?.slice(8)
     const agent = !row.human && !row.agent?.dead && row.id !== 'fleet:tlda'
-    return <div key={row.id || row.exactName} className={`conv-contact${selected ? ' is-active' : ''}`}>
+    return <div key={row.id || row.exactName} className={`conv-contact${selected || dropName === row.exactName ? ' is-active' : ''}`}
+      data-inbox-agent={tabbed && agent ? row.exactName : undefined}>
       <button type="button" role="menuitemradio" aria-checked={selected} aria-label={row.exactName}
         className="conv-popover-item conv-contact-name"
         onPointerDownCapture={() => { dragged.current = false }}
-        onClick={event => { if (!dragged.current || event.detail === 0) open() }}>
+        onClick={event => { if (!dragged.current || event.detail === 0) onSelectAgent(row.exactName, row.id) }}>
         <span className="conv-contact-copy">
           <span className="conv-popover-item-title"
             onPointerDown={event => onDragName(event, row, () => { dragged.current = true })}>{row.exactName}</span>
-          {(project || preview) && <span className="conv-contact-project">{project}{preview && <span>{project && '  '}{preview}</span>}</span>}
+          {(selected || !namesOnly) && (project || preview) && <span className="conv-contact-project">{project}{preview && <span>{project && '  '}{preview}</span>}</span>}
         </span>
-        {!selected && (inbox?.newByPartner.has(row.id) || unreadIds.has(row.id)) && <span className="conv-popover-unread-dot" aria-hidden="true" />}
+        {!selected && (inbox?.dots.has(row.id) || unreadIds.has(row.id)) && <span className="conv-popover-unread-dot" aria-hidden="true" />}
       </button>
       {agent && <button type="button" className="conv-contact-action" aria-label={`Open terminal for ${row.exactName}`}
         title="Open terminal" onClick={() => onTerminal(row)}>
@@ -189,6 +272,11 @@ export function ConversationalHeader({
             </> : <>
             {/* This corner covers the bubble. A second tap must never start a chat. */}
             {current && contact(current)}
+            {inbox && <div className="conv-inbox-tabs" role="group" aria-label="Inbox">
+              {(['Chats', 'Tasks', 'Friends'] as const).map(label =>
+                <button key={label} type="button" aria-pressed={section === label}
+                  data-inbox-tab={label} onClick={() => showTab(label)}>{label}</button>)}
+            </div>}
             <div className="conv-contact-find">
             {find}
             <button
@@ -212,10 +300,12 @@ export function ConversationalHeader({
             {newChatError && (
               <div className="conv-popover-error" role="alert">{newChatError}</div>
             )}
-            <div className="conv-agent-list" ref={namesRef}>
-              {inbox?.list({ current: agentId, query: projectQuery, renderThread: contact, pick: onSelectAgent })}
-              {rows.filter(row => row.id !== agentId).map(row => contact(row))}
-              {emptyText && (
+            <div className="conv-agent-list" ref={namesRef} data-inbox-section={inbox ? section : undefined}
+              onScroll={inbox ? event => scroll.current.set(section, event.currentTarget.scrollTop) : undefined}>
+              {inbox?.list({ current: agentId, tab, dragTask, unreadIds, query: projectQuery, renderThread: contact, pick: onSelectAgent })}
+              {(!inbox || projectQuery || namesOnly) && (namesOnly ? friends ?? [] : rows)
+                .filter(row => row.id !== agentId).map(row => contact(row))}
+              {(!inbox || projectQuery || namesOnly) && emptyText && (
                 <div className="conv-popover-empty">{emptyText}</div>
               )}
             </div>

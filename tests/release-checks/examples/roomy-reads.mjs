@@ -63,6 +63,7 @@ export default async function check({ page, browser, screen, copy, origin, peopl
       await seen(id)
     }
     await press(trigger(page))
+    await press(menu(page).getByRole('button', { name: 'Tasks', exact: true }))
     await press(menu(page).locator('.fleet-inbox-task').filter({ hasText: 'Check the orchard' }))
     const back = page.locator('.index-inbox-detail .fleet-inbox-back')
     await back.waitFor()

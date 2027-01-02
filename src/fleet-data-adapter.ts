@@ -1170,10 +1170,60 @@ export async function searchFleet(query: string, limit = 50, filters: FleetSearc
 
 const isSomebodyElse = (id: string) => !!id && id !== getHumanId() && id !== 'fleet:tlda'
 
-/** Everybody who has written to this person in the last month, newest first. */
-export async function fetchRecentCorrespondents(): Promise<any[]> {
+type RoomyHistory = {
+  reader: string
+  since: string
+  rows: { agentId: string; timestamp: string; id: number; text: string }[]
+  waiting: { from: string; id: number; timestamp: string; type: 'terminal_attention'; _reason: string; _snippet: string }[]
+}
+
+// The subscription supplies the current page and live messages. Older
+// unread conversations need their opening state and cross-device receipts.
+export function useRoomyHistory(reader: string | null) {
+  const [history, setHistory] = useState<RoomyHistory | null>(null)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    if (!reader) return
+    let active = true
+    let pending = 0
+    const load = async () => {
+      const request = ++pending
+      try {
+        await ensureInit()
+        if (!active || getHumanId() !== reader) return
+        const result = await _fleetEphemeral('agent-contacts', { order: 'unread' })
+        if (!active || pending !== request) return
+        if (!result?.since || !Array.isArray(result.rows)) throw new Error('Missing chat history')
+        setHistory({ reader, since: result.since, rows: result.rows, waiting: result.waiting })
+        setError('')
+      } catch (e) {
+        if (active && pending === request) setError(String((e as Error).message))
+      }
+    }
+    const connection = subscribe('connection', null, (ev: any) => { if (ev?.connected) void load() })
+    const receipt = subscribe('read-receipt', null, (ev: any) => {
+      if (ev?.agent !== reader) return
+      const ids = new Set((ev.event_ids || []).map(Number))
+      setHistory(before => {
+        if (before?.reader !== reader) return before
+        const rows = ev.all ? [] : before.rows.filter(row => !ids.has(row.id))
+        return before.rows.length === rows.length ? before : { ...before, rows }
+      })
+    })
+    const answered = subscribe('prompt-response', null, (id: number) => {
+      setHistory(before => before?.waiting.some(q => q.id === id)
+        ? { ...before, waiting: before.waiting.filter(q => q.id !== id) } : before)
+    })
+    void load()
+    return () => { active = false; receipt(); connection(); answered() }
+  }, [reader])
+  return { history: history?.reader === reader ? history : null, error }
+}
+
+/** Incoming contacts by default, or the reader's most frequent direct contacts. */
+export async function fetchRecentCorrespondents(order?: 'friends'): Promise<any[]> {
   await ensureInit()
-  const contacts: Array<{ agentId?: unknown }> = (await _fleetEphemeral('agent-contacts', {}))?.contacts || []
+  const contacts: Array<{ agentId?: unknown }> = (await _fleetEphemeral('agent-contacts', { order }))?.contacts || []
   const ids = contacts.map(contact => String(contact.agentId || '')).filter(isSomebodyElse)
   const pages = []
   for (let i = 0; i < ids.length; i += 100) pages.push(lookUpFleetAgents(ids.slice(i, i + 100)))
