@@ -69,6 +69,36 @@ going gate-off for the network's sake does not hand every visitor every
 student's private layer. Identified callers — enrolled students, instructors,
 configured token holders — are decided by who they are, never by this key.
 
+### A second private address
+
+For a private deployment whose database and store share one HTTPS origin,
+proxy both names to the same server, including WebSocket upgrades. Preserve
+the browser's Host and Origin and set the forwarded protocol to HTTPS. Keep
+both names behind the same network boundary. Use only origins where all
+scriptable content, including uploaded files, is trusted.
+
+Place `app-address.json` in the serving instance's private configuration
+directory and restart the server. The original address and license remain in
+the active environment. The additional file supplies the second address,
+its license and the UTC instant to return to the original address before a
+temporary key expires. Set `returnAt` to `null` with a permanent replacement.
+
+```json
+{
+  "origin": "https://reader.example.org",
+  "licenseKey": "<license for the second address>",
+  "returnAt": "2030-01-01T12:00:00Z"
+}
+```
+
+Open the new address in the same browser profile. A first visit goes through
+the original address in the same tab to copy device preferences, identity and
+unsent chat and source drafts. Each address keeps its own cookies, authentication
+tokens, pending sends and offline cache. Open pages stay in place at the cutoff.
+The next visit to the second address runs the transfer in reverse.
+Independent drafts to the same recipient appear together in the composer.
+Test both directions on the intended devices before sharing the new address.
+
 ### Invite a collaborator
 
 Choose the collaborator's level before sending the project. The same levels are
