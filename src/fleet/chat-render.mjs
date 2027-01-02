@@ -1045,11 +1045,6 @@ export function renderChatLine(m, ctx) {
   const lineClass = `chat-line${isFromUser ? ' from-user' : ''}${isAmbient ? ' ambient' : ''}${isQueued ? ' chat-queued' : ''}${bigGapClass(m, ctx)}`
   // Delegation arrows
   const arrowHtml = { down: '&#8600;', up: '&#8599;', none: '&rarr;' }[delegationDirection(m, delegationPairs(getTasks()))]
-  const planMode = sender?.metadata?.inPlanMode || sender?.metadata?.permission_mode === 'plan'
-  const planModeType = sender?.metadata?.planModeType
-  const planEmoji = planModeType === 'outline' ? '📝' : '📅'
-  const planTitle = planModeType === 'outline' ? 'outline mode' : 'plan mode'
-  const planBadge = planMode ? `<span class="plan-mode-badge plan-badge-click" data-agent-id="${esc(m.from)}" title="Click to exit ${planTitle}">${planEmoji}</span>` : ''
   const fromPrettyGlyph = leadingPrettyGlyphHtml(m.from, getAgents)
   const fromModeGlyph = interactionModeGlyphHtml(m.from, getAgents)
   const fromTitle = nowTitle(m.from, m.fromNameNow)
@@ -1058,8 +1053,8 @@ export function renderChatLine(m, ctx) {
   // keeps its separate job below (line class, and which trailing controls the
   // line carries).
   const nickHtml = showRecipients
-    ? `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}${planBadge}<span class="chat-arrow">${arrowHtml}</span>${toHtml}:</span>`
-    : `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}${planBadge}:</span>`
+    ? `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}<span class="chat-arrow">${arrowHtml}</span>${toHtml}:</span>`
+    : `<span class="chat-nick"><span class="agent-nick ${fromCls}" data-agent-id="${esc(m.from)}"${fromTitle}>${fromModeGlyph}${fromPrettyGlyph}${esc(nick)}</span>${agentLaunchWarningIcon(m.from, ctx)}:</span>`
   // Long message: block display
   const rawLineCount = (m.text || '').split('\n').length
   const isLongMsg = rawLineCount > 20

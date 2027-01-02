@@ -7351,19 +7351,6 @@ body.phone-mode .fleet-chat-shape .fleet-composer-traffic-toggle { font-size: va
   background: rgba(217, 52, 43, 0.06);
 }
 
-/* Plan mode badge on agent nick */
-.fleet-chat-shape .plan-mode-badge {
-  display: inline-block;
-  font-size: var(--fleet-font-secondary);
-  line-height: 1;
-  margin: 0 2px;
-  vertical-align: middle;
-  opacity: var(--ui-tone-active);
-}
-.fleet-chat-shape .plan-mode-badge.plan-badge-click {
-  cursor: pointer;
-}
-
 /* --- Doc Clip Shape --- */
 
 .doc-clip-shape {

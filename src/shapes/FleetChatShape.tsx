@@ -2087,9 +2087,6 @@ function agentRenderSignature(agent: any) {
     !!agent.dead,
     agent.name,
     !!agent.human,
-    agent.metadata?.inPlanMode,
-    agent.metadata?.permission_mode,
-    agent.metadata?.planModeType,
     agent.metadata?.model,
     agent.metadata?.modelOptions,
     agent.metadata?.effort,
@@ -6315,26 +6312,6 @@ function FleetChatInner({
         }
         return
       }
-      // Plan mode badge click — toggle plan mode off
-      const planBadge = (e.target as HTMLElement).closest('.plan-badge-click') as HTMLElement
-      if (planBadge) {
-        e.stopPropagation()
-        const agentId = planBadge.dataset.agentId
-        if (agentId) {
-          const agentName = agentNamesRef.current[agentId] || agentId.replace('fleet:', '')
-          fleetEphemeral('plan-mode-toggle', { agent: agentId })
-            .then((data: any) => {
-              if (data?.error) {
-                sendMessage(getHumanId(), `⚠️ plan mode toggle failed for ${agentName}: ${data?.error || 'unknown error'}`, {})
-              } else if (data?.mode) {
-                const modeLabel = data.mode === 'plan' ? 'plan mode ✓' : data.mode === 'default' ? 'plan mode off ✓' : data.mode
-                sendMessage(getHumanId(), `📋 ${agentName} → ${modeLabel}`, {})
-              }
-            })
-            .catch((err: Error) => sendMessage(getHumanId(), `⚠️ plan mode toggle failed for ${agentName}: ${err.message}`, {}))
-        }
-        return
-      }
       if (handleReviewedCardClick(e, liveEventsRef.current, FLEET_API)) return
       // Approve/deny buttons on permission prompt cards
       const lcApproveBtn = (e.target as HTMLElement).closest('.lc-approve-btn') as HTMLElement | null
@@ -6507,7 +6484,7 @@ function FleetChatInner({
     }
     // Touch/stylus: the toggles handled above are text <div>/<span> elements
     // (code-block fold, build-result header, pretty-expand, lifecycle/terminal
-    // cards, plan-mode badge, delegation-message collapse) or pictures — a tap synthesizes
+    // cards, delegation-message collapse) or pictures — a tap synthesizes
     // no `click`, so the delegated handler is dead on iPad/pen. On a deliberate
     // tap, re-dispatch a real .click() on the nearest such element: that fires
     // the inline onclick (code-block fold) AND this delegated handler, exactly
@@ -6571,7 +6548,7 @@ function FleetChatInner({
       if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return
       if (t.closest('button')) return
       const hit = t.closest(
-        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, .plan-badge-click, img:not(a img)',
+        'mark.chat-mark, .code-block-toggle, .build-result-header, .pretty-expand-btn, .lc-message, .lc-terminal-card, .bullet-card-go, img:not(a img)',
       ) as HTMLElement | null
       const expandableToolLine = !hit && !t.closest('.fold-collapse-shell, .ref-chip')
         ? t.closest('.tool-line-expandable') as HTMLElement | null
@@ -7030,22 +7007,6 @@ function FleetChatInner({
               fleetEphemeral('plan-mode-respond', { agent: agentId, response: planResponse })
                 .catch((e: Error) => console.warn('[fleet-chat] plan-mode-respond failed:', e.message))
             }
-          }
-        }
-        const ENTER_PLAN_RE = /^\/plan\b|\blet'?s plan\b|\bplan mode\b|\bplanning mode\b|\bchat in planning\b|\bstay in planning\b|\bplan first\b|\bthink before\b/i
-        if (ENTER_PLAN_RE.test(text)) {
-          for (const agentId of targets) {
-            const agentName = agentNames[agentId] || agentId
-            fleetEphemeral('plan-mode-toggle', { agent: agentId })
-              .then((data: any) => {
-                if (data?.error) {
-                  sendMessage(getHumanId(), `⚠️ plan mode failed for ${agentName}: ${data?.error || 'unknown error'}`, {})
-                } else if (data?.mode) {
-                  const modeLabel = data.mode === 'plan' ? 'plan mode ✓' : data.mode
-                  sendMessage(getHumanId(), `📋 ${agentName} → ${modeLabel}`, {})
-                }
-              })
-              .catch((err: any) => sendMessage(getHumanId(), `⚠️ plan mode failed for ${agentName}: ${err.message}`, {}))
           }
         }
         const refAttachments = buildRefAttachments(text, editor)
