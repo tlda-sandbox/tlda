@@ -117,6 +117,9 @@ export function createAgentRuntimeStatusStore({
       liveness_at: new Date(atMs).toISOString(),
       alive_since_ms: null,
       alive_since: null,
+      startup_waiting: false,
+      startup_wait_at_ms: Math.max(atMs, previous?.startup_wait_at_ms ?? 0),
+      ...(previous?.startup_waiting ? { startup_wait_cleared_at: new Date(atMs).toISOString() } : {}),
       pid: detail.pid || null,
       liveness_generation: detail.liveness_generation || null,
       liveness_daemon_key: detail.daemon_key || null,
@@ -171,6 +174,18 @@ export function createAgentRuntimeStatusStore({
     })
   }
 
+  function updateStartupWaiting(agentId, waiting, atMs = now()) {
+    const previous = evidenceFor(agentId)
+    if (atMs <= (previous?.startup_wait_at_ms ?? -Infinity)) return false
+    update(agentId, {
+      startup_waiting: waiting, startup_wait_at_ms: atMs, atMs,
+      ...(!waiting && previous?.startup_waiting ? { startup_wait_cleared_at: new Date(atMs).toISOString() } : {}),
+    }, {
+      notify: !!previous?.startup_waiting !== waiting,
+    })
+    return true
+  }
+
   function markHumanPresence(agentId, status, source, detail = {}) {
     runtimeState(RUNTIME_KIND.HUMAN, status)
     const atMs = Number.isFinite(detail.atMs) ? detail.atMs : now()
@@ -219,6 +234,7 @@ export function createAgentRuntimeStatusStore({
     markUnknown,
     markHumanPresence,
     updateActivity,
+    updateStartupWaiting,
     clear,
     reportHostedTurn,
     project,
@@ -240,6 +256,8 @@ export function projectAgentRuntimeStatus(agent, evidence = null, {
     activity_at: evidence?.activity_at || null,
     activity_generation: evidence?.activity_generation || null,
     activity_health: metadata.activityHealth || null,
+    ...(evidence?.startup_waiting && agent && !agent.dead && !agent.human ? { startup_waiting: true } : {}),
+    ...(evidence?.startup_wait_cleared_at ? { startup_wait_cleared_at: evidence.startup_wait_cleared_at } : {}),
     liveness_generation: evidence?.liveness_generation || null,
     liveness_daemon_key: evidence?.liveness_daemon_key || null,
     liveness_daemon_boot_id: evidence?.liveness_daemon_boot_id ?? null,

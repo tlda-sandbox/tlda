@@ -3720,6 +3720,16 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   text-overflow: ellipsis;
 }
 
+.fleet-agents-startup-compact {
+  display: none;
+}
+
+body.phone-mode .fleet-agents-shape .fleet-agents-startup-compact,
+.fleet-chat-shape .fleet-filter-choices .fleet-agents-startup-compact {
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
 .fleet-agents-shape .fleet-agents-col-labels {
   width: 88px;
   flex-shrink: 0;

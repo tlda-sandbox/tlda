@@ -44,6 +44,12 @@ test('the rest of the durable set is unchanged', () => {
   assert.deepEqual(daemonRoute({ type: 'rpc-reply', id: 'r1' }), { kind: 'durable', cls: 'control' })
 })
 
+test('a startup wait and its clearance travel on the same durable chat stream', () => {
+  assert.deepEqual(daemonRoute({ type: 'terminal_attention' }), { kind: 'durable', cls: 'chat' })
+  assert.deepEqual(daemonRoute({ type: 'agent-startup-problem', resolved: true }), { kind: 'durable', cls: 'chat' })
+  assert.deepEqual(daemonRoute({ type: 'agent-startup-problem', stopped: true }), { kind: 'live' })
+})
+
 test('heartbeats supersede per agent rather than accumulating', () => {
   // The newest-only key is the agent. If it were the type alone, one agent's
   // heartbeat would evict every other agent's -- 18 agents' liveness

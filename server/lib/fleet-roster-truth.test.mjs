@@ -4,6 +4,28 @@ import test from 'node:test'
 import { fleetRosterStatus, observeRosterChannelHealth, summarizeFleetRosterTruth } from './fleet-roster-truth.mjs'
 import { fleetTableLabelsForAgent, fleetTableRow, readFleetRoster } from './fleet-roster-page.mjs'
 import { createAgentRuntimeStatusStore } from './agent-runtime-status.mjs'
+import { isRuntimeWaitingAtStartup } from '../../shared/fleet-runtime-status.mjs'
+
+test('startup waiting is projected for a live process until a later ready or exit observation', () => {
+  const agent = { id: 'fleet:waiting' }
+  const runtime = createAgentRuntimeStatusStore({ now: () => 40_000 })
+  const view = () => ({ ...agent, runtime_status: runtime.project(agent) })
+  runtime.markAlive(agent.id, 'daemon', { atMs: 1_000 })
+  assert.equal(runtime.updateStartupWaiting(agent.id, true, 16_000), true)
+  runtime.markAlive(agent.id, 'daemon', { atMs: 17_000 })
+  assert.equal(isRuntimeWaitingAtStartup(view()), true)
+  assert.deepEqual(runtime.aliveAgentIds(), [agent.id])
+  assert.equal(runtime.updateStartupWaiting(agent.id, false, 15_000), false)
+  assert.equal(isRuntimeWaitingAtStartup(view()), true)
+  assert.equal(runtime.updateStartupWaiting(agent.id, false, 20_000), true)
+  assert.equal(isRuntimeWaitingAtStartup(view()), false)
+  assert.equal(view().runtime_status.evidence.startup_wait_cleared_at, new Date(20_000).toISOString())
+  assert.equal(runtime.updateStartupWaiting(agent.id, true, 16_000), false)
+  assert.equal(runtime.updateStartupWaiting(agent.id, true, 32_000), true)
+  runtime.markNotAlive(agent.id, 'daemon', { atMs: 38_000 })
+  assert.equal(isRuntimeWaitingAtStartup(view()), false)
+  assert.equal(runtime.updateStartupWaiting(agent.id, true, 32_000), false)
+})
 
 test('a 500-row roster observes only awake agents, with at most eight reads in flight', async () => {
   const rows = Array.from({ length: 500 }, (_, id) => ({ id, status: id < 32 ? 'awake' : 'hibernating' }))

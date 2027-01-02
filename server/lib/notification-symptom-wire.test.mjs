@@ -325,6 +325,43 @@ test('one failed-start notice reaches sender and on-call, with the original mail
   })
 })
 
+test('a startup question reports its screen once and clears when the composer is ready', NEED_NATS, async () => {
+  await withFleet({ onCall: true }, async (ws, _rpcs, { daemon }) => {
+    const agentId = 'fleet:recipient'
+    const readRuntime = async () => (await request(ws, 'roster', 'agents-page', { limit: 10 }))
+      .agents.find(agent => agent.id === agentId)?.runtime_status
+    const waitForRuntime = async predicate => {
+      const deadline = Date.now() + 15_000
+      let runtime
+      do {
+        runtime = await readRuntime()
+        if (predicate(runtime)) return runtime
+        await sleep(50)
+      } while (Date.now() < deadline)
+      assert.fail(`Expected runtime observation, got ${JSON.stringify(runtime)}`)
+    }
+    daemon.socket.send({ type: 'process-liveness', agent_id: agentId, alive: true })
+    await waitForRuntime(runtime => runtime?.status === 'awake')
+    const report = {
+      type: 'terminal_attention', agent_id: agentId, reason: 'waiting at its start screen',
+      snippet: 'Choose how to start Claude\n 1. Continue\n 2. Exit', ts: new Date().toISOString(),
+    }
+    daemon.socket.send(report)
+    const waiting = await waitForRuntime(runtime => runtime?.evidence?.startup_waiting)
+    assert.equal(waiting.status, 'awake', 'the terminal remains available to attach')
+
+    daemon.socket.send(report)
+    const clearedAt = new Date().toISOString()
+    daemon.socket.send({ type: 'agent-startup-problem', agent_id: agentId, resolved: true, ts: clearedAt })
+    const ready = await waitForRuntime(runtime => runtime?.evidence?.startup_wait_cleared_at === clearedAt)
+    assert.equal(ready.evidence.startup_waiting, undefined)
+    const { messages } = await request(ws, 'on-call', 'my-task', { agent: 'fleet:target' })
+    const notices = messages.filter(message => message.metadata?.type === 'agent_startup_problem')
+    assert.equal(notices.length, 1)
+    assert.match(notices[0].text, /recipient.*Choose how to start Claude.*2\. Exit/s)
+  })
+})
+
 // The control. An agent whose notifications are being read is not a symptom,
 // and reporting it would put every healthy agent in front of its daemon.
 test('CONTROL: an agent whose notifications are being read reports no symptom', NEED_NATS, async () => {

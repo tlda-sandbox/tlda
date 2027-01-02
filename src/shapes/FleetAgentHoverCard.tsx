@@ -6,7 +6,7 @@ import { effectiveAgentMetadata } from '../fleet/daemon-capabilities.mjs'
 import { getAgents, getTasks } from '../fleet/fleet-data.mjs'
 import { loadTaskReferencePreview } from '../fleet/reference-preview.mjs'
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
-import { isRuntimeHibernating, runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtime-status.mjs'
+import { isRuntimeHibernating, isRuntimeWaitingAtStartup, runtimeStatusName, sleepingStatusName, STARTUP_WAITING_REASON } from '../../shared/fleet-runtime-status.mjs'
 import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
 import { openChatRecordReference } from './fleet-chat-markdown-open'
 import { dragCoordinator } from './dragCoordinator'
@@ -430,7 +430,8 @@ export function FleetAgentHoverCard({
   const status = liveAgent
     ? liveAgent.dead
       ? 'dead'
-      : isRuntimeHibernating(liveAgent) ? sleepingStatusName(liveAgent) : runtimeStatusName(liveAgent) || (isHuman ? 'away' : 'awake')
+      : isRuntimeWaitingAtStartup(liveAgent) ? STARTUP_WAITING_REASON
+        : isRuntimeHibernating(liveAgent) ? sleepingStatusName(liveAgent) : runtimeStatusName(liveAgent) || (isHuman ? 'away' : 'awake')
     : null
 
   const machine = liveAgent ? machineOfDaemonKey(liveAgent.route_daemon_key) : ''

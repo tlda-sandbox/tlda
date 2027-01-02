@@ -11,6 +11,8 @@ export const RUNTIME_STATUS = Object.freeze({
   DEAD: 'dead',
 })
 
+export const STARTUP_WAITING_REASON = 'waiting at its start screen'
+
 const VALID_STATUS_BY_KIND = Object.freeze({
   [RUNTIME_KIND.HUMAN]: new Set([RUNTIME_STATUS.HERE, RUNTIME_STATUS.AWAY]),
   [RUNTIME_KIND.AI]: new Set([RUNTIME_STATUS.AWAKE, RUNTIME_STATUS.HIBERNATING, RUNTIME_STATUS.DEAD]),
@@ -53,6 +55,10 @@ export function isFleetRosterAgent(agent) {
 
 export function runtimeStatusName(agent) {
   return runtimeStatusForAgent(agent).status
+}
+
+export function isRuntimeWaitingAtStartup(agent) {
+  return runtimeStatusForAgent(agent).evidence?.startup_waiting === true
 }
 
 export function isRuntimeAwake(agent) {

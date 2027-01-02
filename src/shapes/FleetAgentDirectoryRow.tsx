@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import { PrettyName } from './PrettyName'
 import { useFleetAgentHoverActions } from './FleetAgentHoverCard'
 import type { useAgentDirectoryFamilies } from './FleetAgentsShape'
-import { runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtime-status.mjs'
+import { isRuntimeWaitingAtStartup, runtimeStatusName, sleepingStatusName, STARTUP_WAITING_REASON } from '../../shared/fleet-runtime-status.mjs'
 import { agentPanelSortDescription, clickColumn, fleetAgentProject, type AgentPanelSort, type AgentPanelView } from './fleet-agent-panel-order.ts'
 import {
   fleetAgentLabelColor,
@@ -393,13 +393,14 @@ export function FleetAgentDirectoryRow({
   const compactLabels = salientLabels.slice(0, 2)
   const detailLabels = compact ? salientLabels : salientLabels.slice(2)
   const firstDetailTask = compact ? 0 : 2
+  const startupWaiting = isRuntimeWaitingAtStartup(row.agent)
   return (
     <div
       className={`fleet-agents-row${isChildRow ? ' native-child' : ''}${row.dimmed ? ' dimmed' : ''}${expanded ? ' expanded' : ''}`}
       data-agent-id={row.id}
       data-agent-name={row.exactName}
       data-agent-row-state={stateLabel}
-      data-runtime-status={row.agent?.dead ? 'dead' : runtimeStatusName(row.agent)}
+      data-runtime-status={row.agent?.dead ? 'dead' : startupWaiting ? 'startup-waiting' : runtimeStatusName(row.agent)}
     >
       <div
         className="fleet-agents-row-main"
@@ -470,8 +471,8 @@ export function FleetAgentDirectoryRow({
           {row.ago}
           {row.agoStarred && <span className="fleet-agents-seen-star" aria-hidden="true">*</span>}
         </span>
-        <span className="fleet-agents-col-task" title={worker ? [worker.state, worker.job].filter(Boolean).join(': ') : taskTitle}>
-          {worker ? <>
+        <span className="fleet-agents-col-task" title={startupWaiting ? STARTUP_WAITING_REASON : worker ? [worker.state, worker.job].filter(Boolean).join(': ') : taskTitle}>
+          {startupWaiting ? <span className="fleet-agents-health">{STARTUP_WAITING_REASON}</span> : worker ? <>
             <span className="fleet-agents-health">{worker.state} </span>
             {worker.link && <a href={worker.link} target="_blank" rel="noopener noreferrer" onPointerDown={e => e.stopPropagation()}>open </a>}
             <span>{worker.job}</span>
@@ -614,6 +615,11 @@ export function FleetAgentDirectoryNameColumn({
     >
       <PrettyName prettyName={row.prettyName} slotWidth={15} />
       {row.agent?.dead && <FleetAgentMetadataChipView compact chip={{ kind: 'status', glyph: '', value: 'dead', title: 'Dead agent; retained for browsing its history and children' }} />}
+      {isRuntimeWaitingAtStartup(row.agent) && (
+        <span className="fleet-agents-startup-compact">
+          <FleetAgentMetadataChipView compact chip={{ kind: 'status', glyph: '', value: 'waiting', title: STARTUP_WAITING_REASON }} />
+        </span>
+      )}
     </span>
   )
 }

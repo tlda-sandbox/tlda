@@ -70,6 +70,9 @@ export function daemonRoute(message) {
   if (type === 'rpc-reply' && message.id) return { kind: 'durable', cls: 'control' }
   // Other correlated requests are governed by their caller's timeout.
   if (message.id) return { kind: 'live' }
+  // A startup question and its observed clearance must reach the same
+  // consumer in order, including when the server reconnects between them.
+  if (type === 'agent-startup-problem' && message.resolved === true) return { kind: 'durable', cls: 'chat' }
   if (DURABLE_TYPES.has(type)) {
     const cls = daemonMessageClass(type)
     if (!DAEMON_UP_CLASSES.includes(cls)) throw new Error(`no broker class ${cls} for ${type}`)

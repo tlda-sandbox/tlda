@@ -124,7 +124,8 @@ import { createJsonlIngestor } from '../daemon/jsonl-ingestor.mjs'
 import { actionForSymptom, notificationIsStale, performNotificationSymptomAction, suggestRestartDue } from '../daemon/notification-symptom-action.mjs'
 import { createDeferredNotificationWakes, DEFERRED_WAKE_CAUSE } from '../daemon/deferred-notification-wakes.mjs'
 import { clearChannelGap, noteChannelGapNoOp } from '../daemon/channel-unreachable.mjs'
-import { createNotificationStarts } from '../daemon/notification-starts.mjs'
+import { createNotificationStarts, redactStartupTerminal } from '../daemon/notification-starts.mjs'
+import { STARTUP_WAITING_REASON } from '../shared/fleet-runtime-status.mjs'
 import {
   createJsonlProcessBindingReconciler,
   oncePerTurn,
@@ -2248,7 +2249,14 @@ async function recoverPartialMintRuntime(facts) {
   }
 }
 
-const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-problem', agent_id: agentId, ...problem })
+const sendStartupProblem = (agentId, problem) => {
+  const ts = new Date().toISOString()
+  if (problem.stopped || problem.resolved) return sendMsg({ type: 'agent-startup-problem', agent_id: agentId, ...problem, ts })
+  return sendMsg({
+    type: 'terminal_attention', agent_id: agentId, text: STARTUP_WAITING_REASON, reason: STARTUP_WAITING_REASON,
+    snippet: redactStartupTerminal(problem.text).slice(-4000), ts,
+  })
+}
 
 daemonMintCore = createDaemonMintCore({
   store: mintStore,

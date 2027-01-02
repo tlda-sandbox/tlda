@@ -3,9 +3,13 @@ import { redactUrlCredentials } from '../shared/redact-url-credentials.mjs'
 
 const LIMIT = 3
 
-function lastLines(output) {
+export function redactStartupTerminal(output) {
   return redactUrlCredentials(stripVTControlCharacters(output || ''))
     .replace(/\b(Bearer\s+|[\w-]*(?:token|password|secret|api[_-]?key)\s*[=:]\s*)\S+/gi, '$1***')
+}
+
+function lastLines(output) {
+  return redactStartupTerminal(output)
     .split('\n').map(line => line.trimEnd())
     .filter(line => line && !/^Pane is dead\b/.test(line))
     .slice(-6).join('\n').slice(-1200)

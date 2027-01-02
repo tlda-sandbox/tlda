@@ -1118,10 +1118,22 @@ export async function dismissDevchannels(session, {
   let noDialogOkAt = now() + noDialogGraceMs
   let answered = false
   let waitingSince = null
+  let reported = false
   while (now() < deadline) {
     try {
       const pane = await read()
       if (pane == null) return false
+      const promptReady = pane.split('\n').slice(-3).some(line => line.includes('❯'))
+      if (reported) {
+        // After asking for help, only observe. A person may be using the pane.
+        const emptyComposer = pane.split('\n').slice(-3).some(line => line.trim() === '❯')
+        if (conversationShown(pane) || (emptyComposer && !dialogAwaitingKeypress(pane))) {
+          onStartupProblem?.({ resolved: true })
+          return false
+        }
+        await sleep(1000)
+        continue
+      }
       if (checkClaudeWorkspace(pane, cwd)) {
         const confirmed = await trustWorkspace()
         noDialogOkAt = now() + noDialogGraceMs
@@ -1134,8 +1146,8 @@ export async function dismissDevchannels(session, {
         if (conversationShown(pane)) return false
         waitingSince ??= now()
         if (now() - waitingSince >= UNKNOWN_QUESTION_MS) {
+          reported = true
           onStartupProblem?.({ stopped: false, text: pane.trim() })
-          return false
         }
         await sleep(500)
         continue
@@ -1165,7 +1177,6 @@ export async function dismissDevchannels(session, {
         await sleep(moved ? 500 : 4000)
         continue
       }
-      const promptReady = pane.split('\n').slice(-3).some(line => line.includes('❯'))
       if (now() > noDialogOkAt && promptReady) return answered
     } catch (error) {
       if (error.code === 'claude-workspace-mismatch') throw error

@@ -57,12 +57,15 @@ const developmentDialog = `
 `
 const composer = 'Claude ready\n❯ \n  ? for shortcuts'
 function observeStartup(screen, { launchCwd = cwd, timeoutMs = 60_000, lock = () => {} } = {}) {
-  const keys = [], problems = []
+  const keys = [], problems = [], problemTimes = []
   let now = 0, locked = false, reads = 0
   const done = dismissDevchannels('test', {
     cwd: launchCwd, paneId, paneIdentity, timeoutMs, now: () => now,
     sleep: async ms => { now += ms },
-    onStartupProblem: problem => problems.push(problem),
+    onStartupProblem: problem => {
+      problems.push(problem)
+      problemTimes.push(now)
+    },
     acquireInputLock: async session => {
       assert.equal(session, 'test')
       assert.equal(locked, false)
@@ -85,7 +88,7 @@ function observeStartup(screen, { launchCwd = cwd, timeoutMs = 60_000, lock = ()
       return { stdout: '' }
     },
   })
-  return { done, keys, problems }
+  return { done, keys, problems, problemTimes }
 }
 
 test('measured workspace question requires the exact mint cwd', () => {
@@ -350,6 +353,12 @@ test('a question the launcher does not answer is passed on once, and never answe
   const passing = observeStartup(({ now }) => now < 10_000 ? question : composer)
   assert.equal(await passing.done, false)
   assert.deepEqual(passing.problems, [], 'one that clears by itself is not reported')
+  const answeredByReader = observeStartup(({ now }) => now < 20_000 ? question : composer)
+  assert.equal(await answeredByReader.done, false)
+  assert.deepEqual(answeredByReader.keys, [])
+  assert.deepEqual(answeredByReader.problems, [{ stopped: false, text: question.trim() }, { resolved: true }])
+  assert.equal(answeredByReader.problemTimes[0], 15_000)
+  assert.ok(answeredByReader.problemTimes[1] >= 20_000 && answeredByReader.problemTimes[1] <= 21_000)
   // Captured from an agent that woke on an account at its limit.
   const limited = observeStartup(answered(currentDialog(), `
 ❯ 💻 Call login() with the tlda MCP server. Then call inbox() to check for a pending task.

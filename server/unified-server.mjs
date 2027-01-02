@@ -245,6 +245,7 @@ import { createHumanPresenceTracker } from './lib/human-presence.mjs'
 import { createIdentitySocketPresence } from './lib/identity-socket-presence.mjs'
 import { createMintProgressNotice, recordMintPressure } from './lib/mint-owner-notice.mjs'
 import { startupProblemText, whoStarted } from './lib/agent-startup-problem.mjs'
+import { STARTUP_WAITING_REASON } from '../shared/fleet-runtime-status.mjs'
 import { createViewingPresence } from './lib/viewing-presence.mjs'
 import { createPresenceContext } from './lib/presence-context.mjs'
 import { createAgentHookHandler, PRESENCE_HOOK_EVENTS, PRESENCE_FORCED_HOOK_EVENTS } from './lib/agent-hook.mjs'
@@ -10495,6 +10496,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         await fleetStore.setAgentDaemonRoute(loginAgentId, routeProof.daemon_key)
         await fleetStore.upsertAgent(agent)
       }
+      if (msg.channel !== true) runtimeStatusStore.updateStartupWaiting(loginAgentId, false)
       scheduleCourseLockSync(routeProof.daemon_key)
       noteDaemonCapabilitiesChanged({ routes: true })
       agentFleetConnections.set(loginAgentId, ws)
@@ -14343,6 +14345,9 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     // updateActivity returns the previous evidence when it rejects a delayed report.
     if (admitted !== previous) {
       broadcastEvent('agent-status', { agent: agentId, activity, tool: msg.tool || null, ts: msg.ts || new Date(activityAtMs).toISOString() })
+      if (previous?.startup_waiting && Number.isFinite(idleSinceMs) && idleSinceMs <= activityAtMs) {
+        runtimeStatusStore.updateStartupWaiting(agentId, false, idleSinceMs)
+      }
     }
     if (activity === 'thinking' || activity === 'compacting') {
       transcribeDaemonActivity(agentId, activityAtMs)
@@ -14373,6 +14378,9 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
       broadcastEvent('agent-status', { agent: agent_id, activity: currentActivity, tool, ts: msg.ts || new Date(activityAtMs).toISOString() })
     }
     if (!historical) {
+      if (runtimeStatusStore.evidenceFor(agent_id)?.startup_waiting) {
+        runtimeStatusStore.updateStartupWaiting(agent_id, false, activityAtMs)
+      }
       transcribeDaemonActivity(agent_id, activityAtMs)
       markDaemonPipeTouch()
     }
@@ -14780,9 +14788,15 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
   if (type === 'agent-startup-problem') {
     if (!fleetStore) return
     const agent = await fleetStore.getAgent(msg.agent_id)
-    if (!agent || agent.dead || agent.human || typeof msg.text !== 'string') return
+    if (!agent || agent.dead || agent.human) return
     const daemonKey = (await processRoute(agent.id))?.daemon_key || agent.metadata?.spawn_daemon_key
     if (daemonKey !== ws._daemonKey) return
+    if (msg.resolved === true) {
+      const observedAtMs = Date.parse(msg.ts)
+      if (Number.isFinite(observedAtMs)) runtimeStatusStore.updateStartupWaiting(agent.id, false, observedAtMs)
+      return
+    }
+    if (typeof msg.text !== 'string') return
     const problem = { stopped: msg.stopped === true, text: msg.text }
     const to = await whoStarted(agent, { getAgent: id => fleetStore.getAgent(id), fallback: SERVER_OWNER_ID })
     if (problem.stopped) await failServerMintShell(agent.id, 'startup-refused', { cause: msg.text })
@@ -14795,6 +14809,28 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     if (!fleetStore) return
     const { agent_id, text, reason, snippet } = msg
     if (!agent_id) return
+    if (reason === STARTUP_WAITING_REASON) {
+      const agent = await fleetStore.getAgent(agent_id)
+      if (!agent || agent.dead || agent.human || typeof snippet !== 'string' || !snippet.trim()) return
+      const daemonKey = (await processRoute(agent.id))?.daemon_key || agent.metadata?.spawn_daemon_key
+      if (daemonKey !== ws._daemonKey) return
+      const observedAtMs = Date.parse(msg.ts)
+      if (!Number.isFinite(observedAtMs) || observedAtMs <= (runtimeStatusStore.evidenceFor(agent.id)?.startup_wait_at_ms ?? -Infinity)) return
+      const label = agent.friendly_name || agent.id
+      const starter = await whoStarted(agent, { getAgent: id => fleetStore.getAgent(id), fallback: SERVER_OWNER_ID })
+      await dispatchInternalChat({
+        from: 'fleet:tlda', to: `${starter} | (${APP_LANE_ADDRESS})`,
+        _tempId: `startup-wait-${agent.id}-${observedAtMs}`,
+        message: startupProblemText(label, { stopped: false, text: snippet }, msg.ts),
+        metadata: { type: 'agent_startup_problem', agent_id: agent.id, stopped: false },
+      })
+      await fleetStore.share({
+        type: 'terminal_attention', from: agent.id, to: SERVER_OWNER_ID, text: reason, timestamp: msg.ts,
+        metadata: { agentId: agent.id, agentLabel: label, reason, snippet },
+      })
+      runtimeStatusStore.updateStartupWaiting(agent.id, true, observedAtMs)
+      return
+    }
     const dedupKey = `${agent_id}:${reason || text}`
     const now = Date.now()
     if (!globalThis._termAttentionDedup) globalThis._termAttentionDedup = new Map()
