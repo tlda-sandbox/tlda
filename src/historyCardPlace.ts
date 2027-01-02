@@ -12,6 +12,8 @@ type Size = { w: number; h: number }
 type Rect = Size & { left: number; top: number }
 
 const EDGE = 8
+/** What the clock bar takes at the bottom. */
+const BAR = 64
 const MIN_W = 180
 
 /** Above the clock on the paper's side, large enough to read across a room. */
@@ -27,17 +29,17 @@ export function cardWidth(place: CardPlace, window: Size): number {
 /** The words are a fixed share of the card's width, so they wrap the same at any size. */
 export function cardFont(width: number): number { return width / 19 }
 
-/** The card's rectangle, always wholly in the window when it fits there. */
+/** The card's rectangle, always wholly in the window and above the clock when it fits there. */
 export function cardRect(place: CardPlace, height: number, window: Size): Rect {
   const w = cardWidth(place, window)
-  const inside = (at: number, size: number, room: number) => Math.max(EDGE, Math.min(at, room - size - EDGE))
+  const inside = (at: number, size: number, end: number) => Math.max(EDGE, Math.min(at, end - size))
   const x = place.x * window.w
   const y = place.y * window.h
   return {
     w,
     h: height,
-    left: inside(place.from.x === 'left' ? x : window.w - x - w, w, window.w),
-    top: inside(place.from.y === 'top' ? y : window.h - y - height, height, window.h),
+    left: inside(place.from.x === 'left' ? x : window.w - x - w, w, window.w - EDGE),
+    top: inside(place.from.y === 'top' ? y : window.h - y - height, height, window.h - BAR),
   }
 }
 
@@ -62,7 +64,7 @@ export function resized(start: Rect, corner: CardPlace['from'], dx: number, dy: 
   const grow = Math.max((right ? dx : -dx) / start.w, (bottom ? dy : -dy) / start.h)
   // As big as the window allows from the corner that stays.
   const roomX = right ? window.w - EDGE - start.left : start.left + start.w - EDGE
-  const roomY = bottom ? window.h - EDGE - start.top : start.top + start.h - EDGE
+  const roomY = bottom ? window.h - BAR - start.top : start.top + start.h - EDGE
   const scale = Math.max(MIN_W / start.w, Math.min(1 + grow, roomX / start.w, roomY / start.h))
   const w = start.w * scale
   const h = start.h * scale
