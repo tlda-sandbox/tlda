@@ -133,6 +133,9 @@ table.nb-piece::before { content: none; }
 .nb-group > :last-child, .nb-group > p:last-child { margin-bottom: 0; }
 .nb-group { margin-bottom: 1rem; }
 .nb-answer:has(.nb-empty:not([hidden])) { cursor: text; }
+.nb-empty::before { content: 'Click to answer'; color: var(--nb-muted); opacity: .6; }
+@media (pointer: coarse) { .nb-empty::before { content: 'Tap to answer'; } }
+.nb-answer:has(img[data-nb-image*="-drawing-"]) .nb-empty::before { content: none; }
 .nb-empty { height: 4.6rem; cursor: text; border-radius: 6px; }
 .nb-empty:focus-visible { outline: 2px solid var(--nb-accent); }
 .nb-insert-here { position: relative; }

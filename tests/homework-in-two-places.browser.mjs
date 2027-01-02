@@ -851,7 +851,8 @@ test('the posted page takes answers until the class goes over to its server, and
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose photo or PDF' }).click()])
     await chooser.setFiles({ name: 'paper.png', mimeType: 'image/png', buffer: picture })
     await page.locator('#ans-exr-one img').waitFor()
-    assert.ok(await until(async () => /Saved locally/.test(await page.locator('.nb-bar > output').innerText())))
+    await sleep(700)
+    assert.ok(await until(async () => await page.locator('.nb-bar > output').innerText() === 'Saved in this browser'))
     await open('ready')
     assert.match(await page.locator('#ans-exr-one').innerText(), /Typed on the posted page/)
 
@@ -1072,7 +1073,7 @@ test('ink on typed words is handed in with the words, follows them, and fits a p
   await page.keyboard.type('Something above.\n\nSurely: ')
   await page.keyboard.press('Escape')
   assert.ok(await until(async () => /Surely: This sentence is the wrong one\.<\/text>/.test(await picture())), await picture())
-  assert.match(await one.saved(), /Something above\.\n\nSurely: This sentence is the wrong one\.\n\n!\[\]\(photos/)
+  assert.ok(await until(async () => /Something above\.\n\nSurely: This sentence is the wrong one\.\n\n!\[\]\(photos/.test(await one.saved())), await one.saved())
 
   // It is in the answer's Library by itself, as it is now, under one name.
   const kept = async () => ((await (await fetch(`${origin}/api/classroom/assignments/hw/draft/library`, { headers: { 'x-tlda-student-token': one.token } })).json()).questions['exr-one']?.photos || []).filter(item => !item.removed)
