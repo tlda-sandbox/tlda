@@ -1348,17 +1348,24 @@ test('handing in while the canvas is behind has what was erased and drawn here, 
     const { drawing } = tldaNotebook
     Object.defineProperty(drawing, 'drawn', { get: () => () => new Map([['exr-one', { error: 'made up', shapes: ['shape:a'] }]]), set() {} })
   })
-  // The rest of that stroke has come, and this page has heard of it.
+  // Leave time for the rest of that stroke, which is a change like any other.
   await sleep(2000)
-  // Where another device's stroke gets there just then, it says so, and the next press hands that in too.
+  // Where something from elsewhere gets there just then, it says so, and the next press hands that in too.
+  const before = await one.handIns()
   await page.route('**/homework.zip?own=*', async route => { await one.editor(source => source.replace('Typed first.', 'Typed first, and elsewhere.')); await route.continue() }, { times: 1 })
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   await button('.nb-hand-in')
   assert.ok(await until(async () => await receipt.innerText() === 'Not handed in. This homework changed while it was being handed in.', 20_000), await receipt.innerText())
   assert.equal(await bar.count(), 0)
-  await until(async () => /and elsewhere/.test(await on(page).locator('#ans-exr-one').innerText()))
+  assert.equal(await one.handIns(), before, 'it was handed in all the same')
+  assert.ok(await until(async () => /and elsewhere/.test(await on(page).locator('#ans-exr-one').innerText())), 'the change from elsewhere never got here')
   await button('.nb-hand-in')
   assert.ok(await until(async () => await bar.count() && /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await receipt.innerText())
+  assert.equal(await one.handIns(), before + 1)
+  await backToWork(page)
+  const [handedIn] = await Promise.all([context.waitForEvent('page'), on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt a').evaluate(link => link.click())])
+  await handedIn.waitForLoadState()
+  assert.match(await handedIn.evaluate(async () => (await fetch('hw.qmd')).text()), /Typed first, and elsewhere\./)
 })
 
 test('a Review that took longer than handing in does not take the receipt’s place, and keeps no pictures', { timeout: 90_000 }, async () => {
