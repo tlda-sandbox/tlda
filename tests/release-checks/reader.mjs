@@ -278,9 +278,18 @@ export class Reader {
     const rest = await this.record(null, () => sleep(300))
     const line = rest.at(-1)
     if (!line?.following || line.underLastLine === null) throw new Error(`The chat did not open at its newest message (${screen}, ${seat}): ${JSON.stringify(line)}`)
-    // The panel's own padding is about 5 px. A chat that opens with its last line
-    // further off than that is wrong already, and is no standard to judge by.
-    if (Math.abs(line.underLastLine) > 10) throw new Error(`The chat opened with its last line ${Math.round(line.underLastLine)} px from the bottom (${screen}, ${seat})`)
+    // In narrow Roomy chats the last line rests 40px above the composer.
+    // The arrow used to have a separate 32px strip and a 4px gap there.
+    const gap = await page.evaluate(() => {
+      const log = window.__painted.panel()
+      const chat = log.closest('.fleet-chat-shape--roomy')
+      if (!chat || !matchMedia('(max-width: 520px)').matches) return null
+      const box = log.getBoundingClientRect()
+      return 40 * box.height / log.offsetHeight - (chat.querySelector('.conv-composer-capsule').getBoundingClientRect().top - box.bottom)
+    })
+    if (gap == null ? Math.abs(line.underLastLine) > 10 : Math.abs(line.underLastLine - gap) > 2) {
+      throw new Error(`The chat opened with its last line ${Math.round(line.underLastLine)} px from the bottom, expected about ${gap ?? 4} (${screen}, ${seat})`)
+    }
     this.restingGap = line.underLastLine
   }
 

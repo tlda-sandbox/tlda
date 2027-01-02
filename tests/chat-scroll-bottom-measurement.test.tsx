@@ -35,7 +35,7 @@ const ROW_H = 100
 const INITIAL_STATUS_H = 24
 const ROWS = 30
 
-async function setupAnchoredHarness(options: { reportLastRow?: boolean, replySpace?: { key: string, height: number } } = {}) {
+async function setupAnchoredHarness(options: { reportLastRow?: boolean, replySpace?: { key: string, height: number }, style?: React.CSSProperties } = {}) {
   const { JSDOM } = await import('jsdom')
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://tlda.test/', pretendToBeVisual: true })
 
@@ -298,6 +298,37 @@ test('Roomy ignores empty reply space and reports a row when it grows below the 
     await h.fireRowResize('__status__', 100)
     assert.equal(h.getLatestAtBottom(), false)
     await h.scrollByDelta(70)
+    assert.equal(h.getLatestAtBottom(), true)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('Roomy leaves follow on a short upward drag, but shows the arrow only for clipped content', async () => {
+  const style = { paddingBottom: '40px', '--chat-end-clearance': '36px' }
+  const h = await setupAnchoredHarness({ reportLastRow: true, style })
+  try {
+    await h.scrollByDelta(-30)
+    assert.equal(h.getLatestAtBottom(), true)
+    const reading = h.getSliceTranslateY()
+    await h.fireRowResize('__status__', INITIAL_STATUS_H + 20)
+    assert.equal(h.getSliceTranslateY(), reading)
+    assert.equal(h.getLatestAtBottom(), false)
+    assert.equal(h.listRef.current!.isAtTail(), false)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+test('Roomy counts the resting gap once and only scrolls by the excess when the reply outgrows it', async () => {
+  const style = { paddingBottom: '40px', '--chat-end-clearance': '36px' }
+  const h = await setupAnchoredHarness({ reportLastRow: true, replySpace: { key: 'm29', height: 168 }, style })
+  try {
+    const question = h.getSliceTranslateY()
+    await h.fireRowResize('__status__', 127)
+    assert.equal(h.getSliceTranslateY(), question)
+    await h.fireRowResize('__status__', 144)
+    assert.equal(h.getSliceTranslateY(), question - 12)
     assert.equal(h.getLatestAtBottom(), true)
   } finally {
     await h.cleanup()
