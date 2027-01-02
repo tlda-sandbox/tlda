@@ -44,7 +44,9 @@ theorem more (n : ℕ) : n ≤ n + 1 := Nat.le_succ n
 theorem sum (x : ℕ) : x ≤ x := le_refl x
 
 -- ---- \ref{clm-water} ----
--- > With $D$ the larger of the two, $$ t \le D. $$
+-- > Water the beds. With $D$ the larger of the two amounts, $$ t \le D. $$
+-- page: With $D$ the larger of the two,
+-- page: $$ t \le D. $$
 theorem water (t : ℕ) : t ≤ t := le_refl t
 `
 const name = { 'clm-more': 'more', 'thm-sum': 'sum', 'clm-water': 'water' }
@@ -77,7 +79,7 @@ test('each statement has a section of its own, in the order of the page', async 
   assert.deepEqual(list.filter(({ anchor }) => anchor).map(({ target, page, anchor }) => [target, page, anchor]), ['clm-more', 'thm-sum', 'clm-water', 'clm-new'].map(id => ['beds', null, id]))
   for (const id of ['clm-more', 'thm-sum', 'clm-water']) { assert.match(of(id), /✓ checked/, id); assert.doesNotMatch(of(id), /⚠/, id) }
   assert.match(of('clm-more'), /<\/span>More /)
-  assert.match(of('clm-water'), /With \$D\$ the larger of the two,\n\n\$\$\nt \\le D\.\n\$\$\n/)
+  assert.match(of('clm-water'), /Water the beds\. With \$D\$ the larger of the two amounts,\n\n\$\$\nt \\le D\.\n\$\$\n/)
   assert.match(of('clm-new'), /Nobody has looked at this[\s\S]*not checked here yet/)
 })
 
@@ -85,6 +87,8 @@ test('a claim that was changed doesn’t go on looking checked', async t => {
   const { of } = await column(t, { text: page.replace('More beds never hurt', 'More beds always help') })
   assert.match(of('clm-more'), /✓ Lean checked[\s\S]*⚠/)
   assert.match(of('clm-water'), /✓ checked/)
+  const other = await column(t, { text: page.replace('larger of the two [', 'smaller of the two [') })
+  assert.match(other.of('clm-water'), /⚠[\s\S]*Lean quoted[\s\S]*larger of the two,[\s\S]*smaller of the two/)
 })
 
 test('without a record a claim says that it isn’t checked, and nothing else', async t => {

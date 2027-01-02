@@ -1285,7 +1285,7 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
   out.push('<div class="lean-item">', '')
   out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
   if (row.words) {
-    const words = row.words.replace(/^\p{Ll}/u, letter => letter.toUpperCase()).replace(/\s*\$\$\s*([\s\S]+?)\s*\$\$\s*/g, (_all, tex) => `\n\n$$\n${tex}\n$$\n\n`).trim()
+    const words = (pairs.find(block => block.print?.words)?.print.words || row.words).replace(/^\p{Ll}/u, letter => letter.toUpperCase()).replace(/\s*\$\$\s*([\s\S]+?)\s*\$\$\s*/g, (_all, tex) => `\n\n$$\n${tex}\n$$\n\n`).trim()
     out.push('<div class="lean-words">', '', words, '', '</div>', '')
   }
   // Beside a claim of a Quarto page, Lean that nobody has checked says no more than that.

@@ -375,7 +375,7 @@ export function paperLeanCorrespondence({ targets, companions, records = new Map
   // server/lib/lean-reading.mjs). A Lean check says nothing of this.
   const scopes = new Map()
   const printOf = (item, block) => {
-    if (item.anchor) return quotedWords(item, block.quotes)
+    if (item.anchor) return quotedWords(item, block)
     const read = targets.find(t => t.target === item.target)?.read
     if (!read || !item.file) return null
     if (!scopes.has(item.file)) {

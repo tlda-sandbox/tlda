@@ -75,10 +75,13 @@ export function quartoItems({ target, root, read }) {
   return { target, root, items, prefixes: new Map(), foreignProofs: [], skipped }
 }
 
-/** Whether the page still says what a Lean block quotes (`-- >`): a claim that has been changed since isn't the one that was matched.
+/** Whether the page still says what it did when its Lean was matched to it: what a block quotes (`-- >`). Where those words say more than the
+ * page, so that they can be read by themselves, the page's own are on lines of their own (`-- page:`), and the column shows the longer ones.
  * A quote can leave out words next to a displayed equation, so what is before, in and after one is looked for by itself. */
-export function quotedWords(item, quotes) {
-  const said = readWords(quotes.map(({ quote }) => quote).join('\n'))
+export function quotedWords(item, block) {
+  const own = block.text.split('\n').flatMap((line, index) => { const words = /^\s*--\s*page:\s?(.*)$/.exec(line)?.[1]; return words === undefined ? [] : [{ quote: words, line: block.startLine + index }] })
+  const read = lines => readWords(lines.map(({ quote }) => quote).join('\n'))
+  const quotes = own.length ? own : block.quotes, said = read(quotes), words = own.length ? { words: read(block.quotes) } : {}
   const parts = bare(said).split('$$').map(part => part.trim().replace(/[.,:]$/, '').trim()).filter(Boolean)
   if (!parts.length) return { status: 'commentary', reason: 'This block quotes nothing.', changes: [] }
   const page = item.around.replace(/\$\$\s*/g, '$$$$')
@@ -90,6 +93,6 @@ export function quotedWords(item, quotes) {
     at = Math.min(...places) + part.length
     return places.length > 0
   })
-  return found ? { status: 'matched', reason: null, changes: [] }
-    : { status: 'differs', reason: 'The page says something else than the Lean quotes.', changes: [{ quote: said, line: quotes[0].line, paperText: item.words, sourceLine: item.line, quoteChanges: [], paperChanges: [] }] }
+  return found ? { status: 'matched', reason: null, ...words, changes: [] }
+    : { status: 'differs', reason: 'The page says something else than the Lean quotes.', ...words, changes: [{ quote: said, line: quotes[0].line, paperText: item.words, sourceLine: item.line, quoteChanges: [], paperChanges: [] }] }
 }
