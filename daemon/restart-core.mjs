@@ -11,9 +11,11 @@ export function createRestart({ store, killSession, listSessions, wakeMint, anno
     // wakeMint, which does not ask, and a restart must not revive an agent a
     // person killed.
     const { agentId, mintId } = restartPreflight({ store, params })
+    const sessionName = params.tmux_session || params.tmuxSession
     const killed = await killSession({
       agent_id: agentId,
       mint_id: mintId,
+      ...(sessionName ? { tmux_session: sessionName } : {}),
     }).catch(e => ({ ok: false, error: e?.message || String(e) }))
     // BOTH HALVES DECIDE, and the kill is the one that was silently optional.
     // A restart exists to replace the process, so if the kill did not happen there
@@ -36,7 +38,6 @@ export function createRestart({ store, killSession, listSessions, wakeMint, anno
     // The caller supplies the session name because the daemon cannot derive it
     // here: resolveTerminalEndpoint reads it off the agent row, and a row missing
     // it is exactly the `already_unavailable` case this check exists to catch.
-    const sessionName = params.tmux_session || params.tmuxSession
     if (sessionName) {
       const listed = await listSessions().catch(() => null)
       if (listed?.sessions?.includes(sessionName)) {

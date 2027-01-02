@@ -10,6 +10,23 @@ export function assertWakeModelPermissionRequest({ facts = {}, wakeParams = {}, 
   }
 }
 
+// A wake carrying a permission override cannot change the sandbox of a process
+// that is already running; letting daemonWakeCore answer `{ ok: true,
+// alreadyAlive: true }` made `tlda agent wake <name> --permissions <profile>`
+// claim the change applied while the live process kept its old fence.
+export async function assertWakePermissionChangeAllowed({ facts = {}, wakeParams = {}, processAlive } = {}) {
+  const requested = wakeParams.permissionGrant ?? wakeParams.permission_grant
+  if (requested === undefined || wakeParams.takeover_existing) return
+  if (typeof processAlive !== 'function') return
+  if (!await processAlive(facts)) return
+  const label = facts.friendlyName || facts.fleetId || facts.mintId || 'agent'
+  const grantLabel = typeof requested === 'string' ? requested : JSON.stringify(requested)
+  throw Object.assign(
+    new Error(`wake refused for "${label}": the existing runtime is still alive; changing permissions requires restarting it. Run: tlda agent permissions ${label} ${grantLabel}`),
+    { permanent: true },
+  )
+}
+
 // The durable grant is the daemon permission ledger row. The launch recipe holds
 // what was ASKED FOR at mint and what the spawner clamp allowed at that instant,
 // and it is never rewritten — so reading it ahead of the ledger made every later
