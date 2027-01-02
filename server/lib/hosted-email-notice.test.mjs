@@ -155,7 +155,7 @@ test('the day\'s emails are shared by all the connector\'s chats, and the receip
   f.clock += 10 * MINUTE
   const results = await Promise.all(ids.map(id => f.mail(id)))
   assert.deepEqual(results.map(result => result.ok), [true, true, false])
-  assert.match(results[2].reason, /all 2 emails for today are used/)
+  assert.match(results[2].reason, new RegExp(`all 2 emails for this day are used; the next one can go at ${new Date(f.clock + 24 * HOUR).toISOString()}`))
   await f.read(f.chat.session_key) // reading does not give an email back
   await f.service.emailUnread()
   assert.equal(f.emails.length, 2)
@@ -193,4 +193,28 @@ test('the script\'s setting takes a path, never the address, and excludes the ot
   assert.doesNotThrow(() => validateHostedEventsConfig(only({ emailScriptFile: '/etc/x', emailsPerDay: 30 })))
   assert.doesNotThrow(() => validateServerConfigTopLevel({ hostedEvents: only({ emailScriptFile: '/etc/x' }) }))
   for (const bad of [{ emailScriptFile: SCRIPT }, { emailScriptFile: '/etc/x', email: OWNER }, { emailsPerDay: 5 }, { emailScriptFile: '/etc/x', emailsPerDay: 61 }]) assert.throws(() => validateHostedEventsConfig(only(bad)))
+})
+
+test('each email counts from its own time, and mail that waits for room is not forgotten', async t => {
+  const f = await setup(t, { chatLogin: { emailsPerDay: 2 } }), first = f.chat.recipient_id, second = (await f.call('login')).recipient_id
+  f.clock += 10 * MINUTE
+  await f.mail(first)
+  f.clock += 2 * HOUR; await f.service.emailUnread() // the second about the same mail
+  assert.equal(f.emails.length, 2)
+  f.clock += 21 * HOUR
+  assert.equal((await f.mail(second)).status, 'daily-limit')
+  f.clock += 50 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 2)
+  f.clock += 11 * MINUTE; await f.service.emailUnread()
+  assert.equal(f.emails.length, 3, 'the first has left the day, the second has not')
+})
+
+test('mail kept waiting for more than a day still gets its email, before anybody gets a second', async t => {
+  const f = await setup(t, { chatLogin: { emailsPerDay: 1 } }), chats = [f.chat, await f.call('login'), await f.call('login')]
+  f.clock += 10 * MINUTE
+  for (const chat of chats) await f.mail(chat.recipient_id)
+  for (let hours = 0; hours < 50; hours++) { f.clock += HOUR; await f.service.emailUnread() }
+  assert.deepEqual(f.emails.map(email => email.agent), chats.map(chat => chat.name), 'one a day, each to somebody new')
+  for (let hours = 0; hours < 24; hours++) { f.clock += HOUR; await f.service.emailUnread() }
+  assert.equal(f.emails.length, 4, 'then the first reminder')
 })

@@ -7457,28 +7457,28 @@ export class FleetStore {
   }
 
   // What an emailed web chat has unread from `since` on, and the last email sent
-  // about any of it. An email about mail that has since been read no longer counts.
+  // about any of it. Mail that an email was sent for, or that waits for one, counts
+  // however old it gets. An email about mail that has been read does not.
   emailNoticeState(agentId, since) {
     const path = `$.email_notice."${agentId}"`;
-    const rows = this.db.prepare(`SELECT e.id, json_extract(e.metadata, ?) AS notice FROM recipients r JOIN events e ON e.id = r.event_id
-      WHERE r.agent_id = ? AND r.read = 0 AND r.timestamp >= ? ORDER BY e.id DESC`).all(path, agentId, since);
-    const last = rows.map(row => row.notice && { ...JSON.parse(row.notice), event_id: row.id }).filter(Boolean)
-      .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))[0] || null;
-    return { newestUnreadId: rows[0]?.id ?? null, last };
+    const rows = this.db.prepare(`SELECT e.id, json_extract(e.metadata, @path) AS notice FROM recipients r JOIN events e ON e.id = r.event_id
+      WHERE r.agent_id = @agentId AND r.read = 0 AND (r.timestamp >= @since OR json_extract(e.metadata, @path) IS NOT NULL) ORDER BY e.id DESC`).all({ path, agentId, since })
+      .map(row => ({ event_id: row.id, sent: row.notice ? JSON.parse(row.notice).sent : null }));
+    const last = rows.filter(row => row.sent?.length).sort((a, b) => Date.parse(b.sent.at(-1)) - Date.parse(a.sent.at(-1)))[0] || null;
+    return { newestUnreadId: rows[0]?.event_id ?? null, marked: !!rows[0]?.sent, last };
   }
 
-  // Emails sent about these chats' mail since then. Only mail from the two days
-  // before can have had one.
-  emailNoticeCount(agentIds, since) {
-    const from = new Date(Date.parse(since) - 24 * 60 * 60 * 1000).toISOString();
+  // When each email since then about these chats' mail was sent.
+  emailNoticesSent(agentIds, since) {
     const rows = this.db.prepare(`SELECT r.agent_id AS id, e.metadata FROM recipients r JOIN events e ON e.id = r.event_id
-      WHERE r.agent_id IN (SELECT value FROM json_each(?)) AND r.timestamp >= ? AND json_type(e.metadata, '$.email_notice') = 'object'`).all(JSON.stringify(agentIds), from);
-    return rows.map(row => JSON.parse(row.metadata).email_notice[row.id]).filter(notice => notice?.at >= since).reduce((sum, notice) => sum + notice.tries, 0);
+      WHERE r.agent_id IN (SELECT value FROM json_each(?)) AND json_type(e.metadata, '$.email_notice') = 'object'`).all(JSON.stringify(agentIds));
+    return rows.flatMap(row => JSON.parse(row.metadata).email_notice[row.id]?.sent || []).filter(at => at > since).sort();
   }
 
-  recordEmailNotice(agentId, { event_id: eventId, at, tries, state }) {
+  // `sent` holds the time of every email about this message; none yet means it waits for one.
+  recordEmailNotice(agentId, { event_id: eventId, sent, state }) {
     return this.db.prepare(`UPDATE events SET metadata = json_patch(COALESCE(metadata, '{}'), ?) WHERE id = ?`)
-      .run(JSON.stringify({ email_notice: { [agentId]: { at, tries, state } } }), eventId).changes === 1;
+      .run(JSON.stringify({ email_notice: { [agentId]: { sent, state } } }), eventId).changes === 1;
   }
 
   getInboxDeliveryCount(agentId, options = null) {

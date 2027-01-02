@@ -135,7 +135,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'getHostedReplies',
   'getInboxDeliveryCount',
   'emailNoticeState',
-  'emailNoticeCount',
+  'emailNoticesSent',
   'recordEmailNotice',
   'getLatestChatFrom',
   'getLatestStandingSyncWarning',

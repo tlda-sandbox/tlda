@@ -20,7 +20,7 @@ const TEXT = 'You have mail in tlda.'
 export function emailDue({ newestUnreadId, last }, now) {
   if (!newestUnreadId) return false
   if (!last) return true
-  return now - Date.parse(last.at) >= EMAIL_AGAIN_MS && (last.tries === 1 || newestUnreadId > last.event_id)
+  return now - Date.parse(last.sent.at(-1)) >= EMAIL_AGAIN_MS && (last.sent.length === 1 || newestUnreadId > last.event_id)
 }
 
 const header = value => String(value).replace(/[\r\n]+/g, ' ').trim()
@@ -62,20 +62,25 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
   const sending = new Map(), seen = new Map()
   // One at a time, so that two agents cannot both take the day's last email.
   let turn = Promise.resolve()
-  async function consider(binding, route) {
+  async function consider(binding, route, { reminders = true } = {}) {
     const id = binding.recipientId
     if (now() - (seen.get(id) ?? -Infinity) < AT_WORK_MS) return { ok: true, status: 'chat-at-work' }
     const mail = await fleetStore.emailNoticeState(id, new Date(now() - RECENT_MS).toISOString())
     if (!emailDue(mail, now())) return { ok: true, status: mail.last ? 'already-emailed' : 'no-unread-mail' }
+    if (!reminders && mail.last?.sent.length === 1) return { ok: true, status: 'reminder-later' }
     // Mail the chat may not read would start a run that finds nothing.
     if (!await readableUnread(binding)) return { ok: false, reason: 'no-mail-this-chat-can-read' }
     const limit = route.emailsPerDay ?? EMAILS_PER_DAY
-    if (await fleetStore.emailNoticeCount(route.agents, new Date(now() - RECENT_MS).toISOString()) >= limit) {
-      return { ok: false, status: 'daily-limit', reason: `all ${limit} emails for today are used; the next one goes when a day has passed since an earlier one` }
+    const today = await fleetStore.emailNoticesSent(route.agents, new Date(now() - RECENT_MS).toISOString())
+    if (today.length >= limit) {
+      // Marked as waiting, so that it is not forgotten once it is a day old.
+      if (!mail.marked) await fleetStore.recordEmailNotice(id, { event_id: mail.newestUnreadId, sent: [], state: 'waiting' })
+      const room = new Date(Date.parse(today[today.length - limit]) + RECENT_MS).toISOString()
+      return { ok: false, status: 'daily-limit', reason: `all ${limit} emails for this day are used; the next one can go at ${room}` }
     }
     const agent = (await fleetStore.getAgent(id))?.friendly_name || id
-    const { last } = mail, again = last?.tries === 1
-    const notice = { event_id: again ? last.event_id : mail.newestUnreadId, at: new Date(now()).toISOString(), tries: again ? 2 : 1 }
+    const { last } = mail, again = last?.sent.length === 1, at = new Date(now()).toISOString()
+    const notice = { event_id: again ? last.event_id : mail.newestUnreadId, sent: again ? [...last.sent, at] : [at] }
     // Recorded first: a server that stops here leaves one email unsent for two
     // hours, never one sent twice.
     await fleetStore.recordEmailNotice(id, { ...notice, state: 'sending' })
@@ -90,10 +95,10 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
   return {
     atWork: id => { seen.set(id, now()) },
     // Messages that arrive together share one email.
-    notify(binding, route) {
+    notify(binding, route, options) {
       const id = binding.recipientId
       if (!sending.has(id)) {
-        turn = turn.then(() => consider(binding, route), () => consider(binding, route))
+        turn = turn.then(() => consider(binding, route, options), () => consider(binding, route, options))
         sending.set(id, turn.finally(() => sending.delete(id)))
       }
       return sending.get(id).then(result => ({ delivered: false, channel: 'email', reason: null, ...result }))

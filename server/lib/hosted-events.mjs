@@ -710,9 +710,12 @@ export function createHostedEvents(config, { fleetStore, fleetSearchStore, envir
   // Mail left unread, mail that came while a chat was at work, and mail from
   // before a restart. Asks the same question a new message does.
   async function emailUnread() {
-    for (const binding of [...bindings.values()]) {
-      const route = emailFor(binding)
-      if (route && await allowed(binding)) await emailNotice.notify(binding, route)
+    // When the day's emails run short, a first one goes before anybody's second.
+    for (const reminders of [false, true]) {
+      for (const binding of [...bindings.values()]) {
+        const route = emailFor(binding)
+        if (route && await allowed(binding)) await emailNotice.notify(binding, route, { reminders })
+      }
     }
   }
   let emailTimer = null
