@@ -458,3 +458,30 @@ test('code in a note stands where it stood, runs, says so right away, and its re
   }
   assert.equal(readNoteFile(readFileSync(join(dir, 'ran.md.html'), 'utf8')).markdown, readNoteFile(readFileSync(at, 'utf8')).markdown)
 })
+
+test('a portrait from a phone stands upright in the saved file, without where it was taken', { timeout: 60_000 }, async () => {
+  const { page } = await open(path)
+  // As an iPhone writes it: the picture lies on its side, and its Exif says which way is up, and where it was.
+  const lying = await photoOf(page, '#c00', '#00c'), body = Buffer.from('MM\0*\0\0\0\x08\0\x02\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\x01\x0f\0\x02\0\0\0\x06\0\0\0\x26\0\0\0\0Apple\0GPS 52.5 N', 'latin1')
+  const exif = Buffer.concat([Buffer.from([0xff, 0xe1, 0, body.length + 8]), Buffer.from('Exif\0\0'), body])
+  const portrait = Buffer.concat([lying.subarray(0, 2), exif, lying.subarray(2)])
+  await page.locator('#page p', { hasText: 'We counted' }).click()
+  await words(page).waitFor()
+  await page.locator('.nb-ui input[type=file][accept="image/*"]:not([capture])').first().setInputFiles({ name: 'portrait.jpg', mimeType: 'image/jpeg', buffer: portrait })
+  await page.waitForFunction(() => /photos\//.test(window.noteNotebook.currentText()))
+  const at = await saves(page, 'portrait.md.html'), data = [...readNoteFile(readFileSync(at, 'utf8')).pictures].find(([name]) => /^photos\//.test(name))[1]
+  assert.doesNotMatch(Buffer.from(data.split(',')[1], 'base64').toString('latin1'), /Apple|GPS|taken at home/)
+  const seen = async (page, src) => page.evaluate(async src => {
+    const image = Object.assign(new Image(), { src })
+    await image.decode()
+    const canvas = Object.assign(document.createElement('canvas'), { width: image.naturalWidth, height: image.naturalHeight }), pen = canvas.getContext('2d')
+    pen.drawImage(image, 0, 0)
+    const at = y => [...pen.getImageData(canvas.width / 2, y, 1, 1).data].map(value => value > 128 ? 1 : 0).slice(0, 3).join('')
+    return [image.naturalWidth, image.naturalHeight, at(20), at(canvas.height - 20)]
+  }, src)
+  // Upright: the left half is on top.
+  assert.deepEqual(await seen(page, `data:image/jpeg;base64,${portrait.toString('base64')}`), [200, 400, '100', '001'])
+  assert.deepEqual(await seen(page, data), [200, 400, '100', '001'])
+  const { page: offline } = await open(at, { online: false })
+  assert.deepEqual(await offline.locator('#page img[data-name^="photos/"]').evaluate(image => [image.naturalWidth, image.naturalHeight]), [200, 400])
+})
