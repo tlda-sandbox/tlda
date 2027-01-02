@@ -12,6 +12,7 @@ import * as playwright from 'playwright'
 import { strToU8, zipSync } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 import { classroomSite } from './helpers/classroom-site.mjs'
+import { precompressDist } from '../scripts/precompress-dist.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opens-once-')), book = path.join(dir, 'pub/static/book/homework')
@@ -46,6 +47,14 @@ const visit = async (answer, options = {}) => {
   return { pages: pages.length, errors: errors.filter(error => /AtomMap/.test(error)).length }
 }
 try {
+  // The reader's own files are megabytes, so they travel as the compressed copies the build makes.
+  await precompressDist('dist')
+  const script = fs.readdirSync('dist/assets').find(name => /^tldraw-.*\.js$/.test(name)), plain = fs.readFileSync(path.join('dist/assets', script))
+  const sent = await fetch(`${origin}/assets/${script}`, { headers: { 'accept-encoding': 'gzip' } })
+  assert.equal(sent.headers.get('content-encoding'), 'gzip', `${script} is sent uncompressed`)
+  assert.ok(Buffer.from(await sent.arrayBuffer()).equals(plain), 'it opens to the file itself')
+  console.log(`${script}: ${plain.length} bytes, sent as ${sent.headers.get('content-length')}`)
+
   for (const colorScheme of ['light', 'dark']) for (const wait of [0, 300, 1500]) {
     const seen = await visit(async route => {
       const response = await route.fetch()

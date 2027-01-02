@@ -28,6 +28,7 @@ import { createLayerTransferRouter } from './routes/layer-transfer.mjs'
 import { bookRoomOf, studentOverlayRoomOwner } from '../shared/classroom-rooms.mjs'
 import { initSyncRooms, getOrCreateRoom, getRoomRecords, getShapesAt, listActiveRooms, assertTypedRoomRecord, flushAllRooms, closeAllRooms } from './lib/sync-rooms.mjs'
 import { readBuildInfo } from './lib/build-info.mjs'
+import { precompressedAssets } from './lib/app-assets.mjs'
 import { readOriginManifestFrom, readProjectDocuments } from './lib/root-manifests.mjs'
 import { owningFormat } from '../shared/document-formats.mjs'
 import { classroomRecordingCourse } from './lib/classroom-recording-access.mjs'
@@ -223,6 +224,8 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     readerShell: () => classroomReaderShell(distDir, licenseKey),
   }))
   // The only static files of this process: what its page and the homework's canvas are made of.
+  // They go out as the gzip copies the build wrote, where there is one, as the main server's do.
+  app.use(precompressedAssets(distDir))
   app.use('/assets', express.static(join(distDir, 'assets'), { immutable: true, maxAge: '1y' }))
   app.use(createClassroomDraftGit({
     resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),
