@@ -9,9 +9,9 @@ import {
   closeProjectStore,
   createProject,
   initProjectStore,
-  outputDir,
   projectDir,
   sourceDir,
+  sourceLifecycleStore,
 } from '../server/lib/project-store.mjs'
 import { commitSnapshot, currentVersion } from '../server/lib/shadow-repo.mjs'
 import {
@@ -125,24 +125,28 @@ test('the shadow version advances only for nonvolatile edits and then records cu
   })
   createProject({ name: project, documentRoots: [{ path: 'index.md', format: 'markdown' }] })
   const src = sourceDir(project)
-  const out = outputDir(project)
+  const git = await (await sourceLifecycleStore(project)).gitRepository()
   mkdirSync(path.join(src, 'figures'), { recursive: true })
-  writeFileSync(path.join(src, 'index.md'), '# Stable\nsame\n## Plot {.volatile}\n![](figures/plot.png)\nfirst\n')
-  writeFileSync(path.join(src, 'figures/plot.png'), 'plot one')
-  writeFileSync(path.join(out, 'relevant-files.json'), JSON.stringify({
-    files: ['index.md', 'figures/plot.png'],
-  }))
+  let parent = null
+  async function snapshot(stable, caption, image) {
+    const files = [
+      { path: 'index.md', content: `# Stable\n${stable}\n## Plot {.volatile}\n![](figures/plot.png)\n${caption}\n` },
+      { path: 'figures/plot.png', content: image },
+    ]
+    const revision = await git.acceptRevision({ project, parent, files, message: caption })
+    await git.advanceHead(project, revision, parent)
+    parent = revision
+    for (const file of files) writeFileSync(path.join(src, file.path), file.content)
+    return commitSnapshot(project, revision)
+  }
 
-  const first = await commitSnapshot(project)
+  const first = await snapshot('same', 'first', 'plot one')
   assert.equal(first.status, 'committed')
 
-  writeFileSync(path.join(src, 'index.md'), '# Stable\nsame\n## Plot {.volatile}\n![](figures/plot.png)\nsecond\n')
-  writeFileSync(path.join(src, 'figures/plot.png'), 'plot two')
-  assert.deepEqual(await commitSnapshot(project), { status: 'volatile-only' })
+  assert.deepEqual(await snapshot('same', 'second', 'plot two'), { status: 'volatile-only' })
   assert.equal((await currentVersion(project)).hash, first.hash)
 
-  writeFileSync(path.join(src, 'index.md'), '# Stable\nchanged\n## Plot {.volatile}\n![](figures/plot.png)\nthird\n')
-  const mixed = await commitSnapshot(project)
+  const mixed = await snapshot('changed', 'third', 'plot two')
   assert.equal(mixed.status, 'committed')
   assert.notEqual(mixed.hash, first.hash)
 
