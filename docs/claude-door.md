@@ -65,7 +65,7 @@ nothing. Every connection needs a new touch, and is refused unless
 the owner said in the last ten minutes which app to expect: on `/expect`, with the
 passkey, or with `door connect` (for Claude) or `door gemini` (for Gemini). Each
 time accepts one connection, for that app alone, and only one that was started
-afterwards. A passkey shows that the owner was
+afterwards: each request remembers the opening it began in. A passkey shows that the owner was
 there, not that they started the connection, so without this an agent could start one
 and send the owner the link. `/expect` is a blank choice that no link can fill in, and
 it lists only the apps that are installed. To allow another app, or another return
@@ -157,7 +157,10 @@ deployment. Names and addresses are examples.
    To update an existing installation without touching `data/door.db`, saved
    passkeys, Claude's live sign-in, `etc/tunnel.json`, or the existing `door.env`,
    run `install.sh` (or `install.sh <folder>` if adding `GEMINI_NAME` and
-   `upstream_token_gemini`) and then `door start`.
+   `upstream_token_gemini`, or `MUSE_NAME` and `upstream_token_muse`) and then
+   `door start`. After an update from a version without `/expect`, run
+   `door confirm-passkey` once: open `/expect` on the device with the passkey, and
+   type what it shows.
    It creates the users, downloads Node and cloudflared checked against fixed
    sums, asks for the Cloudflare token, makes the tunnel and its DNS record,
    and starts. The token is not kept and can be deleted afterwards. The tunnel's
@@ -210,7 +213,8 @@ followed by one of these. They work over `ssh -t` as well.
 | `start` | Opens it, or restarts it to take up new settings. Sign-ins survive a restart and are ended only by `cut` or `lost-passkey`. |
 | `connect` | Accepts one new connection from Claude within ten minutes. Needed again only if Claude loses its sign-in, which happens after 30 days unused. |
 | `gemini` | Prompts for and validates Gemini's exact Google callback URL, generates (or reuses) its client secret, restarts the door, prints its DNS record, Client ID and Client Secret, and opens Gemini's ten-minute window. Safe to run again. |
-| `add-passkey` | Prints a code that saves one passkey. |
+| `add-passkey` | Prints a code that saves one passkey. The device then shows eight characters to type here, and only then is the passkey in use. One that isn't confirmed within ten minutes is forgotten. |
+| `confirm-passkey` | The same last step, later. Also needed once for a passkey saved before `/expect` existed: until then it approves connections, but cannot say which app to expect. |
 | `lost-passkey` | Forgets every passkey, cancels a code that was not used, and ends every sign-in of every app. Then `add-passkey`, and connect each app again, starting at `/expect`. |
 | `address` | Makes the tunnel and Claude's DNS record if they are missing. Asks for a Cloudflare token. |
 | `remove` | Takes all of it off this computer. See [Remove](#remove). |
