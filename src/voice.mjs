@@ -652,6 +652,7 @@ function advanceSpeechEpoch(reason) {
     _editCommittedPrefix = ''
     _nativeComposition = null
     clearDeferredTyping()
+    _speechHeardAt = null
     _soundMsSinceFinal = 0
   } else {
     _carriedSpeechEpoch = _speechEpoch
@@ -1989,12 +1990,15 @@ let _lastLoggedCause = null
 const NOT_LIVE_WORDS = new Set(['mic dead', 'buffered', 'reconnecting', 'paused', 'waiting'])
 // When the recognizer last heard speech that has not yet produced text.
 let _speechHeardAt = null
-const NO_TEXT_YET_AFTER_MS = 8000
+const NO_TEXT_YET_AFTER_MS = 10_000
 
 // Seconds since the recognizer heard speech with no text back, once past the
 // threshold; null otherwise.
 function noTextYetSeconds(now = Date.now()) {
   if (!_recording || _backend !== 'deepgram' || !_speechHeardAt || !_deepgramRelayConnected) return null
+  // A recognizer can mistake room noise for a speech start. Require
+  // the same amount of audible input that makes Send wait for words.
+  if (_soundMsSinceFinal < UNANSWERED_SPEECH_MS) return null
   const ms = now - _speechHeardAt
   return ms >= NO_TEXT_YET_AFTER_MS ? Math.round(ms / 1000) : null
 }
@@ -2334,6 +2338,8 @@ export function getVoiceStatusSnapshot() {
     paused: _micPausedForBackground,
     muted: iosMicMuted(),
     micOpening: _deepgramMicStarting,
+    inputMissing: _backend === 'deepgram' && (_zeroPcmSince !== null ||
+      !_lastMicFrameTime || Date.now() - _lastMicFrameTime > MIC_INPUT_TIMEOUT_MS),
     soundPending: _soundMsSinceFinal > 0,
     retryMic: iosMicMuted() || (_recording && _backend === 'deepgram' && _deepgramHardFailure === MIC_START_FAILED_LABEL),
     stopAfterRetry: _recording && _micRetryArmed,
@@ -5928,7 +5934,12 @@ async function openDeepgramMic(micAttempt) {
     }
     // Only audio on its way to Deepgram can have words still to come back.
     const taken = sendDeepgramAudioChunk(pcm, capturedAt)
-    if (taken && level >= UNANSWERED_SPEECH_LEVEL) _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
+    if (taken && level >= UNANSWERED_SPEECH_LEVEL) {
+      const before = _soundMsSinceFinal
+      _soundMsSinceFinal += pcm.byteLength / 32 // 16 kHz, 16-bit
+      // A false start minutes ago cannot make the first real word late.
+      if (_speechHeardAt && before < UNANSWERED_SPEECH_MS && _soundMsSinceFinal >= UNANSWERED_SPEECH_MS) _speechHeardAt = now
+    }
   }
   // Create the MediaStreamAudioSourceNode only after addModule resolves and the
   // worklet node is ready: creating it before awaiting addModule lets WebKit
@@ -6924,7 +6935,7 @@ export const __test = {
   composerTarget() { return voiceComposerTarget() },
   activateIndicator() { return activateVoiceIndicatorStatus() },
   reasonShort() { return voiceReasonShort() },
-  speechHeardAt(ms) { _speechHeardAt = ms },
+  speechHeardAt(ms, soundMs) { _speechHeardAt = ms; _soundMsSinceFinal = soundMs },
   setMicAudible(value, lastResultAgoMs = null) { _micAudible = !!value; if (lastResultAgoMs !== null) _lastResultTime = Date.now() - lastResultAgoMs },
   cause() { return voiceCause() },
   causeDetails() { return voiceCauseDetails() },

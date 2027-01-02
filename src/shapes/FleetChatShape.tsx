@@ -21,7 +21,7 @@ import {
 import { useToasts } from './shapeToasts'
 import { fleetChatProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { timeShort } from '../../shared/time-short.mjs'
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useContext, memo, useSyncExternalStore, useId } from 'react'
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useCallback, useRef, useMemo, useContext, memo, useSyncExternalStore, useId } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { probe } from '../perf-probe'
@@ -7614,7 +7614,7 @@ function FleetChatInner({
       else interrupted()
       return
     }
-    let quietSince: number | null = null
+    let missingSince: number | null = null
     const checkFailure = () => {
       if (!convDictatingRef.current || session !== dictation.current) return
       const voice = getVoiceStatusSnapshot()
@@ -7624,6 +7624,7 @@ function FleetChatInner({
         return
       }
       if (voice.paused || voice.stopAfterRetry || voice.retryMic) {
+        missingSince = null
         session.startedAt = Date.now()
         session.retried = true // The device recovery path already owns the retry.
         session.heard = false
@@ -7631,31 +7632,27 @@ function FleetChatInner({
         setConvDictFailure(voice.reason)
         return
       }
-      // iOS temporarily removes the stream while replacing a muted track.
-      // Keep the session and words. Only an actual stop or retarget ends it.
-      if (session.heard && !voice.capturing && voice.backend === 'deepgram') {
-        session.heard = false
-        session.startedAt = Date.now()
-        session.retried = false
-      }
-      // A slow permission prompt or worklet load is not silence. The warning
-      // starts at the tap, but never interrupt an input that's still opening.
+      // Quiet room samples are a working input. Only missing frames or
+      // digital zeros warrant reopening it, never a gap between words.
+      if (voice.micOpening) return
       const now = Date.now()
-      if (voice.micOpening) quietSince = null
-      else quietSince ??= now
       if (voice.soundPending && voice.capturing) session.heard = true
-      const elapsed = now - session.startedAt
-      if (session.heard) {
+      if (!voice.inputMissing) {
+        missingSince = null
+        session.retried = false
         setConvDictRetry(false)
-        // A working meter does not mean the recognizer is answering.
-        setConvDictFailure(elapsed >= 2000 ? voice.reason : null)
-      } else if (elapsed >= 2000) {
-        if (!session.retried && quietSince !== null && now - quietSince >= 2000) {
-          session.retried = true
-          retryQuietMicrophone(session.applyEdit)
-        }
-        setConvDictRetry(elapsed >= 5000)
-        setConvDictFailure(elapsed >= 5000 ? 'The microphone isn’t working. Tap to try again.' : 'Can’t hear you yet')
+        if (session.heard || now - session.startedAt >= 2000) setConvDictFailure(voice.reason)
+        return
+      }
+      missingSince ??= now
+      const elapsed = now - Math.max(missingSince, session.startedAt)
+      if (!session.retried && elapsed >= 2000) {
+        session.retried = true
+        retryQuietMicrophone(session.applyEdit)
+      }
+      if (elapsed >= 5000) {
+        setConvDictRetry(true)
+        setConvDictFailure('The microphone isn’t working. Tap to try again.')
       }
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
@@ -7671,20 +7668,27 @@ function FleetChatInner({
     }
   }, [convDictating, composerDraftKey, finishConversationalDictation, shape.id])
 
-  // Enter sends what you have said along with what is written.
+  // Tapping the mic can leave focus on its button or the page. A hardware
+  // keyboard still belongs to this recording, including on a touch screen.
+  const sendDictation = useEffectEvent(() => submitComposer())
   useEffect(() => {
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    if (!convDictating || !ta || _isTouchDevice) return
+    if (!convDictating) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.defaultPrevented) return
+      const field = inputRef.current
+      const session = dictation.current
+      if (!field || !session || !ownsVoiceAccumulator(session.applyEdit)) return
+      const target = e.target
+      if (target instanceof Element && target !== field &&
+          target.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]') &&
+          !field.closest('.conv-composer-capsule')?.querySelector('.conv-mic-btn')?.contains(target)) return
       e.preventDefault()
       e.stopPropagation()
-      finishConversationalDictation(composerVoiceTargetSnapshotRef.current?.()?.captureSubmit())
+      if (!e.repeat) sendDictation()
     }
-    ta.addEventListener('keydown', onKey, true)
-    return () => ta.removeEventListener('keydown', onKey, true)
-  }, [convDictating, finishConversationalDictation])
-
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [convDictating])
   // If user switches to Compact while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {

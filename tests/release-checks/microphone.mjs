@@ -140,7 +140,10 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   const byButton = 'the front page for three messages with Send'
   const byWord = 'the front page for three messages with the send word'
   const acrossSend = 'the front page for three messages with words during Send'
-  for (const place of [byButton, byWord, acrossSend]) places.push([place, '/?name=reader', true])
+  const byEnter = 'the front page for three messages with Enter'
+  const room = 'the front page in a quiet room'
+  for (const place of [byButton, byWord, acrossSend, byEnter, room]) places.push([place, '/?name=reader', true])
+  places.push([room, '/?name=reader', false])
   const reconnect = 'the front page after Fleet reconnects'
   if (touch) for (const roomy of [false, true]) places.push([reconnect, '/?name=reader', roomy])
   const firstRecipient = 'the front page when the first recipient arrives after a microphone failure'
@@ -155,7 +158,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     await drawChats(server, READER.id, roomy ? 'roomy' : 'compact')
     const context = await browser.newContext(checkMute ? { ...contextOptions, userAgent: IOS_USER_AGENT[screen] } : contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
-    await addMicrophone(context)
+    await addMicrophone(context, { roomLevel: place === startup ? 0 : 0.004 })
     const page = await context.newPage()
     page.setDefaultTimeout(15_000)
     // Speak the default word on the phone and a configured alternative elsewhere.
@@ -223,7 +226,59 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           return open.call(devices, options)
         }
       })
-      if (place === byButton || place === byWord || place === acrossSend) {
+      if (place === room) {
+        const errors = []
+        const chat = page.locator(panel)
+        await field.fill('')
+        await holdMicOpen()
+        await press(mic)
+        await page.waitForFunction(() => window.__micStarts === 1)
+        await chat.evaluate(root => {
+          window.__quietWarnings = new Set()
+          const collect = () => {
+            for (const line of root.querySelectorAll('.conv-mic-failure, .fleet-voice-strip')) {
+              if (line.textContent.trim()) window.__quietWarnings.add(line.textContent)
+            }
+          }
+          window.__listenForWarning = new MutationObserver(collect)
+          window.__listenForWarning.observe(root, { subtree: true, childList: true, characterData: true })
+          collect()
+          window.__allowMic()
+        })
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        // A false start from the recognizer, with only room noise in the audio.
+        speech.speechStarted()
+        await sleep(60_000)
+        const { warnings, opens } = await page.evaluate(() => {
+          window.__listenForWarning.disconnect()
+          return { warnings: [...window.__quietWarnings], opens: window.__micStarts }
+        })
+        if (opens !== 1 || warnings.length || !speech.connected() || await mic.getAttribute('aria-pressed') !== 'true') {
+          errors.push(JSON.stringify({ opens, warnings, connected: speech.connected() }))
+        }
+        if (roomy && await chat.locator('.conv-wave').evaluate(node => Number(getComputedStyle(node).opacity) !== 0)) errors.push('a waveform during quiet')
+        // Hold the answer to actual speech. The warning must come and go,
+        // and tapping the listening mic must still put every word in the field.
+        const warning = chat.locator(roomy ? '.conv-mic-failure' : '.fleet-voice-strip')
+        speech.speechStarted()
+        const release = speech.holdReplies()
+        try {
+          await speech.say(['apples', 'baskets'])
+          await sleep(2000)
+          if (await warning.isVisible()) errors.push('a warning before the recognizer had time to answer')
+          if (!await until(async () => /no text yet/i.test((await warning.allTextContents()).join(' ')), 11000)) errors.push('no warning for unanswered speech')
+        } finally { release() }
+        if (roomy) await chat.getByRole('button', { name: 'Stop recording' }).waitFor()
+        if (!await until(async () => !await warning.isVisible())) errors.push('warning stayed after words came back')
+        await sleep(2500)
+        await speech.say(['carrots', 'daisies'])
+        await press(mic)
+        if (!await until(async () => (await field.inputValue()).trim().toLowerCase() === 'apples baskets carrots daisies')) {
+          errors.push('words after the pause: ' + await field.inputValue())
+        }
+        outcome.places.push({ where: 'one quiet minute, delayed text and talking again', problems: errors, ok: !errors.length })
+      } else if (place === byButton || place === byWord || place === acrossSend || place === byEnter) {
         const start = await people.helperSays('What goes into each bed?')
         const send = page.locator(panel + ' .conv-send-btn')
         const key = await field.getAttribute('data-composer-draft-key')
@@ -252,7 +307,16 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
             // Put the repeated noun and its command inside the 1.5 s echo window.
             const timing = place === byWord && i === 1 ? { wordMs: 120, gapMs: 50 } : undefined
             await speech.say(place === byWord ? [...rest, sendWord] : rest, timing)
-            if (place !== byWord) await press(send)
+            if (place === byEnter) {
+              if (i === 0) await page.evaluate(() => document.activeElement?.blur())
+              if (i === 1) {
+                await field.focus()
+                await page.keyboard.press('Shift+Enter')
+                if (await field.inputValue() !== '\n') problems.push('Shift+Enter did not insert a newline')
+              }
+              if (i === 2) await mic.focus()
+              await page.keyboard.press('Enter')
+            } else if (place !== byWord) await press(send)
           }
           if (!await until(async () => (await people.storedFromReader(words[0])).some(row => row.id > start), 5500)) {
             problems.push(`no message for “${words.join(' ')}”`)
@@ -334,7 +398,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await field.fill('')
         await holdMicOpen()
         await press(mic)
-        await chat.getByText('Can’t hear you yet', { exact: true }).waitFor()
+        await page.waitForFunction(() => window.__micStarts === 1)
+        await sleep(2300)
+        if (await chat.locator('.conv-mic-failure').isVisible()) errors.push('warning while waiting for permission')
         await press(mic)
         await page.evaluate(() => {
           // Deliver the first timer late, before WebKit can post any audio.
@@ -371,16 +437,15 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await press(mic)
         await sleep(350)
         if (await mic.getAttribute('aria-label') !== 'Listening' || await mic.getAttribute('aria-pressed') !== 'true'
-            || await warning.isVisible() || !await chat.locator('.conv-wave').isVisible()) {
+            || await warning.isVisible() || await chat.locator('.conv-wave').evaluate(node => Number(getComputedStyle(node).opacity) !== 0)) {
           errors.push('a second tap while the microphone opened did not leave it lit, quiet and listening')
         }
         await page.evaluate(() => window.__allowMic())
         await press(chat.locator('.conv-send-btn'))
         if (!await until(async () => (await warning.allTextContents()).includes('Nothing heard yet'), 900)) errors.push('empty Send was silent')
-        if (!await until(async () => (await warning.allTextContents()).includes('Can’t hear you yet'), 3000)) errors.push('no warning at two seconds')
-        if (!await until(() => page.evaluate(() => window.__micStarts === 2), 2000)) errors.push('no automatic retry after two seconds of silence')
-        const still = await chat.locator('.conv-wave span').evaluateAll(bars => bars.length && bars.every(b => new DOMMatrix(getComputedStyle(b).transform).d < 0.13))
-        if (!still) errors.push('no still dots during silence')
+        if (!await until(() => page.evaluate(() => window.__micStarts === 2), 3800)) errors.push('no automatic retry after two seconds of zero samples')
+        if ((await warning.allTextContents()).includes('Can’t hear you yet')) errors.push('warning during the automatic retry')
+        if (await chat.locator('.conv-wave').evaluate(node => Number(getComputedStyle(node).opacity) !== 0)) errors.push('waveform for zero samples')
         if (!await until(async () => (await warning.allTextContents()).includes('The microphone isn’t working. Tap to try again.'), 4500)) {
           errors.push('no way to try again')
         } else {
@@ -558,7 +623,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           if (!await until(async () => await field.inputValue() === wanted, 5000)) lost.push(`stopping left “${await field.inputValue()}”, not “${wanted}”`)
           await page.keyboard.press(engine === 'webkit' ? 'Meta+z' : 'Control+z')
           if (!await until(async () => await field.inputValue() === 'North  south', 2000)) { await page.keyboard.press('Control+z'); if (!await until(async () => await field.inputValue() === 'North  south', 2000)) lost.push(`one Undo left “${await field.inputValue()}”`) }
-          const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ...touch ? [] : [['Enter', () => page.keyboard.press('Enter')]]]
+          const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ['Enter', () => page.keyboard.press('Enter')]]
           for (const [i, [way, send]] of ways.entries()) {
             await field.fill(''); await sleep(400)
             if (await mic.getAttribute('aria-pressed') !== 'true') await press(mic)
