@@ -10,7 +10,7 @@ import { SYSTEM_MARKER } from '../../shared/terminal-system-markers.mjs'
 import { museSessionIdFromPath, museTranscriptPathForSession, resolveTranscript } from '../../agent-runtime/resolve-transcript.mjs'
 import { soleOwnedRuntime } from '../process-tree.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
-import { agentModeHookCommand, laneHookBridgeCommand, resolveLaneArtifacts } from './lane-hooks.mjs'
+import { agentModeHookCommand, laneHasPostToolHooks, laneHookBridgeCommand, resolveLaneArtifacts } from './lane-hooks.mjs'
 import { stableRuntimePath } from '../stable-runtime-path.mjs'
 import { loadModelGuidance } from '../model-guidance.mjs'
 
@@ -317,7 +317,7 @@ function prepareFleetLaunch({ cwd, fleetId, localAgentId, tmuxSession, name, mod
       hooks: [{ type: 'command', command: withHookEnv(laneHookBridgeCommand({ event: 'PreToolUse', harness: 'muse', agentConfigDir: effectiveAgentConfigDir })), timeout: 15 }],
     }] : []),
   ]
-  const postToolHooks = effectiveAgentConfigDir ? [{
+  const postToolHooks = effectiveAgentConfigDir && laneHasPostToolHooks(effectiveAgentConfigDir) ? [{
     matcher: '',
     hooks: [{ type: 'command', command: withHookEnv(laneHookBridgeCommand({ event: 'PostToolUse', harness: 'muse', agentConfigDir: effectiveAgentConfigDir })), timeout: 15 }],
   }] : []
