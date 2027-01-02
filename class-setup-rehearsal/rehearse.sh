@@ -17,6 +17,12 @@ id $CLASS_USER >/dev/null 2>&1 && no "--check made an account" || ok "--check ch
 setup && ok "first run" || { no "first run"; logs; exit 1; }
 wait_up && ok "server answers" || { no "server does not answer"; logs; }
 grep -q ' ok: ' $STATUS/update.txt && ok "the signed release was installed" || { no "signed release"; cat $STATUS/update.txt; }
+n=0; until grep -q ' ok: ' $STATUS/pages.txt 2>/dev/null || [ $n -ge 120 ]; do sleep 5; n=$((n+1)); done
+grep -q ' ok: ' $STATUS/pages.txt && wait_up && sudo test -f $CLASS_ROOT/pages/current/manifest.json && ok "the course pages were fetched" || { no "course pages"; logs; }
+sudo ps -U $CLASS_USER -wwE -o command= | grep -q 'TLDA_CLASSROOM_PUBLICATION_MANIFEST=' && ok "the server was told where the pages are" || no "the server was not told where the pages are"
+sudo cp $LIB/class.conf /tmp/lib.conf.keep; sudo sed -i '' 's|^PAGES_REPO=.*|PAGES_REPO=qtm285/no-such-site|' $LIB/class.conf
+(cd / && sudo -u $CLASS_USER sh $LIB/pages.sh); grep -q 'old pages kept' $STATUS/pages.txt && sudo test -f $CLASS_ROOT/pages/current/manifest.json && ok "a failed fetch keeps the old pages" || { no "a failed fetch"; cat $STATUS/pages.txt; }
+sudo cp /tmp/lib.conf.keep $LIB/class.conf
 cp $DROP/release.tar.gz /tmp/rel.keep; cp $DROP/release.sha256 /tmp/sha.keep
 printf x >> $DROP/release.tar.gz; shasum -a 256 $DROP/release.tar.gz | awk '{print $1}' > $DROP/release.sha256
 (cd / && sudo -u $CLASS_USER sh $LIB/update.sh); grep -q 'REFUSED: the signature' $STATUS/update.txt && health && ok "a changed release is refused" || { no "a changed release was not refused"; cat $STATUS/update.txt; }

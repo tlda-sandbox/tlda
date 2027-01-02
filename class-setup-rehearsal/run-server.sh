@@ -16,5 +16,6 @@ export TLDA_CLASSROOM_ROOMS_DIR="$term/rooms"
 export TLDA_CLASSROOM_CLIENT_LOG="$term/logs/client.log"
 export TLDA_CLASSROOM_READER_URLS="$READER_URLS"
 export TLDA_CLASSROOM_PASSKEY_DEPLOYMENT="$DEPLOYMENT"
+[ -f "$CLASS_ROOT/pages/current/manifest.json" ] && export TLDA_CLASSROOM_PUBLICATION_MANIFEST="$CLASS_ROOT/pages/current/manifest.json"
 [ -f "$term/classroom.db" ] && touch "$term/started"
 exec "$NODE" --import tsx classroom-server.mjs --i-am-tlda-cli >>"$term/logs/server.log" 2>&1

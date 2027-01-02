@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd); ts=$1
 out=/Users/Shared/class-setup
 NODE_VERSION=v24.24.0
 mkdir -p "$out/bin"
-for f in setup.sh class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh tailscaled.sh release.pub; do cp "$here/$f" "$out/$f"; done
+for f in setup.sh class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh pages.sh tailscaled.sh release.pub; do cp "$here/$f" "$out/$f"; done
 # The two Tailscale programs are our own build of tailscale.com@v1.98.5 (Go 1.26.3, CGO_ENABLED=0, darwin/arm64).
 # Only those exact files are accepted on an Apple-silicon Mac.
 if [ "$(uname -m)" = arm64 ]; then
@@ -22,7 +22,7 @@ curl -fsSLo "$out/node.tar.gz" "https://nodejs.org/dist/$NODE_VERSION/$n"
 want=$(curl -fsS "https://nodejs.org/dist/$NODE_VERSION/SHASUMS256.txt" | awk -v n="$n" '$2==n{print $1}')
 [ -n "$want" ] && [ "$(shasum -a 256 "$out/node.tar.gz" | awk '{print $1}')" = "$want" ] || { echo "Node download does not match its checksum" >&2; rm -f "$out/node.tar.gz"; exit 1; }
 cd "$out"
-shasum -a 256 class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh tailscaled.sh release.pub bin/tailscaled bin/tailscale node.tar.gz > SHA256SUMS
+shasum -a 256 class.conf unlock.sh run-server.sh backup.sh restore-check.sh update.sh pages.sh tailscaled.sh release.pub bin/tailscaled bin/tailscale node.tar.gz > SHA256SUMS
 sums=$(shasum -a 256 SHA256SUMS | awk '{print $1}')
 sed "s/^SUMS=__SUMS__\$/SUMS=$sums/" "$here/setup.sh" > setup.sh
 echo "staged in $out"
