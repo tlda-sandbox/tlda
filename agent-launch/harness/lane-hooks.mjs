@@ -60,6 +60,55 @@ export function laneHookBridgeCommand({
   return parts.join(' ')
 }
 
+// What Codex calls the tools that the checks name as Claude does
+// (normalizeBridgeInput in bin/lane-hook-bridge.mjs). Any other Claude name is
+// one Codex's own hooks may never match.
+const CODEX_TOOL_NAMES = {
+  Bash: ['bash', 'run_command', 'exec_command', 'shell', 'local_shell', 'exec'],
+  Edit: ['apply_patch'],
+  Write: ['apply_patch'],
+}
+
+// The checks one hook entry runs, each with the tools it is for, or null when
+// that cannot be told. The guidance generator emits one policy-hook command
+// that holds several checks as JSON.
+function checksOf({ matcher, command, timeout }) {
+  const names = text => /^[\w|]+$/.test(text) ? text.split('|').filter(Boolean) : null
+  const outer = names(matcher)
+  if (!outer) return null
+  const policy = command.match(/^(\S+ \S*policy-hook\.mjs \w+) '(\[[^']*\])'$/)
+  if (!policy) return [{ key: JSON.stringify([command, timeout]), tools: outer }]
+  try {
+    return JSON.parse(policy[2]).map(check => {
+      const inner = check.matcher === undefined ? outer : names(check.matcher)
+      if (!inner) throw new Error('matcher is not a list of names')
+      return { key: JSON.stringify([policy[1], timeout, check.id, check.run]), tools: inner.filter(tool => outer.includes(tool)) }
+    })
+  } catch { return null }
+}
+
+/**
+ * Whether Codex needs the bridge before a tool: only when the lane has a check
+ * that Codex's own hooks do not run for the same tools. The bridge would run
+ * the others a second time, each time starting Node again.
+ */
+export function codexNeedsPreToolBridge(agentConfigDir) {
+  const lane = resolveLaneArtifacts(agentConfigDir)
+  const own = new Map()
+  for (const entry of lane.codexNativeHooks.PreToolUse) {
+    for (const { key, tools } of checksOf(entry) || []) own.set(key, new Set([...(own.get(key) || []), ...tools]))
+  }
+  return lane.hooks.PreToolUse.some(entry => {
+    const checks = checksOf(entry)
+    return !checks || checks.some(({ key, tools }) => tools.some(tool => {
+      const run = own.get(key)
+      if (!run?.has(tool)) return true
+      if (tool.startsWith('mcp__') || Object.values(CODEX_TOOL_NAMES).some(list => list.includes(tool))) return false
+      return !CODEX_TOOL_NAMES[tool]?.every(name => run.has(name))
+    }))
+  })
+}
+
 /**
  * Whether a lane has any check to run after a tool. The bridge is a Node
  * program per tool call, so a lane without one is not given it. The checks
