@@ -943,6 +943,7 @@ export function agyConversationIdForCwd(
       home,
       agent: targetAgent,
       transcriptPathAllowed: allowPath,
+      looked: options.looked,
     })
     if (owner.status === 'mismatch') return null
     if ((options.requireVerifiedOwner || normalizeExpectedAgentName(targetAgent)) && owner.status !== 'verified') {
@@ -985,6 +986,7 @@ export function agyConversationIdForAgent(
           home,
           agent,
           transcriptPathAllowed: allowPath,
+          looked: options.looked,
         })
     if (sidClaimedByOther || owner.status === 'mismatch') {
       if (pidConvId && pidConvId !== sid && !options.claimedByOthers?.has?.(pidConvId)) {
@@ -992,6 +994,7 @@ export function agyConversationIdForAgent(
           home,
           agent,
           transcriptPathAllowed: allowPath,
+          looked: options.looked,
         })
         if (pidOwner.status !== 'mismatch') return pidConvId
       }
@@ -1006,6 +1009,7 @@ export function agyConversationIdForAgent(
       home,
       agent,
       transcriptPathAllowed: allowPath,
+      looked: options.looked,
     })
     if (owner.status === 'mismatch') return null
     return pidConvId
@@ -1077,10 +1081,15 @@ export function agyNativeSubagentCwd(agentId, agents, nativeChildren, { home, tr
   return null
 }
 
-function agyDbFileSignature(dbPath) {
-  const st = fs.statSync(dbPath, { throwIfNoEntry: false })
+// Off the main thread: every conversation is looked at every few seconds, and
+// on a busy disk each look took long enough to hold up everything else here.
+async function agyDbFileSignature(dbPath) {
+  const look = file => fs.promises.stat(file).catch(error => {
+    if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return null
+    throw error
+  })
+  const [st, wst] = await Promise.all([look(dbPath), look(`${dbPath}-wal`)])
   if (!st) return null
-  const wst = fs.statSync(`${dbPath}-wal`, { throwIfNoEntry: false })
   const walMtime = wst ? wst.mtimeMs : 0
   const walSize = wst ? wst.size : 0
   return `${st.ino}:${st.mtimeMs}:${st.size}:${walMtime}:${walSize}`
@@ -1199,6 +1208,7 @@ export async function agyActivityTick(agents, deps) {
   }
   const cwdCounts = new Map()
   const claimOwnersByConv = new Map()
+  const looked = new Map()
   const addClaimOwner = (convId, agentId) => {
     if (!convId || !agentId) return
     let owners = claimOwnersByConv.get(convId)
@@ -1225,6 +1235,7 @@ export async function agyActivityTick(agents, deps) {
         home,
         agent,
         transcriptPathAllowed: allowPath,
+        looked,
       })
       if (owner.status !== 'mismatch') addClaimOwner(sid, agent.id)
     }
@@ -1248,6 +1259,7 @@ export async function agyActivityTick(agents, deps) {
       pidConversationsByAgentId,
       pidConversationsByTmuxSession,
       requireVerifiedOwner,
+      looked,
     })
     if (convId) addClaimOwner(convId, agent.id)
     resolvedByAgentId.set(agent.id, convId)
@@ -1278,7 +1290,8 @@ export async function agyActivityTick(agents, deps) {
     bindings.set(agent.id, binding)
     const dbPath = path.join(agyConversationsDir(home), `${convId}.db`)
     if (!allowPath(dbPath)) continue
-    const fileSig = agyDbFileSignature(dbPath)
+    const fileSig = await agyDbFileSignature(dbPath)
+    checkCurrent()
     if (!fileSig) continue
     if (lastSeen.has(agent.id) && sigMap?.get(agent.id) === fileSig) continue
     let db = null
