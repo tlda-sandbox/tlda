@@ -54,7 +54,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, stopPendingVoiceInput, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
@@ -7404,7 +7404,7 @@ function FleetChatInner({
       ta.focus()
       setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
     }
-    toggleRecording()
+    toggleRecording(ta)
   }
 
   // --- Conversational dictation: the words stay hidden until you stop ---
@@ -7425,7 +7425,7 @@ function FleetChatInner({
     : convDictating ? 'Listening' : convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convDictStoppingRef = useRef<{ key: string, send?: () => void } | null>(null)
+  const convDictStoppingRef = useRef<{ key: string, send?: () => void, keepRecording: boolean } | null>(null)
   const [finishingVoice, setFinishingVoice] = useState<{ key: string, sending: boolean } | null>(null)
   const waitingForWords = finishingVoice?.key === composerDraftKey
   const sendingVoice = waitingForWords && finishingVoice.sending
@@ -7435,7 +7435,7 @@ function FleetChatInner({
       finish()
     }
     const onPending = () => setFinishingVoice({ key: composerDraftKey, sending })
-    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending })) finish()
+    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending, stopInput: !sending })) finish()
   }, [composerDraftKey])
   const convDictBufferRef = useRef('')
   const dictation = useRef<{
@@ -7452,7 +7452,7 @@ function FleetChatInner({
     const session = dictation.current
     if (!convDictatingRef.current || !session) return
     convDictatingRef.current = false
-    const stopping = { key: session.key, send: then }
+    const stopping = { key: session.key, send: then, keepRecording: !!then }
     convDictStoppingRef.current = stopping
     // Send waits for the same final as Stop, but keeps this input open.
     if (!then) setConvDictating(false)
@@ -7464,7 +7464,7 @@ function FleetChatInner({
       if (dictation.current === session) {
         const ta = inputRef.current as HTMLTextAreaElement | null
         const words = convDictBufferRef.current
-        if (then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
+        if (stopping.keepRecording && then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
           convDictatingRef.current = true
           session.send(words, then)
           return
@@ -8992,6 +8992,13 @@ function FleetChatInner({
   const pressRoomyMic = () => {
     setConvAddMenuOpen(false)
     if (convDictating) {
+      const stopping = convDictStoppingRef.current
+      if (stopping?.key === composerDraftKey && stopping.keepRecording) {
+        stopping.keepRecording = false
+        setConvDictating(false)
+        stopPendingVoiceInput(stopping.key)
+        return
+      }
       const { retryMic, paused, stopAfterRetry, micOpening } = getVoiceStatusSnapshot()
       const session = dictation.current
       if (retryMic || paused || stopAfterRetry) toggleRecording()

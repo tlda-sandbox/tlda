@@ -141,6 +141,11 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   const byWord = 'the front page for three messages with the send word'
   const acrossSend = 'the front page for three messages with words during Send'
   const byEnter = 'the front page for three messages with Enter'
+  const lateStop = 'the front page when the last words arrive after Stop'
+  for (const roomy of [false, true]) places.push([lateStop, '/?name=reader', roomy])
+  const sendStop = 'the front page with Send then Stop'
+  const stopSend = 'the front page with Stop then Send'
+  for (const place of [sendStop, stopSend]) places.push([place, '/?name=reader', true])
   const room = 'the front page in a quiet room'
   for (const place of [byButton, byWord, acrossSend, byEnter, room]) places.push([place, '/?name=reader', true])
   places.push([room, '/?name=reader', false])
@@ -148,6 +153,8 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   if (touch) for (const roomy of [false, true]) places.push([reconnect, '/?name=reader', roomy])
   const firstRecipient = 'the front page when the first recipient arrives after a microphone failure'
   if (touch) places.push([firstRecipient, '/?name=reader', true])
+  const switchAfterStop = 'the front page when switching after Stop'
+  if (touch) places.push([switchAfterStop, '/?name=reader', false])
   const switchChat = 'the front page while switching chats'
   if (touch) for (const roomy of [false, true]) places.push([switchChat, '/?name=reader', roomy])
   for (const [place, address, roomy, checkMute] of places) {
@@ -155,6 +162,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     const name = checkMute ? `an iOS mute in a paper, ${look}` : `the microphone in ${place}, ${look}`
     if (!name.includes(only)) continue
     const outcome = { name, places: [] }
+    const both = place === sendStop || place === stopSend
+    const switching = place === switchChat || place === switchAfterStop
+    const slowReply = place === acrossSend || both || switching
     await drawChats(server, READER.id, roomy ? 'roomy' : 'compact')
     const context = await browser.newContext(checkMute ? { ...contextOptions, userAgent: IOS_USER_AGENT[screen] } : contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
@@ -183,14 +193,14 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       const releaseRecipient = place === firstRecipient
         ? await prepareFirstRecipient({ browser, contextOptions, url: origin + address, page, people })
         : null
-      if (place === switchChat) {
-        // Give even a busy WebKit time to switch before the send backstop.
-        await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
+      // Give even a busy WebKit time for both taps or the switch before the backstop.
+      if (slowReply) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
+      if (switching) {
+        if (place === switchAfterStop) await people.readerSays('Ready to plant')
         await people.otherWorks({ said: 'How are the bees?', wrote: 'Counting the hives', ran: 'ls hives' })
         await people.helperSays('Ready for a slow reply')
       }
       if (place === byWord && sendWord !== 'send') await saveSettings(server, READER.id, { 'voice-submit-words': 'yarrows' })
-      if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
       await page.goto(`${origin}${address}`)
       await page.waitForFunction(() => document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
       if (place !== firstRecipient) await sleep(4000)
@@ -226,7 +236,57 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           return open.call(devices, options)
         }
       })
-      if (place === room) {
+      if (place === lateStop || both) {
+        const problems = []
+        const start = both ? await people.helperSays('What goes into each bed?') : null
+        const send = page.locator(panel + ' .conv-send-btn')
+        await field.fill('')
+        await press(mic)
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        // A slow tap can give the reply time to arrive. Hold it until after
+        // the tap and verify that the service heard the whole phrase first.
+        const release = speech.holdReplies()
+        const expected = 'carrots daisies'
+        try {
+          await speech.say(expected.split(' '))
+          if (!await until(() => speech.lastResult() === expected, 3000)) {
+            throw new Error('the service heard “' + speech.lastResult() + '” before Stop')
+          }
+          if (place === sendStop) await press(send)
+          await press(mic)
+          if (place === stopSend) await press(send)
+          if (both && await send.getAttribute('aria-busy') !== 'true') throw new Error('missed the pending send')
+          const ended = await until(() => page.evaluate(() => window.__checksMicTrack?.readyState === 'ended'), 300)
+          if (!ended) problems.push('the microphone track stayed live while waiting for the reply')
+          await speech.say(['grapes'])
+          await sleep(450)
+          const extra = speech.bytesAfterFinalize()
+          if (extra == null) problems.push('the service never received Finalize')
+          // When Send came first, audio before Stop is still legitimate.
+          else if (place !== sendStop && extra) problems.push('the service received ' + extra + ' audio bytes after Finalize')
+          if (speech.lastResult() !== expected) problems.push('after Stop the service heard “' + speech.lastResult() + '”')
+        } finally { release() }
+        if (!await until(async () => !speech.connected() && await mic.getAttribute('aria-pressed') === 'false', 3500)) {
+          problems.push('the microphone did not stop')
+        }
+        if (both) {
+          if (!await until(async () => (await people.storedFromReader('carrots')).some(row => row.id > start), 5500)) {
+            problems.push('the message never arrived')
+          }
+          const end = await people.helperSays('All beds checked')
+          const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
+          const sent = events.filter(e => e.id > start && e.id < end)
+          if (!events.some(e => e.id === end) || sent.length !== 1 || sent[0].from !== READER.id ||
+              sent[0].recipients?.length !== 1 || sent[0].recipients[0] !== HELPER.id || sent[0].text.toLowerCase() !== expected) {
+            problems.push('expected one message to ' + HELPER.name + ', got ' + JSON.stringify(sent.map(e => [e.from, e.recipients, e.text])))
+          }
+          if (await field.inputValue()) problems.push('the sent draft stayed in the field')
+        } else if ((await field.inputValue()).trim().toLowerCase() !== expected) {
+          problems.push('after Stop the field held “' + await field.inputValue() + '”')
+        }
+        outcome.places.push({ where: 'a late transcript', problems, ok: !problems.length })
+      } else if (place === room) {
         const errors = []
         const chat = page.locator(panel)
         await field.fill('')
@@ -528,6 +588,43 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         const restored = await field.inputValue()
         if (restored !== merged) throw new Error(`the first draft came back as “${restored}”`)
         outcome.places.push({ where: 'switching after the first draft loads', problems: [], ok: true })
+      } else if (place === switchAfterStop) {
+        const problems = []
+        const first = await field.getAttribute('data-composer-draft-key')
+        const choose = async who => {
+          await page.locator('.fleet-filter-btn:visible').first().dispatchEvent('pointerup')
+          const row = page.locator('.fleet-filter-choices .fleet-agents-row:visible', { hasText: who.name })
+          await press(row.locator('.fleet-agents-row-main').getByText(who.name).first())
+        }
+        await field.fill('Water')
+        await field.evaluate(box => box.setSelectionRange(box.value.length, box.value.length))
+        await press(mic)
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        const release = speech.holdReplies()
+        try {
+          await speech.say(['tulips'], { wordMs: 225 })
+          if (!await until(() => speech.lastResult() === 'tulips', 3000)) throw new Error('the recognizer did not hear tulips')
+          await press(mic)
+          const tapped = Date.now()
+          await choose(OTHER_HELPER)
+          await page.locator(panel).getByText('How are the bees?', { exact: false }).first().waitFor()
+          if (first === await field.getAttribute('data-composer-draft-key')) throw new Error('no switch to the second draft')
+          if (await field.inputValue()) problems.push('the first draft followed the switch')
+          await field.fill('Count the bees')
+          if (Date.now() - tapped >= 5000) problems.push('the switch missed the wait for speech')
+        } finally { release() }
+        const saved = await until(() => page.evaluate(key =>
+          JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text === 'Water tulips', first), 6000)
+        if (!saved) problems.push('the first draft did not keep the delayed word')
+        if (!await until(async () => !speech.connected() && await mic.getAttribute('aria-pressed') === 'false', 3000)) {
+          problems.push('the stopped recording stayed open in the second chat')
+        }
+        if (await field.inputValue() !== 'Count the bees') problems.push('the second draft changed after the reply')
+        await choose(HELPER)
+        if (!await until(async () => await field.getAttribute('data-composer-draft-key') === first)) throw new Error('the first draft did not reopen')
+        if (await field.inputValue() !== 'Water tulips') problems.push('after returning the first draft held “' + await field.inputValue() + '”')
+        outcome.places.push({ where: 'the two drafts after a delayed final', problems, ok: !problems.length })
       } else if (place === switchChat) {
         // Until the second send, hold the first word at the speech service.
         // A repeated tap belongs to the first draft, a tap in another chat doesn't.
@@ -644,7 +741,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     report.step(outcome)
     await context.close()
     if (place === byWord && sendWord !== 'send') await saveSettings(server, READER.id, { 'voice-submit-words': 'send, send it, sent' })
-    if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 1500 })
+    if (slowReply) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 1500 })
   }
   await drawChats(server, READER.id, null)
 }

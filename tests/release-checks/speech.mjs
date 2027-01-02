@@ -26,6 +26,7 @@ export async function addMicrophone(context, { roomLevel = 0.004 } = {}) {
       const out = audio.createMediaStreamDestination()
       level.connect(out); level.hush.connect(out)
       if (audio.state !== 'running') await audio.resume()
+      window.__checksMicTrack = out.stream.getAudioTracks()[0]
       return out.stream
     }
     window.__checksSay = async (tones, wordMs, gapMs) => {
@@ -84,6 +85,8 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
   let left = new Int16Array(0), run = { word: -1, frames: 0 }, words = [], quiet = 0
   let receivedBytes = 0, heardThrough = 0
   let held = null
+  let lastResult = ''
+  let finalizedAt = null
   const later = message => {
     const to = socket
     const build = typeof message === 'function' ? message : () => message
@@ -93,6 +96,7 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
   }
   const result = (epochBox, final, asked = false) => {
     const text = words.join(' ')
+    lastResult = text
     const answeredPcmBytes = heardThrough
     later(() => ({ type: 'transcript', text, answeredPcmBytes, is_final: final, speech_final: final && !asked, from_finalize: asked, start: 0, duration: 1, timestamp: Date.now(), epoch: epochBox.value, words: [] }))
   }
@@ -150,7 +154,10 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
         ready()
       }
       else if (asked.type === 'start') setTimeout(() => { asleep = false; ready() }, asleep ? 1200 : 0)
-      else if (asked.type === 'finalize') finish(true, liveEpoch)
+      else if (asked.type === 'finalize') {
+        finalizedAt ??= receivedBytes
+        finish(true, liveEpoch)
+      }
     })
   })
   return {
@@ -160,6 +167,8 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
     /** The recognizer behind the bridge goes away, with whatever it was still working out. */
     restart: () => { asleep = true; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []; quiet = 0; later({ type: 'epoch_loss', epoch: liveEpoch.value }) },
     connected: () => !!socket,
+    lastResult: () => lastResult,
+    bytesAfterFinalize: () => finalizedAt == null ? null : receivedBytes - finalizedAt,
     speechStarted: () => later({ type: 'speech_started', epoch: liveEpoch.value }),
     holdReplies() {
       const replies = []

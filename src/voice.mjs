@@ -1502,21 +1502,35 @@ const MIC_FLUSH_WAIT_MS = 50
 let _micFlushId = 0
 const _micFlushes = new Map()
 
-function requestDeepgramFinalize() {
+function requestDeepgramFinalize(stopInput = false) {
   const relay = _deepgramWs
-  if (relay?.readyState !== WebSocket.OPEN) return false
-  const finalize = () => {
+  if (relay?.readyState !== WebSocket.OPEN) {
+    if (stopInput) flushDeepgramMic(true)
+    return false
+  }
+  return flushDeepgramMic(stopInput, () => {
     if (relay.readyState !== WebSocket.OPEN) return false
     try { relay.send(JSON.stringify({ type: 'finalize' })); return true } catch (err) {
       console.warn('voice: finalize request failed', err)
       return false
     }
+  })
+}
+
+function flushDeepgramMic(stopInput, finalize) {
+  const worklet = _deepgramWorklet
+  // Stop admits no new sound. Drain the last partial chunk before tearing
+  // down the port and track. The relay stays open for the words it owes.
+  if (stopInput) _deepgramSource?.disconnect()
+  const done = () => {
+    if (stopInput && worklet === _deepgramWorklet) stopDeepgramMic()
+    return finalize?.()
   }
-  if (!_deepgramWorklet) return finalize()
+  if (!worklet) return done()
   const id = ++_micFlushId
   const timer = setTimeout(() => micFlushed(id), MIC_FLUSH_WAIT_MS)
-  _micFlushes.set(id, () => { clearTimeout(timer); finalize() })
-  _deepgramWorklet.port.postMessage({ type: 'flush', id })
+  _micFlushes.set(id, () => { clearTimeout(timer); done() })
+  worklet.port.postMessage({ type: 'flush', id })
   return true
 }
 
@@ -4097,7 +4111,8 @@ function resolvePendingVoiceSend(reason) {
   clearTimeout(pending.settleTimer)
   showPendingTrickleWords()
   vlog('pending send resolved', { reason, waitedMs: Date.now() - pending.armedAt })
-  pending.submit()
+  pending.stop?.()
+  pending.submit?.()
 }
 
 // How long a send waits for words Deepgram may still owe. On the live bridge the first
@@ -4121,16 +4136,38 @@ function finalForPendingVoiceSend(msg) {
   else settlePendingVoiceSend(_pendingVoiceSend)
 }
 
+// The user pressed Stop while Send was already waiting for its final.
+// Keep the original submission and cut off just this recording's input.
+export function stopPendingVoiceInput(draftKey) {
+  const pending = _pendingVoiceSend
+  if (!pending || pending.draftKey !== draftKey || pending.stopGeneration != null) return
+  pending.stopGeneration = _deepgramRelayGeneration
+  flushDeepgramMic(true)
+}
+
 /** Enter's entry point. Returns true when the send has been DEFERRED — the caller must
  *  not submit and must not clear the field; this owns the submit from here. Returns false
  *  when there is nothing to wait for and the caller should submit normally.
  *  @param {() => void} submit
- *  @param {{ draftKey?: string, onPending?: () => void }} [options]
+ *  @param {{ draftKey?: string, onPending?: () => void, stopInput?: boolean }} [options]
  */
-export function submitWhenVoiceFinal(submit, { draftKey, onPending } = {}) {
-  // Only another tap on the same draft is a duplicate. A different
-  // conversation can send its own text while the first waits for speech.
-  if (_pendingVoiceSend) return !anotherDraftIsWaiting(draftKey)
+export function submitWhenVoiceFinal(submit, { draftKey, onPending, stopInput } = {}) {
+  return waitForVoiceFinal({ submit, draftKey, onPending, stopInput })
+}
+
+function waitForVoiceFinal({ submit, stop, draftKey, onPending, stopInput = !!stop }) {
+  // Stop and Send can arrive in either order. Share one final for this
+  // draft, without swallowing a Send that follows Stop or sending twice.
+  if (_pendingVoiceSend) {
+    if (anotherDraftIsWaiting(draftKey)) return false
+    if (stopInput) stopPendingVoiceInput(draftKey)
+    if (stop) _pendingVoiceSend.stop = stop
+    if (submit && !_pendingVoiceSend.submit) {
+      _pendingVoiceSend.submit = submit
+      onPending?.()
+    }
+    return true
+  }
   flushDeferredTyping()
   _sentBeforeFinal = false
   const tail = voiceTailAwaitingFinal()
@@ -4142,11 +4179,14 @@ export function submitWhenVoiceFinal(submit, { draftKey, onPending } = {}) {
   // rather than in the ~50-150 ms a Finalize takes.
   // The send is armed either way: the backstop below submits if no final comes, and
   // finalizeRequested=false in the log records that this wait has no Finalize behind it.
-  const finalizeRequested = requestDeepgramFinalize()
+  const finalizeRequested = requestDeepgramFinalize(stopInput)
   vlog('send pending on final', { interimLen: (_interim || '').length, waitMs, finalizeRequested, soundMsSinceFinal: Math.round(_soundMsSinceFinal) })
   _pendingVoiceSend = {
     submit,
+    stop,
     draftKey,
+    stopGeneration: stopInput ? _deepgramRelayGeneration : null,
+    epoch: _speechEpoch,
     firstEpoch: draftKey && _state !== 'speech' ? _speechEpoch : null,
     highlight: _accumulator?.highlight ? _accumulator.applyEdit : null,
     armedAt: Date.now(),
@@ -4646,7 +4686,10 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         (msg.type === 'transcript' || msg.type === 'speech_started' || msg.type === 'utterance_end') && msg.epoch !== _speechEpoch) {
       // Speech dies here with no trace. Recording it is the whole point: an epoch
       // mismatch on a *transcript* means words came back and were thrown away.
-      if (msg.type === 'transcript' && msg.text && msg.is_final && deliverWordsLeftBehind(msg)) return
+      if (msg.type === 'transcript' && msg.text && msg.is_final && deliverWordsLeftBehind(msg)) {
+        if (_pendingVoiceSend?.stop && _pendingVoiceSend.epoch === msg.epoch) finalForPendingVoiceSend(msg)
+        return
+      }
       if (msg.type === 'transcript' && msg.text) {
         // WAS ANYTHING ACTUALLY LOST? A dropped final is only a spec violation if those
         // words never reached him. The obvious check — is the text already in `_left` —
@@ -5696,7 +5739,8 @@ async function replaceDeepgramMicStream({ suppressPlayback = preferredSuppressPl
       base: { channelCount: 1, sampleRate: 16000, noiseSuppression: true },
       allowDeviceFallback: true,
     })
-    if (micAttempt !== _deepgramMicAttempt || !_recording || _deepgramStream !== previousStream || !_deepgramContext || !_deepgramWorklet) {
+    if (micAttempt !== _deepgramMicAttempt || !_recording || _pendingVoiceSend?.stopGeneration === _deepgramRelayGeneration ||
+        _deepgramStream !== previousStream || !_deepgramContext || !_deepgramWorklet) {
       acquired.stream.getTracks().forEach(t => { try { t.stop() } catch { /* stale replacement track cleanup */ } })
       return false
     }
@@ -5762,6 +5806,7 @@ async function replaceDeepgramMicStream({ suppressPlayback = preferredSuppressPl
 
 async function startDeepgramMic() {
   if (_deepgramStream || _deepgramMicStarting || !_recording || _micPausedForBackground) return
+  if (_pendingVoiceSend?.stopGeneration === _deepgramRelayGeneration) return
   const micAttempt = ++_deepgramMicAttempt
   _deepgramMicStarting = true
   try {
@@ -6831,10 +6876,23 @@ export async function initVoice() {
 
 // --- Public controls ---
 
-export function toggleRecording() {
+/** @param {HTMLTextAreaElement | null} [composer] */
+export function toggleRecording(composer) {
   if (tapFailedMic('tap')) return
   if (_recording && _micPausedForBackground) { resumeMicFromTap(); return }
-  if (_recording) { stopRecording() } else { startRecording() }
+  if (!_recording) { startRecording(); return }
+  // Compact writes straight to the field. Closing the bridge now would
+  // discard words already on their way to that field.
+  const draftKey = composer?.dataset.composerDraftKey
+  if (draftKey && composer === _activeTextarea && _backend === 'deepgram' && !_documentRecording) {
+    const generation = _deepgramRelayGeneration
+    const stop = () => {
+      // A switch moves the field, but only a new recording supersedes Stop.
+      if (deepgramRelayAuthorityIsCurrent(generation)) stopRecording()
+    }
+    if (waitForVoiceFinal({ draftKey, stop })) return
+  }
+  stopRecording()
 }
 
 export function restartRecording() {
