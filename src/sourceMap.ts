@@ -12,6 +12,7 @@
  */
 
 import { appendToken } from './authToken'
+import { atHistoryVersion } from './historyClock'
 import { THEOREM_REF_TYPES } from '../shared/doc-refs.mjs'
 import { parseDocPlace } from '../shared/doc-place.mjs'
 
@@ -69,7 +70,9 @@ function referencesOf(data: SourceMapFile, targetName?: string, pageOffset = 0):
  * fetches the bare source-map.json alias (which resolves to the primary target).
  */
 export function load(projectName: string, targets?: Array<{ name: string; pages: number }>): Promise<void> {
-  if (_loaded && _docName === projectName) return Promise.resolve()
+  // Another paper's map, loaded or on its way, is no use to this one.
+  if (_docName !== projectName) clear()
+  if (_loaded) return Promise.resolve()
   if (_loading) return _loading
   _docName = projectName
   const generation = _generation
@@ -83,7 +86,7 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
         let pageOffset = 0
         for (const target of targets) {
           try {
-            const data = await fetchSourceMap(`/docs/${projectName}/${target.name}-source-map.json`)
+            const data = await fetchSourceMap(atHistoryVersion(`/docs/${projectName}/${target.name}-source-map.json`))
             for (const l of data.labels || []) {
               allLabels.push({ ...l, page: l.page + pageOffset, targetName: target.name })
             }
@@ -101,7 +104,7 @@ export function load(projectName: string, targets?: Array<{ name: string; pages:
         _pages = allPages
       } else {
         // Single-target or fallback: bare alias resolves to primary target's file
-        const data = await fetchSourceMap(`/docs/${projectName}/source-map.json`)
+        const data = await fetchSourceMap(atHistoryVersion(`/docs/${projectName}/source-map.json`))
         if (generation !== _generation) return
         _labels = (data.labels || []).map((l: Label) => ({ ...l, targetName: targets?.[0]?.name }))
         _references = referencesOf(data, targets?.[0]?.name)
