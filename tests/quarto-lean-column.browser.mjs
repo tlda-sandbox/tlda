@@ -90,5 +90,7 @@ test('a claim’s Lean is level with the claim, and stays so', { timeout: 200_00
   assert.ok(await tab.evaluate(() => window.__tldraw_editor__.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-more.html')).y) > closed + 200, 'nothing was opened')
   await tab.evaluate(() => { const editor = window.__tldraw_editor__, { x, y } = editor.getCurrentPageShapes().find(({ props }) => props.url?.includes('-clm-water.html')); editor.setCamera({ x: 1000 - x, y: 200 - y, z: 1 }) })
   await section('clm-water').getByText('⚠').first().waitFor()
+  assert.equal(await section('clm-water').locator('.katex-display').count(), 1)
+  assert.doesNotMatch(await section('clm-water').locator('.lean-words').evaluate(words => { const copy = words.cloneNode(true); copy.querySelectorAll('.katex').forEach(node => node.remove()); return copy.textContent }), /\$/)
   assert.deepEqual(faults, [])
 })

@@ -1284,7 +1284,10 @@ function itemMarkdown(row, { resultsAbout = false, note = '', rootNamespace = nu
   // on; the empty mark is where your highlighter judgment of it is shown.
   out.push('<div class="lean-item">', '')
   out.push(`### ${anchor}${itemName(row)}${title ? ` · ${title}` : ''}${note ? `${where} · ${note}` : ''} <span class="lean-accept"></span>`, '')
-  if (row.words) out.push(`<div class="lean-words">`, '', row.words, '', '</div>', '')
+  if (row.words) {
+    const words = row.words.replace(/^\p{Ll}/u, letter => letter.toUpperCase()).replace(/\s*\$\$\s*([\s\S]+?)\s*\$\$\s*/g, (_all, tex) => `\n\n$$\n${tex}\n$$\n\n`).trim()
+    out.push('<div class="lean-words">', '', words, '', '</div>', '')
+  }
   // Beside a claim of a Quarto page, Lean that nobody has checked says no more than that.
   if (row.anchor && !pairs.some(block => block.check && block.check.status !== 'not-checked')) return [...out, '**○ not checked here yet**', '', '</div>', '']
   if (plainMarks.length) out.push(plainMarks.join(' · '), '')

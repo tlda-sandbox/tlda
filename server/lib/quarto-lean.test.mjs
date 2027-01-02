@@ -77,6 +77,7 @@ test('each statement has a section of its own, in the order of the page', async 
   assert.deepEqual(list.filter(({ anchor }) => anchor).map(({ target, page, anchor }) => [target, page, anchor]), ['clm-more', 'thm-sum', 'clm-water', 'clm-new'].map(id => ['beds', null, id]))
   for (const id of ['clm-more', 'thm-sum', 'clm-water']) { assert.match(of(id), /✓ checked/, id); assert.doesNotMatch(of(id), /⚠/, id) }
   assert.match(of('clm-more'), /<\/span>More /)
+  assert.match(of('clm-water'), /With \$D\$ the larger of the two,\n\n\$\$\nt \\le D\.\n\$\$\n/)
   assert.match(of('clm-new'), /Nobody has looked at this[\s\S]*not checked here yet/)
 })
 
