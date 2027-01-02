@@ -406,6 +406,12 @@ test('every skipstats class site except the two previews needs authorization', (
   ]) assert.equal(classSiteRefusal(remote), null)
 })
 
+test('the previous Machine Learning Theory organization has only one preview', () => {
+  assert.match(classSiteRefusal('https://github.com/machine-learning-theory/machine-learning-theory.github.io.git'), /students read/)
+  assert.match(classSiteRefusal('git@github.com:Machine-Learning-Theory/other-test.git'), /students read/)
+  assert.equal(classSiteRefusal('git@github.com:machine-learning-theory/test-site.git'), null)
+})
+
 test('the destination is the resolved Git push address, including a separate pushurl', async () => {
   const checkout = classSite()
   const git = (...args) => execFileSync('git', ['-C', checkout, ...args])

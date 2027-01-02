@@ -225,7 +225,7 @@ export async function publishFilePreview({ fileBaseUrl, project, fetchImpl = fet
  * to notice you were on the wrong repository. One command has none, so the
  * noticing has to be here.
  */
-const CLASS_SITE_PREVIEWS = new Set(['pic-test', 'mlt-test'])
+const CLASS_SITE_PREVIEWS = new Set(['skipstats/pic-test', 'skipstats/mlt-test', 'machine-learning-theory/test-site'])
 
 // The CLI may print this address, including when the configured target differs.
 function publicationAddress(remote) {
@@ -345,7 +345,7 @@ export function classSiteRefusal(remoteUrl) {
   if (!remoteUrl) return null
   const address = publicationAddress(remoteUrl)
   const path = address.toLowerCase().replace(/\/+$/, '').replace(/\.git$/, '')
-  const site = path.match(/(?:^|[:/])skipstats\/([^/]+)$/)
+  const site = path.match(/(?:^|[:/])((?:skipstats|machine-learning-theory)\/[^/]+)$/)
   return path.includes('qtm285.github.io') || (site && !CLASS_SITE_PREVIEWS.has(site[1]))
     ? `${address} is a site his students read. Publishing there requires Skip's explicit authorization. --yes-the-class-site records that authorization for this invocation.`
     : null
