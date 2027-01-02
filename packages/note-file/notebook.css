@@ -1,5 +1,5 @@
 .note #tools { background: #fff; border-bottom: 1px solid #e5e7eb; }
-.note .nb-bar { flex-wrap: nowrap; height: 100%; min-height: 0; margin: 0; gap: .2rem; }
+.note .nb-bar { flex-wrap: nowrap; height: 100%; min-height: 0; margin: 0; padding: 0; gap: .2rem; }
 .note .nb-bar-tools { flex: none; gap: 2px; }
 .note .note-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #57606a; }
 .note .nb-bar [role=button] { -webkit-user-select: none; user-select: none; }
