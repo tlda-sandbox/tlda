@@ -3724,6 +3724,12 @@ body:is([data-focus="discussion-thinking"], [data-focus="discussion"]) .fleet-ch
   display: none;
 }
 
+/* Use the roster's model and activity space for the startup message. The
+   default width of the Task column alone can be smaller than one word. */
+body:not(.phone-mode) .fleet-agents-shape:not(.fleet-filter-choices) [data-runtime-status="startup-waiting"] :is(.fleet-agents-col-model, .fleet-agents-col-seen) {
+  display: none;
+}
+
 body.phone-mode .fleet-agents-shape .fleet-agents-startup-compact,
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-startup-compact {
   display: inline-flex;
