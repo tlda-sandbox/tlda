@@ -113,7 +113,7 @@ async function prepareArchive(anyway, file) {
   )
   let rendered, stopped = false
   try {
-    rendered = await watched(`Building ${base} for submission…`, signal => {
+    rendered = await watched(`Building ${base} for submission. This can take a couple of minutes…`, signal => {
       signal.addEventListener('abort', () => { stopped = true })
       return build({ ...homework, signal })
     })
