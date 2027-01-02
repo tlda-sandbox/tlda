@@ -14,6 +14,7 @@ import { exactTmuxWindowTarget } from '../../shared/tmux-target.mjs'
 import { SYSTEM_MARKER } from '../../shared/terminal-system-markers.mjs'
 import { soleOwnedRuntime } from '../process-tree.mjs'
 import { managedMcpCommand } from '../../shared/managed-mcp.mjs'
+import { toolsCommand } from '../shared-tools.mjs'
 import { TLS_CA_PATH } from '../../shared/config.mjs'
 import { agentHookCommand, writeHookAuthHeader } from './agent-hook-command.mjs'
 import { agentModeHookPath, hookNodePath, nativeSpawnHookCommand } from './lane-hooks.mjs'
@@ -43,19 +44,20 @@ function passthroughConfigEnv(env = {}) {
     .map(key => [key, String(env[key])])
 }
 
-function mcpConfig({ env = process.env, permissionGrant = null, browserProfiles = null } = {}) {
+function mcpConfig({ env = process.env, permissionGrant = null, config = {}, name = null } = {}) {
+  const envName = activeEnvName(null, env)
   return {
     mcpServers: {
       tlda: {
         type: 'stdio',
-        ...managedMcpCommand({ envName: activeEnvName(null, env) }),
+        ...toolsCommand(managedMcpCommand({ envName }), { config, name, envName }),
       },
       // Browser flags from the shared resolver (same list muse spawns
       // with): bare the server defaults to the `chrome` channel and
       // every tool call fails on machines without installed Chrome.
       // Withheld outright for denied grants (math): the entry is absent,
       // so no server spawns and no browser tool is advertised.
-      ...(playwrightMcpAllowedForGrant(permissionGrant, browserProfiles) ? {
+      ...(playwrightMcpAllowedForGrant(permissionGrant, config?.browserProfiles) ? {
         playwright: {
           type: 'stdio',
           command: process.execPath,
@@ -248,7 +250,7 @@ export function buildCmd({
     }))}`)
   }
   appendLaunchFlags(parts, effectiveHarnessOptions)
-  parts.push(`--mcp-config ${sq(JSON.stringify(mcpConfig({ env: { ...env, ...launchEnv, TLDA_ENV: configName }, permissionGrant, browserProfiles: config?.browserProfiles })))}`)
+  parts.push(`--mcp-config ${sq(JSON.stringify(mcpConfig({ env: { ...env, ...launchEnv, TLDA_ENV: configName }, permissionGrant, config, name })))}`)
   if (resumeId) parts.push(`--resume ${sq(resumeId)}`)
   else if (freshSessionId) parts.push(`--session-id ${sq(freshSessionId)}`)
   parts.push(`--model ${sq(model)}`)

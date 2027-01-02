@@ -6,6 +6,8 @@ socket. It starts the two parts and passes messages to them.
 
 - `papers-process.mjs`, `agents-process.mjs`: the parts, each a process of its
   own. They construct the modules below and register what they answer.
+- `shared-tools-client.mjs`: keeps the agents' shared tools process running,
+  where `sharedTools` is set.
 - `switchboard.mjs`, `part-client.mjs`: the small process's side: which message
   goes to which part, and starting one again when it ends.
 - `part.mjs`, `process-calls.mjs`: a part's side, and the calls between them.
