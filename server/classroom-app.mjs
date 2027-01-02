@@ -207,6 +207,12 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
       return records.map(record => record.id).filter(id => room.getRecord(id))
     },
   }))
+  // The class website's own page: where students join, and instructors mark.
+  app.get(`/${app.locals.classroomFrontendEntry}`, (_req, res) => {
+    const shell = classroomReaderShell(distDir, licenseKey)
+    if (!shell) return res.status(503).type('text/plain').send('This server has no built front end to open the class in: dist/classroom.html is missing.')
+    return res.set('Cache-Control', 'no-cache').type('html').send(shell)
+  })
   app.use('/classroom', createClassroomDraftPageRouter({
     store,
     draftManager: classroomDraftManager,
@@ -214,7 +220,7 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     bundleFilePath: join(distDir, 'classroom-notebook.js'),
     readerShell: () => classroomReaderShell(distDir, licenseKey),
   }))
-  // The only static files of this process: what the homework's canvas is made of.
+  // The only static files of this process: what its page and the homework's canvas are made of.
   app.use('/assets', express.static(join(distDir, 'assets'), { immutable: true, maxAge: '1y' }))
   app.use(createClassroomDraftGit({
     resolveDraft: (token, assignmentId) => classroomDraftManager.resolveGitDraftForToken(token, assignmentId),

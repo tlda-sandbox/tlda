@@ -46,8 +46,10 @@ testing and the daemon together.
 
 **Pic** is a Fly app (`fly.pic.toml`, `TLDA_SERVER_ENTRY=classroom`) reached at
 `https://pic.example-tailnet.ts.net` through Tailscale Funnel. It runs only the
-Classroom server, with its own Classroom database. It serves no pages and no
-front end.
+Classroom server, with its own Classroom database.
+
+Every Classroom server serves its own front end at `/app.html`, set up for the
+address it is opened at. It serves no posted pages.
 
 **The course site** on GitHub Pages serves the posted pages. Its `app.html`
 points at Pic. A separate test Pages site is the place to check Classroom

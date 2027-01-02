@@ -5,7 +5,7 @@
 // them back, and each student reads their own.
 //
 // Usage, after vite build:
-//   node --import tsx tests/classroom-whole-term.browser.mjs [--dist <folder>] [--shots <folder>]
+//   node --import tsx tests/classroom-whole-term.browser.mjs [--shots <folder>]
 // With a copy of a class site, it does a real homework from it:
 //   --publication <folder with manifest.json and static/> --page homework/<name>.html --answer <id of the box to write in>
 // TLDA_TEST_BROWSER=webkit runs it in Safari's engine, without passkeys, which can
@@ -23,8 +23,8 @@ import { classroomSite } from './helpers/classroom-site.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const flag = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? null : process.argv[at + 1] }
-const dist = path.resolve(flag('dist') || 'dist'), shots = flag('shots')
-if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build, or pass --dist <folder>.`)
+const dist = path.resolve('dist'), shots = flag('shots')
+if (!fs.existsSync(path.join(dist, 'classroom.html'))) throw new Error(`There is no built Classroom page at ${dist}/classroom.html. Run vite build.`)
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'whole-term-'))
 const publication = path.resolve(flag('publication') || path.join(dir, 'pub')), bookPage = flag('page') || 'homework/hw.html', box = flag('answer') || 'ans-exr-one'
@@ -52,7 +52,7 @@ const start = async () => {
   port = backend.server.address().port
 }
 await start()
-const site = await classroomSite({ dist, port: () => port })
+const site = await classroomSite({ port: () => port })
 const { origin } = site
 // As long as a real one: a short word turns up by chance in an embedded font.
 const FERN = randomBytes(32).toString('hex')
