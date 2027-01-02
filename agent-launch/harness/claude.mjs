@@ -43,7 +43,7 @@ function passthroughConfigEnv(env = {}) {
     .map(key => [key, String(env[key])])
 }
 
-function mcpConfig({ env = process.env, permissionGrant = null } = {}) {
+function mcpConfig({ env = process.env, permissionGrant = null, browserProfiles = null } = {}) {
   return {
     mcpServers: {
       tlda: {
@@ -55,7 +55,7 @@ function mcpConfig({ env = process.env, permissionGrant = null } = {}) {
       // every tool call fails on machines without installed Chrome.
       // Withheld outright for denied grants (math): the entry is absent,
       // so no server spawns and no browser tool is advertised.
-      ...(playwrightMcpAllowedForGrant(permissionGrant) ? {
+      ...(playwrightMcpAllowedForGrant(permissionGrant, browserProfiles) ? {
         playwright: {
           type: 'stdio',
           command: process.execPath,
@@ -248,7 +248,7 @@ export function buildCmd({
     }))}`)
   }
   appendLaunchFlags(parts, effectiveHarnessOptions)
-  parts.push(`--mcp-config ${sq(JSON.stringify(mcpConfig({ env: { ...env, ...launchEnv, TLDA_ENV: configName }, permissionGrant })))}`)
+  parts.push(`--mcp-config ${sq(JSON.stringify(mcpConfig({ env: { ...env, ...launchEnv, TLDA_ENV: configName }, permissionGrant, browserProfiles: config?.browserProfiles })))}`)
   if (resumeId) parts.push(`--resume ${sq(resumeId)}`)
   else if (freshSessionId) parts.push(`--session-id ${sq(freshSessionId)}`)
   parts.push(`--model ${sq(model)}`)
