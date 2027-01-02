@@ -152,7 +152,7 @@ export function reclaimVoiceInterim(left, pendingInterim) {
   return { left: value.slice(0, cutAt), staleLen: value.length - cutAt }
 }
 
-export function trimSubmittedPrefixFromDeepgramText(text, submittedNorm) {
+export function trimSubmittedPrefixFromDeepgramText(text, submittedNorm, { keepRepeatedEnding = false } = {}) {
   const submitted = normalizeTranscriptText(submittedNorm)
   if (!submitted) return { text, droppedWords: 0 }
   const incomingWords = transcriptWordTokens(text)
@@ -164,6 +164,7 @@ export function trimSubmittedPrefixFromDeepgramText(text, submittedNorm) {
     if (suffix.length > submittedWords.length) continue
     if (submittedWords.slice(-suffix.length).join(' ') !== suffix.join(' ')) continue
     if (start === 0) return { text: '', droppedWords: suffix.length }
+    if (keepRepeatedEnding) break
     return {
       text: String(text || '').slice(0, incomingWords[start].start).trimEnd().replace(/[\s,;:!?-]+$/, ''),
       droppedWords: suffix.length,
