@@ -1258,8 +1258,9 @@ body.conv-chat-active #voice-hud {
 }
 
 /* While reading earlier messages, the log extends right to the box.
-   Keep the letters of a warning clear of the text scrolling behind it. */
+   Keep warnings clear of the centered arrow and the text scrolling behind them. */
 .fleet-chat-shape--roomy:has(.conv-to-bottom) :is(.conv-mic-failure, .conv-composer-capsule > .fleet-voice-strip) {
+  max-width: calc(50% - 40px);
   background: var(--tlda-canvas-background);
   box-shadow: 0 0 0 2px var(--tlda-canvas-background);
   opacity: 1;
@@ -1293,11 +1294,6 @@ body.conv-chat-active #voice-hud {
 }
 
 @media (max-width: 520px) {
-  /* On a phone the down arrow sits in the middle, above the box. */
-  .fleet-chat-shape--roomy:has(.conv-to-bottom) :is(.conv-mic-failure, .conv-composer-capsule > .fleet-voice-strip) {
-    max-width: calc(50% - 40px);
-  }
-
   .conv-index-below-fold {
     padding: 16px 1rem 36px;
   }
