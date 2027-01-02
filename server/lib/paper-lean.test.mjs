@@ -332,6 +332,32 @@ theorem five : True := trivial
   assert.equal(new Set(anchors).size, anchors.length, 'each label has one place')
 })
 
+test('a result of the body is shown at its own page, also when an earlier proof uses it, and that proof points there', async () => {
+  const { paperLeanSections } = await import('./paper-lean.mjs')
+  const { paperLeanCorrespondence } = await import('../../shared/paper-lean-correspondence.mjs')
+  const tex = String.raw`\begin{proposition}\label{prop:early} Early. \end{proposition}
+\begin{proof} By Proposition~\ref{prop:late} and \eqref{eq:aside}. \end{proof}
+\begin{equation}\label{eq:aside} x = x \end{equation}
+\begin{assumption}\label{as:late} Assumed. \end{assumption}
+\begin{proposition}\label{prop:late} Late, under Assumption~\ref{as:late}. \end{proposition}
+\begin{proof} By Lemma~\ref{lem:deep}. \end{proof}
+\appendix
+\begin{lemma}\label{lem:deep} Deep. \end{lemma}
+`
+  const lean = ['prop:early', 'prop:late', 'lem:deep'].map(l => `-- ---- \\ref{${l}} ----\n-- > It holds.\ntheorem ${l.replace(':', '_')} : True := trivial\n`).join('')
+  const { rows, reached } = paperLeanCorrespondence({ targets: [{ target: 'main', root: 'main.tex', read: () => tex, body: true }], companions: [{ file: 'checks/G.lean', content: lean }] })
+  const pages = { 'prop:early': 22, 'eq:aside': 23, 'as:late': 24, 'prop:late': 24, 'lem:deep': 40 }
+  for (const row of rows) if (!row.repeat) { row.page = pages[row.label]; row.clip = { page: row.page, yTop: 0, yBottom: 5 } }
+  const sections = paperLeanSections({ revision: 'a'.repeat(40), targets: [{ target: 'main', root: 'main.tex' }], rows, reached })
+  const plain = page => sections.find(s => s.page === page)?.markdown.replace(/<[^>]+>/g, '') ?? ''
+  assert.match(plain(24), /theorem prop_late[^]*Used in the proof of [^\n]* · 1 items[^]*theorem lem_deep/, 'with what its own proof uses')
+  assert.doesNotMatch(plain(22), /theorem prop_late|theorem lem_deep/)
+  const fold = sections.find(s => s.page === 22).markdown.split('lean-proof-uses')[1]
+  assert.match(fold, /2 items[^]*data-lean-jump-label="prop:late"/, 'the earlier proof points to it')
+  const anchors = sections.flatMap(s => [...s.markdown.matchAll(/<span id="(lean-label-[^"]+)"/g)].map(m => m[1]))
+  assert.equal(new Set(anchors).size, anchors.length, 'each label has one place')
+})
+
 test("a project identifier in a block's Lean opens its declaration's card and goes to its definition", async () => {
   const { paperLeanSections, estimateSectionHeight } = await import('./paper-lean.mjs')
   const { leanDeclarationIndex } = await import('../../shared/lean-identifiers.mjs')

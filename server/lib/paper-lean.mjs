@@ -1398,6 +1398,14 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
     folded.get(by).push(row)
     if (row.clip && row.kind === 'equation' && row.lean?.blocks?.some(b => b.kind === 'theorem')) { provedInPlace.set(row.key, by); shown.push(row) }
   }
+  // A result of the body stands at its own page; a proof that uses it points there.
+  for (const use of record.rows.slice(0, record.reached)) {
+    const row = use.repeat && use.via === 'proof' ? byKey.get(use.key) : null
+    const by = row?.via === 'body' ? owner(use) : null
+    if (by === null || by === row.key || folded.get(by)?.includes(row)) continue
+    if (!folded.has(by)) folded.set(by, [])
+    folded.get(by).push(row)
+  }
   // A result Lean states that no body result reaches (a supplement headline)
   // is shown beside its page too, never left out of the column; so is any
   // other item paired with Lean, such as an equation nothing cites (the
@@ -1549,7 +1557,7 @@ export function paperLeanSections(record, { leanIndex = null, leanRefs = null, p
       const proof = folded.get(row.key)
       if (!proof?.length) continue
       out.push(...unfolded(`Used in the proof of ${itemName(row)} · ${proof.length} items`, 'lean-proof-uses'))
-      for (const used of proof) out.push(...(provedInPlace.has(used.key)
+      for (const used of proof) out.push(...(provedInPlace.has(used.key) || used.via === 'body'
         ? [`<div class="lean-uses">${useChip(row, used)}</div>`, '']
         : itemMarkdown(used, { resultsAbout: onlyResultsAbout(used), note: 'used in proof', rootNamespace, nameOf, defs, printedAt })))
       out.push(close, '')
