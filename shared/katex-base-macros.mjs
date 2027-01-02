@@ -36,6 +36,9 @@ function keepArg(index, count) {
 }
 
 export const baseMacros = {
+  // LaTeX's own, and KaTeX doesn't know it. Everything KaTeX reads is math, so
+  // a paper's `\newcommand{\F}{\ensuremath{\mathcal F}}` is its argument.
+  "\\ensuremath": "#1",
   // physics: text spacers (\q… family)
   "\\qq": "\\quad\\text{#1}\\quad",
   // physics spells this one both ways and the long form is the one the course
