@@ -8,8 +8,7 @@ import {
   agentCapRefusal,
   awakeLocalAgentBindings,
   countAwakeLocalAgents,
-  createAgentCapGate,
-} from './agent-cap.mjs'
+  createAgentCapGate, askedByPerson, fromThisMachine } from './agent-cap.mjs'
 import { runtimeSessionsFromProcessList } from '../agent-launch/tmux.mjs'
 import { createDaemonWakeCore } from './wake-core.mjs'
 
@@ -105,10 +104,10 @@ test('a launch under the cap is not refused, and the boundary is at the cap', ()
   assert.match(agentCapRefusal('mint', { cap: 50, awake: 50 }), /50 slots occupied/)
 })
 
-test('the refusal says nothing was queued and names the cap that would admit it', () => {
-  const refusal = agentCapRefusal('wake', { cap: 42, awake: 55, daemonKey: 'mini:testing' })
+test('the refusal says nothing was queued and where to start it instead', () => {
+  const refusal = agentCapRefusal('mint', { cap: 42, awake: 55, daemonKey: 'mini:testing' })
   assert.match(refusal, /declined, not deferred/)
-  assert.match(refusal, /tlda agent cap 56/)
+  assert.match(refusal, /Start it in the cloud instead, with `machine: "cloud"`/)
 })
 
 test('agentCap absent means no cap; a bad value is rejected rather than coerced', () => {
@@ -620,4 +619,33 @@ test('a second launch of an agent already in flight takes no slot', async () => 
   await first.release()
   const again = await gate.reserve('wake', { name: 'classroom-deputy-sol' })
   again.release()
+})
+
+test('a wake refused on a full machine is not sent to the cloud, where the agent does not live', () => {
+  const census = { cap: 2, awake: 2, daemonKey: 'box:test' }
+  assert.match(agentCapRefusal('wake', census), /full: hibernate one of its agents first/)
+  assert.doesNotMatch(agentCapRefusal('wake', census), /cloud/)
+  for (const operation of ['mint', 'wake']) assert.doesNotMatch(agentCapRefusal(operation, census), /agent cap \d/)
+})
+
+test('what a person asked for starts on a full machine, and counts', async () => {
+  const names = ['a', 'b']
+  const gate = createAgentCapGate({ readCap: () => 2, daemonKey: 'box:test', probe: async () => ({ probed: true, names }) })
+  await assert.rejects(gate.reserve('mint', { name: 'asked-by-an-agent' }), error => error.code === 'cap-refused')
+  const slot = await gate.reserve('mint', { name: 'asked-by-a-person', byPerson: true })
+  assert.ok(slot)
+  assert.equal((await gate.census()).awake, 3)
+  await assert.rejects(gate.reserve('mint', { name: 'asked-by-a-person', byPerson: true }), error => error.code === 'launch-agent-in-flight')
+  await slot.release()
+})
+
+test('only the server can say that a person asked', () => {
+  assert.equal(askedByPerson({ id: 'fleet:somebody', human: true }), true)
+  for (const requester of [undefined, null, {}, { id: 'fleet:agent', human: false }, { id: 'fleet:agent', human: 'yes' }, { id: 'localhost', human: true }]) assert.equal(askedByPerson(requester), false)
+  // A command on this machine keeps what it may do there, and can name nobody.
+  const params = { name: 'x', requester: { id: 'fleet:somebody', human: true } }
+  assert.deepEqual(fromThisMachine(params), { name: 'x', requester: { id: 'localhost', human: true } })
+  assert.equal(askedByPerson(fromThisMachine(params).requester), false)
+  const agent = { requester: { id: 'fleet:agent', human: false } }
+  assert.equal(fromThisMachine(agent), agent)
 })

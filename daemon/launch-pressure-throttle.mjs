@@ -13,7 +13,7 @@
 //     simultaneous multi-agent wakes cannot trigger a launch storm.
 
 import { runProgram as execFileP } from '../shared/run-program.mjs'
-import { isBotLaunch } from './agent-cap.mjs'
+import { isBotLaunch, neverRefused } from './agent-cap.mjs'
 
 
 export const DEFAULT_RAISED_PRESSURE_LEVEL = 2
@@ -127,10 +127,12 @@ export function createLaunchPressureThrottle({
    * Admit one agent launch through the memory-pressure gate and batch stagger.
    *
    * Bots bypass throttling so continuity infrastructure (dev, todd) never
-   * deadlocks behind agent wakes.
+   * deadlocks behind agent wakes. So does a launch a person asked for: they are
+   * waiting. The launches after it are spaced from it as from any other.
    */
   function admit(operation, launch = {}, options = {}) {
-    if (isBotLaunch(launch)) {
+    if (neverRefused(launch)) {
+      if (!isBotLaunch(launch)) lastLaunchAtMs = now()
       return Promise.resolve({
         admittedAt: now(),
         waitedMs: 0,
@@ -138,7 +140,7 @@ export function createLaunchPressureThrottle({
         holdReason: null,
         staggerWaitMs: 0,
         pressureReading: null,
-        bypassed: 'bot',
+        bypassed: isBotLaunch(launch) ? 'bot' : 'person',
       })
     }
     const effectiveMaxWaitMs = options.maxWaitMs ?? launch.pressureMaxWaitMs ?? maxWaitMs
