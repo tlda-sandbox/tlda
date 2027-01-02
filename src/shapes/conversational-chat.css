@@ -642,29 +642,6 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   text-overflow: ellipsis;
 }
 
-@keyframes roomy-breathe {
-  50% { opacity: 0.72; }
-}
-
-@keyframes roomy-fade {
-  from { opacity: 0.45; }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .fleet-chat-shape--roomy .roomy-thinking,
-  .fleet-chat-shape--roomy .roomy-live {
-    animation: roomy-breathe 5s ease-in-out infinite;
-  }
-
-  .fleet-chat-shape--roomy .roomy-updated {
-    animation: roomy-fade 240ms ease-out;
-  }
-
-  .fleet-chat-shape--roomy .roomy-updated.roomy-live {
-    animation: roomy-fade 240ms ease-out, roomy-breathe 5s ease-in-out 240ms infinite;
-  }
-}
-
 .fleet-chat-shape--roomy .roomy-work:not(.collapsed) .activity-expand {
   transform: rotate(135deg);
 }
