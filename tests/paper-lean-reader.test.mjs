@@ -237,6 +237,8 @@ test('paper citations use the column and existing pinned cards still read and re
     './openEditsSlot': { requestOpenEditsSlot: () => {} },
     './keptColumns': { keepColumns() {}, keptColumns: () => null },
     './sideColumnsModel': sideColumnsModel,
+    './returnedNote': { editsSlot: async (_project, edits) => edits },
+    '../lib/reportUiError': { reportUiError: ({ error }) => { throw error } },
   })
   const { useShadowOverlay } = load('../src/hooks/useShadowOverlay.ts', {
     '../paperLeanVisibility': leanVisibility,
