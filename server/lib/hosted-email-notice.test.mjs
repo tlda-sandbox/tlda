@@ -304,12 +304,12 @@ test('mail acknowledged while it is being fetched again is not taken back', asyn
   const { messages: [a], fetched_receipt } = await f.call('inbox', { session_key: key })
   const read = f.store.getInboxDeliveriesLimited.bind(f.store)
   let go, selected; const held = new Promise(done => { go = done }), hasA = new Promise(done => { selected = done })
-  f.store.getInboxDeliveriesLimited = async (...args) => { const rows = await read(...args); selected(rows.length); await held; return rows }
+  // Only the second fetch waits: the acknowledgment looks at the inbox too.
+  f.store.getInboxDeliveriesLimited = async (...args) => { f.store.getInboxDeliveriesLimited = read; const rows = await read(...args); selected(rows.length); await held; return rows }
   const again = f.call('inbox', { session_key: key })
   assert.equal(await hasA, 1)
   await f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids: [a.id] })
   go(); await again
-  f.store.getInboxDeliveriesLimited = read
   f.clock += 6 * MINUTE
   assert.equal((await f.mail(id, 'b')).status, 'sent')
 })
