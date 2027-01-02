@@ -388,7 +388,7 @@ test('same-project serialization is preserved: interactive RPC waits for in-flig
 })
 
 test('fleet-daemon wires interactive book and link RPCs through sourceSync.runInteractive', () => {
-  const source = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../daemon/papers-process.mjs', import.meta.url), 'utf8')
   assert.match(source, /'project-book-completion':[\s\S]{0,220}sourceSync\.runInteractive\(mergeIntoMain \? \[project, book\] : \[project\]/)
   assert.match(source, /'project-book-completion-close':[\s\S]{0,160}sourceSync\.runInteractive\(\[project\]/)
   assert.match(source, /'project-book-edit':[\s\S]{0,160}sourceSync\.runInteractive\(\[itemProject\]/)

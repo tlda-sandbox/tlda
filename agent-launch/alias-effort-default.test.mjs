@@ -70,7 +70,7 @@ test('a model with no options resolves a null launch effort', () => {
 // structural read of the two wires this file exists to protect.
 test('rpcMint keeps the launch-model wiring (revert of bin/fleet-daemon.mjs fails this)', () => {
   const here = dirname(fileURLToPath(import.meta.url))
-  const daemon = readFileSync(join(here, '..', 'bin', 'fleet-daemon.mjs'), 'utf8')
+  const daemon = readFileSync(join(here, '..', 'daemon', 'agents-process.mjs'), 'utf8')
   assert.match(daemon, /: resolveLaunchModelSpec\(params\.model,/)
   assert.match(daemon, /const resolvedEffort = params\.effort \?\? modelSpec\.normalizedOptions\?\.effort \?\? null/)
   assert.match(daemon, /^    effort: resolvedEffort,/m)

@@ -83,7 +83,7 @@ test('invalid commit ids are rejected, not passed to git', async () => {
 })
 
 test('the relink short-circuit requires the ancestry check', () => {
-  const daemon = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const daemon = readFileSync(new URL('../daemon/papers-process.mjs', import.meta.url), 'utf8')
 
   assert.match(daemon, /containsCommitsInHistory\(\{ sourceDir, ref: seedRevision, hashes \}\)/,
     'the short-circuit gates on ancestry from the link head')

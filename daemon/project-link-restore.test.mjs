@@ -23,7 +23,7 @@ process.env.TLDA_CONFIG_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-link-r
 fs.writeFileSync(path.join(process.env.TLDA_CONFIG_DIR, 'server.yaml'), '')
 const { default: projectRoutes } = await import('../server/routes/projects.mjs')
 const { initProjectStore, closeProjectStore, createProject, readProject, updateProject } = await import('../server/lib/project-store.mjs')
-const daemonSource = fs.readFileSync(path.join(sourceRoot, 'bin/fleet-daemon.mjs'), 'utf8')
+const daemonSource = fs.readFileSync(path.join(sourceRoot, 'daemon/papers-process.mjs'), 'utf8')
 const declarations = parse(daemonSource, { ecmaVersion: 'latest', sourceType: 'module', range: true }).body
 const declaration = declarations.find(node => node.type === 'FunctionDeclaration' && node.id.name === 'rpcLinkProjectSource')
 const linkSource = daemonSource.slice(...declaration.range)

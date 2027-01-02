@@ -476,6 +476,6 @@ test('moving a directory of agents, and putting it back, each reads the agent li
 })
 
 test('the daemon reads its agent list once per turn when agents change', () => {
-  const daemon = fs.readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const daemon = fs.readFileSync(new URL('../daemon/agents-process.mjs', import.meta.url), 'utf8')
   assert.match(daemon, /_onPermissionLedgerProcessBindingChange = oncePerTurn\(\(\) => \{\s+if \(!_serverReady\) return\s+reconcileJsonlProcessBindings\(/)
 })

@@ -262,6 +262,7 @@ export function createMachineRpc({
 
   return {
     register,
+    operations: () => [...handlers.keys()],
     handleRpc,
     handleReply,
     requestWithReply,

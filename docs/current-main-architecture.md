@@ -250,15 +250,29 @@ operations such as source synchronization, agent lifecycle, terminal access,
 and artifact materialization. If the owning daemon route is unavailable, the
 operation fails. The server does not fall back to processing a local lookalike.
 
-The daemon runs as several processes. `bin/fleet-daemon.mjs` holds the server
-connection and looks after agents. It starts `daemon/papers-process.mjs`, which
-watches the linked folders, runs Git and submits saves, so work for agents does
-not delay a save. The daemon talks to it through `daemon/papers-client.mjs`.
-That process alone writes the source bindings file. If it ends, the daemon
-starts another; if the daemon ends, it ends too, and a lock keeps a second one
-from starting before the first has gone. A call under way when it ends fails
-with an unknown outcome and is not repeated. The next start compares each
-checkout with what the server has accepted and sends what is missing.
+The daemon runs as several processes. `bin/fleet-daemon.mjs` is a small one: it
+holds the environment's lock, the connection to the server and the machine's
+command socket, and passes each message to the part it is for
+(`daemon/switchboard.mjs`). It starts two parts and starts one again when it
+ends (`daemon/part-client.mjs`, `daemon/part.mjs`):
+
+- `daemon/papers-process.mjs`: the linked folders, Git, saves, and everything
+  asked about them. It alone writes the source bindings file.
+- `daemon/agents-process.mjs`: starting and watching agents, their messages and
+  terminals. Reading transcripts is a further process of its own.
+
+A part that is busy or gone does not hold up the other. Keep the small process
+small, since work done there holds up both. The parts reach each other only
+through it: papers asks who made an edit, and waits one second at most for a
+whole save; a save then goes out without a name.
+
+Each part writes its durable records into the broker buffer on disk itself and
+tells the small process to publish them. When a part ends, the server is told
+that the outcome of its open requests is unknown; they are not repeated. The
+next process of that part gets a fresh welcome, and papers compares each
+checkout with what the server has accepted and sends what is missing. Parts end
+when the daemon does, and a lock per part keeps a new one from starting before
+the last has gone.
 
 ### A deployed sha says nothing about the code a daemon is running
 

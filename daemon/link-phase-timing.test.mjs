@@ -11,7 +11,7 @@ const root = pathToFileURL(`${resolve(process.env.TLDA_PHASE_TIMING_SOURCE_ROOT 
 const { createMachineRpc } = await import(new URL('daemon/machine-rpc.mjs', root))
 const { createGitSyncManager } = await import(new URL('daemon/git-sync-manager.mjs', root))
 const { seedAndConfirmHistory, historySeedPushSpecs } = await import(new URL('daemon/shadow-mirror.mjs', root))
-const source = readFileSync(new URL('bin/fleet-daemon.mjs', root), 'utf8')
+const source = readFileSync(new URL('daemon/papers-process.mjs', root), 'utf8')
 const declarations = parse(source, { ecmaVersion: 'latest', sourceType: 'module', range: true }).body
 const functionSource = name => {
   const node = declarations.find(node => node.type === 'FunctionDeclaration' && node.id.name === name)

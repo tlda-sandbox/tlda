@@ -2,14 +2,20 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 
-const fleetDaemon = fs.readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+const source = name => fs.readFileSync(new URL(name, import.meta.url), 'utf8')
 
-const papers = fs.readFileSync(new URL('./papers-process.mjs', import.meta.url), 'utf8')
-
-test('exactly one Git source manager watches the folders, in the process for papers', () => {
-  assert.equal((fleetDaemon.match(/createGitSyncManager\s*\(/g) || []).length, 0)
-  assert.equal((fleetDaemon.match(/createPapers\s*\(/g) || []).length, 1)
+test('exactly one Git source manager watches the folders, in the papers\' part', () => {
+  const papers = source('./papers-process.mjs')
   assert.equal((papers.match(/createGitSyncManager\s*\(/g) || []).length, 1)
-  assert.doesNotMatch(fleetDaemon, /createGitSourceManager|\bgitSources\b/)
-  assert.doesNotMatch(fleetDaemon, /afterMirror\s*:/)
+  for (const other of [source('./agents-process.mjs'), source('../bin/fleet-daemon.mjs')]) {
+    assert.doesNotMatch(other, /createGitSyncManager\s*\(/)
+  }
+  // The agents' part has one that only reads the list of links.
+  const client = source('./papers-client.mjs')
+  assert.equal((client.match(/createGitSyncManager\s*\(/g) || []).length, 1)
+  assert.doesNotMatch(client, /reader\.(?:sync|bindSource|unbindSource|submit)/)
+  for (const text of [papers, client]) {
+    assert.doesNotMatch(text, /createGitSourceManager|\bgitSources\b/)
+    assert.doesNotMatch(text, /afterMirror\s*:/)
+  }
 })

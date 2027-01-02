@@ -109,20 +109,21 @@ test('an actual watcher registration failure reports its project and cause', asy
 })
 
 test('the actual daemon factory sends project-specific source startup warnings', async () => {
-  const source = await readFile(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const source = await readFile(new URL('../daemon/papers-process.mjs', import.meta.url), 'utf8')
   const ast = ts.createSourceFile('fleet-daemon.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
   let construction
   function visit(node) {
-    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createPapers') construction = node
+    if (ts.isCallExpression(node) && node.expression.getText(ast) === 'createGitSyncManager') construction = node
     ts.forEachChild(node, visit)
   }
   visit(ast)
   assert.ok(construction)
   const sent = []
-  const context = vm.createContext({ SOURCE_BINDINGS_FILE: 'bindings', PROJECT_WORLDS_FILE: 'worlds', CONFIG_DIR: '/config', DAEMON_STATE_SUFFIX: '.testing', MACHINE_ID: 'test', ACTIVE_ENV: 'testing',
-    SERVER: 'server', TOKEN: null, log: {}, path, createPapers: options => options, sendMsg: frame => sent.push(frame) })
+  const context = vm.createContext({ SOURCE_BINDINGS_FILE: 'bindings', PROJECT_WORLDS_FILE: 'worlds', MACHINE_ID: 'test', ACTIVE_ENV: 'testing',
+    SERVER: 'server', TOKEN: null, ACTOR_WAIT_MS: 1, log: {}, part: { settings: {} }, gitExecutor: {}, fetchSourceViewing() {},
+    createEditAuthorLookup() {}, createGitSyncManager: options => options, sendMsg: frame => sent.push(frame) })
   const options = vm.runInContext(`(${construction.getText(ast)})`, context)
-  options.callbacks.onSourceStartupWarning({ project: 'project', sourceDir: '/example/source', reason: 'config.lock is held', observedAt: '2026-01-01T00:00:00Z' })
+  options.onSourceStartupWarning({ project: 'project', sourceDir: '/example/source', reason: 'config.lock is held', observedAt: '2026-01-01T00:00:00Z' })
   assert.equal(sent.length, 1)
   assert.equal(sent[0].type, 'daemon-warning')
   assert.equal(sent[0].project, 'project')
