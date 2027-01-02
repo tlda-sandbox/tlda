@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { answerDrawings, firstDrawingPath, placeDrawings, placedDrawings } from '../src/core/drawings.mjs'
+import { answerDrawings } from '../../../shared/answer-drawings.mjs'
+import { firstDrawingPath, placeDrawings, placedDrawings } from '../src/core/drawings.mjs'
 import { findWords, wordKeys } from '../src/core/drawing-words.mjs'
 
 const stroke = (id, answer, [dx, dy] = [0, 0], more = {}) => ({ typeName: 'shape', type: 'draw', id: `shape:${id}`, index: `a${id}`, parentId: 'page:page', x: 900, y: 900, rotation: 0, opacity: 1, isLocked: false,

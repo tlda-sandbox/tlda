@@ -24,7 +24,7 @@ import { joinCanvas, onCanvas, pageIsMoving, scrollPage } from './canvas.mjs'
 import { copyButton } from './copy.mjs'
 import { findWords, wordKeys } from '../core/drawing-words.mjs'
 import { readWords, touches } from './ink-words.mjs'
-import { answerDrawings, firstDrawingPath, isDrawing, placeDrawings, placedDrawings } from '../core/drawings.mjs'
+import { firstDrawingPath, isDrawing, placeDrawings, placedDrawings } from '../core/drawings.mjs'
 import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
 
@@ -1038,11 +1038,11 @@ export async function mountNotebook({
       } catch (error) {
         // Out of reach of the class server it is what this device has, and says where that is.
         console.warn(`The review is from this device: ${error.message}`)
-        const strokes = drawing.strokes ? [...answerDrawings(drawing.strokes()).values()].filter(({ path }) => path) : []
-        const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map(drawing.strokes ? [...answerDrawings(drawing.strokes())].filter(([, { path }]) => path).map(([id, { path }]) => [id, path]) : []))
+        const drawn = [...drawing.drawn?.() || []].filter(([, { path }]) => path)
+        const source = placeDrawings(currentText().replaceAll('\r\n', '\n'), new Map(drawn.map(([id, { path }]) => [id, path])))
         const read = await readAnswers(source)
         look = read.look
-        view = answersHere(read.answers, new Map(strokes.map(({ path, svg }) => [path, svg])))
+        view = answersHere(read.answers, new Map(drawn.map(([, { path, svg }]) => [path, svg])))
         words = `What you’ll hand in. Saved on this ${onPhone() ? 'phone' : 'device'}.`
       }
       // Somebody went back to work, or handed in, while this was read.
@@ -1480,8 +1480,8 @@ export async function mountNotebook({
   }
   const pinned = new Set(), inPicture = new Map()
   const drawing = {
-    /** Set by the canvas: the strokes as they are, and what to do when the page has moved about. */
-    strokes: null,
+    /** Set by the canvas: each answer's strokes as a picture, as they are now, and what to do when the page has moved about. */
+    drawn: null,
     onLayout: null,
     /** Set by the canvas too: take the ink and the pens away while what goes in is looked at, and bring them back. */
     review: null,
@@ -1537,7 +1537,7 @@ export async function mountNotebook({
      */
     pictures(wide) {
       const shown = []
-      const placed = wide.length ? placedDrawings(currentText()) : null, made = wide.length ? answerDrawings(drawing.strokes()) : null
+      const placed = wide.length ? placedDrawings(currentText()) : null, made = wide.length ? drawing.drawn() : null
       for (const { answer, element: box } of containers.values()) {
         if (!answer) continue
         const path = wide.includes(answer) ? placed.get(answer) : null
@@ -1587,9 +1587,9 @@ export async function mountNotebook({
    * answer with the pictures it still lacks: those are handed in from here.
    */
   async function lateDrawings() {
-    if (!drawing.strokes) return new Map()
+    if (!drawing.drawn) return new Map()
     for (const end = Date.now() + 8000; ;) {
-      const wanted = answerDrawings(drawing.strokes())
+      const wanted = drawing.drawn()
       const held = placedDrawings(draft.document)
       const late = new Map([...wanted].filter(([id, { path }]) => path && held.get(id) !== path))
       const gone = [...held].some(([id]) => !wanted.has(id))

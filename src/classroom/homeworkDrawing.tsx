@@ -13,6 +13,7 @@
  */
 import { createContext, useContext, useEffect } from 'react'
 import { DefaultQuickActions, DefaultQuickActionsContent, DefaultSizeStyle, DefaultToolbar, TldrawUiButtonIcon, TldrawUiMenuItem, TldrawUiToolbarButton, atom, react, useTools, useValue, type Editor, type TLAsset, type TLAssetId, type TLShape, type TLShapeId } from 'tldraw'
+import { answerDrawings, type AnswerDrawing } from '../../shared/answer-drawings.mjs'
 import { captureTldrawToSvg } from '../../shared/library-capture.mjs'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { getCapturableSelectedShapes } from '../libraryCaptureClient'
@@ -20,7 +21,7 @@ import { ToolbarButton } from '../toolbar/FormatToolbar'
 
 type Point = { x: number; y: number }
 type NotebookDrawing = {
-  strokes: (() => unknown[]) | null
+  drawn: (() => Map<string, AnswerDrawing>) | null
   onLayout: (() => void) | null
   answerAt(x: number, y: number): string | null
   over(answer?: string | null): void
@@ -153,7 +154,7 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
       if (layer.isDisposed || book.isDisposed || layer.inputs.isPointing) return
       const notebook = notebookIn(book, page)
       if (!notebook) return
-      notebook.drawing.strokes = () => layer.store.allRecords() as unknown[]
+      notebook.drawing.drawn = () => answerDrawings(layer.store.allRecords())
       notebook.drawing.onLayout = later
       notebook.drawing.review = on => {
         if (on) { tool = book.getCurrentToolId(); book.setCurrentTool('select') }

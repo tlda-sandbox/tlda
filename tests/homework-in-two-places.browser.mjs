@@ -466,6 +466,9 @@ test('handing in says what is missing and asks nothing, and a lost answer is not
   if (!plain) assert.ok(await until(async () => Math.abs(await below() - 12) < 6), `question 2 is at ${await below()}`)
   await backToWork(page)
 
+  // The same files again would be the same hand-in.
+  await write(page, 'First words.')
+  await page.keyboard.press('Escape')
   let uploads = 0
   await page.route('**/mine/upload**', async route => {
     if (uploads++) return route.continue()
