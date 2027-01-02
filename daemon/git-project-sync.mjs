@@ -226,6 +226,9 @@ export function createGitProjectSync({
   const sharedRef = `refs/tlda/source/${projectPart}`
   const fetchedRef = `refs/tlda/fetched/${projectPart}`
   let chain = Promise.resolve()
+  // One object per operation, for what its parts share: several commits of one
+  // save ask who made the edit, and share the time they may wait for it.
+  let operationUnderWay = {}
   // The settled revision settle() last submitted. A watch settle and a
   // recovery settle can both be queued for one save and both run through this
   // chain; the second yields the same revision and must not push it again.
@@ -437,7 +440,7 @@ export function createGitProjectSync({
   async function resolveAttribution(members, treeish, revisionActor = null, fallbackActor = null) {
     try {
       const resolved = revisionActor || (typeof resolveActor === 'function'
-        ? await resolveActor(Array.isArray(members) ? members : [], committedReader(treeish))
+        ? await resolveActor(Array.isArray(members) ? members : [], committedReader(treeish), operationUnderWay)
         : { unknown: 'actor-unresolved' })
       // A pending admission consumed the original observations. On a late
       // refusal, credit any newer edit first, then fall back to that saver.
@@ -3663,7 +3666,7 @@ export function createGitProjectSync({
   }
 
   function serialized(fn) {
-    const run = () => fn()
+    const run = () => { operationUnderWay = {}; return fn() }
     chain = chain.then(run, run)
     return chain
   }

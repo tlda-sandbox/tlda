@@ -52,3 +52,23 @@ test('a question that fails after its time does not stop later ones from waiting
   answers = () => ({ actor: 'x' })
   assert.deepEqual(await who({ project: 'a' }), { actor: 'x' })
 })
+
+test('the questions of one save share its time; the next save has its own', async () => {
+  const asked = []
+  const { who } = lookup(({ members, ...request }) => {
+    assert.equal('save' in request, false, 'it does not go to the other process')
+    asked.push(members)
+    return new Promise(resolve => setTimeout(resolve, 60, { actor: members }))
+  })
+  const save = {}
+  const startedAt = performance.now()
+  assert.deepEqual(await who({ project: 'a', save, members: 'first' }), { actor: 'first' })
+  assert.deepEqual(await who({ project: 'a', save, members: 'second' }), NO_ANSWER)
+  const took = performance.now() - startedAt
+  assert.ok(took < 100, `${took}`)
+  // The late answer does not give this save more time.
+  await new Promise(resolve => setTimeout(resolve, 80))
+  assert.deepEqual(await who({ project: 'a', save, members: 'third' }), NO_ANSWER)
+  assert.deepEqual(asked, ['first', 'second'])
+  assert.deepEqual(await who({ project: 'a', save: {}, members: 'fourth' }), { actor: 'fourth' })
+})

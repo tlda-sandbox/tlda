@@ -893,7 +893,7 @@ export function createGitSyncManager({ bindingsFile, daemonId, server, token = n
       onSubmitted: onProposalSubmitted ? event => onProposalSubmitted({ project: item.project, sourceDir: item.sourceDir, ...event }) : null,
       // Resolve the actor and select the observations together, at commit time.
       resolveActor: typeof resolveProposalActor === 'function'
-        ? (members, readContent) => resolveProposalActor({ project: item.project, sourceDir: item.sourceDir, members, readContent })
+        ? (members, readContent, save) => resolveProposalActor({ project: item.project, sourceDir: item.sourceDir, members, readContent, save })
         : null,
     })
     const watchedMembers = new Set()

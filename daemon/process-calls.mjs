@@ -5,7 +5,8 @@
 //
 //  - A function in an argument or a result stays where it is; the other side
 //    gets one that calls it. One passed as an argument works until the call it
-//    was passed to has settled. One that was returned works once.
+//    was passed to has settled. One that was returned works once, and is kept
+//    until then or until the other side has no more use for it.
 //  - The place a call came from. A function called back runs on its own side in
 //    the async context it was made in, and a call made from inside it names the
 //    call it belongs to, which runs it in that call's context on the other
@@ -47,6 +48,10 @@ export function createCallLink({ post, operations = {}, name = 'the other proces
   let gone = null
   const pending = new Map() // id -> { resolve, reject, context, functions }
   const functions = new Map() // id -> { run, once }
+  // A returned function that nobody there can call any more is let go here.
+  const unused = new FinalizationRegistry(id => {
+    if (!gone) try { post({ unused: id }) } catch { /* the channel has ended; end() lets go of all */ }
+  })
 
   function encode(value, made, once) {
     if (typeof value === 'function') {
@@ -59,11 +64,16 @@ export function createCallLink({ post, operations = {}, name = 'the other proces
     if (plain(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, encode(item, made, once)]))
     return value
   }
-  function decode(value) {
-    if (Array.isArray(value)) return value.map(decode)
+  function decode(value, returned) {
+    if (Array.isArray(value)) return value.map(item => decode(item, returned))
     if (!plain(value)) return value
-    if (Object.hasOwn(value, FUNCTION)) return (...args) => send({ fn: value[FUNCTION] }, args)
-    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item)]))
+    if (Object.hasOwn(value, FUNCTION)) {
+      const id = value[FUNCTION]
+      const run = (...args) => send({ fn: id }, args)
+      if (returned) unused.register(run, id)
+      return run
+    }
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decode(item, returned)]))
   }
 
   function unavailable(sent) {
@@ -103,7 +113,7 @@ export function createCallLink({ post, operations = {}, name = 'the other proces
       if (held?.once) functions.delete(fn)
       const run = fn === undefined ? operations[op] : held?.run
       if (typeof run !== 'function') throw new Error(fn === undefined ? `no operation named ${op}` : 'a function of a call that has ended was called')
-      const result = await context(() => within.run(call, () => run(...args.map(decode))))
+      const result = await context(() => within.run(call, () => run(...args.map(arg => decode(arg, false)))))
       reply = { reply: call, ok: true, result: encode(result, [], true) }
     } catch (error) { reply = { reply: call, ok: false, error: encodeError(error) } }
     if (gone) return
@@ -117,10 +127,11 @@ export function createCallLink({ post, operations = {}, name = 'the other proces
     call: (op, ...args) => send({ op }, args),
     receive(message) {
       if (message?.call !== undefined) { void answer(message); return true }
+      if (message?.unused !== undefined) { functions.delete(message.unused); return true }
       if (message?.reply === undefined) return false
       const call = settle(message.reply)
       if (!call) return true
-      if (message.ok) call.resolve(decode(message.result))
+      if (message.ok) call.resolve(decode(message.result, true))
       else call.reject(decodeError(message.error))
       return true
     },
@@ -131,5 +142,7 @@ export function createCallLink({ post, operations = {}, name = 'the other proces
       for (const id of [...pending.keys()]) settle(id).reject(unavailable(true))
     },
     get underWay() { return pending.size },
+    /** Functions of this side that the other may still call. */
+    get lent() { return functions.size },
   }
 }
