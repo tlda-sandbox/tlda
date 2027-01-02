@@ -161,7 +161,9 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
       room -= kept.length
       return { text: kept, ...(kept.length < whole.length ? { text_truncated: true } : {}) }
     }
-    const tasks = (await fleetStore.getActiveTasksByAgentLimited(binding.recipientId, RESUME_TASKS))
+    // Like the `tasks` tool, which a chat that reads only its own conversations has not got.
+    const mayReadTasks = !isOutsideChat(binding) || (policy.mode(binding) === 'all' && typeof studentProject === 'function')
+    const tasks = (mayReadTasks ? await fleetStore.getActiveTasksByAgentLimited(binding.recipientId, RESUME_TASKS) : [])
       .filter(task => !beforeChatMessagesSince(binding, task.delegated_at))
       .map(task => ({ id: task.id, delegated_by: task.delegated_by, delegated_at: task.delegated_at, status: task.status,
         ...take([task.description, task.message !== task.description && task.message, ...(task.success_criteria || []).map(line => `- ${line}`)].filter(Boolean).join('\n'), WINDOW / 2 / RESUME_TASKS) }))
@@ -178,7 +180,7 @@ export function createHostedFleetReader({ fleetStore, fleetSearchStore, studentP
       kept.get(person).unshift({ id: event.id, type: event.type, timestamp: event.timestamp, from: event.from, ...noted(event),
         ...take(eventBodyMarkdown({ ...event, metadata: metadata(event.metadata) }, { limits: { arg: 600, result: 600 }, full: false }), WINDOW / 4) })
     }
-    return { open_tasks: tasks, earlier_messages: people.map(id => ({ with: id, messages: kept.get(id) })).filter(row => row.messages.length),
+    return { ...(mayReadTasks ? { open_tasks: tasks } : {}), earlier_messages: people.map(id => ({ with: id, messages: kept.get(id) })).filter(row => row.messages.length),
       note: 'New mail is in inbox. A text marked text_truncated is complete in thread({message_id}) or tasks({task_id}), and older messages are in thread({agent_id}).' }
   }
   return { tool, resume, tools: binding => {

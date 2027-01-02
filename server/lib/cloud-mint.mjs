@@ -47,7 +47,7 @@ export function createCloudMint({ machines = {}, launch, fleetStore, performDele
   }
 
   // A chat on the web has no box and no launch to watch: the agent is there at
-  // once, and its first mail sends the email that starts it.
+  // once, and its first mail gets it started.
   async function webChat({ target, name, account, model, effort, project, delegate, launchedBy }) {
     if (!startWebChat) throw new Error(`refused: this server has no connector for ${model}`)
     if (target !== 'cloud') throw new Error(`refused: ${model} starts on "cloud", not on ${target}`)
@@ -64,7 +64,6 @@ export function createCloudMint({ machines = {}, launch, fleetStore, performDele
       const outcome = await performDelegate({ ...delegate, from: launchedBy, agent: agentId })
       if (outcome.error) throw new Error(`registration-incomplete: ${assigned} (${agentId}) was made, but its task was refused: ${outcome.error}. Delegate to ${assigned}; do not start another`)
       task = { task_id: outcome.reply.task_id, delegate_event_id: outcome.reply.delegate_event_id }
-      // Sends the email now. If this fails, the next look for unread mail sends it.
       Promise.resolve(outcome.finish?.()).catch(error => console.warn(`[cloud-mint] telling ${agentId} of its task failed: ${error?.message || error}`))
     }
     return { ...started, status: 'completed', requested_name: name, assigned_name: assigned, machine: target, ...task }

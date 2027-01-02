@@ -7456,31 +7456,6 @@ export class FleetStore {
     return recent ? page.reverse() : page;
   }
 
-  // What an emailed web chat has unread from `since` on, and the last email sent
-  // about any of it. Mail that an email was sent for, or that waits for one, counts
-  // however old it gets. An email about mail that has been read does not.
-  emailNoticeState(agentId, since) {
-    const path = `$.email_notice."${agentId}"`;
-    const rows = this.db.prepare(`SELECT e.id, json_extract(e.metadata, @path) AS notice FROM recipients r JOIN events e ON e.id = r.event_id
-      WHERE r.agent_id = @agentId AND r.read = 0 AND (r.timestamp >= @since OR json_extract(e.metadata, @path) IS NOT NULL) ORDER BY e.id DESC`).all({ path, agentId, since })
-      .map(row => ({ event_id: row.id, sent: row.notice ? JSON.parse(row.notice).sent : null }));
-    const last = rows.filter(row => row.sent?.length).sort((a, b) => Date.parse(b.sent.at(-1)) - Date.parse(a.sent.at(-1)))[0] || null;
-    return { newestUnreadId: rows[0]?.event_id ?? null, marked: !!rows[0]?.sent, last };
-  }
-
-  // When each email since then about these chats' mail was sent.
-  emailNoticesSent(agentIds, since) {
-    const rows = this.db.prepare(`SELECT r.agent_id AS id, e.metadata FROM recipients r JOIN events e ON e.id = r.event_id
-      WHERE r.agent_id IN (SELECT value FROM json_each(?)) AND json_type(e.metadata, '$.email_notice') = 'object'`).all(JSON.stringify(agentIds));
-    return rows.flatMap(row => JSON.parse(row.metadata).email_notice[row.id]?.sent || []).filter(at => at > since).sort();
-  }
-
-  // `sent` holds the time of every email about this message; none yet means it waits for one.
-  recordEmailNotice(agentId, { event_id: eventId, sent, state }) {
-    return this.db.prepare(`UPDATE events SET metadata = json_patch(COALESCE(metadata, '{}'), ?) WHERE id = ?`)
-      .run(JSON.stringify({ email_notice: { [agentId]: { sent, state } } }), eventId).changes === 1;
-  }
-
   getInboxDeliveryCount(agentId, options = null) {
     const since = typeof options === 'string' ? options : options?.since || null;
     if (since) return this._getInboxDeliveryCountSince.get(agentId, since).c;

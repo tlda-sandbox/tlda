@@ -6,8 +6,6 @@ import { randomBytes } from 'node:crypto'
 import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { ResilientWS, startWsRequest } from '../../shared/fleet-transport.mjs'
-import { createServer as createTlsServer } from 'node:tls'
-import { execFileSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -102,43 +100,21 @@ test('chats log in, message each other and resume on the real server', { timeout
   }
 })
 
-// The server's own email to a web chat, over a real TLS connection to a stand-in mail server.
-test('a message to a web chat that email starts sends one email from the real server', { timeout: 60000 }, async t => {
-  const state = mkdtempSync(join(tmpdir(), 'tlda-chat-email-wire-')), configDir = join(state, 'config'); mkdirSync(configDir)
-  const key = join(state, 'key.pem'), cert = join(state, 'cert.pem')
-  execFileSync('openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '1', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' })
-  const mails = [], password = randomBytes(16).toString('hex')
-  const smtp = createTlsServer({ key: readFileSync(key), cert: readFileSync(cert) }, socket => {
-    let data = null, buffer = '', auth = 0
-    socket.on('error', () => {}).write('220 stand-in\r\n')
-    socket.on('data', chunk => {
-      buffer += chunk
-      for (let end; (end = buffer.indexOf('\r\n')) >= 0;) {
-        const line = buffer.slice(0, end); buffer = buffer.slice(end + 2)
-        if (data) { if (line === '.') { mails.push(data.join('\n')); data = null; socket.write('250 queued\r\n') } else data.push(line) }
-        else if (line === 'AUTH LOGIN') { auth = 1; socket.write('334 user\r\n') }
-        else if (auth === 1) { auth = 2; socket.write('334 pass\r\n') }
-        else if (auth === 2) { auth = 3; socket.write(Buffer.from(line, 'base64').toString() === password ? '235 ok\r\n' : '535 no\r\n') }
-        else if (line === 'DATA') { data = []; socket.write('354 go\r\n') }
-        else if (line === 'QUIT') socket.end('221 bye\r\n')
-        else socket.write('250 ok\r\n')
-      }
-    })
-  })
-  await new Promise(done => smtp.listen(0, 'localhost', done)); t.after(() => smtp.close())
+// An agent for a web chat, started from tlda on the real server, and what a bot is told of it.
+test('a web chat started from tlda has its name and task before it comes, and a bot can see that mail waits for it', { timeout: 60000 }, async t => {
+  const state = mkdtempSync(join(tmpdir(), 'tlda-web-chat-wire-')), configDir = join(state, 'config'); mkdirSync(configDir)
   const probe = createServer(); await new Promise(done => probe.listen(0, '127.0.0.1', done))
   const port = probe.address().port; await new Promise(done => probe.close(done))
   const base = `http://127.0.0.1:${port}`, tokens = { TLDA_CHAT_LOGIN_TOKEN: randomBytes(32).toString('hex'), TLDA_GEMINI_CHAT_LOGIN_TOKEN: randomBytes(32).toString('hex') }
   const env = Object.fromEntries(['PATH', 'HOME', 'LANG'].filter(name => process.env[name]).map(name => [name, process.env[name]]))
-  Object.assign(env, tokens, { NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'chat-email-test', PROJECTS_DIR: join(state, 'projects'), TLDA_FLEET_DB: join(state, 'fleet.db'), TLDA_CLASSROOM_DB: join(state, 'classroom.db'), TLDA_TOKEN_RW: randomBytes(32).toString('hex'), TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(state, 'none'), TLDA_TLS_KEY: join(state, 'none'), TLDA_EMAIL_PASSWORD: password, NODE_EXTRA_CA_CERTS: cert })
+  Object.assign(env, tokens, { NODE_ENV: 'test', HOST: '127.0.0.1', PORT: String(port), TLDA_CONFIG_DIR: configDir, TLDA_ENV: 'web-chat-test', PROJECTS_DIR: join(state, 'projects'), TLDA_FLEET_DB: join(state, 'fleet.db'), TLDA_CLASSROOM_DB: join(state, 'classroom.db'), TLDA_TOKEN_RW: randomBytes(32).toString('hex'), TLDA_DEV_SERVER: '1', TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1', TLDA_TLS_CERT: join(state, 'none'), TLDA_TLS_KEY: join(state, 'none') })
   const plain = { initializeClient: true, chatMessages: 'all', fleetRead: true, fleetChat: { mode: 'local' } }
   writeFileSync(join(configDir, 'server.yaml'), JSON.stringify({ tokenGating: true, tokensFromEnvironmentOnly: true, uploadDir: join(state, 'uploads'),
-    email: { account: 'agents@example.com', transport: { kind: 'smtp', host: 'localhost', port: smtp.address().port, secure: true, username: 'agents@example.com', passwordEnv: 'TLDA_EMAIL_PASSWORD' } },
-    hostedEvents: { namespace: 'chat-email-test', callbackOrigins: [], bindings: [
+    hostedEvents: { namespace: 'web-chat-test', callbackOrigins: [], bindings: [
       { recipientId: 'fleet:claude-ai-connector', hostedThreadId: 'claude-ai', tokenEnv: 'TLDA_CHAT_LOGIN_TOKEN', chatLogin: {}, ...plain },
-      { recipientId: 'fleet:gemini-connector', hostedThreadId: 'gemini', tokenEnv: 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', chatLogin: { prefix: 'gemini', email: 'owner+tlda@example.com' }, ...plain },
+      { recipientId: 'fleet:gemini-connector', hostedThreadId: 'gemini', tokenEnv: 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', chatLogin: { prefix: 'gemini' }, ...plain },
     ] } }))
-  writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: chat-email-test\n  values:\n    chat-email-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(resolve(repo))}\nterminalInputAllowed: false\n`)
+  writeFileSync(join(configDir, 'daemon.yaml'), `environments:\n  default: web-chat-test\n  values:\n    web-chat-test:\n      database: ${base}\n      store: ${base}\n      licenseKey: ""\n      runtimeRoot: ${JSON.stringify(resolve(repo))}\nterminalInputAllowed: false\n`)
   const logPath = join(state, 'server.log'), readWrite = env.TLDA_TOKEN_RW
   let running
   const stop = async () => {
@@ -157,24 +133,10 @@ test('a message to a web chat that email starts sends one email from the real se
     assert.equal(result.isError, false, JSON.stringify(result.content))
     return result.structuredContent
   }
-  const arrived = async count => { for (let i = 0; i < 100 && mails.length < count; i++) await sleep(100); await sleep(300); assert.equal(mails.length, count) }
   try {
     await start()
-    const sender = await call(tokens.TLDA_CHAT_LOGIN_TOKEN, 'login', {}), gemini = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'login', {})
-    await stop(); await start() // it has stopped working, as far as the server knows
-    const send = message => call(tokens.TLDA_CHAT_LOGIN_TOKEN, 'chat', { session_key: sender.session_key, to: gemini.name, message })
-    await send('the secret plan'); await arrived(1)
-    assert.match(mails[0], new RegExp(`^To: owner\\+tlda@example\\.com\\nSubject: \\[tlda\\] ${gemini.name}$`, 'm'))
-    assert.match(mails[0], /\n\nYou have mail in tlda\.$/)
-    assert.doesNotMatch(mails[0], /secret plan|chat_/)
-    await send('and more'); await arrived(1)
-    const back = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'reattach', { agent: gemini.name })
-    assert.equal(back.recipient_id, gemini.recipient_id)
-    const { messages, fetched_receipt } = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'inbox', { session_key: back.session_key })
-    assert.deepEqual(messages.map(message => message.text), ['the secret plan', 'and more'])
-    await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'ack_inbox', { session_key: back.session_key, fetched_receipt, event_ids: messages.map(message => message.id) })
-    // Started from tlda, as the form and delegate do: the agent and its task are
-    // there first, one email names it, and the chat takes it over by that name.
+    // As the form and delegate do it: the agent and its task are there first, and
+    // the chat takes it over by its name.
     const auth = { authorization: 'Bearer ' + readWrite }
     assert.deepEqual((await (await fetch(`${base}/api/health`, { headers: auth })).json()).cloud.web, ['gemini-web'])
     const offered = await (await fetch(`${base}/api/fleet/spawn-availability?machine=cloud&target=fresh-spawn-current`, { headers: auth })).json()
@@ -188,22 +150,27 @@ test('a message to a web chat that email starts sends one email from the real se
     })
     t.after(() => wire.close())
     const rpc = (type, body) => { const id = `web-${++serial}`; return startWsRequest({ pending, id, type, deadlineMs: 10000, send: () => wire.send({ ...body, id, type }) }) }
+    await assert.rejects(rpc('web-chats', {}), /for bots and people/)
     await rpc('register', { agent_id: 'fleet:person', name: 'person', human: true })
     await rpc('login', { name: 'person' })
     const launch = body => rpc('cloud-launch', { machine: 'cloud', model: 'gemini-web', operation_id: randomBytes(8).toString('hex'), ...body })
     const made = await launch({ name: 'reader', delegate: { description: 'Read the proof', message: 'Read it closely.' } })
     assert.equal(made.status, 'completed'); assert.equal(made.assigned_name, 'reader'); assert.ok(made.task_id)
-    await arrived(2)
-    assert.match(mails[1], /^Subject: \[tlda\] reader$/m)
-    assert.doesNotMatch(mails[1], /proof|closely/)
+    const { chats } = await rpc('web-chats', {})
+    assert.deepEqual(chats.map(({ agent_id, name, connector, called_at, unread }) => [agent_id, name, connector, called_at, unread.length]), [[made.agent_id, 'reader', 'fleet:gemini-connector', null, 1]])
+    assert.doesNotMatch(JSON.stringify(chats), /proof|closely/)
     const reader = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'reattach', { agent: 'reader' })
     assert.equal(reader.recipient_id, made.agent_id); assert.equal(reader.unread_count, 1)
     assert.deepEqual(reader.open_tasks.map(task => [task.id, task.text]), [[made.task_id, 'Read the proof\nRead it closely.']])
     assert.equal((await launch({ name: 'reader' })).assigned_name, 'reader-jr', 'a taken name rotates')
-    await arrived(2) // no job yet, so nothing to start it for
     await assert.rejects(launch({ name: 'two words' }), /refused: a name here is one word/)
-    assert.equal(readFileSync(logPath, 'utf8').includes(password), false)
-    assert.equal(readFileSync(logPath, 'utf8').includes('owner+tlda'), false)
+    // An ordinary agent has no use for it.
+    await rpc('mint-shell', { agent_id: 'fleet:ordinary', kind: 'claude', shell: true })
+    await rpc('login', { machine_id: 'box', env_name: 'web-chat-test', daemon_key: 'box:web-chat-test', tmux_session: 'x', agent_id: 'fleet:ordinary', name: 'ordinary', kind: 'claude' })
+    await assert.rejects(rpc('web-chats', {}), /for bots and people/)
+    await rpc('mint-shell', { agent_id: 'fleet:some-bot', kind: 'bot', shell: true })
+    await rpc('login', { machine_id: 'box', env_name: 'web-chat-test', daemon_key: 'box:web-chat-test', tmux_session: 'x', agent_id: 'fleet:some-bot', name: 'some-bot', kind: 'bot', labels: ['bot'] })
+    assert.equal((await rpc('web-chats', {})).chats.length, 2)
   } catch (error) {
     error.message += '\nServer log:\n' + readFileSync(logPath, 'utf8').slice(-4000)
     throw error

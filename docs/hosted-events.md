@@ -191,7 +191,7 @@ files are present and forwards the matching bearer token to `/mcp/hosted`.
 - Marking an agent dead ends its key permanently and frees its place.
 
 A chat has no event subscription, so a message cannot start a turn in it, unless
-[an email does](#email-for-web-chats). Every tool result other than `inbox` says
+[an email does](#web-chats). Every tool result other than `inbox` says
 when the chat has unread mail.
 
 The key appears in the chat's transcript. It keeps chats apart; it is not a
@@ -204,79 +204,32 @@ installs `TLDA_CHAT_LOGIN_TOKEN` (64 lowercase hex digits, from the apply's
 environment) for the testing server only, edits the binding's permissions and
 limit in place, and removes the binding and token together.
 
-### Email for web chats
+### Web chats
 
-Gemini can start a task when an email arrives. So a connector can name one address
-that is told when one of its chats has mail:
+Nothing in tlda can start a chat on a web account. Gemini can start one when an email
+arrives, so a bot outside tlda emails the chat's owner. tlda says what it knows:
 
-```yaml
-chatLogin:
-  prefix: gemini
-  email: owner+tlda@example.com
-```
+- The fleet socket's `web-chats` request returns, for each living chat that logged in
+  through a `chatLogin`: `agent_id`, `name`, `connector`, `unread` (the ids and times of
+  the unread messages it may read), `called_at` (its last call, noted at most once a
+  minute), and `mail_taken` (when it last fetched mail, and which of it is not
+  acknowledged yet). No text. Only bots and people may ask.
+- The same facts are kept on the agent, and its row shows them: since when it has had
+  unread mail, or that it took its mail and then made no call for ten minutes.
 
-It is off unless set. The server sends from its own account:
-
-```yaml
-email:
-  account: agents@example.com
-  transport:
-    kind: smtp
-    host: smtp.example.com
-    port: 465
-    secure: true
-    username: agents@example.com
-    passwordEnv: TLDA_EMAIL_PASSWORD
-```
-
-On a Mac role the password is the file `config/secrets/TLDA_EMAIL_PASSWORD` (mode 600).
-
-An owner who already has a Google Apps Script web app that mails them needs no
-account on the server. Set `emailScriptFile` in place of `email`: the absolute path
-of a file (mode 600) that holds the web app's address. The server posts
-`{subject, text}` there, and the script puts `[tlda]` in front of the subject and
-answers `sent`. Such an email comes from the owner to the owner. Whoever knows the
-address can send as the script does, so keep it in that file only.
-
-The email has the subject `[tlda] <agent's name>` and the text "You have mail in
-tlda." It never carries the message, its sender or a key. The task it starts calls
-`reattach` with that name, reads `inbox`, answers with `chat` and then calls
-`ack_inbox`.
-
-- A chat gets one email however many messages arrive, and no other until it has
-  acknowledged the mail that the email was about.
-- If that mail is still unread after two hours, the server sends one more. After
-  that, only newer mail sends another, at least two hours after the last one.
-- A chat at work gets no email, since a second run would take the agent away from the
-  first. It is at work if it called a tool in the last five minutes, or if it took mail
-  from `inbox` and has not acknowledged all of it, for at most an hour and a half. If
-  mail is still unread once it has stopped, the email goes then.
-- `emailsPerDay` (1 to 60, default 60) is the most that all chats of the connector
-  send in any 24 hours. Past it the sender's receipt says when the next can go, and mail
-  that waits keeps its place however old it gets. First emails go before second ones.
-- Mail that was already a day old when this was turned on sends nothing, and neither
-  does mail this chat may not read.
-- Each unread message records the email sent about it (`email_notice` in its
-  metadata). Nothing else is kept, so a restart changes nothing.
-
-The mail server's acceptance does not prove that a task started. That is known only
-when the chat logs in.
+A chat's inbox receipt lasts two hours, since it can write for half an hour and more
+without a call.
 
 #### Starting one from tlda
 
-A connector with `prefix: gemini` and an email set is offered as one more model of
-the machine `cloud`: "Gemini on the web" in the start form, `gemini-web` in
+A connector with `prefix: gemini` is offered as one more model of the machine
+`cloud`: "Gemini on the web" in the start form, `gemini-web` in
 `delegate({ mint: { machine: "cloud", model: "gemini-web", name }, ... })`. tlda makes
-the agent at once, with its name, inbox and task, and the task sends the email. The
-name is one word, and a taken one gets a variant. An agent started without a task
-gets its first email with its first message.
+the agent at once, with its name, inbox and task. The name is one word, and a taken one
+gets a variant. Whatever starts the chat tells it that name, and the chat calls
+`reattach` with it, reads `inbox`, answers with `chat` and then calls `ack_inbox`.
 
-The agent's row says what the server can see: that it was emailed and when, that it
-has not logged in, that the day's emails are used up, or that it took its mail and
-then made no call for ten minutes without acknowledging it. The times are
-kept on the agent (`web_chat_emailed`, `web_chat_called_at`).
-
-Each email starts a new chat, which knows nothing of the last one. So `reattach` also
+Each start is a new chat, which knows nothing of the last one. So `reattach` also
 returns the agent's open tasks, and the last ten messages with each of up to three
 people whose mail is waiting, within about 24,000 characters, the newest first to be
 kept. They are records that the chat could read with `tasks` and `thread` anyway. The
