@@ -103,7 +103,8 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // `viewer` is the name a browser opens as when it has none. `corrections` is
   // `{ '<event id>': text }`, wording a viewer can read in place of a dictated
   // message's own. `papers` is `[{ from, project, version }]`, in order: the paper
-  // on screen from each time on. Absent = no clock.
+  // on screen from each time on. `linked` is `{ '<project>': 'YYYY-MM-DD' }`, the
+  // day the copy has each other paper as of. Absent = no clock.
   'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
@@ -464,6 +465,10 @@ function validateHistoryClock(value, label) {
   if (value.corrections !== undefined && (!isRecord(value.corrections)
     || Object.entries(value.corrections).some(([id, text]) => !/^\d+$/.test(id) || typeof text !== 'string' || !text.trim()))) {
     throw new Error(`${label}: historyClock.corrections must map event ids to nonempty text`)
+  }
+  if (value.linked !== undefined && (!isRecord(value.linked)
+    || Object.entries(value.linked).some(([project, day]) => !project.trim() || !/^\d{4}-\d\d-\d\d$/.test(day) || Number.isNaN(Date.parse(day))))) {
+    throw new Error(`${label}: historyClock.linked must map project names to days, as in "2026-01-02"`)
   }
   if (value.tour === undefined) return
   if (!Array.isArray(value.tour)) throw new Error(`${label}: historyClock.tour must be a list of stops`)

@@ -51,7 +51,7 @@ export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): 
 }
 
 export const historyConfig = typeof window === 'undefined' ? undefined
-  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: HistoryPaper[] } } }).__TLDA_CONFIG__?.historyClock
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: HistoryPaper[]; linked?: Record<string, string> } } }).__TLDA_CONFIG__?.historyClock
 const stretches = historyConfig ? timeline(historyConfig.stretches) : null
 const total = stretches ? stretches[stretches.length - 1].end : 0
 const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
@@ -109,6 +109,15 @@ export function historyVersionDrawn(version: string | undefined): void {
   publish()
 }
 export function getDrawnHistoryVersion(): string { return drawn }
+
+const calendarDay = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' })
+
+/** What a preview of a paper says it is. In a history copy that is the day the copy has the paper as of, whatever the clock says. */
+export function previewDating(project: string): string {
+  if (!historyConfig) return 'Live'
+  const day = historyConfig.linked?.[project]
+  return day ? calendarDay.format(Date.parse(day)) : ''
+}
 
 /** A page file as a saved version of a project had it. A history copy has its versions beside the output; a tlda renders them from history. */
 export function savedVersionUrl(project: string, version: string, file: string): string {

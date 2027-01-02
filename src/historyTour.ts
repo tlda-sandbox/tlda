@@ -12,7 +12,7 @@
 // guide runs in the page and not on the server.
 import type { Editor, TLShapeId } from 'tldraw'
 import { setCameraForApp } from './appCameraMoves'
-import { getHistoryClock, getHistoryPaper, historyConfig, positionOfTime, subscribeHistoryClock } from './historyClock'
+import { getHistoryClock, getHistoryPaper, historyConfig, paperAt, positionOfTime, subscribeHistoryClock } from './historyClock'
 import { dispatchFleetHudToggle, getMainEditor } from './wm/editor-host-bridge'
 import { isFleetHudHidden } from './wm/fleet-hud-state'
 import { hudPanels, hudPlacement, isFirstPanel, rememberHudPlacement } from './shapes/fleet-placement'
@@ -23,6 +23,7 @@ import { getLayoutReadabilityTokens } from './readabilityProfile'
 import { readingLeft } from './paperReadingWidth'
 import { currentDocumentInfo } from './loaders/types'
 import { PDF_HEIGHT } from './layoutConstants'
+import { loadSavedVersionPage } from './savedVersionPage'
 
 export type TourStop = {
   at: string
@@ -45,7 +46,7 @@ export type TourStop = {
   /** Lines of the paper's page that stay lit as long as the earlier one is there: how far down they start and end (0 to 1). */
   lit?: [number, number][]
 }
-type Stop = Required<Pick<TourStop, 'page' | 'down' | 'paper' | 'chats' | 'traffic'>> & Pick<TourStop, 'before' | 'lit'> & { position: number; card: string }
+type Stop = Required<Pick<TourStop, 'page' | 'down' | 'paper' | 'chats' | 'traffic'>> & Pick<TourStop, 'before' | 'lit'> & { position: number; card: string; project?: string }
 /** The parts of the view the guide may move, each by itself. */
 export type TourLink = 'camera' | 'layout'
 export type TourState = Record<TourLink, boolean> & { cards: boolean; card: string; beside: Beside | null }
@@ -67,6 +68,7 @@ for (const stop of (historyConfig?.tour ?? []) as TourStop[]) {
     chats: stop.chats ?? before?.chats ?? [],
     traffic: stop.traffic ?? before?.traffic ?? 'normal',
     card: stop.card ?? '',
+    project: paperAt(historyConfig?.papers ?? [], Date.parse(stop.at))?.project,
     before: stop.before,
     lit: stop.lit,
   })
@@ -273,6 +275,23 @@ function panelHolder(editor: Editor): (next: { x: number; z: number }) => void {
   return next => rememberHudPlacement(editor, { ...view, edges: { left: edgeAt(view.edges.left, next), right: edgeAt(view.edges.right, next) } })
 }
 
+/** Stops whose earlier page has come, or can't: the doc view then says why. */
+const withPage = new Set<Stop>()
+
+/** The clock is at the next paper before the page is. */
+const isPaperOf = (stop: Stop) => !stop.project || currentDocumentInfo?.name === stop.project
+
+/** Whether there is a page to fill the space a stop makes for it. Asks for it if not. */
+function pageIsThere(stop: Stop, onceThere?: () => void): boolean {
+  if (!stop.before || withPage.has(stop)) return true
+  const { version, page } = stop.before
+  void loadSavedVersionPage(currentDocumentInfo?.name ?? '', version, page).catch(() => {}).then(() => {
+    withPage.add(stop)
+    onceThere?.()
+  })
+  return false
+}
+
 type Showing = { camera?: boolean; layout?: boolean; opening?: boolean; glide?: boolean }
 
 /** Put up the stop's camera, its layout or both. The panels come once the paper is in place. */
@@ -329,11 +348,14 @@ function follow(): void {
   // Between two papers there is nothing to arrange; startTour shows the stop
   // once the next one is there.
   const editor = getMainEditor()
-  if (!editor || editor !== watched) return
+  if (!editor || editor !== watched || !isPaperOf(stop)) return
   if (gliding && sameCamera(gliding, stop) && sameLayout(gliding, stop)) return
   const camera = state.camera && !sameCamera(cameraAt, stop)
   const layout = state.layout && !sameLayout(layoutAt, stop)
   if (!camera && !layout) return
+  // The view stays as it is until the earlier page has come, and goes by the
+  // stop the clock is at by then.
+  if (layout && !pageIsThere(stop, lookAgain(clock.playing))) return
   const busy = busyFor()
   if (busy && clock.playing) {
     // Looks again then, and shows whichever stop the clock is at by that time.
@@ -341,6 +363,12 @@ function follow(): void {
     return
   }
   show(editor, stop, { camera, layout })
+}
+
+/** Somebody who dragged a paused clock here gets the stop once it can be shown. A pause pressed meanwhile holds. */
+const lookAgain = (playing: boolean) => () => {
+  if (!playing && getHistoryClock()?.position === position) position = -1
+  follow()
 }
 
 /** How long a paper has to bring its own panels before the guide puts one there. */
@@ -378,20 +406,23 @@ export function startTour(): () => void {
     if (editor !== seen) { seenAt = seen ? Date.now() : 0; seen = editor }
     const restoredAt = (window as Window & { __tldaCameraRestoredAt?: number }).__tldaCameraRestoredAt ?? 0
     if (restoredAt <= seenAt || !paperIsReady(editor, Date.now() - restoredAt)) return
+    const clock = getHistoryClock()
+    const stop = clock && stopAt(clock.position)
     watched = editor
     placed = new Set()
     cameraAt = layoutAt = chatsAt = null
     update({ beside: null })
     stopGlide()
-    const clock = getHistoryClock()
-    const stop = clock && stopAt(clock.position)
     if (!stop) return
     position = clock.position
     update({ card: stop.card })
     const paper = getHistoryPaper()?.project ?? ''
     const first = !opened.has(paper)
     opened.add(paper)
-    show(editor, stop, { camera: first || state.camera, layout: first || state.layout, opening: true, glide: false })
+    // Until an earlier page has come, the paper opens as the stop before has it.
+    const view = pageIsThere(stop, lookAgain(clock.playing)) ? stop : stops[stops.indexOf(stop) - 1] ?? stop
+    show(editor, view, { camera: first || state.camera, layout: first || state.layout, opening: true, glide: false })
+    for (const later of stops) if (later.project === paper) pageIsThere(later)
   }, 100)
   const offClock = subscribeHistoryClock(follow)
   for (const type of INPUTS) window.addEventListener(type, onInput, { capture: true, passive: true })
