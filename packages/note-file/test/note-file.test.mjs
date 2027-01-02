@@ -4,6 +4,7 @@ import { isNoteFile, readNoteFile, toBase64, writeNoteFile } from '../file.mjs'
 import { idIn, leftOver, outgoing, withoutPictures } from '../outgoing.mjs'
 import { withMath } from '../fonts.mjs'
 import { incoming } from '../incoming.mjs'
+import { bringBack, passages } from '../returned.mjs'
 import { renderMarkdownColumnHtml } from '../../../server/lib/build-markdown.mjs'
 import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../../shared/katex-shrink-to-fit.mjs'
 import { parse } from 'parse5'
@@ -105,4 +106,19 @@ test('an honest note comes in as it is', () => {
   assert.equal(incoming(sent.markdown), sent.markdown)
   for (const markdown of ['Where a < b and c<d, $x<y$.\n', 'Write `<script>` in `a.html`.\n', '<table><tr><td align="center">1</td></tr></table>\n', '<https://example.org/a> and <b>bold</b>\n', 'H<sub>2</sub>O<br>\n']) assert.equal(incoming(markdown), markdown)
   assert.equal(incoming('<div class="box" onclick="x()">\n\nWhere $x<y$ and `<b class="a">`.\n\n</div>\n'), '<div>\n\nWhere $x<y$ and `<b class="a">`.\n\n</div>\n')
+})
+
+test('what a friend changed comes back as changes to the note here, with what stayed behind and what was done since', () => {
+  const back = sent.markdown.replace('ten beds', 'twelve beds').replace('Dig two more beds on', 'Dig three more beds on').replace('## Next', 'Water them in the evening.\n\n## Next').replace('| Shade | 2 | 2 |\n', '')
+  const here = note.replace('which nobody expected', 'which only Ada expected')
+  const next = bringBack({ here, start: sent.markdown, back })
+  assert.equal(next, here.replace('ten beds', 'twelve beds').replace('Dig [two more', 'Dig [three more').replace('## Next', 'Water them in the evening.\n\n## Next').replace('| Shade | 2 | 2 |\n', ''))
+  assert.match(next, /<!-- Ask Ada/)
+  assert.match(next, /only Ada expected/)
+  const changed = passages(here, next)
+  assert.equal(changed.length, 4)
+  for (const { before } of changed) assert.equal(here.split(before).length, 2, before)
+  assert.match(changed[2].after, /^<\/details>\n\nWater them in the evening\.$/)
+  assert.deepEqual(passages(here, here), [])
+  assert.equal(bringBack({ here, start: sent.markdown, back: sent.markdown }), here)
 })

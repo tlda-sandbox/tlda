@@ -16,7 +16,7 @@ export function cameBack(text, now) {
 }
 
 /** The steps from one list to another: `[sign, item]`, the sign being ' ', '-' or '+'. */
-function steps(before, after) {
+export function steps(before, after) {
   let from = 0, beforeEnd = before.length, afterEnd = after.length
   while (from < beforeEnd && from < afterEnd && before[from] === after[from]) from++
   while (beforeEnd > from && afterEnd > from && before[beforeEnd - 1] === after[afterEnd - 1]) { beforeEnd--; afterEnd-- }
