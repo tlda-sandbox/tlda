@@ -3,6 +3,7 @@ import test from 'node:test'
 import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { withDaemonModelAliases } from './permission-ledger.mjs'
 import {
   MCP_BROWSER_IDLE_TIMEOUT_MS,
   findChromeForTestingExecutable,
@@ -155,6 +156,20 @@ test('the MCP flag set without an installed binary keeps the channel and fails l
   } finally {
     rmSync(browsers, { recursive: true, force: true })
   }
+})
+
+test('a machine that names its browser profiles starts the server for those alone', () => {
+  const named = ['app-dev', 'ops']
+  for (const grant of named) assert.equal(playwrightMcpAllowedForGrant(grant, named), true, grant)
+  for (const grant of ['math', 'wd', null, undefined]) assert.equal(playwrightMcpAllowedForGrant(grant, named), false, String(grant))
+  assert.equal(playwrightMcpAllowedForGrant({ type: 'permission-intersection', profiles: ['app-dev', 'math'] }, named), true)
+  assert.equal(playwrightMcpAllowedForGrant({ type: 'permission-intersection', profiles: ['math', 'wd'] }, named), false)
+  assert.equal(playwrightMcpAllowedForGrant('app-dev', []), false)
+  assert.throws(() => playwrightMcpAllowedForGrant('app-dev', 'app-dev'), /browserProfiles must be a list/)
+  // It reaches a launch from daemon.yaml, and without it nothing changes.
+  const yaml = { profiles: { ops: {} }, default: 'ops' }
+  assert.deepEqual(withDaemonModelAliases({}, { ...yaml, browserProfiles: named }).browserProfiles, named)
+  assert.equal('browserProfiles' in withDaemonModelAliases({}, yaml), false)
 })
 
 test('the math permission profile launches with no Playwright MCP server', () => {
