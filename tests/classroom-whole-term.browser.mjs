@@ -20,7 +20,7 @@ import * as playwright from 'playwright'
 import { strToU8, zipSync } from 'fflate'
 import { createClassroomBackend } from '../server/classroom-app.mjs'
 import { classroomSite } from './helpers/classroom-site.mjs'
-import { press } from './helpers/press-in-homework.mjs'
+import { press as pressInHomework } from './helpers/press-in-homework.mjs'
 
 process.env.TLDA_TOKEN_RW ||= 'made-up-operator'
 const flag = name => { const at = process.argv.indexOf(`--${name}`); return at < 0 ? null : process.argv[at + 1] }
@@ -66,6 +66,7 @@ const FERN = randomBytes(32).toString('hex')
 
 const kind = process.env.TLDA_TEST_BROWSER || 'chromium', passkeys = kind === 'chromium'
 const { defaultBrowserType, ...held } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 860 } }
+const press = locator => pressInHomework(locator, held.hasTouch)
 const browser = await playwright[kind].launch()
 const shot = async (page, name) => { if (shots) await page.screenshot({ path: path.join(shots, `${name}.png`) }) }
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
@@ -151,7 +152,7 @@ try {
       await cell.locator('.cm-content').waitFor()
       await page.keyboard.press('Control+End')
       await page.keyboard.insertText('\nlibrary(tidyverse)\ntibble(W, Y) |> summarize(n = n())\nggplot(tibble(W, Y), aes(W, Y)) + geom_point()')
-      await cell.locator('button[aria-label="Run"]').first().evaluate(button => button.click())
+      await press(cell.locator('button[aria-label="Run"]').first())
       await until(async () => await cell.locator('img').count() || /Error|could not/.test(await cell.innerText()), 'R answers', 120_000)
       await shot(page, `${name}-1-plot`)
       assert.equal(await cell.locator('img').count(), 1, `${name} has no plot: ${await cell.innerText()}`)
