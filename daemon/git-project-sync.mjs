@@ -1416,14 +1416,11 @@ export function createGitProjectSync({
         }
         closures.set(candidate, files)
       }
-      const pulled = new Set()
-      for (const [candidate, files] of closures) {
-        if (/\.(?:qmd|html?|md|markdown)$/i.test(candidate)) continue
-        for (const other of candidates) if (other !== candidate && files.has(other)) pulled.add(other)
-      }
-      const roots = candidates.filter(candidate => !pulled.has(candidate))
-      if (!roots.length) throw new Error(`${project}: document dependency graph contains a cycle`)
-      const members = new Set(roots.flatMap(root => [...closures.get(root)]))
+      // Every document of this revision brings its own closure, also one that another
+      // reaches. What the other reaches is its text and figures. The Lean companions
+      // are attached only for the document itself, so leaving it out lost them: a
+      // letter and a supplement that both include main.tex took its checks/ with it.
+      const members = new Set(candidates.flatMap(root => [...closures.get(root)]))
       // A tracked document no root reaches is not in the closure, so it is not in
       // the revision. That is the design and this does not change it — what it
       // changes is that the settle now says which documents it left behind.
@@ -1707,7 +1704,7 @@ export function createGitProjectSync({
           && (!parentRoots || sameDocumentRoots(parentRoots, candidates))
           && (!acceptedParent || await isAncestor(acceptedParent, parent))
           && (await git(['rev-parse', `${parent}^{tree}`])).stdout.trim() === tree) {
-        return { commit: parent, tree, buildTree: parentBuildTree, roots, members: [...members], dropped, changed: false }
+        return { commit: parent, tree, buildTree: parentBuildTree, roots: candidates, members: [...members], dropped, changed: false }
       }
 
       if (namesBuildTree && !buildTreeCommit) {
@@ -1806,7 +1803,7 @@ export function createGitProjectSync({
       }
       for (const commit of parents) args.push('-p', commit)
       const commit = (await git(args)).stdout.trim()
-      return { commit, tree, buildTree: namedBuildTree, roots, members: [...members], consumeAttribution: consume, dropped, changed: true }
+      return { commit, tree, buildTree: namedBuildTree, roots: candidates, members: [...members], consumeAttribution: consume, dropped, changed: true }
     } finally {
       markPhase?.('revision-cleanup')
       await walks.close()
