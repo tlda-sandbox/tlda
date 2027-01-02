@@ -4240,7 +4240,7 @@ export function stopPendingVoiceInput(draftKey) {
  *  not submit and must not clear the field; this owns the submit from here. Returns false
  *  when there is nothing to wait for and the caller should submit normally.
  *  @param {() => void} submit
- *  @param {{ draftKey?: string, onPending?: () => void, onUnsent?: () => void, stopInput?: boolean }} [options]
+ *  @param {{ draftKey?: string, onPending?: () => void, onUnsent?: () => void, hasSpoken?: () => boolean, stopInput?: boolean }} [options]
  */
 export function submitWhenVoiceFinal(submit, { draftKey, onPending, onUnsent, hasSpoken, stopInput } = {}) {
   return waitForVoiceFinal({ submit, draftKey, onPending, onUnsent, hasSpoken, stopInput })
