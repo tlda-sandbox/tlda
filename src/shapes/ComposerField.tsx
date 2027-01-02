@@ -126,6 +126,7 @@ export function ComposerField({
   keyPolicy,
   voiceKind = 'chat',
   submitViaVoiceFinal = true,
+  onVoiceEnter,
   clearVoiceOnBlur = false,
   claimVoiceOnMount = false,
 }: {
@@ -162,6 +163,7 @@ export function ComposerField({
   /** Chat defers Enter through submitWhenVoiceFinal so the dictated tail lands
    *  before send. The terminal submits directly (its long-standing behavior). */
   submitViaVoiceFinal?: boolean
+  onVoiceEnter?: () => void
   /** Terminal clears its voice target on blur; chat keeps it until unmount. */
   clearVoiceOnBlur?: boolean
   /** Explicit user-initiated composer creation/pinning claims the voice target
@@ -421,6 +423,7 @@ export function ComposerField({
    *  it once the final lands. The terminal policy submits directly. */
   const submitOnEnter = () => {
     if (submitViaVoiceFinal) {
+      if (onVoiceEnter) return onVoiceEnter()
       if (submitWhenVoiceFinal(voiceTargetRef.current.captureSubmit(), { draftKey })) return
       submitCurrent()
     } else {

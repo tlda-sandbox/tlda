@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs'
 import { createProject, drawChats } from './app-copy.mjs'
 import { READER, HELPER, OTHER_HELPER } from './people.mjs'
 import { placePanel } from './reader.mjs'
-import { addMicrophone, addSpeechService } from './speech.mjs'
+import { addMicrophone, addSpeechService, quietLine } from './speech.mjs'
 
 export default async function check({ page, context, screen, copy, origin, people, save, shot }) {
   const phone = screen === 'iphone'
@@ -70,11 +70,17 @@ export default async function check({ page, context, screen, copy, origin, peopl
     for (let i = 0; i < 100 && !speech.connected(); i++) await page.waitForTimeout(100)
     assert.ok(speech.connected())
     await page.waitForTimeout(800)
+    const wave = chat.locator('.conv-wave')
+    assert.ok(await wave.evaluate(quietLine), 'listening starts on a faint line')
+    const resting = await wave.boundingBox()
+    await shot('quiet')
     const words = ['apples', 'baskets', 'carrots', 'daisies', 'ferns', 'grapes', 'hedges', 'jars']
     const speaking = speech.say(words, { wordMs: 400, gapMs: 150 })
     await chat.locator('.conv-wave[data-speaking]').waitFor({ timeout: 4000 })
     await page.waitForTimeout(650)
     await measure(chat, 'before')
+    assert.deepEqual(await wave.boundingBox(), resting)
+    assert.ok(await wave.evaluate(el => Array.from(el.children).some(bar => bar.getBoundingClientRect().height > 2)))
     await press(field(chat))
     await measure(chat, 'inside')
     await press(chat.locator('.fleet-chat-log-anchored').first())
@@ -89,11 +95,21 @@ export default async function check({ page, context, screen, copy, origin, peopl
     await speaking
     await measure(chat, 'typed')
     await shot('typed')
+    const withDraft = await wave.boundingBox()
+    await page.waitForTimeout(2200)
+    assert.ok(await wave.evaluate(quietLine), 'silence leaves one line under the draft')
+    assert.deepEqual(await wave.boundingBox(), withDraft)
+    await shot('pause')
+    await speech.say(['kettles'], { wordMs: 600 })
+    await page.waitForTimeout(300)
+    assert.ok(await wave.evaluate(el => Array.from(el.children).some(bar => bar.getBoundingClientRect().height > 1)))
+    assert.deepEqual(await wave.boundingBox(), withDraft)
+    await shot('resumed')
     await press(mic(chat))
     await chat.locator('.conv-wave').waitFor({ state: 'detached' })
     await page.waitForTimeout(1400)
     const stopped = await measure(chat, 'stopped')
-    assert.deepEqual(stopped.draft.toLowerCase().match(/[a-z]+/g), ['typed', ...words])
+    assert.deepEqual(stopped.draft.toLowerCase().match(/[a-z]+/g), ['typed', ...words, 'kettles'])
     if (!phone) {
       await field(chat).fill('')
       await press(mic(chat))

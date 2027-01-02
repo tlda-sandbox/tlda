@@ -1195,6 +1195,19 @@ body.conv-chat-active #voice-hud {
   opacity: 0;
 }
 
+.conv-composer-field-slot:has(.conv-pending-words) textarea {
+  opacity: 0;
+}
+
+.conv-pending-words {
+  position: absolute;
+  inset-inline: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
 .conv-wave {
   /* Two 36px buttons on the right, one on the left, with a 4px gap.
      Center on the whole box, keeping the bars clear of both ends. */
@@ -1208,18 +1221,21 @@ body.conv-chat-active #voice-hud {
   height: 16px;
   pointer-events: none;
   color: var(--conv-ghost);
-  opacity: 0;
-  transition: opacity 220ms ease-out;
+}
+
+.conv-wave::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto 0;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.65;
 }
 
 /* With several lines the field spans the box above the buttons. */
 .conv-composer-row.is-multiline .conv-wave {
   --extra-button: 0px;
-}
-
-.conv-wave[data-speaking] {
-  opacity: 1;
-  transition: none;
 }
 
 .conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-wave {
@@ -1231,12 +1247,12 @@ body.conv-chat-active #voice-hud {
   flex: 0 1 2px;
   background: currentColor;
   border-radius: 1px;
-  transform: scaleY(0.12);
+  transform: scaleY(0);
   transition: transform 250ms linear;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .conv-wave, .conv-wave > span { transition: none; }
+  .conv-wave > span { transition: none; }
 }
 
 /* Float in the gap below the last message. No change to the scroll area
