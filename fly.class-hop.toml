@@ -1,0 +1,38 @@
+# Pure-TCP/SNI passthrough hop for the Classroom server.
+# Carries NO student TLS keys, NO storage, NO Tailscale node, and logs counts
+# only. The office iMac dials outbound mTLS to :8443; student browsers reach
+# :443 raw TCP and terminate TLS end-to-end on the iMac.
+app = "tlda-class-hop"
+primary_region = "atl"
+
+[build]
+  dockerfile = "Dockerfile.class-hop"
+
+[env]
+  CLASS_HOP_ROLE = "edge"
+  CLASS_HOP_PUBLIC_PORT = "8444"
+  CLASS_HOP_TUNNEL_PORT = "8443"
+  CLASS_HOP_HOLD_MS = "5000"
+  CLASS_HOP_STATS_INTERVAL_MS = "60000"
+
+[[services]]
+  internal_port = 8444
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  [[services.ports]]
+    port = 443
+    handlers = []
+
+[[services]]
+  internal_port = 8443
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = false
+  [[services.ports]]
+    port = 8443
+    handlers = []
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "256mb"

@@ -1,0 +1,11 @@
+FROM node:24-alpine
+
+WORKDIR /app
+COPY scripts/class-hop.mjs /app/class-hop.mjs
+
+USER node
+ENV CLASS_HOP_ROLE=edge \
+    CLASS_HOP_PUBLIC_PORT=8444 \
+    CLASS_HOP_TUNNEL_PORT=8443
+
+CMD ["node", "/app/class-hop.mjs"]
