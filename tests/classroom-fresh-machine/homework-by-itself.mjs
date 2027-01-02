@@ -38,6 +38,8 @@ fs.writeFileSync(path.join(settings, 'settings.json'), JSON.stringify({ 'securit
 // R reads this whichever way the editor was started.
 const renviron = path.join(execFileSync('Rscript', ['-e', 'cat(path.expand("~"))'], { encoding: 'utf8' }).trim(), '.Renviron')
 if (process.env.NO_INTERNET) fs.writeFileSync(renviron, 'http_proxy=http://127.0.0.1:9\nhttps_proxy=http://127.0.0.1:9\nno_proxy=\n')
+// A Mac still closing the one before opens no window for this one.
+if (app.endsWith('.app')) for (let i = 0; i < 30 && spawnSync('pkill', ['-9', '-f', `${app}/Contents`]).status === 0; i++) await sleep(1000)
 const port = 9300 + Math.floor(Math.random() * 500)
 const args = ['--password-store=basic', `--remote-debugging-port=${port}`, ...(process.env.EDITOR_ARGS || '').split(' ').filter(Boolean), ...(other ? [path.resolve(other)] : []), qmd]
 const child = app.endsWith('.app') ? spawn('open', ['-na', app, '--args', ...args], { stdio: 'inherit' }) : spawn(app, args, { stdio: 'ignore', detached: process.platform !== 'win32' })
