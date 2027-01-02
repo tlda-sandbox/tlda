@@ -5,7 +5,9 @@ on:
   workflow_dispatch:
     inputs:
       args:
-        description: Run only the notebook tests, with these arguments for node, such as --test-skip-pattern=canvas
+        description: >-
+          Run only the notebook tests, with these arguments for node, such as --test-skip-pattern=canvas.
+          Or the release checks: release-checks <branch or commit> --checks lean,notebook
         type: string
   push:
     branches: ['claude/admiring-planck-4l24rz']
@@ -71,7 +73,40 @@ jobs:
           name: shots
           path: shots
 
+  # tests/release-checks, in both engines, as on the check machine, for when that is full.
+  release-checks:
+    if: ${{ startsWith(inputs.args, 'release-checks ') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - name: Try the app
+        env: { ARGS: '${{ inputs.args }}' }
+        run: |
+          read -r _ ref rest <<< "$ARGS"
+          commit=$(git rev-parse --verify "origin/$ref^{commit}" 2>/dev/null || git rev-parse --verify "$ref^{commit}")
+          echo "$commit"; git log -1 --format=%s "$commit"
+          stage="$RUNNER_TEMP/stage"; mkdir -p "$stage"
+          git archive "$commit:tests/release-checks" | tar x -C "$stage"
+          git archive --format=tar.gz "$commit" > "$stage/app.tar.gz"
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # `--try send-position --screens ipad,iphone` runs one of its examples.
+          if [[ "$rest" == "--try "* ]]; then
+            read -r _ script rest <<< "$rest"
+            cp "$stage/examples/$(basename "$script" .mjs).mjs" "$stage/your-script.mjs"
+            rest="--script your-script.mjs $rest"
+          fi
+          bash "$stage/run.sh" "$RUNNER_TEMP/checks" "$commit" $rest
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-checks
+          path: ${{ runner.temp }}/stage/results
+          if-no-files-found: ignore
+
   two-devices:
+    if: ${{ !startsWith(inputs.args, 'release-checks ') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
