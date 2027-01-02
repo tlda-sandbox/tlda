@@ -249,7 +249,7 @@ import {
   type UnreadRailMode,
   type UnreadRailState,
 } from './fleet-unread-agent-rail'
-import { isUnreadForMe } from '../fleet/inbox-threads'
+import { inboxDmLabel, isUnreadForMe } from '../fleet/inbox-threads'
 import { FleetSearchResultsView } from './FleetSearchResultsView'
 import './fleet-chat.css'
 import { installPenCorrectionConsumer } from '../tools/PenTool/penCorrectionConsumer'
@@ -10568,12 +10568,19 @@ export function FleetUnreadAgentRailView({
   }, [enlarged, rows, chatAgents, people.rows])
   const held = enlarged || (mode === 'compact' && (hovering || grabbing))
   const railRows = useHeldRows(everybody, held, '', unreadRailRowId)
-  // Refresh on the next opening. An arriving contact must not appear
-  // under a finger in a list that's already open.
+  // Freeze the mixed list once its first pages are here. Only the
+  // requested month of older contacts can fill in below those rows.
   const opening = useRef<{ rows: readonly UnreadRailRow[]; partners?: Set<string> } | null>(null)
-  if (!enlarged || (!roomy && !inbox)) opening.current = null
+  const front = !!inbox
+  const pending = enlarged && inbox && !inbox.ready
+  if (!enlarged || pending || (!roomy && !inbox)) opening.current = null
   else opening.current ??= { rows: railRows, partners: inbox?.partners }
-  const heldRows = opening.current?.rows ?? railRows
+  const firstRows = opening.current?.rows ?? railRows
+  const heldRows = useMemo(() => {
+    if (!enlarged || !front || !people.rows.length) return firstRows
+    const ids = new Set(firstRows.map(unreadRailRowId))
+    return [...firstRows, ...people.rows.filter(row => !ids.has(unreadRailRowId(row)))]
+  }, [firstRows, enlarged, front, people.rows])
   // Names in the list match as you type; the rest follow from the server.
   const matches = useMemo(() => {
     if (!finding) return heldRows
@@ -10608,12 +10615,12 @@ export function FleetUnreadAgentRailView({
     setRailState((prev) => sizeUnreadRail(prev, next))
   }
   const select = (name: string, id: string) => {
-    onSelectAgent(name, id)
+    onSelectAgent(front ? inboxDmLabel(id, name) : name, id)
     // Found who they wanted: the full list goes. The compact one stays for the next unread.
     setRailState((prev) => prev.mode === 'enlarged' ? sizeUnreadRail(prev, 'folded') : prev)
   }
   const pick = (row: UnreadRailRow) => select(row.exactName, unreadRailRowId(row))
-  const directoryRows = opening.current?.partners
+  const directoryRows = pending ? shownRows.filter(row => row.id === roomy?.agentId) : opening.current?.partners
     ? shownRows.filter(row => row.id === roomy?.agentId || !opening.current?.partners?.has(row.id))
     : shownRows
   const find = enlarged && (
@@ -10642,7 +10649,7 @@ export function FleetUnreadAgentRailView({
     />
   )
   if (roomy) {
-    const emptyText = failed ? 'Couldn’t load' : finding
+    const emptyText = pending ? '' : failed ? 'Couldn’t load' : finding
       ? found.text === finding ? 'No matches' : ''
       : people.rows === NO_RAIL_ROWS ? '' : 'No conversations yet.'
     return <>

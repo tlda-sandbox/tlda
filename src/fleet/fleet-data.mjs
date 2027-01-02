@@ -207,6 +207,7 @@ export { resolveFilter }
 export function getAgents() { return _agents }
 export function getAgentTotals() { return _agentTotals }
 export function getTasks() { return _tasks }
+export function taskPagePending() { return _taskLoad !== null }
 export function getItems() { return _items }
 // The transport's high-water mark, for diagnostics that must report a panel's
 // own position and the stream's position in the SAME record (see
@@ -1874,12 +1875,15 @@ async function loadTasks() {
   try {
     const tasks = await fetchAllActiveTasks()
     if (_taskLoad !== load) return
+    _taskLoad = null
     updateTasks(load.deltas.reduce(withTaskDelta, tasks))
   } catch (e) {
     // The page works without the list, and changed tasks still arrive one by one.
     console.warn('[fleet-data] tasks transport failed:', e.message)
-  } finally {
-    if (_taskLoad === load) _taskLoad = null
+    if (_taskLoad === load) {
+      _taskLoad = null
+      updateTasks(_tasks)
+    }
   }
 }
 

@@ -14,6 +14,7 @@ import {
   getFleetHttpBase,
   getAgentTotals,
   getTasks,
+  taskPagePending,
   getItems,
   getHumanId,
   getHumanName,
@@ -421,7 +422,13 @@ export function useFleetRosterTruth(): any | null {
 
 
 export function useFleetTasks(frameId?: string): any[] {
-  const [tasks, setTasks] = useState<any[]>([])
+  return useFleetTaskPage(frameId).tasks
+}
+
+// A menu holding the order from its first render needs to distinguish
+// an empty list from a page that is still on its way.
+export function useFleetTaskPage(frameId?: string) {
+  const [page, setPage] = useState<{ tasks: any[]; ready: boolean }>({ tasks: [], ready: false })
 
   useEffect(() => {
     // Playback mode: no task data (tasks not in recording)
@@ -432,8 +439,13 @@ export function useFleetTasks(frameId?: string): any[] {
 
     ensureInit().then(() => {
       if (cancelled) return
-      setTasks([...getTasks()])
-      const refresh = () => { if (!cancelled) setTasks([...getTasks()]) }
+      const refresh = () => {
+        if (cancelled) return
+        const tasks = [...getTasks()]
+        const ready = !taskPagePending()
+        setPage(previous => ({ tasks, ready: previous.ready || ready }))
+      }
+      refresh()
       const [debounced, cancelDebounce] = debounce16(refresh)
       const [gated, cleanupGate] = visibilityGate(debounced, refresh)
       const rawUnsub = subscribe('tasks', null, gated)
@@ -446,7 +458,7 @@ export function useFleetTasks(frameId?: string): any[] {
     }
   }, [frameId])
 
-  return tasks
+  return page
 }
 
 /**

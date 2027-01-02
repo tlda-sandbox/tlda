@@ -13,6 +13,7 @@ export type InboxPicker = {
 // into the Inbox list, while the Inbox owns the task and its Back stack.
 export const FrontInboxContext = createContext<{
   projects: PickerProject[]
+  ready: boolean
   taskOpen: boolean
   partners: Set<string>
   list: (picker: InboxPicker) => ReactNode

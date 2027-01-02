@@ -1207,7 +1207,7 @@ function fleetChatFilterForAgent(
   mode: FleetChatDefaultMode,
 ): FleetChatFilter | null {
   if (!row?.exactName) return null
-  return fleetChatTargetForMode(humanLabel, row.exactName, mode).filter
+  return fleetChatTargetForMode(humanLabel, inboxDmLabel(row.id, row.exactName), mode).filter
 }
 
 // The document table's agents cell: the project's agents, most recently active
@@ -1722,11 +1722,7 @@ function DocumentPicker({
     if (!selectedAgentId) return null
     return agentRows.find(row => row.id === selectedAgentId || row.exactName === selectedAgentId) || null
   }, [agentRows, selectedAgentId])
-  // The dep array is narrowed to `.exactName` on purpose, and `exhaustive-deps`
-  // will tell you it is incomplete. It is not: `fleetChatFilterForAgent` reads
-  // `row.exactName` and nothing else, so this is every value the closure
-  // consumes. The rule tracks whole identifiers and cannot express
-  // "only this property," which is why it ships as a warning.
+  // The filter reads only the id and exact name.
   //
   // Widening it to `selectedAgent` is a regression, not a cleanup. This filter
   // feeds the `subscribeChat` effect below, and `agentRows` rebuilds its row
@@ -1739,7 +1735,7 @@ function DocumentPicker({
   const selectedAgentFilter = useMemo(
     () => fleetChatFilterForAgent(selectedAgent, humanChatLabel, chatDefaultMode)
       || (selectedAgentId ? fleetChatTargetForMode(humanChatLabel, selectedAgentId, chatDefaultMode).filter : null),
-    [selectedAgent?.exactName, selectedAgentId, humanChatLabel, chatDefaultMode],
+    [selectedAgent?.id, selectedAgent?.exactName, selectedAgentId, humanChatLabel, chatDefaultMode],
   )
   const [chromeChatOverride, setChromeChatOverride] = useState<{
     agentId: string | null

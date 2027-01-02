@@ -138,6 +138,20 @@ export async function openPeople({ origin, appDir, dir }) {
       return { id, name: `${parent.name}:${name}`, works: () => activity({ tool: '_text', arg: passage(1).text }, { id }) }
     },
     helperSays: (message, extra) => chatFrom(helperLine, HELPER.id, READER.name, message, extra),
+    // Send the app's own completion notice to the reader of this copy.
+    wakeNotice: async () => {
+      const { deliverWakeCompletion } = await load('server/lib/wake-completion.mjs')
+      const app = await openLine({ origin, appDir })
+      try {
+        return await deliverWakeCompletion({
+          kind: 'spawn', id: randomUUID(), status: 'completed', ownerId: READER.id,
+          result: { agentId: HELPER.id, label: HELPER.name, alreadyAlive: true },
+        }, {
+          operationId: randomUUID(),
+          chat: (from, to, text, metadata) => chatFrom(app, from, to, text, { metadata }),
+        })
+      } finally { app.close() }
+    },
     readerSays: message => chatFrom(readerLine, READER.id, HELPER.name, message),
     /** The other agent sends a chat, writes in its terminal and runs a tool. */
     otherWorks: async ({ said, wrote, ran }) => {

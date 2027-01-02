@@ -74,7 +74,7 @@ export function ConversationalHeader({
   // actions where they were. Flex still shrinks the list for the keyboard.
   useLayoutEffect(() => {
     const names = namesRef.current
-    if (names) names.style.height = names.scrollHeight + 'px'
+    if (names) names.style.height = inbox && !inbox.ready ? '100%' : names.scrollHeight + 'px'
   }, [pickerOpen, move.choosing])
 
   // A name passing over the list must not open the chat filter underneath.

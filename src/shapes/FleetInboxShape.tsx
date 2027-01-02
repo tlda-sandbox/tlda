@@ -46,9 +46,9 @@ import { STORE_HTTP } from '../activeConfig'
 // @ts-ignore — vanilla JS module
 import { buildFleetDmFilter } from '../../shared/filter-semantics.mjs'
 import type { VoiceTargetHandle } from './ChatComposer'
-import { useState, useCallback, useRef, useMemo, useEffect, useContext, memo } from 'react'
-import { useFleetChatAgents, useFleetTasks, useFleetEvents, useFleetIdentity, fleetEphemeral, receiveFilterEvents, ensureFleetAgentsHeld } from '../fleet-data-adapter'
-import { subscribeChat } from '../fleet/chat-subscription.mjs'
+import { useState, useCallback, useRef, useMemo, useEffect, useContext, useSyncExternalStore, memo } from 'react'
+import { useFleetChatAgents, useFleetTaskPage, useFleetEvents, useFleetIdentity, fleetEphemeral, receiveFilterEvents, ensureFleetAgentsHeld } from '../fleet-data-adapter'
+import { chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 import { ProjectContext } from '../PanelContext'
 import { fetchProofInfo } from '../docInfoCache'
 import { onReloadSignal } from '../useYjsSync'
@@ -344,7 +344,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   // Names, labels and roles: the fields chat rendering reads, published only
   // when one of them changes (chatAgentSignature), as the chat shape does.
   const agents = useFleetChatAgents()
-  const tasks = useFleetTasks()
+  const { tasks, ready: tasksReady } = useFleetTaskPage()
   const resolveParticipant = useMemo(() => fleetParticipantResolver(agents, myId, myName), [agents, myId, myName])
   // Drag a partner name → spawn a filtered chat (same pill drag as the agents panel).
   const { startDrag } = usePillDrag(!index)
@@ -367,6 +367,8 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   // nothing. Same convention as unreadRailBufferKey.
   const bufferKey = filter ? `chat:inbox:${shape.id}` : null
   const events = useFleetEvents(filter, undefined, bufferKey)
+  const historyReady = useSyncExternalStore(subscribeChatHistoryContinuation,
+    () => !!index && !!bufferKey && chatHistoryStatus(bufferKey, null) !== 'loading')
   const [olderUnloaded, setOlderUnloaded] = useState(false)
   useEffect(() => {
     if (!filter || !bufferKey) return
@@ -672,7 +674,8 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
     setOpenPartner(null)
     setOpenItemKey(null)
   }
-  const list = (picker?: InboxPicker) => (
+  const ready = historyReady && tasksReady
+  const list = (picker?: InboxPicker) => picker && !ready ? null : (
     <InboxList
       sortMode={sortMode}
       timeItems={timeItems}
@@ -681,7 +684,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
       onCaptureNote={captureNote}
       threads={visibleThreads}
       notes={visibleDocNotes}
-      onOpen={picker ? t => { markThreadRead(t); picker.pick(t.friendly, t.partnerId) } : openThread}
+      onOpen={picker ? t => { markThreadRead(t); picker.pick(t.dmLabel, t.partnerId) } : openThread}
       onOpenMarkdownTag={openInboxMarkdownTag}
       onOpenItem={setOpenItemKey}
       onStartDrag={startDrag}
@@ -817,6 +820,7 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   // Opening a task must not replace the index chat, its picker or its draft.
   return <>
     <FrontInboxContext.Provider value={{
+      ready,
       projects: index.projects, taskOpen: !!activeItem, list,
       partners: new Set(visibleThreads.map(thread => thread.partnerId)),
     }}>
