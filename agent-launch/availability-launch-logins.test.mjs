@@ -19,9 +19,7 @@ test.after(() => rmSync(home, { recursive: true, force: true }))
 const binaries = { claude: '/bin/claude', codex: '/bin/codex', goose: null, muse: null, agy: null }
 const run = async (command, args = []) => {
   if (command === 'zsh' && /command -v/.test(args[1] || '')) {
-    const name = String(args[1]).replace(/^command -v /, '')
-    const found = Object.entries(binaries).find(([key]) => name === key)?.[1]
-    return found ? { ok: true, stdout: `${found}\n` } : { ok: false, stdout: '' }
+    return { ok: true, stdout: Object.entries(binaries).map(([name, found]) => `tlda-path ${name} ${found || ''}\n`).join('') }
   }
   if (command === 'security') return { ok: true, stdout: '{}' }
   return { ok: false, stdout: '', stderr: '' }
@@ -139,4 +137,21 @@ test('a person with an account is offered it first and by default; anyone else s
   assert.deepEqual(await probe('fleet:person'), [['theirs', 'max', 'team'], 'theirs', 'opus', 'theirs'])
   assert.deepEqual(await probe('fleet:owner'), [['max', 'team', 'theirs'], 'max', 'gpt', 'max'])
   assert.deepEqual(await probe(null), [['max', 'team', 'theirs'], 'max', 'gpt', 'max'])
+})
+
+// 2027-01-02: on a busy machine the login shells ran out of time, and all five
+// programs were reported as missing.
+test('a program that nobody got to look for is not called missing, and one shell looks for all of them', async () => {
+  const shells = []
+  const probe = answer => probeSpawnAvailability({ env: {}, deps: { config: { permissionProfiles: {} }, run: async (command, args = []) => {
+    if (command === 'zsh' && /command -v/.test(args[1])) { shells.push(args[1]); return answer }
+    return run(command, args)
+  } } })
+  const late = (await probe({ ok: false, stdout: 'tlda-path claude /bin/claude\n', stderr: '', error: 'no answer within 10 seconds' })).harnesses
+  assert.equal(shells.length, 1)
+  assert.equal(late.claude.binary.path, '/bin/claude', 'what it did find counts')
+  assert.equal(late.codex.binary.reason, 'not-looked-up')
+  assert.match(JSON.stringify(late.codex.binary), /no answer within 10 seconds/)
+  const absent = (await probe({ ok: true, stdout: 'tlda-path claude /bin/claude\ntlda-path codex \n' })).harnesses
+  assert.equal(absent.codex.binary.reason, 'binary-missing')
 })
