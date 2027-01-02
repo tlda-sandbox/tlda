@@ -25,18 +25,10 @@ import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
 import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
 import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../shared/katex-shrink-to-fit.mjs'
-import { stripVolatileMarkdownMarkersForRender } from '../../shared/markdown-volatile.mjs'
+import { FRONTMATTER_RE, stripMarkdownFrontmatter, withoutMarkersForRender } from '../../shared/markdown-as-drawn.mjs'
 import { baseMacros } from '../../shared/katex-base-macros.mjs'
 
-const FRONTMATTER_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/
-
-export function stripMarkdownFrontmatter(source, { preserveLineNumbers = true } = {}) {
-  const text = String(source ?? '')
-  const match = text.match(FRONTMATTER_RE)
-  if (!match) return text
-  if (!preserveLineNumbers) return text.slice(match[0].length)
-  return match[0].replace(/[^\r\n]/g, '') + text.slice(match[0].length)
-}
+export { stripMarkdownFrontmatter }
 
 function markdownFrontmatter(source) {
   const text = String(source ?? '')
@@ -734,8 +726,7 @@ export function renderMarkdownColumnHtml({ sourceBytes, source = sourceBytes?.to
     const match = line.match(/^#{1,6}\s+.*?\s+\{#([\w-]+)\}\s*$/)
     if (match) explicitHeadingIds.set(index, match[1])
   })
-  const processedSource = stripVolatileMarkdownMarkersForRender(renderSource)
-    .replace(/(^#{1,6}[^\n]*?)\s*\{#[\w-]+\}/gm, '$1')
+  const processedSource = withoutMarkersForRender(renderSource)
   const md = new MarkdownIt({ html: true, linkify: true, typographer: true })
     .use(mathPlugin, { macros: ownMacros })
     .use(markdownItFootnote)

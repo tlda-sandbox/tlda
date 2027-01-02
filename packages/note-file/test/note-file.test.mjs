@@ -4,7 +4,8 @@ import { isNoteFile, readNoteFile, toBase64, writeNoteFile } from '../file.mjs'
 import { idIn, leftOver, outgoing, withoutPictures } from '../outgoing.mjs'
 import { withMath } from '../fonts.mjs'
 import { incoming } from '../incoming.mjs'
-import { bringBack, passages } from '../returned.mjs'
+import { cameBack, changes } from '../changes.mjs'
+import { inWords, returned } from '../returned.mjs'
 import { renderMarkdownColumnHtml } from '../../../server/lib/build-markdown.mjs'
 import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../../shared/katex-shrink-to-fit.mjs'
 import { parse } from 'parse5'
@@ -20,7 +21,7 @@ const file = writeNoteFile({ markdown: sent.markdown, pictures, parts })
 test('what goes out has what a reader has a use for, and nothing that is only ours', () => {
   const { markdown } = sent
   assert.deepEqual([...sent.pictures], [['beds-by-light.svg', '/docs/garden/figures/Beds%20by%20light.svg?token=abc'], ['corner.png', 'files/corner.png']])
-  assert.match(markdown, /^---\ntitle: How many beds to dig\nnote: k3f9-2mq8\n---\n\n# How many beds to dig\n\nWe counted/)
+  assert.match(markdown, /^---\ntitle: How many beds to dig\nnote: k3f9-2mq8-[a-f\d]{6}\n---\n\n# How many beds to dig\n\nWe counted/)
   assert.match(markdown, /1\. Dig two more beds on the north side, as in `north\.md`\./)
   assert.match(markdown, /\[how shade was measured\]\(https:\/\/example\.org\/shade\) first, then \[the start\]\(#next\)/)
   assert.match(markdown, /# <!-- kept: it is code -->/)
@@ -29,7 +30,7 @@ test('what goes out has what a reader has a use for, and nothing that is only ou
   assert.doesNotMatch(file.replace(/base64,[^)"]*/g, ''), /ada\b|Ask Ada|fleet:|ts\.net|9f9f9f|token=|\/docs\/|project=/i)
   assert.deepEqual(leftOver(markdown), [])
   assert.deepEqual(leftOver('Ask fleet:0123abcd on mini.local, in /Users/ada/x.'), ['fleet:0123abcd', 'mini.local', '/Users/ada/x.'])
-  assert.equal(idIn(markdown), 'k3f9-2mq8')
+  assert.equal(idIn(markdown).id, 'k3f9-2mq8')
 })
 
 test('a note comes back out of its file as it went in, with its pictures, whatever an editor did to the line ends', () => {
@@ -92,6 +93,7 @@ const hostile = [
   '$<img src=x onerror=alert(1)>$', '$$\n\\href{javascript:alert(1)}{x}\n$$', '$\\htmlData{x=1}{<img src=x onerror=alert(1)>}$', '[x](javascript:alert(1))', '![x](x" onerror="alert(1))', '[^1]\n\n[^1]: <img src=x onerror=alert(1)>',
   '``` {.volatile}\n<img src=x onerror=alert(1)>\n```', '::: volatile\n```\n:::\n<img src=x onerror=alert(1)>\n```\n', '\\[<img src=x onerror=alert(1)>\\]', '<math><mtext></mtext><script>x</script></math>', '@a"onmouseover="alert(1)', 'texsync://file/a"onclick="x:1',
   '```mermaid\n</template><img src=x onerror=alert(1)>\n```', '# <img src=x onerror=alert(1)> {#a"onclick="x}', '<a title="`" href="#">`<img src=x onerror=alert(1)>`</a>', '\u{E010}0\u{E011} `<img src=x onerror=alert(1)>`', '<img src=x onerror=alert(1)//',
+  '---\na: |\n  ```\n---\n<img src=x onerror=alert(1)>\n', '# a <img src=x {#x}onerror=alert(1)>', '# `{#x}<img src=x onerror=alert(1)>`',
 ]
 test('nothing in a stranger’s note can run once it is a note here', () => {
   assert.deepEqual(runs('$$\nx\n$$'), [])
@@ -110,15 +112,42 @@ test('an honest note comes in as it is', () => {
 
 test('what a friend changed comes back as changes to the note here, with what stayed behind and what was done since', () => {
   const back = sent.markdown.replace('ten beds', 'twelve beds').replace('Dig two more beds on', 'Dig three more beds on').replace('## Next', 'Water them in the evening.\n\n## Next').replace('| Shade | 2 | 2 |\n', '')
-  const here = note.replace('which nobody expected', 'which only Ada expected')
-  const next = bringBack({ here, start: sent.markdown, back })
-  assert.equal(next, here.replace('ten beds', 'twelve beds').replace('Dig [two more', 'Dig [three more').replace('## Next', 'Water them in the evening.\n\n## Next').replace('| Shade | 2 | 2 |\n', ''))
-  assert.match(next, /<!-- Ask Ada/)
-  assert.match(next, /only Ada expected/)
-  const changed = passages(here, next)
+  const here = note.replace('which nobody expected', 'which only Ada expected').replace('## Next', 'Ours, since.\n\n## Next')
+  const changed = returned({ here, was: note, start: sent.markdown, back })
+  const next = changed.reduce((text, { before, after }) => { assert.equal(text.split(before).length, 2, before); return text.replace(before, () => after) }, here)
+  assert.match(next, /twelve beds last summer\. \*Half shade did best\*, which only Ada expected/)
+  assert.match(next, /Dig \[three more beds\]\(\/\?project=garden&item=beds\) on/)
+  for (const kept of [/<!-- Ask Ada/, /Ours, since\./, /Water them in the evening\./]) assert.match(next, kept)
+  assert.doesNotMatch(next, /\| Shade \|/)
   assert.equal(changed.length, 4)
-  for (const { before } of changed) assert.equal(here.split(before).length, 2, before)
-  assert.match(changed[2].after, /^<\/details>\n\nWater them in the evening\.$/)
-  assert.deepEqual(passages(here, here), [])
-  assert.equal(bringBack({ here, start: sent.markdown, back: sent.markdown }), here)
+  assert.deepEqual(changed.map(({ sent }) => Boolean(sent)), [true, false, false, false])
+  assert.deepEqual(returned({ here, was: note, start: sent.markdown, back: sent.markdown }), [], 'what was only changed here is said to be the friend’s')
+})
+
+test('words that both have changed stay whole: as they are, as they came back, and as they were sent', () => {
+  const back = sent.markdown.replace('*Half shade did best*', '*Half shade did best by far, says Bo,*')
+  const here = note.replace('*Half shade did best*', '*Half shade was best of all*')
+  assert.deepEqual(returned({ here, was: note, start: sent.markdown, back }).map(passage => Object.fromEntries(Object.entries(passage).map(([name, text]) => [name, /\*Half[^*]*\*/.exec(text)[0]]))),
+    [{ before: '*Half shade was best of all*', after: '*Half shade did best by far, says Bo,*', sent: '*Half shade did best*' }])
+  // Words put in before a link are before it.
+  const list = 'Half shade did best, by [the list](/?project=beds), with five.\n', out = 'Half shade did best, by the list, with five.\n'
+  assert.deepEqual(returned({ here: list, was: list, start: out, back: out.replace('best,', 'best by far, says my friend,') }).map(({ after }) => after), ['Half shade did best by far, says my friend, by [the list](/?project=beds), with five.'])
+  // The first and the last paragraph, and one that is there twice.
+  const twice = 'One.\n\nSame.\n\nTwo.\n\nSame.\n'
+  for (const edited of ['New.\n\nOne.\n\nSame.\n\nTwo.\n\nSame.\n', 'Same.\n\nTwo.\n\nSame.\n', 'One.\n\nSame.\n\nTwo.\n\nOther.\n', 'One.\n\nSame.\n\nTwo.\n\nSame.\n\nNew.\n', 'Else.\n']) {
+    assert.equal(returned({ here: twice, was: twice, start: twice, back: edited }).reduce((text, { before, after }) => { assert.equal(text.split(before).length, 2, `${before} in ${text}`); return text.replace(before, after) }, twice), edited)
+  }
+  assert.equal(inWords(changes(sent.markdown, sent.markdown.replace('in ten beds', 'in twelve beds').replace('*Half shade did best*', '*Sun did worst*').replace('## Next', 'Water them.\n\n## Next'))), '“ten” → “twelve”; “Half shade” → “Sun”; “best” → “worst”; and 1 more')
+})
+
+test('a line of code that is also somewhere as HTML stays the example it is', () => {
+  const bad = '<img src="a.png" onclick="x()">'
+  assert.equal(incoming(`Write \`${bad}\`:\n\n\`\`\`html\n${bad}\n\`\`\`\n\n${bad}\n`), `Write \`${bad}\`:\n\n\`\`\`html\n${bad}\n\`\`\`\n\n<img src="a.png">\n`)
+})
+
+test('a note that came back without the line that says which it is has it again, and its own title', () => {
+  const now = '---\ntitle: Beds\nnote: abcd-efgh-012345\n---\n\nText.\n'
+  assert.equal(cameBack('---\ntitle: More beds\n---\n\nText, changed.\n', now), '---\ntitle: More beds\nnote: abcd-efgh-012345\n---\n\nText, changed.\n')
+  assert.equal(cameBack('Text, changed.', now), '---\ntitle: Beds\nnote: abcd-efgh-012345\n---\n\nText, changed.\n')
+  assert.equal(cameBack(now, now), now)
 })

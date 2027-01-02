@@ -16,6 +16,8 @@ import {
   subscribePaperLeanVisibility,
 } from '../paperLeanVisibility'
 import { requestOpenEditsSlot } from './openEditsSlot'
+import { editsSlot } from './returnedNote'
+import { reportUiError } from '../lib/reportUiError'
 import { keptColumns } from './keptColumns'
 import {
   activateColumnById,
@@ -122,7 +124,10 @@ export function useSideColumns({ projectName, geometry, defaultVersion }: UseSid
       columnId = next.columnId
       return next.state
     })
-    if (slotId && slotId !== '1') requestOpenEditsSlot(projectName, slotId)
+    if (slotId?.startsWith('returned:')) {
+      void editsSlot(projectName, slotId).then(slot => { if (slot) requestOpenEditsSlot(projectName, slot) })
+        .catch(error => reportUiError({ surface: 'edits', action: 'open-returned-note', error, context: { project: projectName } }))
+    } else if (slotId && slotId !== '1') requestOpenEditsSlot(projectName, slotId)
     return columnId
   }, [projectName, commit])
 

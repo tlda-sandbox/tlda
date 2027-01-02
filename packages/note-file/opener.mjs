@@ -10,12 +10,16 @@ const button = (text, onclick, more) => make('button', { type: 'button', onclick
 // The note as it is now, as it was saved last, and the page's own styles.
 let note, saved, look
 
-async function show(markdown) {
-  if (!window.noteFile) {
+let program
+/** Make the page from the note as it is once there is something to make it with. */
+async function show() {
+  program ||= (async () => {
     const packed = Uint8Array.from(atob(byId('maker').textContent), character => character.charCodeAt(0))
-    const program = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()
-    document.head.append(make('script', { textContent: program }))
-  }
+    const code = await new Response(new Blob([packed]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()
+    document.head.append(make('script', { textContent: code }))
+  })()
+  await program
+  const markdown = note
   const page = byId('page'), aside = [...page.querySelectorAll('template')].map(({ content }) => content)
   const pictures = new Map([page, ...aside].flatMap(part => [...part.querySelectorAll('img[data-name]')]).map(image => [image.dataset.name, image.getAttribute('src')]))
   const diagrams = new Map([...page.querySelectorAll('.diagram')].map(({ dataset, innerHTML }) => [dataset.source, innerHTML]))
@@ -32,9 +36,11 @@ async function show(markdown) {
   document.title = title
 }
 
-function save() {
+async function save() {
+  // The page that goes with these words, however soon this is after the last one.
+  if (byId('page').dataset.of !== nameOf(note)) await show().catch(error => console.error(error))
   const text = id => byId(id)?.textContent
-  const file = fileText({ markdown: note, title: document.title, style: look, page: byId('page').innerHTML.trimStart(), math: text('math'), start: text('start'), maker: text('maker'), opener: text('opener') })
+  const file = fileText({ markdown: note, title: document.title, style: look, page: byId('page').innerHTML.trimStart(), of: byId('page').dataset.of, math: text('math'), start: text('start'), maker: text('maker'), opener: text('opener') })
   const name = decodeURIComponent(location.pathname.split('/').pop()) || 'note.md.html'
   const link = make('a', { href: URL.createObjectURL(new Blob([file], { type: 'text/html' })), download: /\.html?$/i.test(name) ? name : 'note.md.html' })
   document.body.append(link)
@@ -47,7 +53,7 @@ function save() {
 function editing() {
   const area = make('textarea', { value: note, spellcheck: true, ariaLabel: 'The note in Markdown' })
   let soon
-  const change = markdown => { note = markdown; clearTimeout(soon); soon = setTimeout(() => show(note), 200) }
+  const change = markdown => { note = markdown; clearTimeout(soon); soon = setTimeout(show, 200) }
   area.addEventListener('input', () => change(area.value))
   /** Show what `text` would change, and change it when that is wanted. */
   const offer = text => {
@@ -112,7 +118,7 @@ function start() {
   })
   addEventListener('beforeunload', event => { if (note !== saved) event.preventDefault() })
   if (nameOf(note) === byId('page').dataset.of) return
-  show(note).catch(error => {
+  show().catch(error => {
     console.error(error)
     byId('page').prepend(make('p', { className: 'changed' }, 'The text in this file has been changed since this page was made, and this browser can’t show the change. A newer one can.'))
   })

@@ -17,6 +17,7 @@ import { sendLeanSourcePage } from '../lib/lean-source-page.mjs'
 import { storeUpload } from '../lib/upload-store.mjs'
 import { isNoteFile, readNoteFile } from '../../packages/note-file/file.mjs'
 import { incoming } from '../../packages/note-file/incoming.mjs'
+import { readReturnedNote } from '../lib/returned-notes.mjs'
 import { withPictures } from '../../packages/note-file/outgoing.mjs'
 import { readMarkdownHover, renderMarkdownHover } from '../lib/markdown-hover-preview.mjs'
 import path from 'path'
@@ -30,6 +31,7 @@ import { shadowRepoDir } from '../lib/shadow-repo.mjs'
 import { messageNamesPath, readCurrentMessageEvent, readHumanMessagePath, readSharedDocumentThroughOwner } from '../lib/document-association-sources.mjs'
 import { fileWindow, parseCommitReference, resolveCommitReference } from '../lib/chat-reference-lookup.mjs'
 import { DEFAULT_PORT, loadServerConfig, resolveConfig } from '../../shared/config.mjs'
+import { projectLinkHref } from '../../shared/project-link.mjs'
 import { inboxTaskBriefs } from '../../shared/task-brief.mjs'
 import { parseFilter, evalExpr, labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { fleetRosterCategory } from '../../shared/fleet-runtime-status.mjs'
@@ -209,6 +211,8 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
     fileName = `${Math.random().toString(36).slice(2, 8)}.${ext}`
   }
   // A note that was downloaded as one file is its Markdown and its pictures again.
+  // The file it came in has what it began as, to tell what was changed.
+  let came = null
   if (/\.html?$/i.test(fileName)) {
     const text = body.toString('utf8')
     if (isNoteFile(text)) {
@@ -218,15 +222,18 @@ export function persistUpload({ body, contentType = '', xFilename = null, upload
       const addresses = new Map([...pictures].flatMap(([name, address]) => {
         const [, type, data] = /^data:image\/(png|jpeg|gif|webp|svg\+xml|avif)(?:;[\w=-]+)*;base64,(.*)$/.exec(address) || []
         if (!type) return []
-        const picture = storeUpload({ uploadDir, fileName: name, body: Buffer.from(data, 'base64') })
+        // Named as what it is, which is how it will be served.
+        const fileName = `${name.replace(/\.[a-z0-9]{2,4}$/i, '')}.${{ jpeg: 'jpg', 'svg+xml': 'svg' }[type] || type}`
+        const picture = storeUpload({ uploadDir, fileName, body: Buffer.from(data, 'base64') })
         return [[name, `/api/file?path=${encodeURIComponent(picture.path)}`]]
       }))
+      came = storeUpload({ uploadDir, fileName: `${stem}.md.html`, body })
       fileName = `${stem}.md`
-      body = Buffer.from(withPictures(incoming(markdown), addresses))
+      body = Buffer.from(incoming(withPictures(markdown, addresses)))
     }
   }
   const { name, path: filePath } = storeUpload({ uploadDir, fileName, body })
-  return { value: { name, path: filePath, url: `/api/file?path=${encodeURIComponent(filePath)}` } }
+  return { value: { name, path: filePath, url: `/api/file?path=${encodeURIComponent(filePath)}` }, came: came || { name, path: filePath } }
 }
 
 function rememberShareTargetMarkdown(markdown) {
@@ -1278,7 +1285,11 @@ export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = mes
         })
         if (result.error) { fail(result.status, result.error); return }
         settled = true
-        res.json(result.value)
+        if (!/\.md(?:\.html)?$/i.test(result.came.name)) { res.json(result.value); return }
+        // A note that came back says what was changed in it, and where that can be seen.
+        readReturnedNote(result.came.path, { own: [req.hostname] }).catch(error => { console.warn(`[returned-notes] ${result.came.name}: ${error.message}`); return null })
+          .then(note => res.json({ ...result.value, ...(note?.words || note?.changes?.length ? { returned: { words: note.words, sentFound: note.sentFound,
+            ...(note.changes?.length ? { file: note.file, count: note.changes.length, href: projectLinkHref({ project: note.project, edits: `returned:${result.came.name}` }) } : {}) } } : {}) }))
       } catch (e) { fail(500, e.message) }
     })
   })

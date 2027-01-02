@@ -169,7 +169,7 @@ test('what comes back from a chat shows what it changes before it does, and keep
   assert.equal(await area.inputValue(), markdown)
   await drop(answer)
   await dialog.getByRole('button', { name: 'Make these changes' }).click()
-  assert.match(await area.inputValue(), /^---\ntitle: How many beds to dig\nnote: k3f9-2mq8\n---\n\n# How/)
+  assert.match(await area.inputValue(), /^---\ntitle: How many beds to dig\nnote: k3f9-2mq8-[a-f\d]{6}\n---\n\n# How/)
   await page.locator('#page p', { hasText: 'A new paragraph' }).waitFor()
   await reads(page)
   assert.equal(await page.locator('#page .katex').count(), 3)
@@ -195,4 +195,39 @@ test('where somebody ended the note early by what they typed, the page says so a
   await page.getByText('which ends it there for a browser').waitFor()
   assert.equal(await page.getByRole('button', { name: 'Edit' }).count(), 0)
   assert.match(readNoteFile(readFileSync(cut, 'utf8')).markdown, /which <\/script> nobody[^]*The seed packet/)
+})
+
+test('saved before the page has caught up with the typing, the file’s page has the last words all the same', async () => {
+  const slowed = join(dir, 'beds.md.html')
+  const { page, errors } = await open(slowed, { acceptDownloads: true })
+  await page.getByRole('button', { name: 'Edit' }).click()
+  // The very first change, with the program that makes the page still packed, and then one more.
+  for (const [time, words] of [['first', 'which Bo expected.'], ['second', 'which Bo and Flo expected.']]) {
+    const [download] = await Promise.all([page.waitForEvent('download'), page.evaluate(words => {
+      const area = document.querySelector('#note-edit textarea')
+      area.value = area.value.replace(/which [^.]* expected\./, words)
+      area.dispatchEvent(new Event('input'))
+      ;[...document.querySelectorAll('#note-edit button')].find(({ textContent }) => textContent === 'Save').click()
+    }, words)])
+    const saved = join(dir, `early-${time}.md.html`)
+    await download.saveAs(saved)
+    assert.ok(readNoteFile(readFileSync(saved, 'utf8')).markdown.includes(words))
+    for (const javaScriptEnabled of [false, true]) {
+      const { page: again } = await open(saved, { javaScriptEnabled })
+      await again.locator('#page p', { hasText: words }).waitFor({ timeout: 5000 })
+      await again.close()
+    }
+  }
+  // Where the page can't be made, the file doesn't say that it was.
+  await page.evaluate(() => {
+    window.noteFile.renderNote = () => { throw new Error('made up') }
+    const area = document.querySelector('#note-edit textarea')
+    area.value += '\nA last line.\n'
+    area.dispatchEvent(new Event('input'))
+  })
+  const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save' }).click()])
+  const text = readFileSync(await download.path(), 'utf8'), last = join(dir, 'early-last.md.html')
+  writeFileSync(last, text)
+  await (await open(last)).page.locator('#page p', { hasText: 'A last line.' }).waitFor()
+  assert.deepEqual(errors.filter(error => !/made up/.test(error)), [])
 })

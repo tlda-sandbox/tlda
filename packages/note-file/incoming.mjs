@@ -2,9 +2,9 @@
 // in tlda can do what its reader can, so only HTML that does nothing comes in.
 import MarkdownIt from 'markdown-it'
 import markdownItFootnote from 'markdown-it-footnote'
-import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-normalize.mjs'
+import { markdownAsDrawn } from '../../shared/markdown-as-drawn.mjs'
 import { mathPlugin } from '../../shared/markdown-math.mjs'
-import { stripVolatileMarkdownMarkersForRender } from '../../shared/markdown-volatile.mjs'
+import { aroundCode } from './outgoing.mjs'
 
 const TAGS = new Set('a abbr b blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q s samp small span strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var'.split(' '))
 const ATTRIBUTES = new Set('align alt colspan height href open rowspan span src start title valign width'.split(' '))
@@ -33,17 +33,19 @@ const parser = new MarkdownIt({ html: true, linkify: true, typographer: true }).
 /** The pieces of HTML that are going to be made of this Markdown and aren't plain, asked of what makes them. */
 function notPlain(markdown) {
   const look = tokens => tokens.flatMap(({ type, content, children }) => [...(/^html_/.test(type) && plainHtml(content) !== content ? [content] : []), ...look(children || [])])
-  return look(parser.parse(stripVolatileMarkdownMarkersForRender(normalizeChatDisplayMathDelimiters(markdown)), {}))
+  return look(parser.parse(markdownAsDrawn(markdown), {}))
 }
 
-/** Somebody else's `markdown`, with nothing in it that could run. */
-export function incoming(markdown) {
+/** Somebody else's `markdown`, with nothing in it that could run but what is in `ours` already. */
+export function incoming(markdown, ours = '') {
   let plain = markdown
   // Taking one piece out can make HTML of what was something else before.
   for (let tries = 0; tries < 5; tries++) {
-    const pieces = notPlain(plain)
+    const pieces = notPlain(plain).filter(piece => !ours.includes(piece))
     if (!pieces.length) return plain
-    for (const piece of pieces) plain = plain.replaceAll(piece, () => plainHtml(piece))
+    // First where it isn't code: the same words in an example are that example.
+    const without = text => pieces.reduce((rest, piece) => rest.replaceAll(piece, () => plainHtml(piece)), text)
+    plain = tries ? without(plain) : aroundCode(plain, without)
   }
-  return notPlain(plain).length ? markdown.replace(/<(?=[a-z/!?])/gi, '&lt;') : plain
+  return notPlain(plain).some(piece => !ours.includes(piece)) ? markdown.replace(/<(?=[a-z/!?])/gi, '&lt;') : plain
 }

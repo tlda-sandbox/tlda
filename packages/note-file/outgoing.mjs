@@ -2,6 +2,7 @@
 // that only works here becomes its words. The same note always gives the same
 // text, so what comes back can be held against it and the rest put back.
 import { FRONTMATTER } from './render.mjs'
+import { nameOf } from './text.mjs'
 
 const AS_IS = /^(?:https?:|mailto:|tel:|data:|#)/i
 // Names that only mean something on somebody's own network.
@@ -35,7 +36,7 @@ function shortName(address, taken) {
 const CODE = /^([ \t>]*)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)??[ \t>]*\2[`~]*[ \t]*$|(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\3(?!`)/gm
 
 /** `change` what is outside code, and `inCode` what is in it. */
-function aroundCode(text, change, inCode = code => code) {
+export function aroundCode(text, change, inCode = code => code) {
   const kept = []
   const masked = text.replace(CODE, code => `\uE010${kept.push(inCode(code)) - 1}\uE011`)
   return change(masked).replace(/\uE010(\d+)\uE011/g, (_, at) => kept[at])
@@ -43,7 +44,7 @@ function aroundCode(text, change, inCode = code => code) {
 
 /**
  * `{ markdown, pictures }`: the note as it goes out, and where each picture in
- * it is to be read, by the name it has there. `id` is a line in its front
+ * it is to be read, by the name it has there. `id`, and which version this is, is a line in its front
  * matter, which is where somebody else's editor or AI is likeliest to leave it.
  */
 export function outgoing(note, { id, own = [] } = {}) {
@@ -77,8 +78,8 @@ export function outgoing(note, { id, own = [] } = {}) {
     : code.replace(PATH, '$1')
   const body = aroundCode(note.slice(front.length), plain, inCode)
   const end = /\r\n/.test(note) ? '\r\n' : '\n'
-  const head = [...kept, ...(id ? [`note: ${id}`] : [])]
-  return { markdown: (head.length ? ['---', ...head, '---', ''].join(end) : '') + (front || !head.length ? '' : end) + body, pictures }
+  const text = head => (head.length ? ['---', ...head, '---', ''].join(end) : '') + (front || !head.length ? '' : end) + body
+  return { markdown: text([...kept, ...(id ? [`note: ${id}-${nameOf(text(kept)).slice(0, 6)}`] : [])]), pictures }
 }
 
 /** `markdown` with its pictures shown from `addresses`, by the names they have in it. */
@@ -93,14 +94,17 @@ export const withoutPictures = (markdown, names) => aroundCode(markdown, text =>
 
 /** A note's ID, from where its source is: the same each time, and no telling where that is from it. */
 export async function noteId(address) {
-  const place = new URL(address, 'http://tlda.invalid'), path = `${place.pathname}?${place.searchParams.get('path') || ''}`
+  const place = new URL(address, 'http://tlda.invalid'), path = `${decodeURIComponent(place.pathname)}?${place.searchParams.get('path') || ''}`
   const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`note\0${path}`)))
   const letters = '23456789abcdefghjkmnpqrstuvwxyz'
   return [...hash.slice(0, 8)].map(byte => letters[byte % letters.length]).join('').replace(/^(.{4})/, '$1-')
 }
 
-/** The ID of the note a text is from, when its line is still there. */
-export const idIn = markdown => /^note:[ \t]*([\w-]+)[ \t]*$/m.exec(FRONTMATTER.exec(markdown.trimStart())?.[0] || '')?.[1] ?? null
+/** Which note a text is from, and which version of it, when its line is still there. */
+export const idIn = markdown => {
+  const [, id, version] = /^note:[ \t]*([a-z\d]{4}-[a-z\d]{4})-([a-f\d]{6})[ \t]*$/m.exec(FRONTMATTER.exec(markdown.trimStart())?.[0] || '') || []
+  return id ? { id, version } : null
+}
 
 /** What in `markdown` may still only mean something here, to show whoever sends it. */
 export const leftOver = markdown => [...new Set([

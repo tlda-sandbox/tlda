@@ -148,7 +148,7 @@ test('a note goes out of the app as one file, and dropped in a chat it is the no
   const [download] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem').first().click()])
   assert.equal(download.suggestedFilename(), 'beds.md.html')
   const file = readFileSync(await download.path(), 'utf8'), held = readNoteFile(file)
-  assert.match(held.markdown, /^---\nnote: [\w-]{9}\n---\n\n# How many beds to dig\n\nHalf shade did best, by the list, with \$\\hat\\mu = 5\$\.\n\n!\[Bars of tomatoes per plant\]\(light\.svg\)\n$/)
+  assert.match(held.markdown, /^---\nnote: [\w-]{16}\n---\n\n# How many beds to dig\n\nHalf shade did best, by the list, with \$\\hat\\mu = 5\$\.\n\n!\[Bars of tomatoes per plant\]\(light\.svg\)\n$/)
   assert.doesNotMatch(file.replace(/base64,[^)"]*/g, ''), /Ada|project=|figures\/|127\.0\.0\.1|token/)
 
   // Somebody changes a sentence, and it is dropped into a chat.
@@ -174,4 +174,40 @@ test('a note goes out of the app as one file, and dropped in a chat it is the no
   // What somebody else put into it to run has not.
   assert.equal(await opened.evaluate(() => window.ran), undefined)
   await shot(opened, 'back')
+
+  // Under its link is what was changed, and nothing is made of it until somebody wants to see it.
+  const options = async () => (await apiJson(base, 'GET', '/api/projects/beds/passage-options')).json.slots
+  const line = /\n1 change to beds\.md\. \[See it in Edits\]\((\/\?project=beds&edits=returned:\d+-beds\.md\.html)\)/.exec(await composer.inputValue())
+  assert.ok(line, await composer.inputValue())
+  assert.deepEqual(await options(), [])
+
+  // Meanwhile the note is worked on here, once in the same sentence.
+  const head = (await apiJson(base, 'GET', '/api/projects/beds')).json
+  const again = await apiJson(base, 'POST', '/api/projects/beds/source-room/files', { sourceManifest: files.map(([path]) => path), expectedRevision: head.sourceRevision, editedBy: 'note-file-test',
+    files: [{ path: 'beds.md', encoding: 'base64', content: Buffer.from(note.replace('Half shade did best', 'Half shade was best of all').replace('# How many beds to dig', '# How many beds to dig\n\nA line of ours.')).toString('base64') }] })
+  assert.equal(again.status, 202, again.text)
+  await waitForBuild(base, 'beds', head.lastBuild || head.sourceRevision, output)
+
+  const after = await (await browser.newContext({ viewport: { width: 1600, height: 900 } })).newPage()
+  after.on('pageerror', error => console.log('[page]', error.message))
+  await after.goto(`${base}${line[1]}&name=tester`, { waitUntil: 'domcontentloaded' })
+  let slots = []
+  for (let tries = 0; !slots.length && tries < 100; tries++) { await after.waitForTimeout(200); slots = await options() }
+  const changed = slots.find(({ options }) => options.some(({ source }) => /says my friend/.test(source)))
+  const said = kind => changed.options.find(({ author_name }) => kind.test(author_name || ''))
+  assert.match(said(/^From beds\.md\.html$/).source, /by far, says my friend, by \[the list\]\(\/\?project=beds\)/)
+  assert.match(said(/^From beds\.md\.html$/).why, /added by tester/)
+  assert.match(said(/^As it was sent$/).source, /^Half shade did best, by \[the list\]/)
+  assert.ok(!JSON.stringify(slots).includes('onerror'), 'what somebody put in to run is in a proposal')
+  assert.ok(!slots.some(({ options }) => options.some(({ source, kind }) => kind === 'proposal' && !/ours/.test(source) && /A line of ours/.test(note))), 'a line of ours is said to be taken out')
+  await after.getByText('says my friend').first().waitFor({ timeout: 20_000 })
+  await after.waitForTimeout(1500)
+  await shot(after, 'edits')
+  assert.equal((await options()).length, slots.length)
+
+  // Only the Markdown, as a chat gives it back: its line says which version was sent.
+  const form = new FormData()
+  form.append('file', new Blob([held.markdown.replace('Half shade', 'Shade')]), 'answer.md')
+  const plain = await (await fetch(`${base}/api/upload`, { method: 'POST', body: form })).json()
+  assert.deepEqual([plain.returned.count, plain.returned.sentFound, plain.returned.words], [1, true, 'took out “Half”; “shade” → “Shade”'.replace('took out “Half”; “shade” → “Shade”', '“Half shade” → “Shade”')])
 })

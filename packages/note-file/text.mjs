@@ -29,14 +29,17 @@ export function nameOf(text) {
   return (b >>> 0).toString(16).padStart(8, '0') + (a >>> 0).toString(16).padStart(8, '0')
 }
 
-/** The file, from its parts: the same whether tlda writes it or the page saves itself. */
-export const fileText = ({ markdown, title, style, page, math, start, maker, opener }) => `${BEFORE}
+/**
+ * The file, from its parts: the same whether tlda writes it or the page saves
+ * itself. `of` is the name of the text that `page` was made from.
+ */
+export const fileText = ({ markdown, title, style, page, of = nameOf(markdown), math, start, maker, opener }) => `${BEFORE}
 ${hide(markdown)}
 ${AFTER}
 <title>${escapeHtml(title)}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${style}</style>
-<main id="page" data-of="${nameOf(markdown)}">
+<main id="page" data-of="${of}">
 ${page}</main>
 ${math ? `<style id="math">${math}</style>\n` : ''}<script type="text/plain" id="start">${start}</script>
 <script type="text/plain" id="maker">${maker}</script>

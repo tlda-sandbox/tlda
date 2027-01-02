@@ -142,7 +142,7 @@ test('the Download button saves the displayed Markdown bytes and reports stale p
   const [noteDownload] = await Promise.all([page.waitForEvent('download'), clickDownloadOption('note-file')])
   assert.equal(noteDownload.suggestedFilename(), 'beds.md.html')
   const noteFile = await readFile(await noteDownload.path(), 'utf8'), held = readNoteFile(noteFile)
-  assert.match(held.markdown, /^---\nnote: [\w-]{9}\n---\n\n# Beds\n\nThe mean is \$\\hat\\mu\$, see the list\.\n\n!\[Three bars\]\([\w-]+-our-plot\.svg\)\n$/)
+  assert.match(held.markdown, /^---\nnote: [\w-]{16}\n---\n\n# Beds\n\nThe mean is \$\\hat\\mu\$, see the list\.\n\n!\[Three bars\]\([\w-]+-our-plot\.svg\)\n$/)
   assert.equal(Buffer.from([...held.pictures.values()][0].split(',')[1], 'base64').toString(), plot)
   assert.doesNotMatch(noteFile.replace(/base64,[^)"]*/g, ''), new RegExp(`${root}|for us|project=|api/file|127\\.0\\.0\\.1`))
   const form = new FormData()

@@ -40,6 +40,7 @@ import { chatMessageVersion, delegationDirection, delegationPairs, renderChatLin
 import { compareCardLiveStatusKey, latestCompareProjectInMessages } from '../fleet/compare-card.mjs'
 import { addCompareContext } from '../fleet/compareContext'
 import { useEditsSummary } from '../columns/editsSummaryStore'
+import { returnedNotesSent } from '../columns/returnedNote'
 // @ts-ignore — vanilla JS module
 import { sortChatMessagesChronologically } from '../fleet/chat-ordering.mjs'
 // @ts-ignore — vanilla JS module
@@ -1177,8 +1178,8 @@ async function uploadMarkdownWithImages(
   fd.append('file', rewrittenFile, rewrittenFile.name)
   const r = await fetch(`${FLEET_API}/api/upload`, { method: 'POST', body: fd })
   if (!r.ok) throw new Error(`markdown upload failed: ${r.status}`)
-  const { url, name } = await r.json()
-  let link = `[${name}](${FLEET_API}${url})`
+  const { url, name, returned } = await r.json()
+  let link = `[${name}](${FLEET_API}${url})${whatCameBack(returned)}`
   if (warnOnUnresolved && localPaths.size > 0) {
     const hasUnresolved = [...localPaths].some(p => !urlMap.has(p) || failedUploads.has(p))
     if (hasUnresolved) {
@@ -1188,15 +1189,23 @@ async function uploadMarkdownWithImages(
   return link
 }
 
+/** Under the link to a note that came back: what was changed in it, and where that is beside the note. */
+function whatCameBack(returned?: { words: string; sentFound?: boolean; file?: string; count?: number; href?: string }): string {
+  if (!returned) return ''
+  if (!returned.href) return `\nChanged since it went out: ${returned.words}`
+  const now = returned.sentFound ? '' : ' as it is now, since the version that was sent can’t be found'
+  return `\n${returned.count} ${returned.count === 1 ? 'change' : 'changes'} to ${returned.file}${now}. [See ${returned.count === 1 ? 'it' : 'them'} in Edits](${returned.href})`
+}
+
 async function uploadFileAsChatLink(file: File): Promise<string> {
   const formData = new FormData()
   formData.append('file', file, file.name)
   const resp = await fetch(`${FLEET_API}/api/upload`, { method: 'POST', body: formData })
   if (!resp.ok) throw new Error(`upload failed: ${resp.status}`)
-  const { url, name } = await resp.json()
+  const { url, name, returned } = await resp.json()
   return file.type.startsWith('image/')
     ? `![${name}](${FLEET_API}${url})`
-    : `[${name}](${FLEET_API}${url})`
+    : `[${name}](${FLEET_API}${url})${whatCameBack(returned)}`
 }
 
 async function uploadEntriesAsChatLinks(entries: { file: File, path: string }[], isFlat: boolean): Promise<string[]> {
@@ -6264,6 +6273,7 @@ function FleetChatInner({
 	  const sendWithFailedRetry = useCallback(async (to: string, text: string, tempId: string, opts: any = {}, attempt = 1): Promise<boolean> => {
 	    try {
 	      const result: any = await sendMessage(to, text, { ...opts, _tempId: tempId, keepOnRejection: attempt < 3 })
+	      if (result?.queued || result?.ok) returnedNotesSent(text)
 	      if (result?.queued) {
 	        updateOptimisticEvent(tempId, { _failed: false, _queued: true }, chatEventBufferKey)
 	        return true
