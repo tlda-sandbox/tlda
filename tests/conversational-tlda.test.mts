@@ -269,7 +269,7 @@ test('classifyConversationalEvent hides incidental progress, tool calls, and unr
     { id: 2, type: 'activity', from: 'fleet:agent1', text: 'Read file foo.tex' },
     { id: 3, type: 'timer', from: 'fleet:agent1', text: 'Timer 30s' },
     { id: 4, type: 'chat', from: 'fleet:other-busy-agent', to: 'fleet:human', text: 'Busy fleet update' },
-    { id: 5, type: 'plan_approval', from: 'fleet:agent1', to: 'fleet:human', text: 'Approve plan?' },
+    { id: 5, type: 'terminal_attention', from: 'fleet:agent1', to: 'fleet:human', text: 'Waiting for an answer' },
     { id: 6, type: 'activity', from: 'fleet:agent1', metadata: { status: 'error', result: { error: 'Build failed' } } },
     { id: 7, type: 'chat', from: 'fleet:agent1', to: 'fleet:human', text: 'Considered math reply' },
   ]

@@ -73,7 +73,7 @@ const _bufferMatches = new Map()
 // class; it does not close it, and the metric should be read with that in mind.
 const RENDERABLE_TYPES = new Set([
   'chat', 'delegate', 'task_done', 'activity', 'kill-session', 'interrupt',
-  'terminal_attention', 'terminal_card', 'plan_approval', 'timer',
+  'terminal_attention', 'terminal_card', 'timer',
 ])
 
 /** Would this event have survived the panel's own type filter? */
