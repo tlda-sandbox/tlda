@@ -28,7 +28,7 @@ function readerFor({ targets, mainFile = 'manuscript.tex', files = null, pages =
       ...(pages?.supplementary_appendix ? { pages: pages.supplementary_appendix } : {}),
     },
   }
-  const serverFetch = async url => {
+  const serverFetch = async (url, options) => {
     if (url === `/api/projects/${PROJECT}`) {
       return { mainFile, documentRoots: [mainFile], ...(targets ? { targets } : {}) }
     }
@@ -36,7 +36,11 @@ function readerFor({ targets, mainFile = 'manuscript.tex', files = null, pages =
     const mapMatch = /^\/docs\/[^/]+\/(.+)$/.exec(url)
     if (mapMatch && maps[mapMatch[1]]) return maps[mapMatch[1]]
     const srcMatch = /^\/api\/projects\/[^/]+\/source\/(.+)$/.exec(url)
-    if (srcMatch && sources[decodeURIComponent(srcMatch[1])]) return sources[decodeURIComponent(srcMatch[1])]
+    if (srcMatch) {
+      assert.equal(options?.raw, true)
+      const source = sources[decodeURIComponent(srcMatch[1])]
+      return source ? new Response(source) : Response.json({ error: 'not found' }, { status: 404 })
+    }
     const error = new Error(`HTTP 404 for ${url}`)
     error.status = 404
     throw error
