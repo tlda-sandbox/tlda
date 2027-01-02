@@ -18,7 +18,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 
 const FUNCTION = '__call_function__'
-const within = new AsyncLocalStorage() // id of the other side's call this code runs inside
 
 const plain = value => value !== null && typeof value === 'object'
   && (Object.getPrototypeOf(value) === Object.prototype || Object.getPrototypeOf(value) === null)
@@ -41,6 +40,9 @@ function decodeError({ name, message, stack, ...fields }) {
 }
 
 export function createCallLink({ post, operations = {}, name = 'the other process' }) {
+  // The id of the other side's call this code runs inside. Of this channel
+  // only: the same number on another one, or on the one before it, is another call.
+  const within = new AsyncLocalStorage()
   let nextId = 0
   let gone = null
   const pending = new Map() // id -> { resolve, reject, context, functions }

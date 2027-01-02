@@ -55,7 +55,7 @@ function paper(t) {
 }
 
 // The daemon's part, with a server that accepts what is proposed.
-function daemon(t, h, { onSubmitted = async () => {}, ...options } = {}) {
+function daemon(t, h, { onSubmitted = async () => {}, resolveProposalActor = () => ({ actor: 'fleet:writer', consume: () => {} }), ...options } = {}) {
   const lines = []
   const log = Object.fromEntries(['info', 'warn', 'error'].map(level => [level, line => lines.push(`${level}: ${line}`)]))
   const projects = [{ name: 'paper', mainFile: 'main.tex' }]
@@ -63,7 +63,7 @@ function daemon(t, h, { onSubmitted = async () => {}, ...options } = {}) {
     settings: h.settings, log, restartMs: [50],
     onRestarted: () => { void papers.sync(projects) },
     callbacks: {
-      resolveProposalActor: () => ({ actor: 'fleet:writer', consume: () => {} }),
+      resolveProposalActor,
       onProposalSubmitted: async event => {
         if (!h.accept(event.revision)) return { ok: true, submissionId: event.revision, state: 'killed', startedOnce: false, terminalReason: 'needs-rebase' }
         await onSubmitted(event)
@@ -102,6 +102,27 @@ test('a save reaches the server through the process, and the daemon answers at o
   await papers.closeAll()
   assert.equal(alive(pid), false)
   await assert.rejects(papers.submit('paper'), error => error.code === 'ERR_PROCESS_GONE' && error.outcomeUnknown === false)
+})
+
+test('a save waits one second for the name of who made it, and then goes out without', async t => {
+  const h = paper(t)
+  let answer = () => ({ actor: 'fleet:writer', consume: () => {} })
+  const { start } = daemon(t, h, { resolveProposalActor: request => answer(request) })
+  await start()
+  await until('the first version', () => h.history().length === 1)
+  answer = () => new Promise(() => {})
+  const startedAt = Date.now()
+  h.save('second\n')
+  await until('the save', () => h.history().at(-1) === 'second')
+  const took = Date.now() - startedAt
+  assert.ok(took >= 1000 && took < 5000, `took ${took} ms`)
+  const message = git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper')
+  assert.match(message, /no-answer-from-daemon/)
+  assert.doesNotMatch(message, /fleet:writer/)
+  answer = () => ({ actor: 'fleet:writer', consume: () => {} })
+  h.save('third\n')
+  await until('the next', () => h.history().at(-1) === 'third')
+  assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /fleet:writer/)
 })
 
 test('two saves across a restart of the process arrive, in order, and once', async t => {
