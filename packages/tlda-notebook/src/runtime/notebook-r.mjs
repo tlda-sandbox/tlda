@@ -109,6 +109,7 @@ export function createNotebookR(setupByQuestion, {
   getSavedDataState = () => ({ files: [], provenance: {} }),
   onWorkerChange = null,
   onInstall = null,
+  unreachable = '',
 } = {}) {
   let session
   let activeWebR = null
@@ -228,7 +229,7 @@ export function createNotebookR(setupByQuestion, {
       throw new Error('Quarto is still loading the R runtime. Try Run again.')
     }
     const url = new URL('webr.mjs', WEBR_CDN_BASE_URL).href
-    const { WebR } = await import(/* @vite-ignore */ url)
+    const { WebR } = await import(/* @vite-ignore */ url).catch(error => { throw unreachable ? new Error(unreachable) : error })
     const webR = new WebR({ baseUrl: WEBR_CDN_BASE_URL })
     try {
       await webR.init()

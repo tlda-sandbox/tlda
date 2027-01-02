@@ -6,7 +6,13 @@ const SOMETIMES = [
   [/\bboldsymbol\b/, /^KaTeX_Math-BoldItalic/], [/\btextbf textit\b|\btextit textbf\b/, /^KaTeX_Main-BoldItalic/],
 ]
 
+/** Which of `names`, KaTeX's fonts, a page needs. */
+export const fontsFor = (html, names) => names.filter(name => ALWAYS.test(name) || SOMETIMES.some(([letters, font]) => font.test(name) && letters.test(html)))
+/** Whether styles that are in a file already have them. */
+export const hasFonts = (css, html, names) => fontsFor(html, names).every(name => css.startsWith('/*') && css.slice(0, css.indexOf('*/')).split(/[ *]/).includes(name))
+
 /** `parts` with `math(html)`: KaTeX's styles, and the fonts that page needs. */
-export const withMath = parts => ({ ...parts, math: html => Object.entries(parts.fonts)
-  .filter(([name]) => ALWAYS.test(name) || SOMETIMES.some(([letters, font]) => font.test(name) && letters.test(html)))
-  .map(([, face]) => face).join('') + parts.css })
+export const withMath = parts => ({ ...parts, math: html => {
+  const names = fontsFor(html, Object.keys(parts.fonts))
+  return `/*${names.join(' ')}*/${names.map(name => parts.fonts[name]).join('')}${parts.css}`
+} })

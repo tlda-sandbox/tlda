@@ -103,7 +103,8 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
     inputs.append(button(name, label, () => input.click()), input)
   }
   if (camera) picker('camera', 'Take photo', 'image/*', true)
-  picker('image', 'Choose photo or PDF', 'image/*,application/pdf,.pdf')
+  const pdfs = adapter.capabilities?.pdfs !== false
+  picker('image', pdfs ? 'Choose photo or PDF' : 'Choose photo', pdfs ? 'image/*,application/pdf,.pdf' : 'image/*')
 
   function add(scope, payload) {
     const save = queue.then(async () => {

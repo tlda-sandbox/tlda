@@ -1,19 +1,22 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { isNoteFile, readNoteFile, toBase64, writeNoteFile } from '../file.mjs'
+import { isNoteFile, readNoteFile, writeNoteFile } from '../file.mjs'
 import { idIn, leftOver, outgoing, withoutPictures } from '../outgoing.mjs'
 import { withMath } from '../fonts.mjs'
 import { incoming } from '../incoming.mjs'
 import { cameBack, changes } from '../changes.mjs'
+import { bare, onlyDraws, withTheirPictures } from '../pictures.mjs'
 import { inWords, returned } from '../returned.mjs'
 import { renderMarkdownColumnHtml } from '../../../server/lib/build-markdown.mjs'
+import { registerOption } from '../../../server/lib/passage-options-store.mjs'
+import { findPassage, passageSpan } from '../../../shared/compare-text.mjs'
 import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../../shared/katex-shrink-to-fit.mjs'
 import { parse } from 'parse5'
 import { buildNoteFileParts } from '../parts.mjs'
 import { note, own, photo, plot } from './example.mjs'
 
 const parts = withMath(await buildNoteFileParts())
-const address = (bytes, type) => `data:${type};base64,${toBase64(new Uint8Array(Buffer.from(bytes)))}`
+const address = (bytes, type) => `data:${type};base64,${Buffer.from(bytes).toString('base64')}`
 const pictures = new Map([['beds-by-light.svg', address(plot, 'image/svg+xml')], ['corner.png', address(photo, 'image/png')]])
 const sent = outgoing(note, { id: 'k3f9-2mq8', own })
 const file = writeNoteFile({ markdown: sent.markdown, pictures, parts })
@@ -38,7 +41,7 @@ test('a note comes back out of its file as it went in, with its pictures, whatev
   for (const changed of [file, `\uFEFF${file.replace(/\n/g, '\r\n')}`]) {
     const read = readNoteFile(changed)
     assert.equal(read.markdown, sent.markdown)
-    assert.equal(read.start, sent.markdown)
+    assert.deepEqual(read.which, idIn(sent.markdown))
     assert.deepEqual(read.pictures, pictures)
   }
 })
@@ -47,7 +50,7 @@ test('a note about HTML can have a script in it, and the end of one', () => {
   const markdown = 'Write `<script>` and then\n\n```html\n<script>alert(1)</script>\n<\\/script> <!-- <script> -->\n```\n'
   const made = writeNoteFile({ markdown, parts })
   assert.equal(readNoteFile(made).markdown, markdown)
-  assert.equal(made.split(/<\/script/i).length, 3)
+  assert.equal(made.split(/<\/script/i).length, 2)
   // Typed into the file by somebody who doesn't know that, it's still the whole note.
   const typed = made.replace('Write `', 'Write </script> or `')
   assert.equal(readNoteFile(typed).markdown, markdown.replace('Write `', 'Write </script> or `'))
@@ -150,4 +153,85 @@ test('a note that came back without the line that says which it is has it again,
   assert.equal(cameBack('---\ntitle: More beds\n---\n\nText, changed.\n', now), '---\ntitle: More beds\nnote: abcd-efgh-012345\n---\n\nText, changed.\n')
   assert.equal(cameBack('Text, changed.', now), '---\ntitle: Beds\nnote: abcd-efgh-012345\n---\n\nText, changed.\n')
   assert.equal(cameBack(now, now), now)
+})
+
+/** Everything that came back taken in Edits, as somebody does there: each passage's newest wording put in its place. */
+function taken(here, { was = here, back, slots = [] }) {
+  const spans = slots.map(({ current_source }) => { const { offset, source } = passageSpan(here, findPassage(here, current_source, 'n.md'), 'n.md'); return [offset, offset + source.length] })
+  const ids = returned({ here, was, start: was, back, spans, file: 'n.md' }).map(({ before, after }) => registerOption(slots, here, 'r1', { file: 'n.md', before, after, edited: false, author: 'returned:x', author_name: 'x', why: 'x' }).slot.slot_id)
+  assert.equal(new Set(ids).size, ids.length, 'two changes are one passage in Edits')
+  return ids.reduce((text, id) => {
+    const slot = slots.find(({ slot_id }) => slot_id === id), option = slot.options.findLast(({ author, superseded_by }) => author === 'returned:x' && !superseded_by)
+    const range = findPassage(text, slot.current_source, 'n.md')
+    assert.ok(!range.error, `${slot.current_source} is ${range.error}`)
+    const { offset, source } = passageSpan(text, range, 'n.md')
+    return text.slice(0, offset) + option.source + text.slice(offset + source.length)
+  }, here)
+}
+const sameText = (a, b) => assert.equal(a.trim().replace(/\n{3,}/g, '\n\n'), b.trim().replace(/\n{3,}/g, '\n\n'))
+
+test('taking everything that came back in Edits makes the text that came back', () => {
+  sameText(taken('One.\n\nTwo.\n\nThree.\n', { back: 'Two.\n' }), 'Two.')
+  // The same words, for Edits.
+  sameText(taken('Take care.\n\nIn between.\n\nTake  care.\n', { back: 'Take care.\n\nIn between.\n\nTake a lot of care.\n' }), 'Take care.\n\nIn between.\n\nTake a lot of care.')
+  // A passage in Edits already that is over two paragraphs, both changed.
+  const wide = []
+  registerOption(wide, 'One.\n\nTwo.\n\nThree.\n', 'r1', { file: 'n.md', before: 'One.\n\nTwo.', after: 'Both.', edited: false, author: 'fleet:a', author_name: 'a', why: 'x' })
+  sameText(taken('One.\n\nTwo.\n\nThree.\n', { slots: wide, back: 'First.\n\nSecond.\n\nThree.\n' }), 'First.\n\nSecond.\n\nThree.')
+  // And many made up at random, half of them changed here as well, in other paragraphs.
+  let seed = 7
+  const random = n => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor(seed / 65536) % n }
+  const pick = list => list[random(list.length)], few = ['One.', 'Two.', 'Two.', 'Three words here.', '$x$', '$x$'], many = ['One.', 'Two.', 'Two.', '- a\n- b', 'Three words here.', 'Three  words here.', '# A', '$x$', '> q']
+  for (let n = 0; n < 1500; n++) {
+    const some = n % 2 ? few : many, was = Array.from({ length: 1 + random(7) }, () => pick(some)), back = was.flatMap(block => [[block], [block], [block], [], [`${block} More.`], [block, `New ${random(50)}.`], [pick(some), block]][random(7)])
+    if (!back.length) continue
+    const text = list => `${list.join('\n\n')}\n`
+    sameText(taken(text(was), { back: text(back) }), text(back))
+    // Our own paragraph, of words that are nowhere else, stays.
+    const mine = [...was], at = random(was.length + 1)
+    mine.splice(at, 0, `Ours ${n}.`)
+    const after = taken(text(mine), { was: text(was), back: text(back) })
+    assert.ok(after.includes(`Ours ${n}.`), JSON.stringify({ was, mine, back, after }))
+    sameText(after.replace(`Ours ${n}.`, '').trim(), text(back))
+  }
+})
+
+test('which note it is can be told when somebody’s editor left the front matter out', () => {
+  const cut = file.replace(/---\ntitle:[^]*?\n---\n\n/, '')
+  assert.equal(idIn(readNoteFile(cut).markdown), null)
+  assert.deepEqual(readNoteFile(cut).which, idIn(sent.markdown))
+})
+
+test('a picture goes out without what was written in it beside the picture', () => {
+  const segment = (marker, text) => Buffer.concat([Buffer.from([0xff, marker, (text.length + 2) >> 8, (text.length + 2) & 255]), Buffer.from(text, 'latin1')])
+  const exif = 'Exif\0\0MM\0*\0\0\0\b\0\x02\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\x01\x0f\0\x02\0\0\0\x04Cam\0\0\0\0\0GPS 52.5 N'
+  const scan = Buffer.from([0xff, 0xda, 0, 2, 1, 2, 0xff, 0, 3, 0xff, 0xd9])
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8]), segment(0xe0, 'JFIF\0'), segment(0xe1, exif), segment(0xe1, 'http://ns.adobe.com/xap/1.0/\0by Ada'), segment(0xe2, 'ICC_PROFILE\0colors'), segment(0xed, 'Ada'), segment(0xfe, 'Ada'), segment(0xdb, 'table'), scan, Buffer.from('a film Ada took')])
+  const made = Buffer.from(bare(jpeg, 'image/jpeg')), text = made.toString('latin1')
+  assert.doesNotMatch(text, /Ada|GPS|Cam/)
+  for (const kept of ['JFIF', 'ICC_PROFILE\0colors', 'table', scan.toString('latin1')]) assert.ok(text.includes(kept), kept)
+  assert.ok(text.startsWith('\xff\xd8\xff\xe1\0"Exif\0\0MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0\x06\0\0\0\0\0\0\xff'), 'it isn’t the right way up any more')
+  assert.deepEqual(Buffer.from(bare(made, 'image/jpeg')), made)
+  const chunk = (name, data) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(name, 4); return Buffer.concat([head, Buffer.from(data), Buffer.alloc(4)]) }
+  const png = Buffer.concat([photo.subarray(0, 33), chunk('tEXt', 'Author\0Ada'), chunk('eXIf', 'Ada'), photo.subarray(33), Buffer.from('Ada')])
+  assert.deepEqual(Buffer.from(bare(png, 'image/png')), photo)
+  const drawing = '<svg xmlns:sodipodi="s" sodipodi:docname="/home/ada/a.svg"><!-- Ada --><metadata>Ada</metadata><path d="M0 0"/></svg>'
+  assert.equal(Buffer.from(bare(Buffer.from(drawing), 'image/svg+xml')).toString(), '<svg xmlns:sodipodi="s"><path d="M0 0"/></svg>')
+  for (const [bytes, type] of [[plot, 'image/svg+xml'], ['not a picture', 'image/jpeg'], [Buffer.from([0xff, 0xd8, 0xff, 0xe1]), 'image/jpeg']]) assert.deepEqual(Buffer.from(bare(Buffer.from(bytes), type)), Buffer.from(bytes))
+})
+
+test('a drawing from somebody else only draws, or stays out of the project', () => {
+  assert.ok(onlyDraws(plot))
+  assert.ok(onlyDraws(`<?xml version="1.0"?>\n<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><defs><style type='text/css'><![CDATA[ .a { fill: none } ]]></style></defs><use xlink:href="#a" x='1'/>a &lt; b</svg>`))
+  for (const bad of ['<script>1</script>', '<script href="x"/>', '<g onload="1"/>', '<g ONLOAD = "1"/>', '<foreignObject><p>a</p></foreignObject>', '<a href="javascript:1"><path/></a>', '<use href="https://example.org/a.svg#b"/>', '<use href="&#106;avascript:1"/>',
+    '<set attributeName="onclick" to="1"/>', '<path d=1 onclick=1>', '<svg:script>1</svg:script>', '<![CDATA[<script>1</script>]]>', '<style><![CDATA[a]]><script>1</script></style>', '<path <script>/>', '<!-- -- > <script>1</script> -->', '<?xml-stylesheet href="x"?>']) assert.equal(onlyDraws(`<svg>${bad}</svg>`), false, bad)
+  assert.equal(onlyDraws('<!DOCTYPE svg [<!ENTITY a "<script>1</script>">]><svg>&a;</svg>'), false)
+})
+
+test('a picture that came back never takes the place of another one', () => {
+  const [a, b] = [address(plot, 'image/svg+xml'), address(photo, 'image/png')], here = new Map([['a.svg', a], ['photos/q-01.png', b]])
+  const known = (name, data) => here.get(name) === data, taken = name => here.has(name)
+  const read = withTheirPictures('![x](a.svg) ![y](photos/q-01.png) ![z](../../up/new.html) `![w](a.svg)`', new Map([['a.svg', b], ['photos/q-01.png', b], ['../../up/new.html', a], ['unused.png', b], ['page.md', 'data:text/html;base64,aaaa']]), { known, taken })
+  assert.equal(read.markdown, '![x](a.png) ![y](photos/q-01.png) ![z](up/new.svg) `![w](a.svg)`')
+  assert.deepEqual([...read.pictures], [['a.png', b], ['up/new.svg', a]])
 })

@@ -32,17 +32,17 @@ export function nameOf(text) {
 /**
  * The file, from its parts: the same whether tlda writes it or the notebook
  * saves itself. `load` is where the notebook is, and the hash of it; a file
- * without one can be read, and changed in an editor.
+ * without one can be read, and changed in an editor. `note` is the line that
+ * names it, again, for when somebody's editor or AI left that out.
  */
-export const fileText = ({ markdown, title, style, page, math, start, load = null }) => `${BEFORE}
+export const fileText = ({ markdown, title, style, page, math, note = '', load = null }) => `${BEFORE}
 ${hide(markdown)}
 ${AFTER}
 <title>${escapeHtml(title)}</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>${style}</style>
 <div id="tools"></div>
-<main id="page" data-of="${nameOf(markdown)}">
+<main id="page" data-of="${nameOf(markdown)}"${note ? ` data-note="${escapeHtml(note)}"` : ''}>
 ${page.trim()}
 </main>
-${math ? `<style id="math">${math}</style>\n` : ''}<script type="text/plain" id="start">${start}</script>
-${load ? `<script src="${escapeHtml(load.src)}" integrity="${load.integrity}" crossorigin="anonymous" onerror="document.getElementById('tools').textContent='Changing it on this page needs a connection.'"></script>\n` : ''}`
+${math ? `<style id="math">${math}</style>\n` : ''}${load ? `<script src="${escapeHtml(load.src)}" integrity="${load.integrity}" crossorigin="anonymous" onerror="document.getElementById('tools').textContent='Changing it on this page needs a connection.'"></script>\n` : ''}`

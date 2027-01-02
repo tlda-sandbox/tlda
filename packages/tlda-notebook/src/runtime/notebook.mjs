@@ -149,7 +149,7 @@ export async function mountNotebook({
   // Which look at the hand-in is the newest: one that took longer does not take its place.
   let looks = 0
   let library = null
-  let vimOn = readFlag(VIM_KEY)
+  let vimOn = adapter.name !== 'note' && readFlag(VIM_KEY)
   let showHidden = !lockedByDefault && readFlag(HIDDEN_KEY)
   let editorModule = null
   const vimButtons = []
@@ -518,7 +518,7 @@ export async function mountNotebook({
   if (!lockedByDefault) tools.append(iconButton('playAll', 'Run all chunks', () => void runMany(cells())), hiddenButton)
   tools.append(undoButton)
   // Without a keyboard Vim has no use, unless it is on and has to be turned off.
-  if (!onPhone() || vimOn) tools.append(vimButton())
+  if (adapter.name !== 'note' && (!onPhone() || vimOn)) tools.append(vimButton())
   if (download.items.childNodes.length) tools.append(download.root)
   if (adapter.repository !== undefined) {
     const get = () => void adapter.downloadZip(currentText()).catch(error => notices.error(`Download failed. ${error.message}`))
@@ -619,6 +619,7 @@ export async function mountNotebook({
     noteFiles,
     getSharedImage: () => metadata.sharedImage,
     standalone: adapter.name === 'local-standalone',
+    unreachable: adapter.name === 'note' ? 'R didn’t load. Running code needs a connection.' : '',
     getResources: resources,
     getSavedDataState: () => ({ files: Object.values(metadata.savedOutputs || {}).flatMap(saved => saved.dataFiles || []), provenance: {} }),
     onInstall(names) {

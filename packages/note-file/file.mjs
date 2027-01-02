@@ -4,16 +4,9 @@
 // shows HTML, even without scripts, and in a browser it makes the page again
 // when the words no longer match it. Whoever reads only the beginning, as an AI
 // that is given the file may, has the whole note.
-import { deflateSync, inflateSync, strFromU8, strToU8 } from 'fflate'
 import { renderNote } from './render.mjs'
+import { idIn } from './outgoing.mjs'
 import { fileText, noteOf } from './text.mjs'
-
-export function toBase64(bytes) {
-  let binary = ''
-  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000))
-  return btoa(binary)
-}
-export const fromBase64 = text => Uint8Array.from(atob(text), character => character.charCodeAt(0))
 
 /** The names of the picture files `markdown` shows that aren't on the web. */
 const shownIn = markdown => [...renderNote(markdown).html.matchAll(/<img\b[^>]*? src=(["'])([^"']*)\1/gi)]
@@ -21,27 +14,27 @@ const shownIn = markdown => [...renderNote(markdown).html.matchAll(/<img\b[^>]*?
 
 /**
  * The file. `pictures` has each picture's address as `data:`, by its name in
- * the Markdown; `start` is the text this began as, which goes along so that what
- * comes back can be shown as changes; `parts` is what `parts.mjs` builds, and
+ * the Markdown, and only those it shows go along; `parts` is what `parts.mjs` builds, and
  * `load` is the notebook that it becomes when it is opened, as `loadFrom` gives it, and
  * `tidy` closes whatever HTML the note leaves open, where there is a browser to ask.
  */
-export function writeNoteFile({ markdown, start = markdown, pictures = new Map(), diagrams = new Map(), parts, load = null, tidy = html => html }) {
+export function writeNoteFile({ markdown, pictures = new Map(), diagrams = new Map(), parts, load = null, tidy = html => html }) {
   const missing = shownIn(markdown).filter(name => !pictures.has(name))
   if (missing.length) throw new Error(`The picture ${missing[0]} could not be put into the file.`)
   const plain = renderNote(markdown, { pictures, diagrams, mathFonts: false })
   const math = /<math\b/.test(plain.html)
   const { title, html } = math ? renderNote(markdown, { pictures, diagrams }) : plain
-  return fileText({ markdown, title, style: parts.style, page: tidy(html), math: math && parts.math(html),
-    start: toBase64(deflateSync(strToU8(start), { level: 9 })), load })
+  return fileText({ markdown, title, style: parts.style, page: tidy(html), math: math && parts.math(html), note: lineOf(idIn(markdown)), load })
 }
+
+export const lineOf = which => which ? `${which.id}-${which.version}` : ''
 
 // Up to its last line, where somebody wrote the end of a script in it themselves.
 const BLOCK = /<script type="text\/markdown" id="note">((?:(?!<main id="page")[\s\S])*)<\/script>\s*<!-- End of the note|<script type="text\/markdown" id="note">([\s\S]*?)<\/script/i
 /** Whether this is one of these files: its block is there, whatever was done above it. */
 export const isNoteFile = text => BLOCK.test(text) && /<main id="page"/.test(text)
 
-/** What a note file holds: the Markdown, its pictures, and the text it began as. */
+/** What a note file holds: the Markdown, its pictures, and which note and version it was when it went out. */
 export function readNoteFile(text) {
   if (!isNoteFile(text)) throw new Error('This is not a note that was downloaded from tlda.')
   const unescape = value => value.replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&')
@@ -50,7 +43,8 @@ export function readNoteFile(text) {
     const name = / data-name="([^"]*)"/.exec(image)?.[1], address = / src="(data:[^"]*)"/.exec(image)?.[1]
     if (name && address) pictures.set(unescape(name), address)
   }
-  const packed = /<script type="text\/plain" id="start">([^<]*)<\/script>/.exec(text)
-  const start = packed ? strFromU8(inflateSync(fromBase64(packed[1].trim()))) : null
-  return { markdown: start === null ? markdown : markdown.replace(/\r\n/g, start.includes('\r\n') ? '\r\n' : '\n'), pictures, start }
+  const [, id, version] = /<main id="page"[^>]* data-note="([a-z\d]{4}-[a-z\d]{4})-([a-f\d]{6})"/.exec(text) || []
+  // An editor that changed the line ends did so in the whole file, and the note's were as the rest.
+  const changed = /^<!DOCTYPE html>[^\n]*\r\n/i.test(text.trimStart())
+  return { markdown: changed ? markdown.replace(/\r\n/g, '\n') : markdown, pictures, which: idIn(markdown) || (id ? { id, version } : null) }
 }

@@ -32,6 +32,7 @@ export async function editsSlot(project: string, edits: string): Promise<string 
 /** A sent message that names a returned note makes its changes be there for whoever follows it. */
 export function returnedNotesSent(text: string) {
   for (const [, project, upload] of text.matchAll(/\/\?project=([\w-]+)&edits=(returned:[^)\s&]+)/g)) {
-    void editsSlot(project, decodeURIComponent(upload)).catch(error => console.warn('[returned-note]', error))
+    // It has been sent, whatever comes of this.
+    void (async () => editsSlot(project, decodeURIComponent(upload)))().catch(error => console.warn('[returned-note]', error))
   }
 }

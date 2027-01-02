@@ -210,4 +210,51 @@ test('a note goes out of the app as one file, and dropped in a chat it is the no
   form.append('file', new Blob([held.markdown.replace('Half shade', 'Shade')]), 'answer.md')
   const plain = await (await fetch(`${base}/api/upload`, { method: 'POST', body: form })).json()
   assert.deepEqual([plain.returned.count, plain.returned.sentFound, plain.returned.words], [1, true, 'took out “Half”; “shade” → “Shade”'.replace('took out “Half”; “shade” → “Shade”', '“Half shade” → “Shade”')])
+
+  // A picture the friend put in is in the project once its change is taken, and not before.
+  const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 30 30" width="30" height="30"><path d="M0 0h30v30z"/></svg>'
+  const pictured = new FormData()
+  pictured.append('file', new Blob([file.replace('by the list,', 'by the list (![Triangle](figures/light.svg)),')
+    .replace('</main>', `<img data-name="figures/light.svg" src="data:image/svg+xml;base64,${Buffer.from(drawing).toString('base64')}"></main>`)]), 'pictured.md.html')
+  const came = await (await fetch(`${base}/api/upload`, { method: 'POST', body: pictured })).json()
+  const upload = /edits=returned:([^&]+)/.exec(came.returned.href)[1]
+  const { json: { slot_ids } } = await apiJson(base, 'POST', '/api/projects/beds/passage-options/returned', { upload: decodeURIComponent(upload), added_by: 'tester' })
+  const slot = (await options()).find(({ slot_id }) => slot_id === slot_ids[0]), choice = slot.options.find(({ author_name }) => author_name === 'From pictured.md.html')
+  assert.match(choice.source, /!\[Triangle\]\(figures\/light-2\.svg\)/)
+  const has = async path => (await fetch(`${base}/api/projects/beds/source/${encodeURIComponent(path)}`)).text()
+  assert.doesNotMatch(await has('figures/light-2.svg'), /<svg/)
+  const before = (await apiJson(base, 'GET', '/api/projects/beds')).json
+  const taken = await apiJson(base, 'POST', '/api/projects/beds/passage', { file: 'beds.md', passage: slot.anchor_source, next: choice.source, slot_id: slot.slot_id, option_id: choice.option_id, editedBy: 'tester' })
+  assert.equal(taken.json?.written, true, taken.text)
+  await waitForBuild(base, 'beds', before.lastBuild || before.sourceRevision, output)
+  assert.equal(JSON.parse(await has('figures/light-2.svg').then(text => text.startsWith('{') ? text : JSON.stringify({ content: text }))).content, drawing)
+  assert.match(await has('figures/light.svg'), /Half shade/, 'the picture that was there is another one now')
+
+  // Sent without following the link, it is there for whoever does, whatever the file is called.
+  const reader = await (await browser.newContext()).newPage()
+  await reader.goto(`${base}/?project=beds&name=reader`, { waitUntil: 'domcontentloaded' })
+  await reader.waitForFunction(() => window.__tldraw_editor__)
+  const shape = await page.evaluate(() => {
+    const editor = window.__tldraw_editor__, chat = editor.getCurrentPageShapes().find(({ type }) => type === 'fleet-chat')
+    editor.updateShape({ id: chat.id, type: 'fleet-chat', props: { filter: [[['to', 'reader']]] } })
+    return chat.id
+  })
+  assert.ok(shape)
+  await page.waitForTimeout(800)
+  await composer.evaluate(area => { area.value = ''; area.dispatchEvent(new Event('input', { bubbles: true })) })
+  await composer.evaluate((area, text) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([text], 'Draft (review).md', { type: 'text/markdown' }))
+    for (const type of ['dragenter', 'dragover', 'drop']) area.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, held.markdown.replace('# How many beds to dig', '# How many beds to dig this year'))
+  await page.waitForFunction(() => /in Edits\]\(/.test(document.querySelector('.fleet-chat-shape textarea').value))
+  assert.doesNotMatch(await composer.inputValue(), /couldn't be uploaded/)
+  assert.match(await composer.inputValue(), /edits=returned:\d+-Draft%20%28review%29\.md\)/)
+  const ofDraft = async () => (await options()).filter(({ options }) => options.some(({ author_name }) => author_name === 'From Draft (review).md'))
+  assert.deepEqual(await ofDraft(), [])
+  await composer.focus()
+  await page.keyboard.press('Enter')
+  let drafts = []
+  for (let tries = 0; !drafts.length && tries < 75; tries++) { await page.waitForTimeout(200); drafts = await ofDraft() }
+  assert.equal(drafts.length, 1, `sending it made nothing of it: ${await page.locator('.fleet-chat-shape').first().innerText()}`)
 })

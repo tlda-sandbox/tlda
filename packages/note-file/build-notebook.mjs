@@ -12,7 +12,6 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { gzipSync } from 'node:zlib'
 import { build } from 'esbuild'
-import { withMath } from './fonts.mjs'
 import { buildNoteFileParts } from './parts.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url)), runtime = join(here, '../tlda-notebook/src/runtime')
@@ -29,11 +28,12 @@ export async function buildNoteNotebook({ parts = null } = {}) {
     return `src:url(${name}.woff2) format("woff2")`
   })
   files.set('math.css', Buffer.from(css))
-  files.set('math-in-file.css', Buffer.from(withMath(parts || await buildNoteFileParts()).math('')))
+  const { css: inFile, fonts } = parts || await buildNoteFileParts()
+  files.set('math-in-file.json', Buffer.from(JSON.stringify({ css: inFile, fonts })))
   files.set('editor.js', await bundle(join(runtime, 'editor.mjs'), { globalName: 'TldaNotebookEditor', footer: { js: 'globalThis.TldaNotebookEditor=TldaNotebookEditor;' } }))
   const look = readFileSync(join(here, 'notebook.css'), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\s*\n\s*/g, ' ').trim()
   files.set('note.js', await bundle(join(here, 'notebook.mjs'), { define: { EDITOR: JSON.stringify(integrityOf(files.get('editor.js'))), MATH: JSON.stringify(integrityOf(files.get('math.css'))),
-    MATH_IN_FILE: JSON.stringify(integrityOf(files.get('math-in-file.css'))), LOOK: JSON.stringify(look) } }))
+    MATH_IN_FILE: JSON.stringify(integrityOf(files.get('math-in-file.json'))), FONTS: JSON.stringify(Object.keys(fonts)), LOOK: JSON.stringify(look) } }))
   const all = createHash('sha256')
   for (const [name, bytes] of [...files].sort(([a], [b]) => a < b ? -1 : 1)) all.update(`${name}\0${bytes.length}\0`).update(bytes)
   return { version: all.digest('hex').slice(0, 16), integrity: integrityOf(files.get('note.js')), files }

@@ -1,6 +1,7 @@
 // What somebody changed in a note that went out, as changes to the note here.
 // The one here has comments and links that stayed behind, and may have been
 // worked on since; those are its own, and stay.
+import { findPassage } from '../../shared/compare-text.mjs'
 import { steps } from './changes.mjs'
 
 // A link's brackets are apart from its words, which can change inside of them.
@@ -38,7 +39,24 @@ export function bringBack({ here, start, back }) {
 const clash = (start, a, b) => hunks(words(start), words(a)).some(one => hunks(words(start), words(b)).some(other =>
   (one.start < other.end && other.start < one.end) || (one.start === other.start && one.items.join('') !== other.items.join(''))))
 
-const blocks = text => text.split(/(?<=\n)[ \t]*\n(?=\S|[ \t]+\S)/).map(block => block.trim()).filter(Boolean)
+/** How much of two paragraphs is the same words. */
+function alike(a, b) {
+  const [these, those] = [a, b].map(text => new Set(text.split(/\s+/)))
+  return [...these].filter(word => those.has(word)).length / Math.max(these.size, those.size)
+}
+
+/** The paragraphs of a text, and where each is in it. */
+function placed(text) {
+  const found = []
+  let at = 0
+  for (const block of text.split(/(?<=\n)[ \t]*\n(?=\S|[ \t]+\S)/)) {
+    const start = text.indexOf(block, at), trimmed = block.trim()
+    at = start + block.length
+    if (trimmed) found.push({ text: trimmed, start: start + block.indexOf(trimmed), end: start + block.indexOf(trimmed) + trimmed.length })
+  }
+  return found
+}
+const blocks = text => placed(text).map(({ text }) => text)
 const apply = (list, changed, from, to) => {
   const made = []
   let at = from
@@ -51,13 +69,17 @@ const apply = (list, changed, from, to) => {
  * `before` as the note is `here`, `after` with the friend's change, and, where
  * it was changed here as well since it went out, `sent`, as it was then. `was`
  * is the note here at that time, `start` what went out of it, and `back` what
- * came back. A new paragraph comes with the one before it, and so does one whose
- * words are somewhere else in the note too, so each says where it belongs.
+ * came back.
+ *
+ * A passage is in the note once, by the same reading of it that Edits has, and
+ * in no other one: two changes that need the same paragraph to say where they
+ * are, or that are in one of `spans`, the passages in Edits already, are one.
+ * So taking all of them makes the text that came back.
  */
-export function returned({ here, was, start, back }) {
-  const then = blocks(was), now = blocks(here)
-  const theirs = hunks(then, blocks(bringBack({ here: was, start, back }))), ours = hunks(then, now)
-  const made = []
+export function returned({ here, was, start, back, spans = [], file = 'note.md' }) {
+  const then = blocks(was), now = placed(here)
+  const theirs = hunks(then, blocks(bringBack({ here: was, start, back }))), ours = hunks(then, now.map(({ text }) => text))
+  const regions = []
   for (let n = 0; n < theirs.length; n++) {
     let { start: from, end: to } = theirs[n]
     // Everything either has changed that hangs together with it.
@@ -68,16 +90,65 @@ export function returned({ here, was, start, back }) {
     while (theirs[n + 1] && theirs[n + 1].end <= to && theirs[n + 1].start < to) n++
     const both = ours.some(hunk => hunk.start < to && from < hunk.end)
     const sent = then.slice(from, to), friend = apply(then, theirs, from, to), mine = apply(then, ours, from, to)
-    const after = both && !clash(sent.join('\n\n'), mine.join('\n\n'), friend.join('\n\n'))
-      ? [bringBack({ here: mine.join('\n\n'), start: sent.join('\n\n'), back: friend.join('\n\n') })] : friend
-    let at = from + ours.filter(hunk => hunk.end <= from && !(hunk.start === from && from === to)).reduce((more, { start, end, items }) => more + items.length - (end - start), 0)
-    let end = at + (both ? mine.length : to - from)
-    const lead = [], trail = []
-    while ((at === end || !after.length || here.split(now.slice(at, end).join('\n\n')).length !== 2) && (at > 0 || end < now.length) && !(lead.length + trail.length && !after.length && at !== end && here.split(now.slice(at, end).join('\n\n')).length === 2)) at > 0 ? lead.unshift(now[--at]) : trail.push(now[end++])
-    const around = list => [...lead, ...list, ...trail].join('\n\n')
-    made.push({ before: now.slice(at, end).join('\n\n'), after: around(after), ...(both ? { sent: around(sent) } : {}) })
+    const merged = both && !clash(sent.join('\n\n'), mine.join('\n\n'), friend.join('\n\n'))
+    const after = merged ? [bringBack({ here: mine.join('\n\n'), start: sent.join('\n\n'), back: friend.join('\n\n') })] : [...friend]
+    // A paragraph that was only put in here stays, after the one it was put after.
+    if (both && !merged) for (const hunk of ours.filter(({ start, end }) => start === end && start > from && start < to)) {
+      const beside = friend.reduce((best, block, at) => { const same = alike(then[hunk.start - 1], block); return same > best.same ? { at, same } : best }, { at: friend.length - 1, same: 0 }).at
+      after.splice(after.indexOf(friend[beside]) + 1, 0, ...hunk.items)
+    }
+    const at = from + ours.filter(hunk => hunk.end <= from && !(hunk.start === from && from === to)).reduce((more, { start, end, items }) => more + items.length - (end - start), 0)
+    regions.push({ at, end: at + (both ? mine.length : to - from), after: after.filter(Boolean), sent: both ? sent : null })
   }
-  return made.filter(({ before, after }) => before !== after)
+
+  const range = (at, end) => [now[at].start, now[end - 1].end]
+  const inEdits = spans.map(([start, end]) => [now.findIndex(block => block.end > start), now.findLastIndex(block => block.start < end) + 1]).filter(([at, end]) => at >= 0 && end > at)
+  /** What a group will be once it is taken, with the paragraph before it and after it. */
+  const around = ({ at, end, regions }) => {
+    const words = (from, to) => now.slice(Math.max(0, from), to).map(({ text }) => text)
+    let last = at - 1
+    const made = regions.flatMap(region => { const before = words(last, region.at); last = region.end; return [...before, ...region.after] })
+    return [...made, ...words(last, end + 1)].join('\n\n')
+  }
+  let groups = regions.map(region => ({ at: region.at, end: region.end, regions: [region] }))
+  for (let settled = false; !settled;) {
+    settled = true
+    for (const group of groups) {
+      const wide = [group.at, group.end].join()
+      for (const [at, end] of inEdits) if (at < Math.max(group.end, group.at + 1) && group.at < end && group.at !== group.end) { group.at = Math.min(group.at, at); group.end = Math.max(group.end, end) }
+      const gone = () => group.regions.every(region => !region.after.length) && group.regions.reduce((sum, { at, end }) => sum + end - at, 0) === group.end - group.at
+      // Nor may it be in what another change puts in: once that is taken, it would be there twice.
+      const again = () => { const words = here.slice(...range(group.at, group.end)); return findPassage(here, words, file).error || groups.some(other => other !== group && findPassage(around(other), words, file).error !== 'missing') }
+      while ((group.at === group.end || gone() || again()) && (group.at > 0 || group.end < now.length)) group.at > 0 ? group.at-- : group.end++
+      if ([group.at, group.end].join() !== wide) settled = false
+    }
+    const joined = []
+    for (const group of groups) {
+      const last = joined.at(-1)
+      if (last && group.at < last.end) { last.end = Math.max(last.end, group.end); last.at = Math.min(last.at, group.at); last.regions.push(...group.regions); settled = false }
+      else joined.push(group)
+    }
+    groups = joined
+  }
+
+  return groups.map(({ at, end, regions }) => {
+    // What isn't changed is as it stands, with the lines that are between it.
+    const written = other => {
+      let text = '', last = null
+      const add = (words, from = null) => { text += (text && (last !== null && from === last + 1 ? here.slice(now[last].end, now[from].start) : '\n\n')) + words }
+      for (let n = at; n <= end; n++) {
+        for (const region of regions.filter(region => region.at === n && !region.written)) {
+          for (const words of other(region)) { add(words); last = null }
+          region.written = true
+          if (region.end > n) n = region.end
+        }
+        if (n < end && !regions.some(region => region.at === n && !region.written)) { add(now[n].text, n); last = n } else if (n < end) n--
+      }
+      for (const region of regions) delete region.written
+      return text
+    }
+    return { before: here.slice(...range(at, end)), after: written(({ after }) => after), ...(regions.some(({ sent }) => sent) ? { sent: written(({ sent, at, end }) => sent || now.slice(at, end).map(({ text }) => text)) } : {}) }
+  }).filter(({ before, after }) => before !== after)
 }
 
 const short = text => { const line = text.replace(/\s+/g, ' ').replace(/^[\s*_,.;:]+|[\s*_,;:]+$/g, ''); return line.length > 50 ? `${line.slice(0, 47).trim()}…` : line }

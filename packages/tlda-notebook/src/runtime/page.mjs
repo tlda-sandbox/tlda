@@ -42,6 +42,9 @@ function readItems(parent, { sourceIds, sourceClasses }, items = []) {
       items.push({ kind: 'code', element, words: wordsOf(element.textContent), tex: [] })
       continue
     }
+    // A note's page has a picture that stands by itself in a paragraph, and its caption as what it shows.
+    const alone = element.tagName === 'P' && !element.textContent.trim() && element.children.length === 1 && element.querySelector(':scope > img[data-name]')
+    if (alone) { items.push({ kind: 'figure', element, words: wordsOf(alone.alt), tex: [] }); continue }
     const kind = LEAVES[element.tagName]
     if (kind) { items.push({ kind, element, ...readWords(element) }); continue }
     if (element.classList.contains('callout')) {

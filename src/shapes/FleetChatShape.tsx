@@ -1180,7 +1180,8 @@ async function uploadMarkdownWithImages(
   if (!r.ok) throw new Error(`markdown upload failed: ${r.status}`)
   const { url, name, returned } = await r.json()
   let link = `[${name}](${FLEET_API}${url})${whatCameBack(returned)}`
-  if (warnOnUnresolved && localPaths.size > 0) {
+  // The pictures of a note that came back are in the note it is from.
+  if (warnOnUnresolved && localPaths.size > 0 && !returned) {
     const hasUnresolved = [...localPaths].some(p => !urlMap.has(p) || failedUploads.has(p))
     if (hasUnresolved) {
       link += '\n⚠️ Some images couldn\'t be uploaded — drag the containing folder instead of the file.'

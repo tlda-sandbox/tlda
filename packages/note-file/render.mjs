@@ -40,6 +40,8 @@ export function renderNote(markdown, { pictures = new Map(), diagrams = new Map(
   const fence = md.renderer.rules.fence
   md.renderer.rules.fence = (tokens, index, options, env, self) => {
     const { info, content } = tokens[index]
+    // Code that could run, which the notebook knows by this.
+    if (/^\{[a-z]/i.test(info.trim())) return `<div class="cell"><div class="sourceCode cell-code"><pre><code>${escapeHtml(content)}</code></pre></div></div>\n`
     const drawing = /^mermaid\b/i.test(info.trim()) && diagrams.get(content.trim())
     return drawing ? `<div class="diagram" data-source="${escapeHtml(content.trim())}">${drawing}</div>\n` : fence(tokens, index, options, env, self)
   }

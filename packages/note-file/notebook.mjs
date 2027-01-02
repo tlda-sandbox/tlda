@@ -6,6 +6,10 @@ import { createLocalStandaloneAdapter } from '../tlda-notebook/src/runtime/local
 import { mountNotebook } from '../tlda-notebook/src/runtime/notebook.mjs'
 import { baseMacros } from '../../shared/katex-base-macros.mjs'
 import { macrosIn } from '../../shared/markdown-math.mjs'
+import { lineOf, readNoteFile } from './file.mjs'
+import { hasFonts, withMath } from './fonts.mjs'
+import { idIn } from './outgoing.mjs'
+import { bare, pictureIn } from './pictures.mjs'
 import { renderNote } from './render.mjs'
 import { fileText, nameOf, noteOf } from './text.mjs'
 import { make, wholeNote } from './whole.mjs'
@@ -19,6 +23,7 @@ const load = (tag, properties) => new Promise((resolve, reject) => {
   node.onerror = () => { node.remove(); reject(new Error(`${Object.values(properties)[0]} did not load.`)) }
   document.head.append(node)
 })
+const toBase64 = bytes => { let binary = ''; for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000)); return btoa(binary) }
 let editor = null
 const loadEditor = () => editor ||= load('script', { src: beside('editor.js'), integrity: EDITOR })
   .then(() => window.TldaNotebookEditor, () => { editor = null; throw new Error('The editor didn’t load. Writing needs a connection the first time.') })
@@ -32,10 +37,8 @@ async function start() {
   }
   const began = noteOf(block.textContent)
   const pictures = new Map(), diagrams = new Map([...page.querySelectorAll('.diagram')].map(({ dataset, innerHTML }) => [dataset.source, innerHTML]))
-  for (const part of [page, ...[...page.querySelectorAll('template')].map(({ content }) => content)]) {
-    for (const image of part.querySelectorAll('img[data-name]')) pictures.set(image.dataset.name, image.getAttribute('src'))
-  }
-  const draw = text => renderNote(text, { pictures, diagrams })
+  for (const image of page.querySelectorAll('img[data-name]')) pictures.set(image.dataset.name, image.getAttribute('src'))
+  const draw = (text, options) => renderNote(text, { pictures, diagrams, ...options }), which = page.dataset.note || lineOf(idIn(began))
   // Changed by hand since the page was made, or made without the math's letters.
   if (nameOf(began) !== page.dataset.of) { const { title, html } = draw(began); page.innerHTML = html; document.title = title }
   const mathLook = () => byId('math') || !page.querySelector('.katex') ? null : load('link', { rel: 'stylesheet', href: beside('math.css'), integrity: MATH }).catch(error => console.warn(error))
@@ -49,16 +52,22 @@ async function start() {
   document.head.append(make('style', { id: 'note-look', textContent: LOOK }))
 
   const name = decodeURIComponent(location.pathname.split('/').pop() || '') || 'note.md.html'
-  const local = createLocalStandaloneAdapter({ notebookId: `note-${nameOf(began)}`, qmdFilename: `${name.replace(/(?:\.md)?\.html?$/i, '')}.qmd`, assetPaths: [], savedOutputs: {} })
+  const local = createLocalStandaloneAdapter({ notebookId: `note-${nameOf(began)}`, qmdFilename: `${name.replace(/(?:\.md)?\.html?$/i, '')}.qmd`, assetPaths: [], savedOutputs: {},
+    takenPath: path => pictures.has(path), onLibraryStored: ({ persisted }) => { unstored.pictures = persisted === 'memory'; tell() } })
+  // What this browser couldn't keep, and only this tab has.
+  const unstored = { text: false, pictures: false }
   let draft, saved = began
   const say = text => { status.textContent = text }
   const status = make('output', { className: 'note-state' })
   const small = matchMedia('(max-width: 600px)')
-  const tell = () => draft && say(draft.document === saved ? (saved === began ? '' : 'In the file you saved') : small.matches ? 'Not in the file yet' : 'Your changes aren’t in the file yet')
-  const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, pictureUrl: path => pictures.get(path),
+  // Whether a file the browser was given was kept, it doesn't say.
+  const tell = () => draft && say(draft.document === saved ? (saved === began ? '' : small.matches ? 'Check your downloads' : 'Saved as a new file: check your downloads')
+    : unstored.text || unstored.pictures ? (small.matches ? 'Only in this tab: Save' : 'Your changes are only in this tab until you save them')
+    : small.matches ? 'Not in the file yet' : 'Your changes aren’t in the file yet')
+  const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, capabilities: { ...local.capabilities, pdfs: false }, pictureUrl: path => pictures.get(path),
     async openDraft(_status, options) {
       // It keeps in this browser what was typed, for somebody who closes the page; the file has it once it is saved.
-      draft = await local.openDraft((_text, failed) => { if (failed) console.warn(_text); queueMicrotask(tell) }, options)
+      draft = await local.openDraft((said, failed) => { if (failed) { console.warn(said); unstored.text = true } else if (said === 'Saved in this browser') unstored.text = false; queueMicrotask(tell) }, options)
       const update = draft.update
       draft.update = text => { update(text); readMacros(text); tell(); soon() }
       return draft
@@ -83,19 +92,40 @@ async function start() {
     }, 400)
   }
 
+  /** What the code on the page printed and drew goes along, unless the code has changed since. */
+  function withResults(into) {
+    const ran = [...page.querySelectorAll('.nb-cell')]
+    for (const cell of into.querySelectorAll('.cell')) {
+      const code = cell.textContent.trimEnd(), at = ran.findIndex(live => [...live.querySelectorAll('.nb-code .nb-line-code')].map(line => line.textContent).join('\n').trimEnd() === code)
+      if (at < 0) continue
+      const [live] = ran.splice(0, at + 1).slice(-1)
+      const results = live.matches('.nb-stale') ? [] : [...live.querySelectorAll('.nb-output :is(pre, table, img)')].map(result => {
+        if (result.matches('img')) return make('img', { src: result.src, alt: result.alt })
+        return result.matches('pre') ? make('pre', { textContent: result.textContent }) : make('table', { innerHTML: result.innerHTML })
+      })
+      if (results.length) cell.append(make('div', { className: 'cell-output' }, ...results))
+    }
+  }
+
+  let mathParts = null
   async function save() {
     notebook.close()
     const text = notebook.currentText(), library = await local.listLibrary().catch(() => null)
-    for (const { photos = [] } of Object.values(library?.questions || library || {})) for (const { path, url } of photos) if (path && /^data:/.test(url || '')) pictures.set(path, url)
-    const { title, html } = draw(text), fresh = make('template', { innerHTML: html })
-    const unused = [...pictures].filter(([name]) => !fresh.content.querySelector(`img[data-name="${CSS.escape(name)}"]`))
-    if (unused.length) {
-      const aside = make('template')
-      aside.content.append(...unused.map(([name, src]) => { const image = make('img'); image.dataset.name = name; image.setAttribute('src', src); return image }))
-      fresh.content.append(aside)
+    // Only what the page shows goes into the file: nothing that was taken out, and not what a picture was cut from.
+    for (const { photos = [] } of Object.values(library?.questions || library || {})) for (const { path, url } of photos) {
+      const picture = path && pictureIn(url || '')
+      if (picture) pictures.set(path, `data:image/${picture.type};base64,${toBase64(bare(Uint8Array.from(atob(picture.data), character => character.charCodeAt(0)), `image/${picture.type}`))}`)
     }
-    const math = byId('math')?.textContent || (fresh.content.querySelector('.katex') ? await fetch(beside('math-in-file.css'), { integrity: MATH_IN_FILE }).then(answer => answer.text()).catch(() => '') : '')
-    const file = fileText({ markdown: text, title, style: look, page: fresh.innerHTML, math, start: byId('start').textContent, load: { src: script.src, integrity: script.integrity } })
+    let { title, html } = draw(text), math = ''
+    if (/class="katex/.test(html)) {
+      math = byId('math')?.textContent || ''
+      if (!hasFonts(math, html, FONTS)) math = await (mathParts ||= fetch(beside('math-in-file.json'), { integrity: MATH_IN_FILE }).then(answer => answer.json())).then(parts => withMath(parts).math(html), () => { mathParts = null; return '' })
+      // Without them, the browser that opens it draws the math by itself.
+      if (!math) ({ html } = draw(text, { mathFonts: false }))
+    }
+    const fresh = make('template', { innerHTML: html })
+    withResults(fresh.content)
+    const file = fileText({ markdown: text, title, style: look, page: fresh.innerHTML, math, note: which, load: { src: script.src, integrity: script.integrity } })
     const link = make('a', { href: URL.createObjectURL(new Blob([file], { type: 'text/html' })), download: /\.html?$/i.test(name) ? name : 'note.md.html' })
     document.body.append(link)
     link.click()
@@ -105,13 +135,13 @@ async function start() {
     tell()
   }
 
-  const { copy, paste } = wholeNote({ read: () => notebook.currentText(), write: text => notebook.replace(text), className: 'nb-button nb-text-button' })
+  const { copy, paste } = wholeNote({ read: () => notebook.currentText(), write: (text, more) => { for (const [name, address] of more) pictures.set(name, address); notebook.replace(text) }, readFile: readNoteFile, has: name => pictures.get(name), className: 'nb-button nb-text-button note-whole' })
   const keep = make('button', { type: 'button', className: 'nb-button nb-text-button note-save', title: 'Get this file with your changes in it', onclick: () => void save() }, 'Save')
   notebook.bar.querySelector('output')?.replaceWith(status)
   notebook.tools.append(copy, paste, keep)
   tools.replaceChildren(notebook.bar)
   tell()
-  addEventListener('beforeunload', event => { if (notebook.currentText() !== saved) event.preventDefault() })
+  addEventListener('beforeunload', event => { const text = notebook.currentText(); if (text !== saved || (text !== began && (unstored.text || unstored.pictures))) event.preventDefault() })
   window.noteNotebook = notebook
   document.documentElement.dataset.note = 'ready'
 }
