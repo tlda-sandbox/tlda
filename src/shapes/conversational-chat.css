@@ -39,6 +39,7 @@
 .fleet-chat-shape--roomy {
   --conv-gutter: 32px;
   --conv-work-line: 32px;
+  --conv-turn-space: 12px;
   --conv-picker-top: 13px;
   --conv-picker-clearance: 54px;
   --conv-column: min(700px, 100% - 2 * var(--conv-gutter));
@@ -85,7 +86,6 @@
 .conv-top-overlay,
 .conv-top-left {
   display: contents;
-  --picker-top: max(var(--conv-picker-top), var(--picker-inset, 0px) + 4px);
 }
 
 .conv-circle-btn {
@@ -102,23 +102,12 @@
   cursor: pointer;
 }
 
-.conv-picker-trigger > svg,
-.PickerScreen--conversational:has(.fleet-chat-shape--roomy) > .phone-toc-btn > span {
+.conv-picker-trigger > svg {
   opacity: var(--ui-tone-rest);
 }
 
-/* Only the ink fades. Keep a 28px circle of canvas under each icon
-   without shrinking either tap target. */
-.PickerScreen.PickerScreen--conversational:has(> .index-top-chat .fleet-chat-shape--roomy) > .phone-toc-btn {
-  opacity: 1;
-  box-sizing: border-box;
-  padding: 8px;
-  border-radius: 50%;
-  background: var(--tlda-canvas-background) content-box;
-}
-
-.PickerScreen--conversational:has(.fleet-chat-shape--roomy) > .phone-toc-btn:is(:hover, :active) > span {
-  opacity: var(--ui-tone-active);
+body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
+  background: none !important;
 }
 
 .conv-circle-btn.is-open {
@@ -127,37 +116,12 @@
 
 .conv-picker-trigger {
   position: absolute;
-  top: var(--picker-top);
+  top: var(--conv-picker-top);
   left: 16px;
   z-index: 30;
   box-sizing: border-box;
-  width: max-content;
-  /* Stay under the open menu and leave the other corner clear. */
-  max-width: min(220px, 100% - 96px);
   padding: 5px;
-  border-radius: 999px;
-  background: var(--tlda-canvas-background) content-box;
-  font: inherit;
-}
-
-.conv-picker-trigger > svg {
-  flex: none;
-  margin: 0 6px;
-}
-
-.conv-recipients {
-  display: flex;
-  min-width: 0;
-  gap: 4px;
-  padding: 0 12px 0 3px;
-  color: var(--conv-text-muted);
-  font-size: 14px;
-  white-space: nowrap;
-}
-
-.conv-recipient-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
+  border-radius: 50%;
 }
 
 /* At most ONE small static dot for unread messages addressed to the user
@@ -165,7 +129,7 @@
 .conv-unread-dot {
   position: absolute;
   top: 1px;
-  left: 29px;
+  right: 1px;
   width: 8px;
   height: 8px;
   border-radius: 999px;
@@ -190,14 +154,19 @@
 }
 
 .conv-agent-popover {
+  --picker-top: max(var(--conv-picker-top), var(--picker-inset, 0px) + 4px);
   top: var(--picker-top);
   left: 16px;
+  /* The names and the move line can change after the menu opens. */
+  width: 296px;
+  min-width: 0;
+  max-width: min(100% - 32px, 100vw - 32px);
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
   /* The names scroll between Find and the three choices. Stop above
      the composer or the keyboard, whichever is higher. */
-  max-height: calc(min(100% + var(--conv-arrow-space, 0px), var(--picker-bottom, 100dvh)) - var(--picker-top) - 4px);
+  max-height: calc(min(100%, var(--picker-bottom, 100dvh)) - var(--picker-top) - 4px);
   overflow-y: auto;
   touch-action: pan-y;
 }
@@ -344,11 +313,11 @@
 
 .fleet-chat-shape--roomy :is(.chat-line, .chat-activity-inline-wrap):not(.semantic-operation-body *) {
   width: var(--conv-column);
-  margin: 0 auto 12px !important;
+  margin: 0 auto var(--conv-turn-space) !important;
   box-sizing: border-box;
 }
 
-.fleet-chat-shape--roomy .conv-turn { padding-top: 12px; }
+.fleet-chat-shape--roomy .conv-turn { padding-top: var(--conv-turn-space); }
 .fleet-chat-shape--roomy .conv-gap { padding-top: 24px; }
 
 /* With no work to fold, center the first line of the answer where
@@ -864,8 +833,8 @@ body.conv-chat-active #voice-hud {
   width: var(--conv-gutter);
   height: 44px;
   padding: 0;
-  color: var(--text-muted);
-  opacity: 1;
+  color: var(--menu-button-color);
+  opacity: var(--ui-tone-rest);
   touch-action: manipulation;
 }
 
@@ -886,11 +855,13 @@ body.conv-chat-active #voice-hud {
 @media (max-width: 520px) {
   .fleet-chat-shape--roomy {
     --conv-gutter: 20px;
-    --conv-arrow-space: 32px;
   }
 
-  .fleet-chat-shape--roomy .fleet-chat-body {
-    margin-bottom: var(--conv-arrow-space);
+  /* The last row rests above the arrow. Earlier rows can scroll all
+     the way to the capsule, through the old 32px strip and 4px gap. */
+  .fleet-chat-shape--roomy .fleet-chat-body > .fleet-chat-log-anchored {
+    --chat-end-clearance: 36px;
+    padding-bottom: calc(4px + var(--chat-end-clearance));
   }
 
   .conv-agent-list {
@@ -900,7 +871,6 @@ body.conv-chat-active #voice-hud {
   .fleet-chat-shape--roomy .fleet-chat-body > .conv-to-bottom {
     width: 44px;
     padding-top: 8px;
-    bottom: -36px;
     right: calc(50% - 22px);
     z-index: 1;
   }
@@ -1108,7 +1078,7 @@ body.conv-chat-active #voice-hud {
   }
 
   .fleet-chat-shape--roomy .fleet-chat-input-area {
-    padding: 4px 18px 14px !important;
+    padding: 0 18px 14px !important;
   }
 
   .conv-activity-wrap {
