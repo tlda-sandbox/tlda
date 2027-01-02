@@ -3730,6 +3730,13 @@ body:not(.phone-mode) .fleet-agents-shape:not(.fleet-filter-choices) [data-runti
   display: none;
 }
 
+.fleet-agents-row[data-runtime-status="startup-waiting"] .fleet-agents-col-task .fleet-agents-health {
+  box-sizing: border-box;
+  max-width: 100%;
+  line-height: 1.1;
+  white-space: normal;
+}
+
 body.phone-mode .fleet-agents-shape .fleet-agents-startup-compact,
 .fleet-chat-shape .fleet-filter-choices .fleet-agents-startup-compact {
   display: inline-flex;
