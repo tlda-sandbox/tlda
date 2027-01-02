@@ -35,6 +35,10 @@ export function readBuildInfo(stampPath) {
       ref: info.ref,
       branch: info.branch,
       dirty: Boolean(info.dirty),
+      // The revision of the server code running here. An update that changes only
+      // the page leaves the server and the build executor running, and stamps
+      // theirs beside the page's own gitSha.
+      serverSha: typeof info.serverSha === 'string' && info.serverSha ? info.serverSha : info.gitSha,
       checkoutPath: info.checkoutPath || null,
       builtAt: info.builtAt,
       // The published image this server runs, stamped by Dockerfile.selfhost.

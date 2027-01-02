@@ -74,11 +74,13 @@ export async function runBuildExecutorUp(args, serverUrl) {
   if (!info.ok || git('branch', '--show-current') !== 'main' || git('rev-parse', 'HEAD') !== info.buildInfo.gitSha) {
     throw new Error('the iMac checkout must be the installed canonical main revision with matching build info')
   }
-  const revision = info.buildInfo.gitSha
+  // The revision the server takes builds from: its own code's, which a page-only
+  // update leaves behind the installed main.
+  const revision = info.buildInfo.serverSha
   const served = await fetch(new URL('/api/build-info', serverUrl), { signal: AbortSignal.timeout(1500) })
   const servedInfo = await served.json()
-  if (!served.ok || servedInfo.gitSha !== revision) {
-    throw new Error(`the selected server reports revision ${servedInfo.gitSha || 'unknown'}. The installed main revision is ${revision}`)
+  if (!served.ok || servedInfo.gitSha !== info.buildInfo.gitSha) {
+    throw new Error(`the selected server reports revision ${servedInfo.gitSha || 'unknown'}. The installed main revision is ${info.buildInfo.gitSha}`)
   }
   const config = loadServerConfig()
   const executor = config.attendedBuildExecutor

@@ -11,7 +11,10 @@
 // runtime root, the same file follows the current release.
 //
 // Only when the runtime root is declared and points at the release this
-// process runs from; a developer checkout or worktree keeps its own paths.
+// process runs from, or at a later one installed beside it: an update that
+// changes nothing the daemon runs leaves it running from its own release while
+// the root moves on, and an agent it then starts gets the current tools. A
+// developer checkout or worktree keeps its own paths.
 import fs from 'node:fs'
 import path from 'node:path'
 import { getActiveEnvName, getRuntimeRoot } from '../shared/config.mjs'
@@ -31,8 +34,9 @@ export function stableRuntimePath(realPath, {
   } catch {
     return realPath
   }
-  if (target !== release) return realPath
+  if (path.dirname(target) !== path.dirname(release)) return realPath
   const rel = path.relative(releaseRoot, realPath)
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return realPath
-  return path.join(root, rel)
+  if (target === release) return path.join(root, rel)
+  return fs.lstatSync(root).isSymbolicLink() && fs.existsSync(path.join(target, rel)) ? path.join(root, rel) : realPath
 }

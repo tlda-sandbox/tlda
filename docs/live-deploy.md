@@ -168,6 +168,8 @@ before any change, saying the flag was removed and naming
    servers' sha, the executor's loaded revision, the listeners, and served
    client assets. A cutover failure restores the prior checkout and the ref
    does not move.
+   An update that changes only the page restarts nothing: see
+   [What an update restarts](#what-an-update-restarts).
 6. Polls the served `/api/build-info` until it reports the pushed sha (120 s by
    default). If the receiver accepted but the sha never appears, the push is
    rejected with the observed value.
@@ -180,6 +182,36 @@ summary appears in the push output. Each forwarded attempt then writes
 `<deploy-repo>/deploy-logs/<timestamp>-<sha>-imac.log`; the receiver keeps its
 own per-sha log under its `deploy.git/deploy-logs/`. Read these before
 inferring anything from `ps`.
+
+## What an update restarts
+
+`scripts/restart-scope.mjs` answers, for a running part and the revision it was
+started from, whether an update changes anything that part uses:
+
+```bash
+node scripts/restart-scope.mjs <git-dir> <running-sha> <new-sha> server|daemon|release
+```
+
+- `server`: the processes on the receiver's machine. When only the page changed,
+  the receiver leaves them all running. It puts the new built client, the
+  tracked files and the release stamp in place in the live checkout, then runs
+  the usual verification. In `/api/build-info`, `gitSha` is then the page's
+  revision and `serverSha` the one the running server was started from.
+- `daemon`: the daemon process on a machine that runs one.
+- `release`: everything in a machine's installed release, including the command
+  line and the tools agents run from it.
+
+Documentation and tests restart nothing. Any other path counts as used unless
+it is of a kind the part can only reach by naming it in code, and no code the
+part reaches names it. An error, a revision Git does not hold, or an unrecorded
+start restarts as well. The receiver also restarts the role when its private
+configuration, its installed scripts or the node version differ from what
+`run/started.json` says it was started with, so a configuration change still
+takes effect with the next push.
+
+A kept daemon may run beside a newer server; the two
+[do not land atomically](#server-and-daemons-do-not-land-atomically) in any
+case.
 
 ## Verify
 

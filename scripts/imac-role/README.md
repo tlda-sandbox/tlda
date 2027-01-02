@@ -177,7 +177,13 @@ stamp is written before Vite embeds it. Every attempt rebuilds the client.
 The running app remains untouched throughout preparation; deployment inputs
 are compared again before stopping the role.
 
-Cutover stops through role-stop, waits for ports to release, renames the built
+An update that changes only the page has no cutover: every process keeps
+running, and the new built client, tracked files and stamp are put in place in
+the live checkout ([What an update restarts](../../docs/live-deploy.md#what-an-update-restarts)).
+A failed one puts the previous page back; if the kept processes then do not
+verify, the role is restarted on the prior revision.
+
+Otherwise cutover stops through role-stop, waits for ports to release, renames the built
 candidate into the canonical checkout, and starts through role-start.
 Verification checks both servers' exact SHA and healthy stores, loopback and
 tailnet endpoints, the executor's loaded revision, all five new listener PIDs,

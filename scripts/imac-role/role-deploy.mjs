@@ -570,7 +570,9 @@ async function verifyOnce(sha, cfg, requireNewProcesses = false, expectedDirty =
   }
   if (plan.executor) {
     const executor = await json('http://127.0.0.1:7711/health')
-    if (executor.ok !== true || executor.revision !== sha) throw new Error(`executor health: ${JSON.stringify(executor)}; wanted ${sha}`)
+    // Its revision is that of the code it runs, which a page-only update leaves as it was.
+    const revision = serverRevision(readJson(join(checkout, 'server/build-info.json')))
+    if (executor.ok !== true || executor.revision !== revision) throw new Error(`executor health: ${JSON.stringify(executor)}; wanted ${revision}`)
   }
   for (const name of plan.listeners) {
     const pid = pidFromFile(join(role, 'run', `${name}.child.pid`))
@@ -717,9 +719,131 @@ async function verify(sha, cfg, requireNewProcesses = false, expectedDirty = fal
   } while (Date.now() < deadline)
   throw new Error(`verification exceeded ${cfg.verifySeconds}s: ${failure.message}`)
 }
+// What the running processes were started with, beyond the checkout: every
+// private configuration file and the installed role scripts. Written each time
+// this receiver starts the role. A change to any of it takes effect only by a
+// restart, so a page-only update is refused while one is waiting.
+function startedRecordPath() { return join(role, 'run/started.json') }
+function startInputs() {
+  const files = {}
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const path = join(dir, entry.name)
+      if (statSync(path).isDirectory()) walk(path)
+      else files[path.slice(role.length + 1)] = digest(path)
+    }
+  }
+  walk(join(role, 'config'))
+  for (const [name, hash] of Object.entries(scriptDigests(join(role, 'bin')))) files[`bin/${name}`] = hash
+  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => a < b ? -1 : 1))
+}
+function recordStart() {
+  const path = startedRecordPath(), temp = `${path}.${process.pid}`
+  try {
+    writeFileSync(temp, `${JSON.stringify({ node: process.version, files: startInputs() }, null, 2)}\n`, { mode: 0o600 })
+    renameSync(temp, path)
+  } catch (error) {
+    // Without the record the next update restarts the role, as every one used to.
+    rmSync(path, { force: true })
+    emit(`what the role is started with was not recorded: ${error.message}`)
+  }
+}
+function serverRevision(stamp) { return stamp.serverSha || stamp.gitSha }
+// Why this update must restart the role, or null when it changes only the page:
+// the built client and files no server process reads (scripts/restart-scope.mjs,
+// run from the candidate). Most updates are that, and each restart cost every
+// open page and every machine daemon its connection. Whatever cannot be shown
+// restarts.
+function restartReason(candidate) {
+  if (attempt.recoveryOf || attempt.rollbackStartHold || attempt.before.dirty) return 'the role is being recovered or rolled back'
+  const absent = declaredListeners().filter(name => !(name in attempt.oldPids))
+  if (absent.length) return `no running ${absent.join(', ')}`
+  let started
+  try { started = readJson(startedRecordPath()) } catch { return 'what the running role was started with is not recorded' }
+  if (started.node !== process.version) return `node is ${process.version}; the role was started with ${started.node}`
+  const now = startInputs()
+  const drift = [...new Set([...Object.keys(now), ...Object.keys(started.files || {})])].filter(path => now[path] !== started.files?.[path])
+  if (drift.length) return `changed since the role was started: ${drift.join(', ')}`
+  const scope = join(candidate, 'scripts/restart-scope.mjs')
+  if (!existsSync(scope)) return 'the candidate cannot say what it changes'
+  try {
+    const running = serverRevision(readJson(join(checkout, 'server/build-info.json')))
+    const answer = JSON.parse(execFileSync(process.execPath, [scope, candidate, running, attempt.sha, 'server'], { encoding: 'utf8', env: gitEnv }))
+    if (answer.part !== 'server' || answer.restart !== false) return `the server's files changed since ${running.slice(0, 9)}: ${(answer.why || []).join(', ')}`
+  } catch (error) { return `what it changes could not be worked out: ${String(error.message).split('\n')[0]}` }
+  return null
+}
+// The page of this release, put in place under the running processes. They keep
+// the checkout directory they were started in, so it is updated where it is, not
+// swapped: the built client first, then the files Git tracks, then the stamp
+// that names the release. `serverSha` in the stamp keeps the revision of the
+// code they run.
+function pageUpdateSteps(tree) {
+  const stampPath = join(checkout, 'server/build-info.json')
+  return {
+    dist(from, to) {
+      if (existsSync(join(checkout, 'dist'))) renameSync(join(checkout, 'dist'), to)
+      renameSync(from, join(checkout, 'dist'))
+    },
+    source(sha) {
+      if (tree) git(checkout, ['fetch', '--no-tags', tree, sha])
+      git(checkout, ['checkout', '-B', 'main', sha])
+    },
+    stamp(text) {
+      const temp = `${stampPath}.${process.pid}`
+      writeFileSync(temp, text)
+      renameSync(temp, stampPath)
+    },
+  }
+}
+async function updatePage() {
+  const candidate = attempt.candidate
+  const stampPath = join(checkout, 'server/build-info.json')
+  const before = readFileSync(stampPath, 'utf8')
+  const stamp = { ...readJson(join(candidate, 'server/build-info.json')), serverSha: serverRevision(JSON.parse(before)) }
+  attempt.pageOnly = { dist: join(role, `.dist-${attempt.sha}-${process.pid}`), stamp: before }
+  save()
+  // The server archives its build's source maps when it starts; this build's
+  // are archived here, before anyone is served it.
+  const archives = [['testing', 'data/tlda-config'], ['preview', 'data/preview-store/config']]
+    .filter(([name, dir]) => declaredListeners().includes(name) && existsSync(join(role, dir)))
+  for (const [name, dir] of archives) {
+    await run(`archive source maps for ${name}`, process.execPath, ['--input-type=module', '-e',
+      `const { archiveServedSourceMaps } = await import(process.argv[1]); console.log(JSON.stringify(await archiveServedSourceMaps({ distDir: process.argv[2], archiveDir: process.argv[3], buildSha: process.argv[4] })))`,
+      `file://${join(candidate, 'server/lib/source-map-archive.mjs')}`, join(candidate, 'dist'), join(role, dir, 'source-maps'), attempt.sha], { cwd: candidate })
+  }
+  stage = 'update the page in place'
+  emit(`step: ${stage}`)
+  const steps = pageUpdateSteps(candidate)
+  steps.dist(join(candidate, 'dist'), attempt.pageOnly.dist)
+  steps.source(attempt.sha)
+  steps.stamp(`${JSON.stringify(stamp, null, 2)}\n`)
+  checkAbort()
+}
+async function restorePage(cfg) {
+  const { dist, stamp } = attempt.pageOnly
+  const steps = pageUpdateSteps(null)
+  // Present from the first rename until the update is accepted.
+  if (existsSync(dist)) {
+    rmSync(join(checkout, 'dist'), { recursive: true, force: true })
+    renameSync(dist, join(checkout, 'dist'))
+  }
+  steps.source(attempt.before.sha)
+  steps.stamp(stamp)
+  try { await verify(attempt.before.sha, cfg, false, attempt.before.dirty) }
+  catch (error) {
+    emit(`rollback: the kept processes do not verify at ${attempt.before.sha} (${error.message}); restarting them`)
+    await run('rollback stop', 'sh', [join(role, 'bin/role-stop.sh')])
+    recordStart()
+    await run('rollback start', 'sh', [join(role, 'bin/role-start.sh')])
+    await verify(attempt.before.sha, cfg, false, attempt.before.dirty)
+  }
+  emit(`rollback: verified ${attempt.before.sha}; deployment ref unchanged`)
+}
 async function rollback(cfg) {
   rollingBack = true
   emit(`rollback: restoring ${attempt.before.sha}`)
+  if (attempt.pageOnly) return restorePage(cfg)
   if (attempt.brokerDrainHeld) {
     // Forward refusal before any swap: restore writers against the untouched
     // broker, so the server can consume the very work that refused its removal.
@@ -761,6 +885,7 @@ async function rollback(cfg) {
     save()
     throw new Error(`ROLLBACK START HELD: original checkout ${restoredSha} restored; role-stop exited 0; no old-code role-start attempted. Services are not verified running; native process/in-flight quiescence still requires supervised confirmation. Retained ${lock}; supervised safe restart required.`)
   }
+  recordStart()
   await run('rollback start', 'sh', [join(role, 'bin/role-start.sh')])
   await verify(attempt.before.sha, cfg, false, attempt.before.dirty)
   emit(`rollback: verified ${attempt.before.sha}; deployment ref unchanged`)
@@ -906,7 +1031,18 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     stage = 'carry previous client assets'
     emit(`carried ${carryPreviousAssets(join(checkout, 'dist/assets'), join(attempt.candidate, 'dist/assets'))} client assets from the previous build`)
     checkAbort()
+    const why = restartReason(attempt.candidate)
     attempt.phase = 'cutover'; save()
+    if (!why) {
+      emit('only the page changed: every process keeps running')
+      await updatePage()
+      await verify(sha, cfg)
+      checkAbort()
+      attempt.phase = 'verified'; save()
+      emit(`pre-receive verified ${sha}; waiting for Git acceptance`)
+      return
+    }
+    emit(`restarting the role: ${why}`)
     // Leaving the broker (a rollback to a release without one): stop every
     // writer first, keeping the broker, so nothing can reach it after the drain
     // check; then require it to hold nothing undelivered. A refusal fails the
@@ -939,6 +1075,7 @@ terminal.onExit(({ exitCode }) => { clearTimeout(timer); if (exitCode !== 0 || !
     stage = 'install role scripts'
     emit(`step: ${stage}`)
     installRoleScripts()
+    recordStart()
     await run('start candidate role', 'sh', [join(role, 'bin/role-start.sh'), ...attempt.kept.map(name => `--keep-${name}`)])
     await verify(sha, cfg, true)
     const running = scriptDigests(join(role, 'bin'))
@@ -978,7 +1115,9 @@ async function post() {
   if (git(repo, ['rev-parse', 'refs/heads/main']) !== attempt.sha) throw new Error('Git accepted ref disagrees with verified attempt; lock retained')
   emit(`accepted: ${attempt.sha}`)
   checkAbort()
-  rmSync(attempt.previous, { recursive: true })
+  rmSync(attempt.pageOnly ? attempt.pageOnly.dist : attempt.previous, { recursive: true, force: Boolean(attempt.pageOnly) })
+  // A page-only update leaves the candidate it took the page from.
+  if (attempt.pageOnly) rmSync(attempt.candidate, { recursive: true, force: true })
   if (attempt.scripts) rmSync(attempt.scripts.backup, { recursive: true, force: true })
   rmSync(lock)
 }
@@ -1017,7 +1156,7 @@ async function recover() {
   }
   if (accepted === attempt.sha && attempt.phase === 'verified') {
     await verify(attempt.sha, cfg)
-    rmSync(attempt.previous, { recursive: true, force: true })
+    rmSync(attempt.pageOnly ? attempt.pageOnly.dist : attempt.previous, { recursive: true, force: true })
     emit(`recovered acceptance: ${attempt.sha}`)
   } else if (['cutover', 'verified', 'rollback-failed', 'rollback-drain-held'].includes(attempt.phase)) {
     await rollback(cfg)
