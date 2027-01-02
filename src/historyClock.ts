@@ -8,6 +8,8 @@
 // position comes from the stretches: inside one, record time runs `speed` times
 // as fast as playing time; between two, it jumps.
 
+import { historicalPagePath } from '../shared/historical-tex.mjs'
+
 export type HistoryStretch = { from: string; to: string; speed?: number }
 /** The paper on screen from a time on: its project, and which saved version. */
 export type HistoryPaper = { from: string; project: string; version?: string }
@@ -126,8 +128,8 @@ export function isCopiedVersion(project: string, version: string): boolean {
 
 /** A page file as a saved version of a project had it. A history copy has its versions beside the output; a tlda renders them from history. */
 export function savedVersionUrl(project: string, version: string, file: string): string {
-  const base = `/docs/${encodeURIComponent(project)}/`
-  return `${base}${isCopiedVersion(project, version) ? `at-${version}` : `history/shadow-${version.slice(0, 7)}`}/${file}`
+  return isCopiedVersion(project, version) ? `/docs/${encodeURIComponent(project)}/at-${version}/${file}`
+    : historicalPagePath(encodeURIComponent(project), version, file)
 }
 
 export function getHistoryClock(): HistoryClock | null { return snapshot }
