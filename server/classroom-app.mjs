@@ -213,6 +213,8 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     if (!shell) return res.status(503).type('text/plain').send('This server has no built front end to open the class in: dist/classroom.html is missing.')
     return res.set('Cache-Control', 'no-cache').type('html').send(shell)
   })
+  // What somebody types by hand.
+  app.get('/', (_req, res) => res.redirect(302, `/${app.locals.classroomFrontendEntry}`))
   app.use('/classroom', createClassroomDraftPageRouter({
     store,
     draftManager: classroomDraftManager,

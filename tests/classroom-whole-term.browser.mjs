@@ -45,14 +45,14 @@ tlda-classroom-assignment: "hw"
 // The class is given a homework's name and due date. Its page is found by the name in it.
 const named = /^tlda-classroom-assignment: *"?([^"\s]+)/m.exec(fs.readFileSync(path.join(publication, 'static/book', bookPage), 'utf8'))[1]
 let backend, port
+const site = await classroomSite({ port: () => port })
 const start = async () => {
   backend = createClassroomBackend({ database: path.join(dir, 'classroom.db'), filesRoot: path.join(dir, 'files'), roomsRoot: path.join(dir, 'rooms'),
-    clientLogFile: path.join(dir, 'client.log'), publicationManifestPath: path.join(publication, 'manifest.json') })
+    clientLogFile: path.join(dir, 'client.log'), publicationManifestPath: path.join(publication, 'manifest.json'), readerUrls: [`${site.origin}/`] })
   await new Promise(resolve => backend.server.listen(0, '127.0.0.1', resolve))
   port = backend.server.address().port
 }
 await start()
-const site = await classroomSite({ port: () => port })
 const { origin } = site
 // As long as a real one: a short word turns up by chance in an embedded font.
 const FERN = randomBytes(32).toString('hex')
@@ -79,7 +79,9 @@ try {
     const { authenticatorId } = await keys.send('WebAuthn.addVirtualAuthenticator', { options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true } })
     return { page, keys, authenticatorId }
   }
-  const joinPage = `${origin}/app.html?workspace=classroom-register&course=garden`
+  // Where a posted homework's own link leads.
+  const homeworkPage = `${origin}/classroom/assignments/${named}/draft`
+  const opened = page => homework(page).locator('html[data-tlda-notebook="ready"]').waitFor()
   const homework = page => page.frameLocator('.classroom-reader iframe')
   const answer = page => homework(page).locator(`#${box}`)
   const write = async (page, text) => {
@@ -93,7 +95,7 @@ try {
   const join = async (name, pronouns, colour) => {
     const student = { name, email: `${name.toLowerCase()}@school.example`, first: await device(), second: await device() }
     const { page } = student.first
-    await page.goto(joinPage)
+    await page.goto(homeworkPage)
     await page.getByLabel('Name you go by').fill(name)
     await page.getByLabel('University email').fill(student.email)
     await page.getByLabel(/^Pronouns/).fill(pronouns)
@@ -102,11 +104,11 @@ try {
     await page.getByRole('button', { name: 'Change', exact: true }).waitFor()
     await shot(page, `${name}-1-join`)
     await page.getByRole('button', { name: 'Join', exact: true }).click()
-    await page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' }).or(page.getByText(`Signed in as ${name}.`)).first().waitFor()
-    if (await page.getByRole('button', { name: 'Not now' }).count()) await page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' }).click()
-    await page.getByText(`Signed in as ${name}.`).waitFor()
+    // A browser without passkeys isn't asked about one.
+    if (await page.evaluate(() => Boolean(window.PublicKeyCredential))) await page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' }).click()
+    await opened(page)
     const row = () => backend.store.db.prepare('SELECT pronouns, picture FROM students WHERE id=?').get(`garden:${student.email}`)
-    await until(() => row().picture, `${name}’s picture was saved`)
+    assert.ok(row().picture, `${name}’s picture was saved before the homework opened`)
     assert.equal(row().pronouns, pronouns)
 
     // The same passkey works on the second device, as a phone's or Apple's does.
@@ -114,18 +116,16 @@ try {
     if (passkeys) {
       const { credentials } = await student.first.keys.send('WebAuthn.getCredentials', { authenticatorId: student.first.authenticatorId })
       await student.second.keys.send('WebAuthn.addCredential', { authenticatorId: student.second.authenticatorId, credential: credentials[0] })
-      await other.goto(joinPage)
+      await other.goto(homeworkPage)
       await other.getByRole('button', { name: 'Join with my passkey' }).click()
-      await other.getByText(`Signed in as ${name}.`).waitFor()
+      await opened(other)
     } else {
       const token = await page.evaluate(() => JSON.parse(localStorage.getItem('tlda-classroom-token:garden')).activeToken)
       await other.goto(`${origin}/app.html?course=garden&classroomToken=${token}`)
       await other.locator('.classroom-gradebook').waitFor()
     }
-    for (const page of [student.first.page, other]) {
-      await page.goto(`${origin}/classroom/assignments/${named}/draft`)
-      await homework(page).locator('html[data-tlda-notebook="ready"]').waitFor()
-    }
+    await other.goto(homeworkPage)
+    await opened(other)
     return student
   }
   const students = await Promise.all([join('Ada', 'she/her', 'teal'), join('Bo', 'they/them', 'coral')])
