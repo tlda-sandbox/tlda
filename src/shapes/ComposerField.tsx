@@ -22,6 +22,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { setVoiceTarget, clearVoiceTarget, completeMessageSend, submitWhenVoiceFinal, isRecording, onRecordingChange, getActiveVoiceTextarea, hasActiveVoiceTarget, isVoiceAccumulatorActive, keepWordsLeftBehind } from '../voice.mjs'
 import { stripPendingSpeechMark } from '../voice-pending-mark.mjs'
 import { getComposerDraft, saveComposerDraft, flushComposerDraftIfUnchanged, flushAllComposerDrafts, clearComposerDraft, restoreComposerCursorAfterReload } from '../stores/composerDraftStore'
+import { dictationBetween } from '../fleet/conversationalMode'
 
 type DispatchedComposerSend = {
   accepted: true
@@ -35,8 +36,8 @@ export type ComposerFieldVoiceHandle = {
   getAgentNames: () => Record<string, string>
   getTargetKind?: () => string
   savePendingDraft?: (before: string, text: string) => boolean
-  submitCurrent: (submittedText?: string) => boolean
-  captureSubmit: () => () => boolean
+  submitCurrent: (submittedText?: string, extraDictation?: string) => boolean
+  captureSubmit: () => (extraDictation?: string) => boolean
   submitAlternate?: (submittedText?: string) => boolean
 }
 /** Pre-send command hook (chat only, e.g. /terminal). Return true if consumed. */
@@ -270,7 +271,7 @@ export function ComposerField({
   // Sent-message history (ArrowUp/Down) — composer-owned.
   const sentHistoryRef = useRef<string[]>([])
   const historyIndexRef = useRef<number>(-1)
-  const submitCurrentRef = useRef<(submittedText?: string, field?: HTMLTextAreaElement | null) => boolean>(() => false)
+  const submitCurrentRef = useRef<(submittedText?: string, field?: HTMLTextAreaElement | null, extraDictation?: string) => boolean>(() => false)
   const submitAlternateRef = useRef<(submittedText?: string) => boolean>(() => false)
   const pendingDrafts = useRef(new Set<string | undefined>())
   const draftGeneration = useRef(0)
@@ -281,12 +282,12 @@ export function ComposerField({
     agentNames: {},
     getSendTargets() { return this.sendTargets },
     getAgentNames() { return this.agentNames },
-    submitCurrent(submittedText) { return submitCurrentRef.current(submittedText) },
+    submitCurrent(submittedText, extraDictation) { return submitCurrentRef.current(submittedText, undefined, extraDictation) },
     captureSubmit() {
       // The live handle follows the selected chat. A tap owns this render's
       // recipients, draft and dispatch even if the answer arrives in another.
       const submit = submitCurrentRef.current, field = inputRef.current
-      return () => submit(undefined, field)
+      return (extraDictation?: string) => submit(undefined, field, extraDictation)
     },
   })
   voiceTargetRef.current.sendTargets = sendTargets
@@ -335,12 +336,21 @@ export function ComposerField({
     if (!skipOverflowSync) syncComposerOverflow(ta, style?.maxHeight)
   }
 
-  const submitCurrent = (submittedText?: string, ta = inputRef.current) => {
+  const submitCurrent = (submittedText?: string, ta = inputRef.current, extraDictation?: string) => {
     // Send can finish after this same panel has switched to someone else.
     // Use the original recipient's stored draft and leave the new field alone.
     const offscreen = () => ta !== inputRef.current || ta?.dataset.composerDraftKey !== draftKey
     const fieldValue = draftKey && offscreen() ? getComposerDraft(draftKey) : ta?.value || ''
-    const rawText = stripPendingSpeechMark(fieldValue)
+    const mergedValue = extraDictation
+      ? (() => {
+          if (!ta || offscreen()) return `${fieldValue}${dictationBetween(fieldValue, extraDictation, '')}`
+          const from = ta.selectionStart ?? fieldValue.length
+          const to = ta.selectionEnd ?? fieldValue.length
+          const before = fieldValue.slice(0, from), after = fieldValue.slice(to)
+          return `${before}${dictationBetween(before, extraDictation, after)}${after}`
+        })()
+      : fieldValue
+    const rawText = stripPendingSpeechMark(mergedValue)
     const text = keyPolicy === 'terminal' ? rawText : rawText.trim()
     if (!ta || !text.trim() || sendTargets.length === 0 || pendingDrafts.current.has(draftKey)) return false
     if (keyPolicy === 'chat' && onCommand?.(text, sendTargets, ta)) {

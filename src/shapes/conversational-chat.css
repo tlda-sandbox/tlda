@@ -1195,19 +1195,6 @@ body.conv-chat-active #voice-hud {
   opacity: 0;
 }
 
-.conv-composer-field-slot:has(.conv-pending-words) textarea {
-  opacity: 0;
-}
-
-.conv-pending-words {
-  position: absolute;
-  inset-inline: 2px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: none;
-}
-
 .conv-wave {
   /* Two 36px buttons on the right, one on the left, with a 4px gap.
      Center on the whole box, keeping the bars clear of both ends. */

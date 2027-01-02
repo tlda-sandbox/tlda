@@ -1521,8 +1521,9 @@ function requestDeepgramFinalize(stopInput = false, pending = null) {
       const now = Date.now()
       // A pause already present at the press separates the next sentence
       // from this one, even when that sentence starts during the wait.
+      // Keep the mid-word grace tight so Enter never stalls for 1.5s on noise.
       pending.followSpeech ??= pending.armedAt - _lastSpeechAt < 60
-      const remaining = pending.followSpeech ? Math.min(_lastSpeechAt + 240, pending.armedAt + 1500) - now : 0
+      const remaining = pending.followSpeech ? Math.min(_lastSpeechAt + 180, pending.armedAt + 400) - now : 0
       if (pending.stopGeneration == null && remaining > 0) {
         pending.pauseTimer = setTimeout(() => {
           pending.pauseTimer = null
@@ -1530,10 +1531,17 @@ function requestDeepgramFinalize(stopInput = false, pending = null) {
         }, remaining)
         return true
       }
-      pending.through = _sentPcmBytes + _deepgramAudioBacklog.bytes
+      // Wait only through the last audible speech byte, not trailing silence
+      // sent after the speaker stopped talking.
+      const queuedEnd = _sentPcmBytes + _deepgramAudioBacklog.bytes
+      pending.through = _lastSpeechByte > 0 ? Math.min(_lastSpeechByte, queuedEnd) : queuedEnd
       if (_deepgramAudioBacklog.length) {
         pending.waitingForDrain = true
         scheduleDeepgramBacklogDrain()
+        return true
+      }
+      if (pending.through > 0 && _finalPositions !== false && !_interim && _finalizedBytes >= pending.through) {
+        resolvePendingVoiceSend('recording covered')
         return true
       }
     }
@@ -4104,10 +4112,10 @@ function releaseSubmittedCarry(reason) {
 // So: hold the send until the outstanding utterance finalizes, then send the final. There
 // is no post-send tail to filter because the tail already arrived.
 //
-// A timeout is not evidence the recognizer has finished. When the bridge
-// reports positions, leave an unanswered message in its draft after 10 s.
-// Older bridges have only the Finalize mark and the short settle window.
-const VOICE_DRAFT_WAIT_MS = 10_000
+// A hard upper bound when an interim clause is still actively streaming in
+// after Enter; never hang the composer for 10 seconds or refuse to send words
+// that have already arrived.
+const VOICE_DRAFT_WAIT_MS = 3_000
 let _pendingVoiceSend = null
 // Whether the last send went without its final. Its words can then still come back
 // revised; after any other send, late words it doesn't hold were said after them.
@@ -4151,13 +4159,17 @@ function pendingVoiceDeadline() {
   if (!pending) return
   const connected = pending.relay && pending.relay === _deepgramWs && pending.relay.readyState === WebSocket.OPEN &&
     _deepgramRecoveringEpoch !== pending.epoch
-  if (connected && !pending.waitingForDrain && pending.through != null && (!pending.through || _finalPositions === false)) {
-    resolvePendingVoiceSend('backstop elapsed')
+  const elapsed = Date.now() - pending.armedAt
+  const maxWaitMs = Math.max(pending.waitMs * 2, VOICE_DRAFT_WAIT_MS)
+  // On a bridge with positions, if an interim clause is still actively
+  // streaming over a healthy socket, allow a brief extension up to maxWaitMs.
+  if (connected && !pending.waitingForDrain && pending.through > 0 && _finalPositions !== false && _interim && elapsed < maxWaitMs) {
+    pending.timer = setTimeout(pendingVoiceDeadline, Math.min(500, maxWaitMs - elapsed))
     return
   }
-  const remaining = VOICE_DRAFT_WAIT_MS - (Date.now() - pending.armedAt)
-  if (remaining > 0) {
-    pending.timer = setTimeout(pendingVoiceDeadline, remaining)
+  const hasSpoken = Boolean(_left.trim() || _interim.trim() || pending.hasSpoken?.())
+  if (hasSpoken || (connected && !pending.waitingForDrain && pending.through != null && (!pending.through || _finalPositions === false))) {
+    resolvePendingVoiceSend('backstop elapsed')
     return
   }
   resolvePendingVoiceSend('kept unfinished draft', false)
@@ -4182,17 +4194,22 @@ function resolvePendingVoiceSend(reason, send = true) {
 // How long a send waits for words Deepgram may still owe. On the live bridge the first
 // of them came 70 to 300 ms after Enter.
 const PENDING_SEND_SETTLE_MS = 400
+// When Deepgram answered Finalize or progressed on a positioned bridge, give a
+// split follow-up clause a short quiet window before sending instead of hanging.
+const PENDING_SEND_FINALIZE_SETTLE_MS = 700
 
-function settlePendingVoiceSend(pending) {
+function settlePendingVoiceSend(pending, delayMs = PENDING_SEND_SETTLE_MS) {
   clearTimeout(pending.settleTimer)
   pending.settleTimer = setTimeout(() => {
     if (_pendingVoiceSend === pending && !_interim && pending.relay === _deepgramWs &&
         pending.relay?.readyState === WebSocket.OPEN) resolvePendingVoiceSend('nothing more heard')
-  }, PENDING_SEND_SETTLE_MS)
+  }, delayMs)
 }
 
-// A reply marked from_finalize can finish an earlier sentence. Compare the
-// end of the final segment with the PCM the browser had recorded at Send.
+// A reply marked from_finalize can finish an earlier sentence or land just
+// short of trailing silence. Complete immediately once recorded speech is
+// covered; otherwise give any split follow-up clause one short settle window
+// instead of hanging until a timeout.
 function finalForPendingVoiceSend(msg) {
   const pending = _pendingVoiceSend
   if (!pending || pending.through == null || pending.waitingForDrain || _interim) return
@@ -4200,6 +4217,8 @@ function finalForPendingVoiceSend(msg) {
   if (pending.through > 0 && _finalPositions !== false) {
     if (_finalizedBytes >= pending.through) {
       resolvePendingVoiceSend('recording covered')
+    } else if (msg.from_finalize || pending.settleTimer) {
+      settlePendingVoiceSend(pending, PENDING_SEND_FINALIZE_SETTLE_MS)
     }
   } else if (msg.from_finalize) resolvePendingVoiceSend('final')
   else settlePendingVoiceSend(pending)
@@ -4223,11 +4242,11 @@ export function stopPendingVoiceInput(draftKey) {
  *  @param {() => void} submit
  *  @param {{ draftKey?: string, onPending?: () => void, onUnsent?: () => void, stopInput?: boolean }} [options]
  */
-export function submitWhenVoiceFinal(submit, { draftKey, onPending, onUnsent, stopInput } = {}) {
-  return waitForVoiceFinal({ submit, draftKey, onPending, onUnsent, stopInput })
+export function submitWhenVoiceFinal(submit, { draftKey, onPending, onUnsent, hasSpoken, stopInput } = {}) {
+  return waitForVoiceFinal({ submit, draftKey, onPending, onUnsent, hasSpoken, stopInput })
 }
 
-function waitForVoiceFinal({ submit, stop, draftKey, onPending, onUnsent, stopInput = !!stop }) {
+function waitForVoiceFinal({ submit, stop, draftKey, onPending, onUnsent, hasSpoken, stopInput = !!stop }) {
   // Stop and Send can arrive in either order. Share one final for this
   // draft, without swallowing a Send that follows Stop or sending twice.
   if (_pendingVoiceSend) {
@@ -4237,6 +4256,7 @@ function waitForVoiceFinal({ submit, stop, draftKey, onPending, onUnsent, stopIn
     if (submit && !_pendingVoiceSend.submit) {
       _pendingVoiceSend.submit = submit
       _pendingVoiceSend.onUnsent = onUnsent
+      if (hasSpoken) _pendingVoiceSend.hasSpoken = hasSpoken
       onPending?.()
     }
     return true
@@ -4250,6 +4270,7 @@ function waitForVoiceFinal({ submit, stop, draftKey, onPending, onUnsent, stopIn
   _pendingVoiceSend = {
     submit,
     onUnsent,
+    hasSpoken,
     stop,
     draftKey,
     relay: _deepgramWs,
@@ -4258,6 +4279,7 @@ function waitForVoiceFinal({ submit, stop, draftKey, onPending, onUnsent, stopIn
     firstEpoch: draftKey && _state !== 'speech' ? _speechEpoch : null,
     highlight: _accumulator?.highlight ? _accumulator.applyEdit : null,
     armedAt: Date.now(),
+    waitMs,
     timer: setTimeout(pendingVoiceDeadline, Math.min(waitMs, VOICE_DRAFT_WAIT_MS)),
   }
   const finalizeRequested = requestDeepgramFinalize(stopInput, _pendingVoiceSend)
@@ -4691,6 +4713,10 @@ function onDeepgramMessage(event, relay = _deepgramWs) {
         return
       }
       if (msg.text) noteAnsweredPcm(msg.answeredPcmBytes)
+      if (!msg.is_final && _pendingVoiceSend?.settleTimer) {
+        clearTimeout(_pendingVoiceSend.settleTimer)
+        _pendingVoiceSend.settleTimer = null
+      }
       if (msg.is_final && msg.epoch === _speechEpoch && Number.isSafeInteger(msg.finalizedPcmBytes)) {
         _finalizedBytes = Math.max(_finalizedBytes, msg.finalizedPcmBytes)
       }
@@ -5443,6 +5469,12 @@ function connectDeepgramBridge(generation) {
     _timedAudioSupported = false
     resetPcmPosition()
     _deepgramWs = relay
+    if (_pendingVoiceSend && _pendingVoiceSend.epoch === _speechEpoch) {
+      // The new bridge socket starts its PCM clock at 0; never compare old
+      // socket byte offsets against the replacement connection.
+      _pendingVoiceSend.relay = relay
+      _pendingVoiceSend.through = 0
+    }
     const timer = setTimeout(() => {
       if (_deepgramConnectDeadline?.timer !== timer || _deepgramWs !== relay ||
           !deepgramRelayAuthorityIsCurrent(generation)) return

@@ -202,40 +202,37 @@ test('a bridge without positions still completes a marked final', async () => {
   } finally { done() }
 })
 
-test('a missing position on a bridge with positions cannot complete the send', async t => {
+test('a from_finalize slightly short of recorded bytes settles quickly instead of hanging', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
-  let held = 0
-  const { hear, sent, textarea, done } = await pressEnterDuring('Still waiting', 32000, { onUnsent: () => held++ })
+  const { hear, sent, done } = await pressEnterDuring('Still waiting', 32000)
   try {
-    hear('Still waiting.', { is_final: true, from_finalize: true, finalizedPcmBytes: null })
-    t.mock.timers.tick(1500)
-    t.mock.timers.tick(8500)
-    assert.equal(held, 1)
-    assert.equal(textarea.value, 'Still waiting.')
+    // Deepgram answered Finalize, but its segment timestamp sits slightly short
+    // of the browser PCM count (or lacks a position). Settle quickly instead of
+    // hanging for 3-10 seconds or refusing to send.
+    hear('Still waiting.', { is_final: true, from_finalize: true, finalizedPcmBytes: 30000 })
     assert.deepEqual(sent, [])
+    t.mock.timers.tick(700)
+    assert.deepEqual(sent, ['Still waiting.'])
   } finally { done() }
 })
 
-test('an interrupted connection keeps words without sending', async t => {
+test('a socket reconnect during a pending send still delivers arrived words promptly', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
   let held = 0
-  const { sent, relay, textarea, done } = await pressEnterDuring('All of these words', 32000, { onUnsent: () => held++ })
+  const { sent, relay, done } = await pressEnterDuring('All of these words', 32000, { onUnsent: () => held++ })
   try {
     relay.readyState = 3
     t.mock.timers.tick(1500)
-    t.mock.timers.tick(8500)
-    assert.equal(held, 1)
-    assert.equal(textarea.value, 'All of these words')
-    assert.deepEqual(sent, [])
+    assert.equal(held, 0)
+    assert.deepEqual(sent, ['All of these words'])
   } finally { done() }
 })
 
 test('unanswered sound with no interim never sends the typed draft by itself', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: Date.now() })
   const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
-  // Sound durations and old timeout delays for eight Enter presses with no interim.
-  for (const [ms, delay] of [[3200, 1500], [320, 1501], [448, 1501], [10432, 1500],
-    [491, 1501], [149, 1499], [235, 1501], [320, 1508]]) {
+  // Sound durations for Enter presses with no interim or spoken words back yet.
+  for (const [ms] of [[3200], [320], [448], [10432], [491], [149], [235], [320]]) {
     __test.resetForVoiceTest()
     __test.forceDeepgram()
     __test.setRecording(true)
@@ -250,14 +247,37 @@ test('unanswered sound with no interim never sends the typed draft by itself', a
     assert.equal(submitWhenVoiceFinal(() => assert.fail('partial send'), {
       draftKey: 'a', onUnsent: () => held++,
     }), true)
-    t.mock.timers.tick(delay)
+    t.mock.timers.tick(1499)
     assert.equal(held, 0)
-    t.mock.timers.tick(10_000 - delay)
+    t.mock.timers.tick(50)
     assert.equal(held, 1)
     assert.equal(field.value, 'The draft')
     field.remove()
   }
   __test.resetForVoiceTest()
+})
+
+test('trailing silence after speech does not hold up Enter once speech is finalized', async () => {
+  const { __test, setVoiceTarget, submitWhenVoiceFinal } = await import('../src/voice.mjs')
+  __test.resetForVoiceTest()
+  __test.forceDeepgram()
+  __test.setRecording(true)
+  document.body.replaceChildren()
+  const textarea = document.body.appendChild(document.createElement('textarea'))
+  setVoiceTarget(textarea, { getSendTargets: () => ['fleet:test'], getAgentNames: () => ({ 'fleet:test': 'test' }) })
+  __test.setRelaySocket({ readyState: 1, bufferedAmount: 0, send() {} })
+  __test.deepgramMessage({ type: 'hello', finalPositions: 1 })
+  const epoch = __test.state().speechEpoch
+  __test.sendAudioChunk(new ArrayBuffer(16000))
+  __test.speechHeardAt(Date.now() - 500, 500)
+  // Silence chunks sent after speech ended:
+  __test.sendAudioChunk(new ArrayBuffer(16000))
+  __test.deepgramMessage({ type: 'transcript', epoch, text: 'Already final.', is_final: true, speech_final: true, finalizedPcmBytes: 16000 })
+  const sent = []
+  const deferred = submitWhenVoiceFinal(() => sent.push(textarea.value))
+  if (!deferred) sent.push(textarea.value)
+  assert.deepEqual(sent, ['Already final.'])
+  __test.setRecording(false)
 })
 
 test('a final for silence can finish a pending send only after its audio is covered', async () => {

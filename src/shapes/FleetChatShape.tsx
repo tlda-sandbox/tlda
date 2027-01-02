@@ -7441,14 +7441,14 @@ function FleetChatInner({
     : convDictating ? 'Listening' : convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convDictStoppingRef = useRef<{ key: string, send?: () => void, keepRecording: boolean } | null>(null)
+  const convDictStoppingRef = useRef<{ key: string, send?: (words?: string) => void, keepRecording: boolean } | null>(null)
   const [finishingVoice, setFinishingVoice] = useState<{ key: string, sending: boolean } | null>(null)
   const waitingForWords = finishingVoice?.key === composerDraftKey
   const sendingVoice = waitingForWords && finishingVoice.sending
-  const [pendingWords, setPendingWords] = useState('')
-  const previewWords = useRef(false)
-  const showWords = convDictating && (sendingVoice || unsentVoiceKey === composerDraftKey) && !!pendingWords
-  const showWave = convDictating && !showWords
+  // While dictating in Roomy, keep the waveform in place and never flash
+  // dictated text inside the composer — words go straight up into the chat.
+  const showWave = convDictating
+  const convDictBufferRef = useRef('')
   const finishVoice = useCallback((finish: () => void, sending: boolean, keepDraft?: () => void) => {
     const done = () => {
       setFinishingVoice(null)
@@ -7461,20 +7461,25 @@ function FleetChatInner({
       setUnsentVoiceKey(composerDraftKey)
     }
     setUnsentVoiceKey(null)
-    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending, onUnsent, stopInput: !sending })) finish()
+    if (!submitWhenVoiceFinal(done, {
+      draftKey: composerDraftKey,
+      onPending,
+      onUnsent,
+      hasSpoken: () => Boolean(convDictBufferRef.current.trim()),
+      stopInput: !sending,
+    })) finish()
   }, [composerDraftKey])
-  const convDictBufferRef = useRef('')
   const dictation = useRef<{
     key: string
     applyEdit: (from: number, to: number, insert: string) => void
     save: (discard?: boolean) => void
-    send: (words: string, submit: () => void) => void
+    send: (words: string, submit: (words?: string) => void) => void
     startedAt: number
     retried: boolean
     heard: boolean
   } | null>(null)
 
-  const finishConversationalDictation = useCallback((then?: () => void, discard = false, interrupted = false) => {
+  const finishConversationalDictation = useCallback((then?: (words?: string) => void, discard = false, interrupted = false) => {
     const session = dictation.current
     if (!convDictatingRef.current || !session) return
     convDictatingRef.current = false
@@ -7510,7 +7515,6 @@ function FleetChatInner({
       stopping.send?.()
     }
     if (discard || interrupted) return putIn()
-    previewWords.current = true
     session.save()
     finishVoice(putIn, !!then, () => {
       stopping.send = undefined
@@ -7527,9 +7531,7 @@ function FleetChatInner({
     const field = inputRef.current as HTMLTextAreaElement | null
     if (!field || dictation.current || convDictStoppingRef.current) return
     convDictBufferRef.current = ''
-    previewWords.current = false
     setUnsentVoiceKey(null)
-    setPendingWords('')
     setHasSpoken(false)
     setConvDictFailure(null)
     // Roomy hides the words while listening. Keep the same recoverable draft
@@ -7543,7 +7545,6 @@ function FleetChatInner({
       }
       const before = value.slice(0, from), after = value.slice(to)
       const words = discard ? '' : dictationBetween(before, convDictBufferRef.current, after)
-      if (previewWords.current) setPendingWords(before + words + after)
       flushComposerDraft(session.key, words ? before + words + after : value)
     }
     const applyEdit = (start: number, end: number, insert: string) => {
@@ -7554,16 +7555,13 @@ function FleetChatInner({
       save()
     }
     // Only the composer clears the draft and advances voice after dispatch.
-    // Keep the input, recognizer and recipient for the next message.
-    const send = (words: string, submit: () => void) => {
-      // Insertion fires input synchronously. Its draft listener must see
-      // the words in the field exactly once, not also in the hidden buffer.
+    // Keep the input, recognizer and recipient for the next message, without
+    // writing dictated words into the visible textarea.
+    const send = (words: string, submit: (words?: string) => void) => {
       convDictBufferRef.current = ''
-      previewWords.current = false
       setUnsentVoiceKey(null)
-      insertDictation(field, words, false)
       setHasSpoken(false)
-      submit()
+      submit(words)
     }
     const session = { key: composerDraftKey, applyEdit, save, send, heard: false, startedAt: Date.now(), retried: false }
     dictation.current = session
@@ -7576,7 +7574,7 @@ function FleetChatInner({
         if (!target || !convDictatingRef.current || dictation.current !== session ||
             field.dataset.composerDraftKey !== session.key || !target.getSendTargets().length) return false
         if (!words && !field.value.trim()) return false
-        send(words, () => target.submitCurrent(spoken))
+        send(words, w => target.submitCurrent(spoken, w))
         return true
       },
       field,
@@ -9034,12 +9032,12 @@ function FleetChatInner({
       return
     }
     const submit = target.captureSubmit()
-    const send = () => {
-      const accepted = submit()
+    const send = (words?: string) => {
+      const accepted = submit(words)
       sendTapLog('submit', { accepted })
       const field = inputRef.current
       if (roomy && field?.dataset.composerDraftKey === composerDraftKey) {
-        setConvDictFailure(accepted ? null : field.value.trim() ? 'Waiting for the previous send' : 'Nothing heard yet')
+        setConvDictFailure(accepted ? null : (field.value.trim() || words?.trim()) ? 'Waiting for the previous send' : 'Nothing heard yet')
       }
     }
     // If the checkmark just asked for the last words, join that same request.
@@ -9546,12 +9544,12 @@ function FleetChatInner({
                   {showWave && (
                     <span ref={convWaveRef} className="conv-wave" aria-hidden="true" />
                   )}
-                  {showWords && <span className="conv-pending-words" role="status">{pendingWords}</span>}
                   <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
                     sendTargets={sendTargets}
                     agentNames={agentNames}
                     onSend={composerSend}
+                    onVoiceEnter={composerRecording || convDictating ? submitComposer : undefined}
                     onCommand={composerCommand}
                     onKeyActivity={composerKeyActivity}
                     onDrop={composerDrop}

@@ -57,7 +57,10 @@ export default async function check({ page, context, screen, copy, origin, peopl
         await page.waitForTimeout(240)
         assert.equal(await send.getAttribute('aria-busy'), 'true', method + ' ' + gap)
         assert.deepEqual(await send.boundingBox(), rest)
-        assert.ok((await chat.locator('.conv-pending-words').innerText()).includes(words[0]))
+        // Dictated words must never flash in the Roomy composer while waiting.
+        assert.equal(await chat.locator('.conv-pending-words').count(), 0)
+        assert.equal(await field.inputValue(), '')
+        assert.equal(await chat.locator('.conv-wave').count(), 1)
         if (gap < 0) await shot('mid-word')
       }
       for (let i = 0; i < 50; i++) {
@@ -81,14 +84,14 @@ export default async function check({ page, context, screen, copy, origin, peopl
     try {
       await speech.say(['apples', 'baskets'])
       await page.keyboard.press('Enter')
-      await page.waitForTimeout(1800)
-      assert.equal(await send.getAttribute('aria-busy'), 'true')
-      await chat.getByText('Still waiting for words. Message not sent.').waitFor({ timeout: 12000 })
+      await chat.getByText('Still waiting for words. Message not sent.').waitFor({ timeout: 4000 })
       assert.equal(await send.getAttribute('aria-busy'), 'false')
+      assert.equal(await chat.locator('.conv-pending-words').count(), 0)
+      assert.equal(await field.inputValue(), '')
       await shot('unanswered')
     } finally { release() }
     await page.waitForTimeout(1500)
     assert.equal((await people.storedFromReader('apples')).filter(row => row.id > end).length, 0)
-    assert.equal((await chat.locator('.conv-pending-words').innerText()).trim(), 'apples baskets')
+    assert.equal(await chat.locator('.conv-pending-words').count(), 0)
   } finally { save('positions.json', { observed, trace }) }
 }
