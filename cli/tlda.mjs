@@ -16,7 +16,7 @@ import { execFileSync, spawn as cpSpawn, spawnSync } from 'child_process'
 import { stringify as stringifyYaml } from 'yaml'
 import { collectSourceFiles, collectProjectSourceHashes, readForUpload, splitServerSourcePathsByManifest, withReferencedRoots } from './lib/source-files.mjs'
 import { diffSourceHashes, isIgnoredSourceDir, isQuartoRenderOutput, isSourceFilePath, normalizeSourceManifest } from '../shared/source-manifest.mjs'
-import { collectHtmlArtifactFiles, htmlArtifactMainForSource } from './lib/html-artifact-files.mjs'
+import { collectHtmlArtifactFiles, collectHtmlArtifactPaths, htmlArtifactMainForSource } from './lib/html-artifact-files.mjs'
 import { classroomSetupRecords, copyClassroomFiles, copyRenderedVariantProject, renderHomeworkVariants } from './lib/classroom-render.mjs'
 import { CLASSROOM_NEW_KINDS, scaffoldCourseItem } from './lib/classroom-new.mjs'
 import {
@@ -183,7 +183,7 @@ const CLASSROOM_COMMANDS = [
   ['schedule', 'List a term\'s homeworks, so the graders\u2019 page says which have no place yet'],
   ['end', 'Sign a finished class\'s students out for good, keeping their work'],
   ['assignments', 'List a course\'s assignments and whether each can be marked'],
-  ['attach', 'Point an assignment at an already-built solutions project, so it can be marked'],
+  ['attach', 'Place or attach a solutions page for a homework on the class server'],
   ['new', 'Start a deck, chapter or homework as its own project, bound to the schedule'],
 ]
 const SERVER_COMMANDS = [
@@ -5394,29 +5394,95 @@ async function cmdClassroomAssignments() {
   const { assignments } = await api('GET', `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments`)
   if (!assignments.length) { console.log(dim(`Course ${courseId} has no assignments.`)); return }
   for (const a of assignments) {
-    const markable = a.solutionsDocKey && a.bookPageFile
+    const ready = a.solutionsReady !== undefined ? a.solutionsReady : Boolean(a.solutionsDocKey && a.bookPageFile)
     console.log(`${bold(a.id)}  ${a.title}  due ${a.dueAt}`)
-    console.log(markable
-      ? `  marking: ${a.solutionsDocKey} / ${a.bookPageFile}`
-      : dim(`  marking: not attached (run tlda classroom attach --course ${courseId} --assignment ${a.id} --solutions <project>)`))
+    console.log(ready
+      ? `  solutions: ${a.solutionsDocKey} / ${a.bookPageFile}`
+      : a.solutionsDocKey && a.bookPageFile
+        ? dim(`  solutions: ${a.solutionsDocKey} / ${a.bookPageFile} (page missing on server — run tlda classroom attach --course ${courseId} --assignment ${a.id} --file <solutions.html>)`)
+        : dim(`  solutions: none yet (run tlda classroom attach --course ${courseId} --assignment ${a.id} --file <solutions.html>)`))
   }
 }
 
 async function cmdClassroomAttach() {
+  const usage = 'Usage: tlda classroom attach --course <id> --assignment <id> (--file <solutions.html|solutions.zip> | --solutions <project>) [--page <file.html>] [--instructor-token-file <path>]'
   if (hasFlag('help')) {
-    console.log('Usage: tlda classroom attach --course <id> --assignment <id> --solutions <project> [--page <file.html>]')
+    console.log(usage)
     return
   }
   const courseId = getFlag('course')
   const assignmentId = getFlag('assignment')
+  const fileFlag = getFlag('file')
   const solutions = getFlag('solutions')
-  if (!courseId || !assignmentId || !solutions) {
-    console.error('Usage: tlda classroom attach --course <id> --assignment <id> --solutions <project> [--page <file.html>]')
+  const pageFlag = getFlag('page')
+  const tokenFile = getFlag('instructor-token-file')
+  if (!courseId || !assignmentId || (!fileFlag && !solutions)) {
+    console.error(usage)
     process.exit(1)
   }
+  const extraHeaders = tokenFile ? { 'x-tlda-student-token': readFileSync(resolve(tokenFile), 'utf8').trim() } : {}
+  const endpoint = `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(assignmentId)}/solutions`
+  const token = getToken()
+  const baseHeaders = {
+    ...cliTeachingHeaders(),
+    ...extraHeaders,
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  }
+  if (fileFlag) {
+    const abs = resolve(fileFlag)
+    if (!existsSync(abs) || !statSync(abs).isFile()) {
+      console.error(`Solution file not found: ${abs}`)
+      process.exit(1)
+    }
+    let archive
+    let page = pageFlag || null
+    if (/\.zip$/i.test(abs)) {
+      archive = readFileSync(abs)
+    } else if (/\.html?$/i.test(abs)) {
+      const { zipSync } = await import('fflate')
+      const root = dirname(abs)
+      const entry = basename(abs)
+      const { paths } = collectHtmlArtifactPaths(root, { mainFiles: [entry], renderDependenciesOnly: true })
+      const entries = {}
+      for (const rel of paths) entries[rel] = new Uint8Array(readFileSync(join(root, ...rel.split('/'))))
+      archive = Buffer.from(zipSync(entries))
+      page ||= entry
+    } else {
+      console.error(`Unsupported solution file "${abs}": provide a rendered .html file or a .zip archive.`)
+      process.exit(1)
+    }
+    const qs = new URLSearchParams()
+    if (solutions) qs.set('solutionsDocKey', solutions)
+    if (page) qs.set('page', page)
+    const url = `${getServer()}${endpoint}${qs.size ? `?${qs}` : ''}`
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { ...baseHeaders, 'Content-Type': 'application/zip' },
+      body: archive,
+      signal: AbortSignal.timeout(60_000),
+    })
+    const payload = await response.json().catch(() => ({}))
+    if (!response.ok) {
+      const detail = payload.pages?.length ? ` (pages: ${payload.pages.join(', ')})` : ''
+      throw new Error(`${payload.error || `HTTP ${response.status}`}${detail}`)
+    }
+    console.log(`${bold(payload.id)} solutions placed at ${payload.solutionsDocKey} / ${payload.bookPageFile}`)
+    return
+  }
   const body = { solutionsDocKey: solutions }
-  if (getFlag('page')) body.bookPageFile = getFlag('page')
-  const a = await api('POST', `/api/classroom/courses/${encodeURIComponent(courseId)}/assignments/${encodeURIComponent(assignmentId)}/solutions`, body)
+  if (pageFlag) body.bookPageFile = pageFlag
+  const url = `${getServer()}${endpoint}`
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: { ...baseHeaders, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(30_000),
+  })
+  const a = await response.json().catch(() => ({}))
+  if (!response.ok) {
+    const detail = a.pages?.length ? ` (pages: ${a.pages.join(', ')})` : ''
+    throw new Error(`${a.error || `HTTP ${response.status}`}${detail}`)
+  }
   console.log(`${bold(a.id)} now marks against ${a.solutionsDocKey} / ${a.bookPageFile}`)
 }
 

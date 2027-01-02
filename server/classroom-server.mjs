@@ -19,6 +19,9 @@ const backend = createClassroomBackend({
   passkeyDomain: process.env.TLDA_CLASSROOM_PASSKEY_DOMAIN,
   licenseKey: canvasLicense(fileURLToPath(new URL('./tldraw-license.txt', import.meta.url))),
   buildInfoPath: fileURLToPath(new URL('./build-info.json', import.meta.url)),
+  fleetUrl: process.env.TLDA_CLASSROOM_FLEET_URL || process.env.TLDA_FLEET_URL || process.env.TLDA_LIVE_STORE_URL || null,
+  fleetToken: process.env.TLDA_CLASSROOM_FLEET_TOKEN || process.env.TLDA_TOKEN_RW || process.env.TLDA_TOKEN_AGENT || null,
+  missingSolutionRecipient: process.env.TLDA_CLASSROOM_MISSING_SOLUTION_TO || undefined,
 })
 backend.server.listen(port, process.env.HOST || '127.0.0.1', () => {
   console.log(`[classroom] Listening on ${backend.server.address().address}:${port}`)
