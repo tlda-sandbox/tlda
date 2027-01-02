@@ -210,6 +210,15 @@ for (const [name, scan] of [['sync', scanMarkdownDependencyClosure], ['async', s
       assert.deepEqual((await scan('offers.md', root)).leanInputs, brought.filter(file => file !== 'lib/lake-manifest.json'))
       put('alone.md', '[the manifest](lib/lake-manifest.json)')
       assert.deepEqual((({ files, leanInputs }) => ({ files, leanInputs }))(await scan('alone.md', root)), { files: ['alone.md', 'lib/lake-manifest.json'], leanInputs: [] })
+      // One that is a link inside the project brings the file it leads to, which is no more the page's than it is.
+      put('common/manifest.json'); rmSync(join(root, 'lib/lake-manifest.json')); symlinkSync('../common/manifest.json', join(root, 'lib/lake-manifest.json'))
+      const led = await scan('index.md', root)
+      assert.ok(led.files.includes('common/manifest.json')); assert.deepEqual(led.leanInputs, ['common/manifest.json', ...brought])
+      for (const offered of ['lib/lake-manifest.json', 'common/manifest.json']) {
+        put('offers.md', `[the manifest](${offered}) [a](lib/Some/A.lean)`)
+        assert.ok(!(await scan('offers.md', root)).leanInputs.includes(offered))
+      }
+      rmSync(join(root, 'lib/lake-manifest.json')); put('lib/lake-manifest.json')
     }
     // The package is the nearest one, and a file that leads out of the project is not taken.
     rmSync(join(root, 'lib/lean-toolchain')); writeFileSync(join(dir, 'outside'), ''); symlinkSync('../../outside', join(root, 'lib/lean-toolchain')); put('lakefile.toml')

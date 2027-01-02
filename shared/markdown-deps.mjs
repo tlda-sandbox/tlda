@@ -343,6 +343,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
     if (targetRel === rel || excluded(targetRel)) return
     if (isMarkdownPath(targetRel)) markdown.add(targetRel)
     else assets.add(targetRel)
+    return targetRel
   }
 
   const fromProjectRoot = executesFromProjectRoot(root, quartoRootProfile(root, main))
@@ -365,7 +366,11 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
         present = (diskCapture ? rememberDiskMember(rel) : fs.existsSync(abs) && fs.statSync(abs).isFile()) === true
           && !!containedTarget(realRoot, fs.realpathSync.native(abs), excluded)
       }
-      if (present) { assets.add(rel); admitLinkTarget(rel) }
+      if (present) {
+        assets.add(rel)
+        const target = admitLinkTarget(rel)
+        if (target) leanMembers.set(target, true)
+      }
       leanMembers.set(rel, present)
     }
     return leanMembers.get(rel)
@@ -398,7 +403,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       if (!containedTarget(realRoot, realpath(abs), excluded)) continue
       assets.add(rel)
     } else markdown.add(rel)
-    admitLinkTarget(rel)
+    linked.add(admitLinkTarget(rel))
     const content = fs.readFileSync(abs, 'utf8')
     // The carried base, not this file's own directory — see the note above the queue.
     const scanBase = path.resolve(root, currentBase)
@@ -435,8 +440,7 @@ export function scanMarkdownDependencyClosure(mainFile, sourceDir, { includeNavi
       } else if (asset) {
         if (!diskCapture && /\.lean$/i.test(targetRel) && !containedTarget(realRoot, fs.realpathSync.native(targetAbs), excluded)) continue
         assets.add(targetRel)
-        admitLinkTarget(targetRel)
-        linked.add(targetRel)
+        linked.add(targetRel).add(admitLinkTarget(targetRel))
         if (/\.lean$/i.test(targetRel)) admitLeanCompanions(targetRel)
         // A sourced script runs where the sourcing chunk runs.
         if (dep.readFunction === 'source' && isRSource(targetRel)) queue.push({ rel: targetRel, base: currentBase })
