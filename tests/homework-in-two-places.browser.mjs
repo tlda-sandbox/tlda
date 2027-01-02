@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { createServer, request } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, afterEach, before, test } from 'node:test'
@@ -361,10 +361,18 @@ test('somebody who had begun a homework is told which exercise was corrected, an
     writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(qmd.replace('title: Homework', 'title: Homework 0')) }))
     await open(page)
     assert.equal(await said(page).count(), 0)
-    const day = new Date().toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
-    const correct = (...changes) => { const now = text => changes.reduce((text, [from, to]) => text.replace(from, to), text); writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(now(qmd)) })); writeFileSync(posted, now(html)) }
+    // The day its files came, and not the day somebody first opens it.
+    const arrived = new Date(Math.floor(Date.now() / 1000) * 1000 - 3 * 86_400_000), day = arrived.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })
+    const correct = (...changes) => { const now = text => changes.reduce((text, [from, to]) => text.replace(from, to), text); writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(now(qmd)) })); utimesSync(zip, arrived, arrived); writeFileSync(posted, now(html)) }
+    const notice = (plain ? on(page) : page).locator('.nb-notice')
+    assert.equal(await notice.count(), 0)
     correct(['Compute.', 'Compute the mean.'])
-    await open(page)
+    // A page that was open all along is told, and nothing on it moves. Two ask for the day at once.
+    await notice.filter({ hasText: 'This homework was corrected. Reload the page to see it.' }).waitFor({ timeout: 12_000 })
+    const asked = await Promise.all(Array.from({ length: 6 }, async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/source`, { headers: { 'x-tlda-student-token': before.token } })).json()).corrected?.at))
+    assert.deepEqual(new Set(asked), new Set([arrived.toISOString()]))
+    await Promise.all([page.waitForEvent('load'), notice.getByRole('button', { name: 'Reload' }).click()])
+    await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 }); await sleep(500)
     assert.deepEqual(await said(page).allInnerTexts(), [`Exercise 36.2 was corrected on ${day}, after you started. See it`, `Corrected on ${day}, after you started.`])
     assert.match(await on(page).locator('#exr-two').innerText(), /Compute the mean\./, 'the corrected question is not on the page')
     assert.ok((await before.saved()).includes('begun before') && !(await before.saved()).includes('Compute the mean.'), 'their own file was changed')
@@ -383,6 +391,7 @@ test('somebody who had begun a homework is told which exercise was corrected, an
     assert.equal(await corrected.locator('.nb-bar, .cm-content').count(), 0, 'the posted page can be typed on')
     // Code that loads the data, and the data: what they run is what they began with, so they are told.
     writeFileSync(zip, zipSync({ ...handout, 'hw/hw.qmd': strToU8(qmd.replace('beds <- read.csv("data/beds.csv")', 'beds <- 10 * read.csv("data/beds.csv")')), 'hw/data/beds.csv': strToU8('size\n40\n60\n') }))
+    utimesSync(zip, arrived, arrived)
     await open(page)
     assert.deepEqual(await said(page).allInnerTexts(), [`The code at the start and the data in beds.csv were corrected on ${day}, after you started. Yours still runs the old code and data. See it as posted`])
     await runCode(page)

@@ -63,8 +63,8 @@ export function createTldaClassroomAdapter({
       ...(assignmentId ? [`/classroom/assignments/${encodeURIComponent(assignmentId)}/draft`] : []),
     ],
 
-    openDraft(updateStatus, { prepare, onRemote }) {
-      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, reader, signedOut: { cover, leave }, fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
+    openDraft(updateStatus, { prepare, onRemote, onPosted }) {
+      return openClassroomNotebookDraft(apiUrl('source'), updateStatus, { prepare, onRemote, onPosted, reader, signedOut: { cover, leave }, fetchOptions: { headers: reader ? { 'x-tlda-draft-reader': reader } : {} } })
     },
 
     /** Where a file of this homework is, for code that reads it. */

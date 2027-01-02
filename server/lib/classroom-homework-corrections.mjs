@@ -42,13 +42,23 @@ export function correctedParts({ began, posted, own = {} }) {
   return { exercises: exercises.map(id => ({ id, box: changed.includes(`ans-${id}`) })), sections: named('#'), code: named('`'), data: named('/') }
 }
 
-/** When this version of a homework was first seen here, kept in `file`. */
-export async function firstSeen(file, version) {
-  const known = await readFile(file, 'utf8').then(JSON.parse).catch(() => null)
-  if (known?.version === version) return known.at
-  const at = new Date().toISOString()
-  await mkdir(dirname(file), { recursive: true, mode: 0o700 })
-  await writeFile(`${file}.new`, JSON.stringify({ version, at }), { mode: 0o600 })
-  await rename(`${file}.new`, file)
-  return at
+const asking = new Map()
+/**
+ * The day to give for this version of a homework, kept in `file` from the first
+ * time it is asked for: `arrived`, when its files came here. Students who open
+ * it at the same moment share one answer.
+ */
+export function firstSeen(file, version, arrived) {
+  const answer = (asking.get(file) || Promise.resolve()).then(async () => {
+    const known = await readFile(file, 'utf8').then(JSON.parse).catch(() => null)
+    if (known?.version === version) return known.at
+    const at = new Date(arrived).toISOString()
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    await writeFile(`${file}.new`, JSON.stringify({ version, at }), { mode: 0o600 })
+    await rename(`${file}.new`, file)
+    return at
+  })
+  const done = answer.catch(() => {}).then(() => { if (asking.get(file) === done) asking.delete(file) })
+  asking.set(file, done)
+  return answer
 }

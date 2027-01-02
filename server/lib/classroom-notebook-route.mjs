@@ -490,20 +490,32 @@ export function createClassroomDraftManager({
     finally { inflightInit.delete(key) }
   }
 
-  // Read again only when another version is posted.
-  const postedParts = new Map()
+  const postedHomeworks = new Map()
+  /** The homework as it is posted now: its parts, a name for this version, and when its files came. Read again only when they change. */
+  async function posted(assignment) {
+    const page = normalizeBookPage((await withPage(assignment))?.bookPageFile)
+    for (const root of page && publicationDir() ? ['static/book', 'static', '.'] : []) {
+      const file = join(publicationDir(), root, 'homework/handouts', `${basename(page, '.html')}-handout.zip`)
+      const found = await stat(file).catch(() => null)
+      if (!found) continue
+      const known = postedHomeworks.get(file)
+      if (known?.mtimeMs === found.mtimeMs && known.size === found.size) return known
+      const { parts } = extractSeedFromArchive(await readFile(file), assignment.id)
+      const now = { mtimeMs: found.mtimeMs, size: found.size, parts, version: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16) }
+      postedHomeworks.set(file, now)
+      return now
+    }
+    return null
+  }
+
   /** What was corrected in this homework since the student began it, or null. */
   async function corrections(assignment, studentId, source) {
     const { began } = JSON.parse(await readFile(draftPaths(assignment.id, studentId).metaPath, 'utf8'))
-    const archive = began && await resolveArchive(assignment)
-    if (!archive) return null
-    const bytes = crypto.createHash('sha256').update(archive).digest('hex')
-    if (postedParts.get(assignment.id)?.bytes !== bytes) postedParts.set(assignment.id, { bytes, parts: extractSeedFromArchive(archive, assignment.id).parts })
-    const posted = postedParts.get(assignment.id).parts
-    const version = crypto.createHash('sha256').update(JSON.stringify(posted)).digest('hex').slice(0, 16)
-    const at = await firstSeen(join(draftsRoot, 'classroom-posted', `${draftKey(assignment.id, '')}.json`), version)
-    const corrected = correctedParts({ began, posted, own: homeworkParts(source) })
-    return Object.values(corrected).some(parts => parts.length) ? { at, version, ...corrected } : null
+    const now = began && await posted(assignment)
+    if (!now) return null
+    const at = await firstSeen(join(draftsRoot, 'classroom-posted', `${draftKey(assignment.id, '')}.json`), now.version, now.mtimeMs)
+    const corrected = correctedParts({ began, posted: now.parts, own: homeworkParts(source) })
+    return Object.values(corrected).some(parts => parts.length) ? { at, version: now.version, ...corrected } : null
   }
 
   async function resolveGitDraftForToken(token, assignmentId) {
@@ -518,6 +530,7 @@ export function createClassroomDraftManager({
   return {
     draftPaths,
     corrections,
+    posted,
     withPage,
     resolvePage,
     resolveArchive,
@@ -578,6 +591,9 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
       const studentId = req.classroomPrincipal.studentId
       const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(assignment, studentId)
       res.set('Cache-Control', 'private, no-store')
+      // So that a page left open learns that its homework was corrected.
+      const version = await draftManager.posted(assignment).then(now => now?.version, () => null)
+      if (version) res.set('x-tlda-homework', version)
       // An open page asks every few seconds whether anything changed.
       if (req.query?.since && req.query.since === await classroomDraftRevision(repoPath)) return res.sendStatus(204)
       const { revision, source } = await readPreparedSource(repoPath, qmdFile)

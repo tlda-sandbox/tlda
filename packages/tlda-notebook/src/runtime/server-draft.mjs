@@ -54,7 +54,7 @@ function holdKey(key) {
   })
 }
 
-export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {}, reader = '', signedOut = null } = {}) {
+export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepare = document => document, onRemote = () => {}, fetchOptions = {}, reader = '', signedOut = null, onPosted = () => {} } = {}) {
   // What this browser keeps is one student's: another who signs in here finds
   // none of it, and it is still there when the first comes back.
   const place = `${endpoint.pathname}:${reader}`
@@ -105,6 +105,7 @@ export async function openClassroomNotebookDraft(endpoint, updateStatus, { prepa
       throw new Error(details?.error || `Draft request returned HTTP ${response.status}.`)
     }
     back(asked)
+    onPosted(response.headers.get('x-tlda-homework'))
     return response.status === 204 ? null : response.json()
   }
 

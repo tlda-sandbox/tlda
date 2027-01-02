@@ -92,11 +92,19 @@ export async function mountNotebook({
 
   // Work from another device that comes in before the page is ready is read with the rest below.
   let receive = null
+  // A page that is open shows the homework as it was when it opened.
+  let opened = null
+  const onPosted = version => {
+    if (opened && version && version !== opened) {
+      notices.error('This homework was corrected. Reload the page to see it.', { label: 'Reload', retry: () => void Promise.resolve(draft.settle?.()).catch(() => {}).then(() => window.top.location.reload()) })
+    }
+    opened = version || opened
+  }
   const draft = await adapter.openDraft((message, failed) => {
     status.value = endStatus.textContent = message
     retry.hidden = !failed
     for (const shown of [status, endStatus]) shown.classList.toggle('nb-failed', Boolean(failed))
-  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text) })
+  }, { prepare: lockedByDefault ? stripClassroomAnswerPlaceholders : text => text, onRemote: text => receive?.(text), onPosted })
   retry.addEventListener('click', () => void draft.save())
 
   const published = draft.publishedDocument ?? draft.document
