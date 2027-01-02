@@ -441,12 +441,17 @@ test('code in a note stands where it stood, runs, says so right away, and its re
   const proxy = process.env.HTTPS_PROXY && { server: process.env.HTTPS_PROXY }
   const context = await browser.newContext({ acceptDownloads: true, ignoreHTTPSErrors: true, ...(proxy ? { proxy: { ...proxy, bypass: '127.0.0.1' } } : {}) }), page = await context.newPage()
   if (!await context.request.get('https://webr.r-wasm.org/v0.5.8/webr.mjs').then(answer => answer.ok(), () => false)) { t.diagnostic('R’s server can’t be reached from here, so running it was not tried'); return }
+  const said = []
+  for (const event of ['console', 'pageerror', 'requestfailed']) page.on(event, what => said.push(`${event}: ${String(what.message || what.text?.() || `${what.url?.()} ${what.failure?.()?.errorText}`).slice(0, 300)}`))
   await page.goto(pathToFileURL(at).href)
   await page.locator('html[data-note=ready]').waitFor()
   await page.getByRole('button', { name: 'Run all chunks' }).click()
   await page.locator('.nb-working', { hasText: 'Starting R…' }).waitFor()
   await page.locator('.nb-output', { hasText: '[1] 3.333333' }).waitFor({ timeout: 60_000 })
-  await page.locator('.nb-output img').waitFor()
+  await page.locator('.nb-output img').waitFor().catch(async error => {
+    const there = await page.locator('.nb-working, .nb-output, .nb-notice').evaluateAll(nodes => nodes.map(node => node.outerHTML.slice(0, 600)))
+    throw new Error(`The plot isn’t there. On the page: ${JSON.stringify(there)}. In the console: ${JSON.stringify(said)}`, { cause: error })
+  })
   await keepPicture(page, 'code-ran')
   const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', { name: 'Save', exact: true }).click()])
   await download.saveAs(join(dir, 'ran.md.html'))
