@@ -165,6 +165,10 @@ export default async function check({ page, context, browser, project, screen, c
     await press(other.locator('.conv-popover-item-title'))
     await chat.getByText('The bees are quiet.', { exact: false }).first().waitFor()
     await shot('switched')
+    await press(trigger)
+    await press(list.getByRole('menuitemradio', { name: HELPER.name, exact: true }))
+    await chat.getByText('The beds are planted.', { exact: false }).first().waitFor()
+    assert.equal(await draft.inputValue(), 'Save these measurements')
     await page.evaluate(() => localStorage.setItem('fleet-inbox-sort', 'type'))
     await page.goto('about:blank')
     for (let i = 1; i <= 12; i++) await people.delegate('Check row ' + i, 'Count the pear trees.', READER.id)
@@ -217,6 +221,7 @@ export default async function check({ page, context, browser, project, screen, c
     // while the Inbox is closed. The unsent text still belongs to gardener.
     await page.goto('about:blank')
     await drawChats(copy.origin, READER.id, 'roomy')
+    await people.readerSays('How are the trees?')
     for (let i = 0; i < 15; i++) await people.helperSays(people.passage(2).text)
     const reader = await Reader.open({ browser, project, screen, origin, seat: 'reopen', mode: 'quiet', place: 'the front page' })
     try {

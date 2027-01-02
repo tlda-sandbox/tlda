@@ -128,6 +128,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
       if (place === switchChat) {
         // Give even a busy WebKit time to switch before the send backstop.
         await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
+        // Each look starts on a fresh device. The previous case finished
+        // by sending to beekeeper, so write to gardener before reopening.
+        await people.readerSays('Which bed should I water?')
         await people.otherWorks({ said: 'How are the bees?', wrote: 'Counting the hives', ran: 'ls hives' })
         await people.helperSays('Ready for a slow reply')
       }
