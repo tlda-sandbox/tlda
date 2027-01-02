@@ -1,6 +1,19 @@
 import type { ParticipantResolver } from './participant-resolver'
 import { recipientIds } from './fleet-chat-visibility.mjs'
 
+// The rail can be shorter than an unanswered wait. A live copy, including
+// one with an answer, wins over the same prompt from the opening read.
+export function withEarlierQuestions(events: readonly any[],
+  history?: readonly { id: number; from: string; timestamp: string }[],
+  participants?: ReadonlySet<string>) {
+  if (!history?.length) return events
+  const held = new Set(events.map(event => Number(event._dbId ?? event.id)))
+  const earlier = history.filter(q => !held.has(q.id) && (!participants || participants.has(q.from)))
+  if (!earlier.length) return events
+  return [...earlier, ...events].sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp)
+    || Number(a._dbId ?? a.id) - Number(b._dbId ?? b.id))
+}
+
 // Whether a message to me is unread BY ME. `read` is my own state on history
 // rows, but on the update the server pushes after a read receipt it means
 // "every recipient has read it", so a group message would stay unread for me

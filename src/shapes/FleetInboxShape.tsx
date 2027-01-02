@@ -38,8 +38,9 @@ import { RoomySendArrow, tldaRenderMarkdown, useChatMessageLinks, useChatMessage
 import { autoDereferenceChatHtml } from '../fleet/reference-preview.mjs'
 import { chatRecordReference, type ChatLinkActions } from '../tlda-ui/chatLinks'
 import { indexChatLinks } from '../fleet/index-chat-links'
-import { FrontInboxContext, type InboxPicker, type PickerProject } from './FrontInboxContext'
+import { FrontInboxContext, type InboxPicker, type PickerProject, type RoomyInboxPicker } from './FrontInboxContext'
 import { toFleetAgentDirectoryRow } from './FleetAgentDirectoryModel'
+import { useHeldOrder, useHeldRows } from './held-order'
 import { taskMessages } from '../../shared/task-brief.mjs'
 import { StandaloneChatPanel, resolveMessageDeepLink, type MessageDeepLinkState } from '../fleet/StandaloneChatPanel'
 import { STORE_HTTP } from '../activeConfig'
@@ -47,7 +48,7 @@ import { STORE_HTTP } from '../activeConfig'
 import { buildFleetDmFilter } from '../../shared/filter-semantics.mjs'
 import type { VoiceTargetHandle } from './ChatComposer'
 import { useState, useCallback, useRef, useMemo, useEffect, useContext, useSyncExternalStore, memo } from 'react'
-import { useFleetChatAgents, useFleetTaskPage, useFleetEvents, useFleetIdentity, fleetEphemeral, receiveFilterEvents, ensureFleetAgentsHeld } from '../fleet-data-adapter'
+import { useFleetChatAgents, useFleetTaskPage, useFleetEvents, useFleetIdentity, useRoomyHistory, fleetEphemeral, receiveFilterEvents, ensureFleetAgentsHeld } from '../fleet-data-adapter'
 import { chatHistoryStatus, subscribeChat, subscribeChatHistoryContinuation } from '../fleet/chat-subscription.mjs'
 import { ProjectContext } from '../PanelContext'
 import { fetchProofInfo } from '../docInfoCache'
@@ -341,6 +342,8 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   const identity = useFleetIdentity()
   const myId = identity.id || getHumanId()
   const myName = identity.name || ''
+  const roomy = !!index && getChatLook() === 'roomy'
+  const { history, error: historyError } = useRoomyHistory(roomy ? myId || null : null)
 
   // Names, labels and roles: the fields chat rendering reads, published only
   // when one of them changes (chatAgentSignature), as the chat shape does.
@@ -454,12 +457,37 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   }, [events, myId, describeCorrespondent, resolveParticipant])
 
   const visibleThreads = threads
+  const [now, setNow] = useState(Date.now)
+  const { chats, dots, recent } = useMemo(() => {
+    const newest = new Map<string, InboxChat>()
+    // The live page takes precedence even when its newest row was read or
+    // answered and does not appear among the server's unread results.
+    if (history) {
+      for (const row of history.rows) newest.set(row.agentId, {
+        agentId: row.agentId, preview: previewText(row.text || ''), timestamp: row.timestamp,
+      })
+      for (const t of threads) {
+        if (!newByPartner.has(t.partnerId) || t.lastTs < history.since) newest.delete(t.partnerId)
+        else newest.set(t.partnerId, { agentId: t.partnerId, preview: t.preview, timestamp: t.lastTs })
+      }
+    }
+    const chats = [...newest.values()].filter(row => Date.parse(row.timestamp) + 72 * 3600000 > now)
+      .sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp))
+    return { chats, dots: new Set(newest.keys()), recent: new Set(chats.map(c => c.agentId)) }
+  }, [history, threads, newByPartner, now])
+  useEffect(() => {
+    const oldest = chats.at(-1)
+    if (!oldest) return
+    const delay = Date.parse(oldest.timestamp) + 72 * 3600000 - Date.now()
+    const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, delay))
+    return () => window.clearTimeout(timer)
+  }, [chats])
   // A partner the tab does not hold would show as a bare ID; fetch it.
   useEffect(() => {
-    const partners = threads.map(t => t.partnerId)
+    const partners = [...threads.map(t => t.partnerId), ...recent, ...(history?.waiting ?? []).map(q => q.from)]
     if (openPartner) partners.push(openPartner)
     ensureFleetAgentsHeld(partners)
-  }, [threads, openPartner])
+  }, [threads, openPartner, recent, history])
   const totalUnread = useMemo(() => visibleThreads.reduce((n, t) => n + t.unread, 0), [visibleThreads])
   // Unread is counted over the messages loaded so far: the first page plus live
   // arrivals. While the server says older history exists, older unread
@@ -663,8 +691,11 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
     setOpenPartner(null)
     setOpenItemKey(null)
   }
-  const ready = historyReady && tasksReady
-  const list = (picker?: InboxPicker) => picker && !ready ? null : (
+  const ready = historyReady && tasksReady && (!roomy || !!history)
+  const list = (picker?: InboxPicker) => picker?.tab ? (
+    <TabbedInboxList picker={picker} agents={agents} chats={chats} fleetTasks={ownedFleetTasks}
+      ready={ready} error={historyError} onOpenItem={setOpenItemKey} onAssignTask={assignTask} />
+  ) : picker && !ready ? null : (
     <InboxList
       sortMode={sortMode}
       timeItems={timeItems}
@@ -678,10 +709,8 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
       onOpenItem={setOpenItemKey}
       onStartDrag={startDrag}
       picker={picker}
-      agents={agents}
     />
   )
-  const roomy = !!index && getChatLook() === 'roomy'
   const panel = (
       <div
         ref={containerRef}
@@ -810,7 +839,9 @@ export function FleetInboxInner({ shape, index }: { shape: any; index?: IndexInb
   return <>
     <FrontInboxContext.Provider value={{
       ready,
-      newByPartner,
+      newByPartner: roomy ? recent : newByPartner,
+      dots,
+      waitingHistory: history?.waiting ?? [],
       projects: index.projects, taskOpen: !!activeItem, list,
       partners: new Set(visibleThreads.map(thread => thread.partnerId)),
     }}>
@@ -866,7 +897,7 @@ function taskTitle(task: OwnedFleetTask) {
   return previewText(task.description.split('\n')[0])
 }
 
-function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssign: (task: OwnedFleetTask, agent: string) => void; onOpen?: () => void }) {
+function FleetTaskRow({ task, onAssign, onOpen, dragTask }: { task: OwnedFleetTask; onAssign: (task: OwnedFleetTask, agent: string) => void; onOpen?: () => void; dragTask?: RoomyInboxPicker['dragTask'] }) {
   const targetRef = useRef<HTMLDivElement>(null)
   const [dropAgent, setDropAgent] = useState<string | null>(null)
   const dismissingRef = useRef(false)
@@ -889,11 +920,13 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
   }, [task.choice, task.id])
   return (
     <div ref={targetRef} className="fleet-inbox-task" style={{ touchAction: 'pan-y' }}
+      onPointerDown={dragTask ? e => dragTask(e, name => onAssign(task, name)) : undefined}
       onPointerUp={onOpen ? (e) => {
         if (e.button !== 0 || dropAgent) return
         stopEventPropagation(e)
         onOpen()
       } : undefined}>
+      {dragTask ? <span className="fleet-inbox-task-text">{dropAgent ? `Assign to ${dropAgent}` : taskTitle(task)}</span> : <>
       <div className="fleet-inbox-task-row">
         <span className="fleet-inbox-task-icon">●</span>
         <span className="fleet-inbox-task-text">{taskTitle(task)}</span>
@@ -911,6 +944,7 @@ function FleetTaskRow({ task, onAssign, onOpen }: { task: OwnedFleetTask; onAssi
       <div className="fleet-inbox-task-sub">
         {dropAgent ? `Assign to ${dropAgent}` : `${task.status}${task.criteria.length ? ` · ${task.criteria.length} ${task.criteria.length === 1 ? 'criterion' : 'criteria'}` : ''} · drop an agent here to assign`}
       </div>
+      </>}
     </div>
   )
 }
@@ -994,7 +1028,6 @@ function MessageRow({
 
 interface InboxListProps {
   picker?: InboxPicker
-  agents: any[]
   sortMode: SortMode
   timeItems: InboxItem[]
   fleetTasks: OwnedFleetTask[]
@@ -1008,6 +1041,41 @@ interface InboxListProps {
   onStartDrag: StartDrag
 }
 
+const taskId = (task: OwnedFleetTask) => task.id
+type InboxChat = { agentId: string; timestamp: string; preview: string }
+const chatId = (chat: InboxChat) => chat.agentId
+
+function TabbedInboxList({ picker, agents, chats, fleetTasks, onAssignTask, onOpenItem, ready, error }:
+  Pick<InboxListProps, 'fleetTasks' | 'onAssignTask' | 'onOpenItem'> &
+    { picker: RoomyInboxPicker; agents: any[]; chats: InboxChat[]; ready: boolean; error: string }) {
+  const fresh = new Set(chats.map(chatId))
+  // The unread rail also knows about unanswered questions, including ones
+  // with no unread chat. Reading a message never answers a question.
+  const waiting = [...picker.unreadIds].filter(id => !fresh.has(id))
+    .map(agentId => ({ agentId, timestamp: '', preview: '' }))
+  const held = useHeldRows(ready ? [...chats, ...waiting] : [], true, '', chatId)
+  const tasks = useHeldOrder(fleetTasks, true, '', taskId, 'append')
+  const people = new Map(agents.map(agent => [agent.id, agent]))
+  const others = held.filter(t => t.agentId !== picker.current)
+  const { query, tab } = picker
+  if (!query && tab === 'Friends') return null
+  return <div className="fleet-inbox-list">
+    {!query && tab === 'Chats' ? <>
+      {error ? <div className="conv-popover-error" role="alert">{error}</div>
+        : ready && !others.length && <div className="conv-popover-empty">No new messages.</div>}
+      {others.map(t => {
+        const row = toFleetAgentDirectoryRow(people.get(t.agentId) ?? { id: t.agentId, friendly_name: t.agentId })
+        return picker.renderThread(row, t.preview)
+      })}
+    </> : <>
+      {!query && ready && !tasks.length && <div className="conv-popover-empty">No open tasks.</div>}
+      {tasks.filter(t => !query || taskTitle(t).toLowerCase().includes(query)).map(task =>
+        <FleetTaskRow key={task.id} task={task} dragTask={picker.dragTask} onAssign={onAssignTask}
+          onOpen={() => onOpenItem(`fleet-task:${task.id}`)} />)}
+    </>}
+  </div>
+}
+
 function InboxList(props: InboxListProps) {
   const { sortMode, onAssignTask, onCaptureNote, notes, onOpen, onOpenMarkdownTag, onOpenItem, onStartDrag, picker } = props
   const listRef = useRef<HTMLDivElement>(null)
@@ -1017,14 +1085,10 @@ function InboxList(props: InboxListProps) {
   // owner and status even if the task has changed while the menu was up.
   const [initial] = useState(() => {
     if (!picker) return null
-    const agents = new Map(props.agents.map(a => [a.id, a]))
     return {
       tasks: props.fleetTasks.map(t => t.id),
       threads: props.threads,
       items: props.timeItems,
-      rows: new Map(props.threads.map(t => [t.partnerId, toFleetAgentDirectoryRow(
-        agents.get(t.partnerId) ?? { id: t.partnerId, friendly_name: t.friendly },
-      )])),
     }
   })
   const query = picker?.query || ''
@@ -1032,8 +1096,8 @@ function InboxList(props: InboxListProps) {
     if (!initial) return props
     const matching = new Map(props.fleetTasks.filter(t => t.description.split('\n')[0].toLowerCase().includes(query))
       .map(t => [t.id, t]))
-    const threads = initial.threads.filter(t => t.partnerId !== picker?.current
-      && [t.friendly, t.partnerName].some(name => name.toLowerCase().includes(query)))
+    const threads = initial.threads.filter(t =>
+      [t.friendly, t.partnerName].some(name => name.toLowerCase().includes(query)))
     const partners = new Set(threads.map(t => t.partnerId))
     const fleetTasks = initial.tasks.flatMap<OwnedFleetTask>(id => matching.get(id) ?? [])
     const timeItems = initial.items.flatMap<InboxItem>(it => {
@@ -1043,14 +1107,10 @@ function InboxList(props: InboxListProps) {
       return task ? [{ ...it, task }] : []
     })
     return { threads, fleetTasks, timeItems }
-  }, [initial, picker?.current, query, props.fleetTasks, props.threads, props.timeItems])
+  }, [initial, query, props.fleetTasks, props.threads, props.timeItems])
   const empty = fleetTasks.length === 0 && threads.length === 0 && notes.length === 0
 
   const renderThread = (t: Thread) => {
-    if (picker?.renderThread) {
-      const row = initial!.rows.get(t.partnerId)!
-      return <div key={t.partnerId}>{picker.renderThread(row, t.preview, () => onOpen(t))}</div>
-    }
     return <MessageRow key={t.partnerId} t={picker ? { ...t, markdownTag: undefined } : t}
       onOpen={onOpen} onOpenMarkdownTag={onOpenMarkdownTag} onStartDrag={onStartDrag} />
   }

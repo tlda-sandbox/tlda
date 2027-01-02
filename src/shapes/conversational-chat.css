@@ -297,6 +297,31 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   opacity: 0.5;
 }
 
+.conv-inbox-tabs {
+  display: flex;
+}
+
+.conv-inbox-tabs button {
+  flex: 1;
+  border: 0;
+  background: transparent;
+  color: var(--conv-text-faint);
+  font: inherit;
+  font-size: 14.5px;
+  height: 44px;
+  padding: 0;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.conv-inbox-tabs button[aria-pressed="true"] {
+  color: var(--conv-text);
+}
+
+.conv-agent-list[data-inbox-section="Friends"] .conv-contact-name {
+  min-height: 44px;
+}
+
 .fleet-chat-shape .conv-contact-find input.fleet-unread-rail-find {
   flex: 1;
   min-width: 0;
@@ -340,6 +365,21 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
 
 .conv-agent-list .fleet-inbox-task-text {
   font-size: 14px;
+}
+
+.conv-agent-list[data-inbox-section] .fleet-inbox-task {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  min-height: 44px;
+}
+
+.conv-agent-list[data-inbox-section] .fleet-inbox-task-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: normal;
+  font-size: 14.5px;
 }
 
 .conv-agent-list .fleet-inbox-task-sub {

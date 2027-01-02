@@ -18,6 +18,7 @@ export default async function check({ page, screen, copy, origin, people, shot, 
   }
   const pick = async name => {
     await press(chat.locator('.conv-picker-trigger'))
+    if (name === HELPER.name) await press(chat.getByRole('button', { name: 'Friends', exact: true }))
     await press(chat.getByRole('menuitemradio', { name, exact: true }))
     await chat.locator('.conv-agent-popover').waitFor({ state: 'hidden' })
   }

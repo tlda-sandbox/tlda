@@ -1762,6 +1762,9 @@ export function connect() {
 
       if (eventType === 'event-update') {
         applyFleetEventUpdate(data, updateEventById)
+        if (data?.metadata_patch?.approvedAt || data?.metadata_patch?.rejectedAt) {
+          notify('prompt-response', Number(data.id ?? data.event_id))
+        }
         // Highlighter marks changed on a message: views drawn from them
         // outside the chat (the deck's mid zoom) re-read.
         if (data?.metadata_patch && Object.hasOwn(data.metadata_patch, 'chat_marks') && typeof window !== 'undefined') {

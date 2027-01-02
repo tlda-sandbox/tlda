@@ -16,12 +16,16 @@ export async function dragToCanvas(page, item, target, mode, beforeRelease) {
   // WebKit's driver can tap but cannot slide a finger. Exercise the hold and
   // drag handlers there, and the full browser gesture under Chromium.
   const session = mode === 'chromium-touch' ? await page.context().newCDPSession(page) : null
+  // An opened tab can remove the original row during a drag. Touch capture
+  // then ends and the next event lands on the element under the finger.
+  const origin = session ? null : await item.elementHandle()
   const send = (type, position) => {
     const [x, y] = position
     if (session) return session.send('Input.dispatchTouchEvent', {
       type: 'touch' + type, touchPoints: type === 'End' ? [] : [{ x, y, id: 1 }],
     })
-    return item.evaluate((node, { type, x, y }) => {
+    return origin.evaluate((node, { type, x, y }) => {
+      if (!node.isConnected) node = document.elementFromPoint(x, y)
       node.dispatchEvent(new PointerEvent({ Start: 'pointerdown', Move: 'pointermove', End: 'pointerup' }[type], {
         bubbles: true, cancelable: true, pointerId: 17, pointerType: 'touch', isPrimary: true,
         button: type === 'Move' ? -1 : 0, buttons: type === 'End' ? 0 : 1, clientX: x, clientY: y,
@@ -38,7 +42,7 @@ export async function dragToCanvas(page, item, target, mode, beforeRelease) {
     let end = target
     await beforeRelease?.(point => { end = point; return send('Move', point) })
     await send('End', end)
-  } finally { await session?.detach() }
+  } finally { await session?.detach(); await origin?.dispose() }
 }
 
 export const SCREENS = {

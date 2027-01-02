@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fleetParticipantResolver } from '../src/fleet/participant-resolver'
-import { inboxDmLabel, inboxThreadBuckets } from '../src/fleet/inbox-threads'
+import { inboxDmLabel, inboxThreadBuckets, withEarlierQuestions } from '../src/fleet/inbox-threads'
 import { convertChatEvent } from '../src/fleet/convert-chat-event.mjs'
 
 const agents = [
@@ -12,6 +12,16 @@ const agents = [
 const resolve = fleetParticipantResolver(agents, 'fleet:skip', 'skip')
 const chat = (id: number, from: string, recipients: string[], read?: boolean) =>
   ({ id, type: 'chat', from, recipients, timestamp: `2026-10-25T05:00:0${id}Z`, ...(read === undefined ? {} : { read }) })
+
+test('older questions stay in the right conversation and live answers supersede the opening read', () => {
+  const q = (id: number, from: string) => ({ id, from, type: 'terminal_attention', timestamp: new Date(id * 1000).toISOString() })
+  const earlier = [q(1, 'A'), q(2, 'B'), q(4, 'B')]
+  const answered = { ...q(2, 'B'), _dbId: 2, _promptResponse: 'approved' }
+  const live = [answered, q(3, 'A')]
+  assert.deepEqual(withEarlierQuestions(live, earlier), [earlier[0], ...live, earlier[2]])
+  assert.deepEqual(withEarlierQuestions([answered], earlier, new Set(['B'])), [answered, earlier[2]])
+  assert.deepEqual(withEarlierQuestions([], earlier, new Set(['C'])), [])
+})
 
 test('each thread counts its unread messages to me', () => {
   const events = [

@@ -22,6 +22,7 @@ export const FLEET_STORE_METHODS = Object.freeze([
   'getAgentActivityPage',
   'ownerActivityHiddenIds',
   'getLatestContactsTo',
+  'getRoomyInbox',
   'resolveHostedOwnerLabel',
   'hostedOwnerLabelActive',
   'enrollHostedChat',
