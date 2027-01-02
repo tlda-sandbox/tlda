@@ -297,3 +297,19 @@ test('fetching and acknowledging at the same time loses neither', async t => {
   f.clock += 28 * MINUTE; await f.service.emailUnread()
   assert.equal(f.emails.length, 1, 'still writing about b')
 })
+
+test('mail acknowledged while it is being fetched again is not taken back', async t => {
+  const f = await setup(t), { recipient_id: id, session_key: key } = f.chat
+  await f.mail(id, 'a')
+  const { messages: [a], fetched_receipt } = await f.call('inbox', { session_key: key })
+  const read = f.store.getInboxDeliveriesLimited.bind(f.store)
+  let go, selected; const held = new Promise(done => { go = done }), hasA = new Promise(done => { selected = done })
+  f.store.getInboxDeliveriesLimited = async (...args) => { const rows = await read(...args); selected(rows.length); await held; return rows }
+  const again = f.call('inbox', { session_key: key })
+  assert.equal(await hasA, 1)
+  await f.call('ack_inbox', { session_key: key, fetched_receipt, event_ids: [a.id] })
+  go(); await again
+  f.store.getInboxDeliveriesLimited = read
+  f.clock += 6 * MINUTE
+  assert.equal((await f.mail(id, 'b')).status, 'sent')
+})

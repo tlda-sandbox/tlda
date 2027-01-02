@@ -98,19 +98,21 @@ export function createHostedEmailNotice({ fleetStore, send, readableUnread, now 
     await fleetStore.recordEmailNotice(id, { ...notice, state: 'sent' })
     return { ok: true, status: 'sent' }
   }
+  async function writing(id, ids) {
+    const left = []
+    for (const eventId of ids) if (await fleetStore.isUnreadPending(eventId, id)) left.push(eventId)
+    await fleetStore.updateAgentMeta(id, { hosted_mail_taken: left.length ? { at: new Date(now()).toISOString(), ids: left } : null })
+  }
   return {
     atWork: id => { seen.set(id, now()) },
+    // What it took and has not acknowledged. Both look again at what is unread:
+    // the same mail can be fetched twice and acknowledged in between.
     async tookMail(id, ids) {
       const before = (await fleetStore.getAgent(id))?.metadata?.hosted_mail_taken?.ids || []
-      await fleetStore.updateAgentMeta(id, { hosted_mail_taken: { at: new Date(now()).toISOString(), ids: [...new Set([...before, ...ids])] } })
+      await writing(id, [...new Set([...before, ...ids])])
     },
-    // It is done once nothing it took is left unread. Until then an
-    // acknowledgment is a sign of work, and its time starts again.
-    async acknowledged(id) {
-      const { ids = [] } = (await fleetStore.getAgent(id))?.metadata?.hosted_mail_taken || {}, left = []
-      for (const eventId of ids) if (await fleetStore.isUnreadPending(eventId, id)) left.push(eventId)
-      await fleetStore.updateAgentMeta(id, { hosted_mail_taken: left.length ? { at: new Date(now()).toISOString(), ids: left } : null })
-    },
+    // An acknowledgment of a part is a sign of work, and its time starts again.
+    acknowledged: async id => writing(id, (await fleetStore.getAgent(id))?.metadata?.hosted_mail_taken?.ids || []),
     // Messages that arrive together share one email.
     notify(binding, route, options) {
       const id = binding.recipientId
