@@ -21,7 +21,7 @@ import {
 import { useToasts } from './shapeToasts'
 import { fleetChatProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { timeShort } from '../../shared/time-short.mjs'
-import { useState, useEffect, useLayoutEffect, useCallback, useRef, useMemo, useContext, memo, useSyncExternalStore, useId } from 'react'
+import { useState, useEffect, useEffectEvent, useLayoutEffect, useCallback, useRef, useMemo, useContext, memo, useSyncExternalStore, useId } from 'react'
 import { createPortal, flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { probe } from '../perf-probe'
@@ -54,7 +54,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, stopPendingVoiceInput, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
@@ -7425,7 +7425,7 @@ function FleetChatInner({
       ta.focus()
       setVoiceTarget(ta, composerVoiceTargetSnapshotRef.current?.() ?? undefined)
     }
-    toggleRecording()
+    toggleRecording(ta)
   }
 
   // --- Conversational dictation: the words stay hidden until you stop ---
@@ -7438,15 +7438,15 @@ function FleetChatInner({
   const convMicNeedsTap = convDictRetry || (convLiveVoice && voiceIndicator.stripAction === 'resume')
   const convMicFailure = convDictFailure || (!convDictating && voiceStatus?.text)
   const showWave = convDictating
-  const convMicListening = convDictating || convLiveVoice
-  const canFinish = convDictating && hasSpoken && !convMicNeedsTap
+  const stopAfterRetry = convDictating && getVoiceStatusSnapshot().stopAfterRetry
+  const convMicListening = (convDictating || convLiveVoice) && !convMicNeedsTap && !stopAfterRetry
   const convMicLabel = convMicNeedsTap ? 'Retry microphone'
-    : convDictating && getVoiceStatusSnapshot().stopAfterRetry ? 'Stop dictation'
-    : canFinish ? 'Stop recording'
+    : stopAfterRetry ? 'Stop dictation'
+    : convDictating && hasSpoken ? 'Stop recording'
     : convDictating ? 'Listening' : convLiveVoice ? 'Stop dictation' : 'Record'
   const convWaveRef = useRef<HTMLSpanElement | null>(null)
   const convDictatingRef = useRef(false)
-  const convDictStoppingRef = useRef<{ key: string, send?: () => void } | null>(null)
+  const convDictStoppingRef = useRef<{ key: string, send?: () => void, keepRecording: boolean } | null>(null)
   const [finishingVoice, setFinishingVoice] = useState<{ key: string, sending: boolean } | null>(null)
   const waitingForWords = finishingVoice?.key === composerDraftKey
   const sendingVoice = waitingForWords && finishingVoice.sending
@@ -7456,7 +7456,7 @@ function FleetChatInner({
       finish()
     }
     const onPending = () => setFinishingVoice({ key: composerDraftKey, sending })
-    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending })) finish()
+    if (!submitWhenVoiceFinal(done, { draftKey: composerDraftKey, onPending, stopInput: !sending })) finish()
   }, [composerDraftKey])
   const convDictBufferRef = useRef('')
   const dictation = useRef<{
@@ -7473,7 +7473,7 @@ function FleetChatInner({
     const session = dictation.current
     if (!convDictatingRef.current || !session) return
     convDictatingRef.current = false
-    const stopping = { key: session.key, send: then }
+    const stopping = { key: session.key, send: then, keepRecording: !!then }
     convDictStoppingRef.current = stopping
     // Send waits for the same final as Stop, but keeps this input open.
     if (!then) setConvDictating(false)
@@ -7485,7 +7485,7 @@ function FleetChatInner({
       if (dictation.current === session) {
         const ta = inputRef.current as HTMLTextAreaElement | null
         const words = convDictBufferRef.current
-        if (then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
+        if (stopping.keepRecording && then && ta?.dataset.composerDraftKey === session.key && ownsVoiceAccumulator(session.applyEdit) && isRecording()) {
           convDictatingRef.current = true
           session.send(words, then)
           return
@@ -7577,19 +7577,27 @@ function FleetChatInner({
   }, [composerDraftKey])
 
   useEffect(() => {
-    if (!showWave) return
-    const bars = Array.from(convWaveRef.current?.children ?? []) as HTMLElement[]
+    const wave = convWaveRef.current
+    if (!showWave || !wave) return
+    const bars = Array.from(wave.children) as HTMLElement[]
     const levels = bars.map(() => 0)
     let sum = 0, samples = 0
+    let quiet: number
     const unsubLevel = onMicLevelChange((heard: number) => {
       if (heard >= 0.035 && dictation.current) {
         dictation.current.heard = true
         sum += heard
+        if (!wave.hasAttribute('data-speaking')) wave.setAttribute('data-speaking', '')
+        // A pause hides the drawing alone. Keep the mic and the words.
+        window.clearTimeout(quiet)
+        quiet = window.setTimeout(() => {
+          wave.removeAttribute('data-speaking')
+          levels.fill(0)
+        }, 1500)
       }
       samples++
     })
-    // Average the real input in quarter-second windows. Only the bars paint,
-    // never the transcript or the text field. Silence leaves a dotted baseline.
+    // Average the real input in quarter-second windows. Only the bars paint.
     const paint = window.setInterval(() => {
       levels.shift()
       levels.push(samples ? sum / samples : 0)
@@ -7600,6 +7608,7 @@ function FleetChatInner({
     }, 250)
     return () => {
       unsubLevel()
+      window.clearTimeout(quiet)
       window.clearInterval(paint)
     }
   }, [showWave])
@@ -7626,7 +7635,7 @@ function FleetChatInner({
       else interrupted()
       return
     }
-    let quietSince: number | null = null
+    let missingSince: number | null = null
     const checkFailure = () => {
       if (!convDictatingRef.current || session !== dictation.current) return
       const voice = getVoiceStatusSnapshot()
@@ -7636,6 +7645,7 @@ function FleetChatInner({
         return
       }
       if (voice.paused || voice.stopAfterRetry || voice.retryMic) {
+        missingSince = null
         session.startedAt = Date.now()
         session.retried = true // The device recovery path already owns the retry.
         session.heard = false
@@ -7643,31 +7653,27 @@ function FleetChatInner({
         setConvDictFailure(voice.reason)
         return
       }
-      // iOS temporarily removes the stream while replacing a muted track.
-      // Keep the session and words. Only an actual stop or retarget ends it.
-      if (session.heard && !voice.capturing && voice.backend === 'deepgram') {
-        session.heard = false
-        session.startedAt = Date.now()
-        session.retried = false
-      }
-      // A slow permission prompt or worklet load is not silence. The warning
-      // starts at the tap, but never interrupt an input that's still opening.
+      // Quiet room samples are a working input. Only missing frames or
+      // digital zeros warrant reopening it, never a gap between words.
+      if (voice.micOpening) return
       const now = Date.now()
-      if (voice.micOpening) quietSince = null
-      else quietSince ??= now
       if (voice.soundPending && voice.capturing) session.heard = true
-      const elapsed = now - session.startedAt
-      if (session.heard) {
+      if (!voice.inputMissing) {
+        missingSince = null
+        session.retried = false
         setConvDictRetry(false)
-        // A working meter does not mean the recognizer is answering.
-        setConvDictFailure(elapsed >= 2000 ? voice.reason : null)
-      } else if (elapsed >= 2000) {
-        if (!session.retried && quietSince !== null && now - quietSince >= 2000) {
-          session.retried = true
-          retryQuietMicrophone(session.applyEdit)
-        }
-        setConvDictRetry(elapsed >= 5000)
-        setConvDictFailure(elapsed >= 5000 ? 'The microphone isn’t working. Tap to try again.' : 'Can’t hear you yet')
+        if (session.heard || now - session.startedAt >= 2000) setConvDictFailure(voice.reason)
+        return
+      }
+      missingSince ??= now
+      const elapsed = now - Math.max(missingSince, session.startedAt)
+      if (!session.retried && elapsed >= 2000) {
+        session.retried = true
+        retryQuietMicrophone(session.applyEdit)
+      }
+      if (elapsed >= 5000) {
+        setConvDictRetry(true)
+        setConvDictFailure('The microphone isn’t working. Tap to try again.')
       }
     }
     const unsubInput = subscribeVoiceInput(checkFailure)
@@ -7683,20 +7689,27 @@ function FleetChatInner({
     }
   }, [convDictating, composerDraftKey, finishConversationalDictation, shape.id])
 
-  // Enter sends what you have said along with what is written.
+  // Tapping the mic can leave focus on its button or the page. A hardware
+  // keyboard still belongs to this recording, including on a touch screen.
+  const sendDictation = useEffectEvent(() => submitComposer())
   useEffect(() => {
-    const ta = inputRef.current as HTMLTextAreaElement | null
-    if (!convDictating || !ta || _isTouchDevice) return
+    if (!convDictating) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Enter' || e.shiftKey || e.isComposing) return
+      if (e.key !== 'Enter' || e.shiftKey || e.isComposing || e.defaultPrevented) return
+      const field = inputRef.current
+      const session = dictation.current
+      if (!field || !session || !ownsVoiceAccumulator(session.applyEdit)) return
+      const target = e.target
+      if (target instanceof Element && target !== field &&
+          target.closest('input, textarea, select, button, a, [contenteditable="true"], [role="button"]') &&
+          !field.closest('.conv-composer-capsule')?.querySelector('.conv-mic-btn')?.contains(target)) return
       e.preventDefault()
       e.stopPropagation()
-      finishConversationalDictation(composerVoiceTargetSnapshotRef.current?.()?.captureSubmit())
+      if (!e.repeat) sendDictation()
     }
-    ta.addEventListener('keydown', onKey, true)
-    return () => ta.removeEventListener('keydown', onKey, true)
-  }, [convDictating, finishConversationalDictation])
-
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [convDictating])
   // If user switches to Compact while dictating, commit cleanly so
   // live word-by-word transcription resumes without losing buffered words.
   useEffect(() => {
@@ -8997,6 +9010,33 @@ function FleetChatInner({
     activateComposerRailAction(action, value)
   }
 
+  const pressRoomyMic = () => {
+    setConvAddMenuOpen(false)
+    if (convDictating) {
+      const stopping = convDictStoppingRef.current
+      if (stopping?.key === composerDraftKey && stopping.keepRecording) {
+        stopping.keepRecording = false
+        setConvDictating(false)
+        stopPendingVoiceInput(stopping.key)
+        return
+      }
+      const { retryMic, paused, stopAfterRetry, micOpening } = getVoiceStatusSnapshot()
+      const session = dictation.current
+      if (retryMic || paused || stopAfterRetry) toggleRecording()
+      else if (convDictRetry && session) {
+        session.startedAt = Date.now()
+        session.retried = false
+        setConvDictRetry(false)
+        setConvDictFailure(null)
+        retryQuietMicrophone(session.applyEdit)
+      } else if (session && !micOpening && Date.now() - session.startedAt >= 500) {
+        finishConversationalDictation()
+      }
+    }
+    else if (convLiveVoice) toggleComposerVoice()
+    else startConversationalDictation()
+  }
+
   return (
     <HTMLContainer
       style={{
@@ -9379,7 +9419,13 @@ function FleetChatInner({
               else if (!session && !convDictating) setConvDictFailure(null)
             }}>
               {voiceStatus && !convDictating && !convDictFailure ? <VoiceStrip voiceStatus={voiceStatus} /> : convMicFailure && (
-                <span className="conv-mic-failure" role="status">{convMicFailure}</span>
+                <span className="conv-mic-failure" role="status">
+                  {convDictRetry ? (
+                    <button type="button" onMouseDown={e => e.preventDefault()} onClick={pressRoomyMic}>
+                      {convMicFailure}
+                    </button>
+                  ) : convMicFailure}
+                </span>
               )}
               <div className={`conv-composer-row${convComposerMultiline ? ' is-multiline' : ''}`}>
                 <div ref={convAddMenuRef} className="conv-composer-left-slot">
@@ -9493,32 +9539,12 @@ function FleetChatInner({
                   <button
                     type="button"
                     className={`conv-slot-btn conv-mic-btn${convMicListening ? ' is-listening' : ''}`}
-                    onClick={() => {
-                      setConvAddMenuOpen(false)
-                      if (convDictating) {
-                        const { retryMic, paused, stopAfterRetry } = getVoiceStatusSnapshot()
-                        const session = dictation.current
-                        if (retryMic || paused || stopAfterRetry) toggleRecording()
-                        else if (convDictRetry && session) {
-                          session.startedAt = Date.now()
-                          session.retried = false
-                          setConvDictRetry(false)
-                          setConvDictFailure(null)
-                          retryQuietMicrophone(session.applyEdit)
-                        } else if (canFinish) finishConversationalDictation()
-                      }
-                      else if (convLiveVoice) toggleComposerVoice()
-                      else startConversationalDictation()
-                    }}
+                    onClick={pressRoomyMic}
                     aria-pressed={convMicListening}
                     aria-label={convMicLabel}
                     title={convMicLabel}
                   >
-                    {canFinish ? (
-                      <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                        <path d="m3 8 3.5 3.5L13 5" />
-                      </svg>
-                    ) : <VoiceMicGlyph glyph={null} slashed={false} size={17} />}
+                    <VoiceMicGlyph glyph={null} slashed={false} size={17} />
                   </button>
                   <RoomySendButton
                     inputRef={inputRef}

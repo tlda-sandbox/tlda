@@ -238,12 +238,12 @@ test('noise with nothing heard by the recognizer is not "reconnecting"', async (
   __test.resetForVoiceTest()
 })
 
-test('noise the recognizer heard as speech stops reading "waiting" once the bridge goes idle, and the cause is logged once', async () => {
+test('unanswered speech stops reading "waiting" once the bridge goes idle, and the cause is logged once', async () => {
   recordingWithRelay()
   const epoch = __test.state().speechEpoch
-  __test.speechHeardAt(Date.now() - 12_000)
+  __test.speechHeardAt(Date.now() - 12_000, 200)
   __test.tick()
-  __test.speechHeardAt(Date.now() - 13_000)
+  __test.speechHeardAt(Date.now() - 13_000, 200)
   __test.tick()
   assert.equal(__test.statusLabel(), 'waiting')
   assert.equal(__test.voiceLogs().filter(line => line.includes('voice cause') && line.includes('no text yet')).length, 1, 'not once a second')
@@ -255,9 +255,11 @@ test('noise the recognizer heard as speech stops reading "waiting" once the brid
 
 test('speech the recognizer heard with no text back reads "waiting": no text yet, for how long', async () => {
   recordingWithRelay()
-  __test.speechHeardAt(Date.now() - 4_000)
+  __test.speechHeardAt(Date.now() - 60_000, 0)
+  assert.notEqual(__test.statusLabel(), 'waiting', 'a false start in a quiet room')
+  __test.speechHeardAt(Date.now() - 4_000, 200)
   assert.notEqual(__test.statusLabel(), 'waiting', 'a short wait is normal')
-  __test.speechHeardAt(Date.now() - 10_000)
+  __test.speechHeardAt(Date.now() - 10_000, 200)
   __test.tick()
   assert.equal(__test.statusLabel(), 'waiting')
   assert.equal(__test.cause(), 'no text yet for 10 s since the recognizer heard speech')
