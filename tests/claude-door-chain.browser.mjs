@@ -52,7 +52,7 @@ test('the whole way in', { timeout: 110_000 }, async t => {
   writeFileSync(join(dir, 'upstream_token'), token)
   const doorEnv = { PATH: process.env.PATH, DOOR_PUBLIC_URL: `https://${NAME}`, DOOR_PRIVATE_URL: PRIVATE, DOOR_PUBLIC_PORT: publicPort, DOOR_PRIVATE_PORT: privatePort, DOOR_OWNER_LOGIN: LOGIN,
     DOOR_UPSTREAM: `http://127.0.0.1:${frontPort}`, DOOR_UPSTREAM_TOKEN_FILE: join(dir, 'upstream_token'), DOOR_DATABASE: join(dir, 'door.db') }
-  const door = command => sh(process.execPath, [runScript, command], { env: doorEnv })
+  const door = (...command) => sh(process.execPath, [runScript, ...command], { env: doorEnv })
   let doorProcess, doorLog = ''
   const stop = async () => { doorProcess?.kill('SIGKILL'); await sleep(200) }
   undo.push(stop)
@@ -79,7 +79,8 @@ test('the whole way in', { timeout: 110_000 }, async t => {
 
   await t.test('the owner saves a passkey with a code from the office, and connects Claude', async () => {
     const said = (await door('add-passkey')).stdout
-    assert.match(await save(/Code: (\S+)/.exec(said)[1]), /Saved/)
+    const shown = /Terminal within ten minutes: (\S+)$/.exec(await save(/Code: (\S+)/.exec(said)[1]))[1]
+    assert.match((await door('confirm-passkey', shown)).stdout, /is in use/)
     await approve(mine)
   })
   await t.test('Claude has every tool dot has, and two chats message each other through the real server', async () => {

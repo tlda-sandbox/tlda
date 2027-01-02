@@ -2,7 +2,8 @@
 # Claude's (and optionally Gemini's and Muse's) way into tlda, on this computer (docs/claude-door.md).
 #   sudo /Library/tlda-claude-door/door start         open it, or take up new settings
 #   sudo /Library/tlda-claude-door/door cut           close it and end every sign-in; it stays closed
-#   sudo /Library/tlda-claude-door/door add-passkey   print a code that saves one passkey
+#   sudo /Library/tlda-claude-door/door add-passkey   print a code that saves one passkey, and confirm it
+#   sudo /Library/tlda-claude-door/door confirm-passkey  type what the device shows, to take a saved passkey into use
 #   sudo /Library/tlda-claude-door/door connect       accept one new connection from Claude, within ten minutes
 #   sudo /Library/tlda-claude-door/door gemini        save Gemini's return address, print its ID and secret, restart, and open a ten-minute window
 #   sudo /Library/tlda-claude-door/door lost-passkey  forget every passkey and end every sign-in
@@ -13,11 +14,18 @@
 export HOME=/var/root PATH=/usr/bin:/bin:/usr/sbin:/sbin
 set -eu
 cd /
-usage() { sed -n '2,11s/^# \{0,1\}//p' "$0"; exit 2; }
-case "${1:-}" in start|cut|add-passkey|connect|gemini|lost-passkey|address|status|remove) ;; *) usage ;; esac
+usage() { sed -n '2,12s/^# \{0,1\}//p' "$0"; exit 2; }
+case "${1:-}" in start|cut|add-passkey|confirm-passkey|connect|gemini|lost-passkey|address|status|remove) ;; *) usage ;; esac
 [ "$(id -u)" = 0 ] || { echo "claude-door: this needs the administrator password: sudo /Library/tlda-claude-door/door $1" >&2; exit 1; }
 . /Library/tlda-claude-door/app/claude-door/office/settings.sh
-one() { "$ROOT/app/claude-door/office/confined.sh" door "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" "$1"; }
+one() { "$ROOT/app/claude-door/office/confined.sh" door "$ROOT/app/bin/node" --disable-warning=ExperimentalWarning "$ROOT/app/claude-door/run.mjs" "$@"; }
+# Typed by the administrator from the device's own screen, so that the passkey that
+# comes into use is the one on that device.
+confirm_passkey() {
+  printf 'Type what the device shows (XXXX-XXXX), or press Return to do it later with "door confirm-passkey": '
+  IFS= read -r shown || [ -n "$shown" ] || { echo; return 0; }
+  [ -z "$shown" ] || one confirm-passkey "$shown"
+}
 label() { echo "com.tlda.claude-door.$1"; }
 loaded() { launchctl print "system/$(label "$1")" >/dev/null 2>&1; }
 running() { pgrep -U "$(user_of "$1")" >/dev/null 2>&1; }
@@ -93,7 +101,11 @@ case "$1" in
     outside || true ;;
   cut) one cancel || { echo "claude-door: closed, but the sign-ins could not be ended. Do not start it again before running cut once more." >&2; exit 1; }
     [ $lasts = yes ] ;;
-  add-passkey|connect) one "$1" ;;
+  add-passkey) one "$1"; confirm_passkey ;;
+  confirm-passkey)
+    echo "For a passkey saved before this version: open $PRIVATE_URL/expect on that device, choose an app, and use the passkey. It shows what to type."
+    confirm_passkey ;;
+  connect) one "$1" ;;
   gemini)
     [ -n "$GEMINI_NAME" ] || { echo "claude-door: GEMINI_NAME is not set in $ROOT/etc/door.env. Nothing was changed." >&2; exit 1; }
     [ -f "$ROOT/etc/upstream_token_gemini" ] && [ ! -L "$ROOT/etc/upstream_token_gemini" ] && LC_ALL=C grep -Eqx '[a-f0-9]{64}' "$ROOT/etc/upstream_token_gemini" && [ "$(wc -c < "$ROOT/etc/upstream_token_gemini")" -le 65 ] \

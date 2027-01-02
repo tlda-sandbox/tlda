@@ -289,11 +289,11 @@ nothing starts while tlda is down.
 - **The sign-in page.** Whoever runs as the everyday user can publish it to the
   internet or put another page at its address. A stranger gets a refusal. A false
   page can catch a one-time code while the owner types it, and save a passkey with
-  it. That passkey could then open a window at `/expect` and approve a connection to
-  an account of the stranger's own, at one of the installed apps. Codes come only from
-  `door add-passkey`, so this is possible only while the owner saves a new passkey.
-  After saving one, run `door status`, which lists them: there has to be exactly one
-  more. If not, run `door lost-passkey`. A passkey cannot be used from another address.
+  it. It does nothing until the administrator types what the device shows, and
+  a page that is false all the way through could show what belongs to its own passkey.
+  Codes come only from `door add-passkey`, so this is possible only while the owner
+  saves a new one. Such a page could also pass on a touch meant for something else.
+  A passkey cannot be used from another address.
 - **Claude's, Gemini's or Muse's side:** the owner's account at Anthropic, Google or Meta, or
   a chat that reads something malicious. It can message agents that run commands
   within its binding's scope (`chatMessages: own` blocks class/excluded/newer

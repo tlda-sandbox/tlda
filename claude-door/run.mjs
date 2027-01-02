@@ -11,7 +11,7 @@ const readOptional = envName => {
   return file && existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
 }
 const store = openDoorStore(need('DOOR_DATABASE'))
-const saved = () => store.passkeys().map(passkey => `  ${passkey.label}, saved ${new Date(passkey.createdAt).toISOString().slice(0, 16)}Z`).join('\n') || '  none'
+const saved = () => store.passkeys().map(passkey => `  ${passkey.label}, saved ${new Date(passkey.createdAt).toISOString().slice(0, 16)}Z${passkey.confirmed ? '' : passkey.pending ? ', NOT IN USE YET' : ', for approving only until "door confirm-passkey"'}`).join('\n') || '  none'
 
 function geminiConfig() {
   const publicUrl = process.env.DOOR_GEMINI_PUBLIC_URL || ''
@@ -46,7 +46,11 @@ const commands = {
     console.log(`[claude-door] ${door.resource} for Claude${others}, ${need('DOOR_PRIVATE_URL')} for the owner; passkeys saved:\n${saved()}`)
   },
   'add-passkey'() {
-    console.log(`Code: ${store.newCode()}\nOpen ${new URL('/save-passkey', need('DOOR_PRIVATE_URL'))} on the device, and type it there. It works once, for ten minutes.\nPasskeys saved already:\n${saved()}`)
+    console.log(`Code: ${store.newCode()}\nOpen ${new URL('/save-passkey', need('DOOR_PRIVATE_URL'))} on the device, and type it there. It works once, for ten minutes. Then type here what the device shows.\nPasskeys saved already:\n${saved()}`)
+  },
+  'confirm-passkey'() {
+    const passkey = store.confirmPasskey(process.argv[3])
+    if (!passkey) { console.error('That is not what a saved passkey shows. Nothing was changed.'); process.exitCode = 1 } else console.log(`The passkey from ${passkey.label}, saved ${new Date(passkey.createdAt).toISOString().slice(0, 16)}Z, is in use.`)
   },
   connect() { store.expectConnection(10 * 60_000, 'claude'); console.log('Press Connect in Claude now. The next connection within ten minutes is accepted, and only that one.') },
   'connect-gemini'() { store.expectConnection(10 * 60_000, 'gemini'); console.log('Press Next in Gemini now. The next Gemini connection within ten minutes is accepted, and only that one.') },

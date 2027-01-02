@@ -52,12 +52,19 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
     const provider = claude()
     await page.goto(await begin(provider)); await page.waitForSelector('#go')
     assert.match(await press(), /not expecting a connection/)
-    store.expectConnection(); assert.match(await press(), /No passkey is saved yet/)
+    store.expectConnection(); assert.match(await press(), /older than your word/)
+    await page.goto(await begin(claude())); await page.waitForSelector('#go'); assert.match(await press(), /No passkey is saved yet/)
     const code = store.newCode()
     await page.goto(`${PRIVATE}/save-passkey`)
     await page.fill('#code', 'AAAAA-AAAAA'); assert.match(await press(), /not valid/)
-    await page.fill('#code', code.toLowerCase()); assert.match(await press(), /Saved/)
+    await page.fill('#code', code.toLowerCase())
+    const shown = /Terminal within ten minutes: (\S{4}-\S{4})$/.exec(await press())[1]
     assert.equal(store.passkeys().length, 1)
+    // Until the administrator has typed what the device shows, it does nothing.
+    store.expectConnection(); await page.goto(await begin(claude())); await page.waitForSelector('#go'); assert.match(await press(), /No passkey is saved yet/)
+    assert.equal(store.confirmPasskey('AAAA-AAAA'), null); assert.equal(store.confirmPasskey(''), null)
+    assert.equal(store.confirmPasskey(shown.toLowerCase().replace('-', ' ')).label, 'a device'); assert.equal(store.passkeys()[0].pending, undefined)
+    for (const [minutes, left] of [[9, 2], [11, 1]]) { store.savePasskey({ credentialId: `late-${minutes}`, pending: true }); clock = minutes * 60_000; assert.equal(store.passkeys().length, left, `after ${minutes} minutes`); clock = 0; store.cancelSignIns(); assert.equal(store.passkeys().length, 1, 'cut drops one that waits') }
     assert.match(await save(code), /not valid/)
     store.newCode()
     for (let i = 0; i < 5; i++) assert.equal(store.checkCode('BBBBB-BBBBB'), false)
@@ -85,7 +92,7 @@ test('Claude signs in through the door, uses tlda, and is cut off', { timeout: 6
     assert.match(await press(), /not expecting a connection/)
     assert.equal(sight.returned, null)
     store.expectConnection(); clock = 11 * 60_000; assert.equal(store.connectionExpected(), null); clock = 0
-    store.expectConnection(); assert.deepEqual([store.spendConnection(), store.spendConnection()], [true, false])
+    store.expectConnection(); const opening = store.connectionExpected(); assert.deepEqual([store.spendConnection('claude', 'another'), store.spendConnection('claude', opening), store.spendConnection('claude', opening)], [false, true, false])
     store.expectConnection(); store.cancelSignIns(); assert.equal(store.connectionExpected(), null)
     delete mine.saved.tokens; await approve(mine)
   })
@@ -200,7 +207,8 @@ test('Claude and Gemini share one door and passkey while staying isolated across
     browser, knock: knockClaude, publicOrigin: PUBLIC, privateOrigin: PRIVATE, privatePort, login: LOGIN,
     redirectUrls: [CLAUDE_REDIRECT, GEMINI_REDIRECT],
   })
-  assert.match(await save(store.newCode()), /Saved/)
+  const take = async () => assert.ok(store.confirmPasskey(/Terminal within ten minutes: (\S+)$/.exec(await save(store.newCode()))[1]))
+  await take()
 
   await t.test('Claude discovery documents are byte-for-byte unchanged from bec8e6434, and Gemini omits registration & client metadata', async () => {
     const expectedClaudeMeta = JSON.stringify({
@@ -510,7 +518,8 @@ test('Muse has an entrance of its own, without published addresses, and the owne
   const { page, seen: sight, claude: muse, begin, approve, renew, press, save } = await createSignIn({ ...common, knock, app: { clientId: MUSE_CLIENT, redirect: MUSE_REDIRECT }, expect: () => choose('muse') })
   choose = async who => { await page.goto(`${PRIVATE}/expect`); await page.check(`input[value=${who}]`); assert.match(await press(), /tlda expects/) }
   const call = (token, ask = knock, opts = {}) => ask('POST', '/mcp', { headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: '{"jsonrpc":"2.0","id":1,"method":"ping"}', ...opts })
-  assert.match(await save(store.newCode()), /Saved/)
+  const take = async () => assert.ok(store.confirmPasskey(/Terminal within ten minutes: (\S+)$/.exec(await save(store.newCode()))[1]))
+  await take()
 
   await t.test('picking an app takes a choice and the passkey, and opens that app only', async () => {
     await page.goto(`${PRIVATE}/expect?who=muse#muse`)
@@ -542,11 +551,30 @@ test('Muse has an entrance of its own, without published addresses, and the owne
   await t.test('a request that was waiting before the owner\'s word is not what they meant', async () => {
     await page.goto(await begin(muse())); await page.waitForSelector('#go')
     const old = page.url()
-    clock = 2_000; store.expectConnection(10 * 60_000, 'muse'); clock = 0
+    store.expectConnection(10 * 60_000, 'muse')
     assert.match(await press(), /older than your word to expect Muse/)
     assert.ok(store.connectionExpected('muse'), 'the word still holds for the one they start now')
     await page.goto(old); await page.waitForSelector('#go'); assert.match(await press(), /older than your word/, 'and the old page stays refused')
+    // Begun in this opening, it is meant, however little time has passed; but not
+    // once another opening has replaced it, even between the page's two calls.
+    sight.returned = null; await page.goto(await begin(muse())); await page.waitForSelector('#go')
+    const renewed = page.waitForResponse(reply => reply.url().endsWith('/options')).then(() => store.expectConnection(10 * 60_000, 'muse'))
+    const said = await press(); await renewed
+    assert.match(said, /older than your word/); assert.equal(sight.returned, null)
+    await page.goto(await begin(muse())); await page.waitForSelector('#go'); await page.click('#go')
+    for (let i = 0; i < 50 && !sight.returned; i++) await page.waitForTimeout(100)
+    assert.ok(sight.returned.searchParams.get('code'), 'the fresh one works'); assert.equal(store.connectionExpected('muse'), null)
     store.cancelSignIns()
+  })
+  await t.test('a passkey from before this version approves, and opens only once it is confirmed', async () => {
+    const [{ createdAt: _at, confirmed, ...old }] = store.passkeys(); assert.equal(confirmed, true); store.usedPasskey(old)
+    await page.goto(`${PRIVATE}/expect`); await page.check('input[value=muse]')
+    const shown = /confirm-passkey" and type (\S{4}-\S{4}), once/.exec(await press())[1]
+    assert.equal(store.connectionExpected('muse'), null)
+    store.expectConnection(10 * 60_000, 'muse'); await page.goto(await begin(muse())); await page.waitForSelector('#go'); await page.click('#go')
+    sight.returned = null; for (let i = 0; i < 50 && !sight.returned; i++) await page.waitForTimeout(100)
+    assert.ok(sight.returned.searchParams.get('code'), 'approving as before')
+    store.confirmPasskey(shown); await choose('muse'); store.cancelSignIns()
   })
   await t.test('without PKCE, or with another return address, there is no button', async () => {
     for (const change of [url => { url.searchParams.delete('code_challenge'); url.searchParams.delete('code_challenge_method') }, url => url.searchParams.set('code_challenge_method', 'plain'),

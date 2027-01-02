@@ -126,7 +126,7 @@ echo '# 1. what an agent running as the everyday user can do'
 for file in etc/upstream_token etc/tunnel.json data/door.db log/door.log; do check '*Permission denied*' "cannot read $file" cat $R/$file; check '??*' "control: $file is there, with the password" sudo head -c 16 $R/$file; done
 for file in app/claude-door/door.mjs app/claude-door/office/part.sh app/claude-door/office/door.sb app/bin/node app/bin/cloudflared etc/door.env etc/tunnel.yml door; do if [ -w $R/$file ] || [ -w "$(dirname $R/$file)" ]; then no "can change $file"; else echo "ok - cannot change $file"; fi; done
 if [ -w /Library/LaunchDaemons/com.tlda.claude-door.door.plist ] || [ -w /Library/LaunchDaemons ]; then no 'can change its service'; else echo 'ok - cannot change its service'; fi
-for command in add-passkey connect gemini cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
+for command in add-passkey confirm-passkey connect gemini cut status address; do check '*needs the administrator password*' "cannot run $command" $R/door $command; done
 launchctl bootout system/com.tlda.claude-door.door >/dev/null 2>&1; check '*state = running*' 'cannot stop its service' launchctl print system/com.tlda.claude-door.door
 if kill -9 "$(pgrep -U _claudedoor node | head -1)" 2>/dev/null; then no 'can kill the door'; else echo 'ok - cannot kill the door'; fi
 private() { curl -q -s --max-time 5 "$@" http://127.0.0.1:8452/save-passkey; }
@@ -219,6 +219,7 @@ check '' 'nothing of it runs' pgrep -U _claudedoor,_claudetunnel
 check '*FRONT_DOOR_ADDRESS*' 'and start refuses' sudo $R/door start
 sudo mv $R/etc/kept $R/etc/door.env; check 'Open.*' 'with the file right again it opens' sudo env OUTSIDE_TRIES=1 $R/door start
 check '*Code: ?????-?????*' 'add-passkey prints a code' sudo $R/door add-passkey
+check '*not what a saved passkey shows*' 'a passkey nobody saved is not confirmed' sh -c "echo AAAA-AAAA | sudo $R/door confirm-passkey"
 check 'Press Connect*' 'connect' sudo $R/door connect
 check '*Closed.*Ended 0 sign-in*' 'cut' sudo $R/door cut
 check shut 'nothing listens after a cut' plain 127.0.0.1 8453
@@ -290,6 +291,9 @@ echo "MUSE_NAME=$MNAME" >> "$T/prepared-muse/door.env"
 cp "$T/prepared-muse/upstream_token_gemini" "$T/prepared-muse/upstream_token_muse"
 check '*upstream_token_muse must differ from upstream_token_gemini*' 'install refuses a token that two apps share' sudo $SRC/claude-door/office/install.sh "$T/prepared-muse"
 openssl rand -hex 32 | tr -d '\n' > "$T/prepared-muse/upstream_token_muse"
+shown=$(cd $R/app/claude-door && $N --input-type=module -e "import { checkOf } from '$R/app/claude-door/store.mjs'; console.log(checkOf({ credentialId: 'cred-upgrade-1' }))" 2>/dev/null)
+check '*for approving only*' 'a passkey from before can only approve' sudo $R/door status
+check '*The passkey from Mac*is in use*' 'and is confirmed once, by what it shows' sh -c "echo $shown | sudo $R/door confirm-passkey"
 check '*Muse address:*'"$MNAME"'*' 'install prepared folder with Muse' sudo $SRC/claude-door/office/install.sh "$T/prepared-muse"
 check '*Open.*proxied CNAME '"$MNAME"' -> *' 'start with Muse' sudo env OUTSIDE_TRIES=1 $R/door start
 check '200' 'Claude live sign-in still works with Muse installed' mcp_status "$NAME" 160.79.104.10 "$LIVE_TOK"
@@ -297,7 +301,7 @@ check '401' 'Claude token is refused on Muse host' mcp_status "$MNAME" 203.0.113
 check '*"authorization_endpoint":"https://'"$MNAME"'/authorize"*' 'Muse is answered wherever it calls from' ask 203.0.113.50 /.well-known/oauth-authorization-server "$MNAME"
 check '*"resource":"https://'"$GNAME"'/mcp"*' 'Gemini still answers after Muse was added' ask 108.177.64.10 /.well-known/oauth-protected-resource/mcp "$GNAME"
 muse_path() { grep -A1 "hostname: $MNAME" $R/etc/tunnel.yml | tail -1; }; other_paths() { grep -A1 -e "hostname: $NAME" -e "hostname: $GNAME" $R/etc/tunnel.yml | grep -c authorize || true; }
-check '*(mcp|authorize|token*' 'the tunnel passes /authorize for Muse' muse_path
+check '*mcp|authorize|token*' 'the tunnel passes /authorize for Muse' muse_path
 check '0' 'and for nobody else' other_paths
 check '*Permission denied*' 'everyday user cannot read etc/upstream_token_muse' cat $R/etc/upstream_token_muse
 check '*Permission denied*' 'tunnel cannot read etc/upstream_token_muse' sudo -u _claudetunnel cat $R/etc/upstream_token_muse

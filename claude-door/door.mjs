@@ -15,6 +15,7 @@ import net from 'node:net'
 import Provider, { errors } from 'oidc-provider'
 import { base64urlEncode, verifyAuthenticationResponse, verifyRegistrationResponse, WebAuthnValidationError, WEBAUTHN_ALGORITHMS } from '../server/lib/classroom-webauthn.mjs'
 import { connectPage, expectPage, PAGE_HEADERS, savePage } from './page.mjs'
+import { checkOf } from './store.mjs'
 import { GEMINI_ADDRESSES } from './gemini-addresses.mjs'
 export { GEMINI_ADDRESSES }
 
@@ -215,7 +216,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       // Never reuse an earlier approval: every connection is a new touch.
       loadExistingGrant: ctx => ctx.oidc.result?.consent?.grantId ? ctx.oidc.provider.Grant.find(ctx.oidc.result.consent.grantId) : undefined,
       findAccount: (_ctx, id) => id === OWNER ? { accountId: OWNER, claims: () => ({ sub: OWNER }) } : undefined,
-      interactions: { url: (_ctx, interaction) => `${priv.origin}${spec.connectPrefix}/${interaction.uid}` },
+      interactions: { url: (_ctx, interaction) => { store.requestBegan(interaction.uid, spec.id); return `${priv.origin}${spec.connectPrefix}/${interaction.uid}` } },
       renderError(ctx, out) {
         ctx.type = 'text'
         ctx.body = `${spec.label}'s request to connect could not be used: ${out.error_description || out.error}. Nothing was connected.`
@@ -352,15 +353,15 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
       return res.writeHead(410, { 'content-type': 'text/plain; charset=utf-8' }).end(ended)
     }
     if (!step) return res.writeHead(200, PAGE_HEADERS).end(connectPage(visitor))
-    const expectedSince = store.connectionExpected(visitor.id)
-    if (expectedSince === null) refuse(`tlda is not expecting a connection, so nothing was connected. ${visitor.windowHint} If somebody sent you this link, close it.`, 403)
+    const opening = store.connectionExpected(visitor.id)
+    if (!opening) refuse(`tlda is not expecting a connection, so nothing was connected. ${visitor.windowHint} If somebody sent you this link, close it.`, 403)
     // The owner's word is for what they start after it. A request that was waiting
     // already, in an old tab or started by somebody else, is not meant.
-    if (interaction.iat < Math.floor(expectedSince / 1000)) refuse(`This request is older than your word to expect ${visitor.label}, so nothing was connected. Close this page and start connecting ${visitor.label} again.`, 403)
+    if (store.openingOf(uid) !== opening) refuse(`This request is older than your word to expect ${visitor.label}, so nothing was connected. Close this page and start connecting ${visitor.label} again.`, 403)
     const body = await parse(req), purpose = `connect ${visitor.id} ${uid}`
     if (step === 'options') return askPasskey(res, purpose)
     const passkey = checkPasskey(purpose, body)
-    if (!store.spendConnection(visitor.id)) refuse('That connection was already used for another request. Nothing was connected.', 409)
+    if (!store.spendConnection(visitor.id, opening)) refuse('That connection was already used for another request. Nothing was connected.', 409)
     const grant = new visitor.provider.Grant({ accountId: OWNER, clientId: visitor.clientId })
     grant.addResourceScope(visitor.resource, SCOPE)
     grant.addOIDCScope('offline_access')
@@ -370,8 +371,8 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
   }
 
   const askPasskey = (res, purpose) => {
-    const saved = store.passkeys()
-    if (!saved.length) refuse('No passkey is saved yet. Run "door add-passkey" first.', 409)
+    const saved = store.passkeys().filter(passkey => !passkey.pending)
+    if (!saved.length) refuse('No passkey is saved yet. Run "door add-passkey" first, and type in Terminal what the device shows.', 409)
     return json(res, 200, { challenge: newChallenge(purpose), rpId, userVerification: 'required', allowCredentials: saved.map(descriptor) })
   }
   // Spends the challenge, and returns the saved passkey that answered it.
@@ -379,6 +380,7 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     if (!store.spendChallenge(purpose, body.challenge)) refuse('That took too long, or was already used. Try again.', 409)
     const passkey = store.passkey(body.credential?.id)
     if (!passkey) refuse('This passkey is not one of the saved ones.', 401)
+    if (passkey.pending) refuse('This passkey is not in use yet. Type in Terminal what the device showed when it was saved.', 401)
     const { newSignCount } = verifyAuthenticationResponse({ credential: body.credential, storedPasskey: passkey, expectedChallenge: body.challenge, expectedOrigin: priv.origin, expectedRpId: rpId, requireUserVerification: true })
     store.usedPasskey({ ...passkey, signCount: newSignCount })
     return passkey
@@ -392,6 +394,8 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     if (!visitor) refuse('Choose the app first.')
     if (step === 'options') return askPasskey(res, `expect ${visitor.id}`)
     const passkey = checkPasskey(`expect ${visitor.id}`, body)
+    // One that was saved when only the administrator could open the door.
+    if (!passkey.confirmed) refuse(`This passkey works for approving, but not for this yet. Run "door confirm-passkey" and type ${checkOf(passkey)}, once. Then try again.`, 403)
     store.expectConnection(10 * 60_000, visitor.id)
     log(`[claude-door] ${visitor.label} is expected for ten minutes, with the passkey "${passkey.label}"`)
     return json(res, 200, { said: `tlda expects ${visitor.label} for ten minutes, once. Now connect tlda in ${visitor.label}.` })
@@ -410,9 +414,10 @@ export function createDoor({ publicUrl, privateUrl, upstream, upstreamToken, own
     const verified = verifyRegistrationResponse({ credential: body.credential, expectedChallenge: body.challenge, expectedOrigin: priv.origin, expectedRpId: rpId, requireUserVerification: true })
     if (!store.spendCode(body.code)) refuse('That code was already used.', 409)
     const label = /iPhone|iPad|Android|Macintosh|Windows/.exec(req.headers['user-agent'] || '')?.[0] || 'a device'
-    store.savePasskey({ ...verified, label })
-    log(`[claude-door] a passkey was saved from ${label}`)
-    return json(res, 200, { said: 'Saved.' })
+    const passkey = { ...verified, label, pending: true }
+    store.savePasskey(passkey)
+    log(`[claude-door] a passkey was saved from ${label}, and waits to be confirmed`)
+    return json(res, 200, { said: `Saved, but not in use yet. Type this in Terminal within ten minutes: ${checkOf(passkey)}` })
   }
 
   // `tailscale serve` names the caller in these headers and discards any the
