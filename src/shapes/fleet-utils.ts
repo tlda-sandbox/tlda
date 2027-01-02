@@ -7,8 +7,11 @@ import { isDocumentPageShape } from './document-pages'
 import { setFleetNudgeGuides, clearFleetNudgeGuides } from './fleet-nudge-guides'
 import { maximizedFleetPanel } from './fleet-maximize'
 import {
+  adjacentPanelNudge,
+  canMatchFleetPanelSize,
   closestFleetNudgeGuide,
   completeFleetNudgeGuides,
+  fitPanelBeside,
   fleetNudgeGuidesForFeatures,
   highlightFleetNudgeGuides,
   mergeFleetNudgeGuides,
@@ -19,7 +22,7 @@ import {
   type FleetSnappedEdges,
 } from './fleet-nudge-grid'
 import { readPermanentGuides, writePermanentGuides } from './fleet-permanent-guide-store'
-import { getFleetNudgeStrengthPx } from '../readabilityProfile'
+import { getFleetNudgeStrengthPx, getLayoutReadabilityTokens } from '../readabilityProfile'
 import { newChatRoomyFocus } from '../preferences'
 import { dispatchFleetHudReset, getHudEditor, markMainEditorHistoryStoppingPoint } from '../wm/editor-host-bridge'
 import { getEditorWMCore } from '../wm/editor-wm'
@@ -258,6 +261,38 @@ function fleetNudgeThreshold(editor: Editor): number | null {
 
 const EMPTY_SNAPPED_EDGES: FleetSnappedEdges = { left: null, right: null, top: null, bottom: null }
 
+function adjacentFleetPanelFit(editor: Editor, shape: TLShape, dragged: FleetNudgeRect, candidates: FleetNudgeRect[], settle = false) {
+  if (!canMatchFleetPanelSize(shape.type) || shape.rotation !== 0 || editor.getSelectedShapeIds().length > 1) return null
+  const strength = getFleetNudgeStrengthPx()
+  if (strength <= 0) return null
+  const wm = getEditorWMCore(editor)
+  const scale = wm.transform(wm.layerIdOfShape(shape)).scale
+  const { gap } = getLayoutReadabilityTokens(editor.getViewportScreenBounds())
+  const neighbors = candidates.filter(({ id }) => {
+    const panel = editor.getShape(id)
+    return panel && canMatchFleetPanelSize(panel.type) && panel.rotation === 0 && !editor.isShapeHidden(id)
+  })
+  const pageGap = gap / scale
+  const { dx, dy, side, vertical } = adjacentPanelNudge(dragged, neighbors, pageGap, (settle ? 0.01 : strength) / scale)
+  const beside = side && fitPanelBeside(dragged, side, 'x', pageGap, candidates)
+  const stacked = vertical && fitPanelBeside(dragged, vertical, 'y', pageGap, candidates)
+  if (beside && (!stacked || Math.abs(dx) <= Math.abs(dy))) return { ...beside, axis: 'x' as const }
+  return stacked && { ...stacked, axis: 'y' as const }
+}
+
+/** Apply the resize inside the move's existing history step, once the drag releases. */
+export function settleFleetPanelTranslate(editor: Editor, current: TLShape): TLShapePartial | void {
+  if (!canMatchFleetPanelSize(current.type) || current.parentId !== editor.getCurrentPageId() || !isMyFleetShape(current) ||
+      maximizedFleetPanel.get()?.id === current.id) return
+  const dragged = fleetNudgeRectForCurrentShape(current)
+  if (!dragged) return
+  const fit = adjacentFleetPanelFit(editor, current, dragged, collectFleetPanelNudgeCandidates(editor, current), true)
+  if (!fit) return
+  const { x, y, w, h } = fit.rect
+  if (x === current.x && y === current.y && w === dragged.right - dragged.left && h === dragged.bottom - dragged.top) return
+  return { id: current.id, type: current.type, x, y, props: { w, h } } as TLShapePartial
+}
+
 export function nudgeFleetPanelTranslateWithSnaps(
   editor: Editor,
   _initial: TLShape,
@@ -293,12 +328,17 @@ export function nudgeFleetPanelTranslateWithSnaps(
   )
   const { dx, dy } = closestFleetPanelNudge(dragged, candidates, grid, threshold, ALL_FLEET_NUDGE_FEATURES, permanent)
 
-  // One decision, read twice. The guide and the move cannot disagree about
-  // whether a match was taken, because they are the same value.
-  const takenX = takenMatch(dx, threshold)
-  const takenY = takenMatch(dy, threshold)
+  const fit = adjacentFleetPanelFit(editor, current, dragged, candidates)
+  const adjacent = fit && {
+    axis: fit.axis, feature: fit.feature, line: fit.line,
+    delta: fit.line - dragged[fit.feature],
+    spanFrom: fit.axis === 'x' ? fit.rect.y : fit.rect.x,
+    spanTo: fit.axis === 'x' ? fit.rect.y + fit.rect.h : fit.rect.x + fit.rect.w,
+  }
+  const takenX = adjacent?.axis === 'x' ? adjacent : takenMatch(dx, threshold)
+  const takenY = adjacent?.axis === 'y' ? adjacent : takenMatch(dy, threshold)
 
-  drawFleetNudgeGuides(editor, [takenX, takenY], grid, [], options.isActive)
+  drawFleetNudgeGuides(editor, [takenX, takenY], adjacent ? mergeFleetNudgeGuides(grid, [adjacent]) : grid, [], options.isActive)
 
   const snapped: FleetSnappedEdges = {
     left: takenX?.feature === 'left' ? takenX.line : null,
@@ -728,7 +768,7 @@ export async function placeFleetShapeAtCursor(
 ): Promise<string | null> {
   const screen = editor.inputs.currentScreenPoint
   if (hudOrigins(editor)) {
-    const rect = panelPreview(editor, screen, { w, h })
+    const rect = panelPreview(editor, screen, { w, h }, type)
     const id = await createHudPanel(editor, type, rect, extraProps)
     if (id) {
       editor.setCurrentTool('select')

@@ -112,7 +112,10 @@ export async function openChatRecordReference(editor: Editor, screen: { x: numbe
       })
     }
     if (beside?.rect) return createHudPanel(editor, 'fleet-chat', beside.rect, { filter: conversation }, { homeMessage, openedByPress: true })
-    const rect = (gesture === 'press' ? panelForPress : panelPreview)(editor, screen, FLEET_TOOL_DIMS['fleet-chat'])
+    const size = FLEET_TOOL_DIMS['fleet-chat']
+    const rect = gesture === 'press'
+      ? panelForPress(editor, screen, size)
+      : panelPreview(editor, screen, size, 'fleet-chat')
     return createHudPanel(editor, 'fleet-chat', rect, { filter: conversation }, { homeMessage })
   }
   return createMiniChat(editor, clientPointToPage(editor, screen), conversation, homeMessage, { composer: true })

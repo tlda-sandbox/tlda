@@ -54,6 +54,19 @@ test('a new panel matches the full side of its neighbor within snapping distance
   assert.deepEqual(preview(431, 524), { x: 424, y: 514, w: 400, h: 600 })
 })
 
+test('a new chat at either end of a row takes the neighboring panel’s width and height', () => {
+  const neighbor = { x: 500, y: 150, w: 480, h: 210, matchSize: true }
+  const preview = (x, panels = [neighbor]) => {
+    const free = { x, y: 173, w: 290, h: 250 }
+    return fitPanelOpening({ x: x + 145, y: 298 }, free, panels, 10, 14, 100, 730)
+  }
+  assert.deepEqual(preview(996), { x: 990, y: 150, w: 480, h: 210 })
+  assert.deepEqual(preview(194), { x: 10, y: 150, w: 480, h: 210 })
+  assert.deepEqual(preview(1010), { x: 1010, y: 173, w: 290, h: 250 })
+  const blocker = { x: 1310, y: 160, w: 110, h: 185 }
+  assert.deepEqual(preview(996, [neighbor, blocker]), { x: 990, y: 150, w: 290, h: 210 })
+})
+
 test('a side snap spans the adjoining stack, stops at a break and leaves occupied space alone', () => {
   const upper = { x: 300, y: 90, w: 340, h: 240 }
   const lower = { ...upper, y: 340, h: 380 }

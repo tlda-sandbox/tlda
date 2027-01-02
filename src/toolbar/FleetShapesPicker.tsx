@@ -80,7 +80,7 @@ export function FleetShapesPicker() {
         preview = { x: x - w / 2, y: y - h / 2, w, h }
       } else {
         if (!preview && isFleetHudHidden()) dispatchFleetHudToggle({ expanded: true })
-        preview = panelPreview(editor, { x, y }, FLEET_TOOL_DIMS[type])
+        preview = panelPreview(editor, { x, y }, FLEET_TOOL_DIMS[type], type)
       }
       setGhost(preview)
     }

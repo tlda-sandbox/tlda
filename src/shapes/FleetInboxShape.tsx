@@ -26,7 +26,7 @@ import { fleetInboxProps } from '../../shared/shapes/fleet-panel-schema.mjs'
 import { fleetParticipantResolver } from '../fleet/participant-resolver'
 import { inboxDmLabel, inboxThreadBuckets, isUnreadForMe, olderHistoryUnloaded } from '../fleet/inbox-threads'
 // @ts-ignore — vanilla JS module
-import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate } from './fleet-utils'
+import { agentDisplayLabel, nudgeFleetPanelResize, nudgeFleetPanelTranslate, settleFleetPanelTranslate } from './fleet-utils'
 import { FleetPanelButtonGroup } from './FleetPanelChrome'
 import { usePillDrag, type FleetPillDropData } from './FleetAgentsShape'
 import { registerWMDropTarget, type WMDropPayload } from '../wm/drop-targets'
@@ -269,6 +269,7 @@ export class FleetInboxShapeUtil extends BaseBoxShapeUtil<any> {
   override canEdit = () => true
   override canResize = () => true
   override onTranslate = (initial: any, current: any) => nudgeFleetPanelTranslate(this.editor, initial, current)
+  override onTranslateEnd = (_initial: any, current: any) => settleFleetPanelTranslate(this.editor, current)
   override onResize = (shape: any, info: any) => nudgeFleetPanelResize(this.editor, shape, info)
   override canSnap = () => true
   override canBind = () => false
