@@ -330,8 +330,18 @@ function readAgyConversationEvidence(
     home = os.homedir(),
     transcriptPathAllowed = () => true,
     readFileSync = fs.readFileSync,
+    looked = null,
   } = {},
 ) {
+  // One pass over many agents looks at each conversation once.
+  const earlier = looked?.get(conversationId)
+  if (earlier) return earlier
+  const evidence = lookAtAgyConversation(conversationId, { home, transcriptPathAllowed, readFileSync })
+  looked?.set(conversationId, evidence)
+  return evidence
+}
+
+function lookAtAgyConversation(conversationId, { home, transcriptPathAllowed, readFileSync }) {
   const useCache = readFileSync === fs.readFileSync
   const cacheKey = `${home}\0${conversationId}`
   const cached = useCache ? ownerEvidenceCache.get(cacheKey) : null
@@ -479,6 +489,8 @@ export function inspectAgyConversationOwner(
     agent = null,
     transcriptPathAllowed = () => true,
     readFileSync = fs.readFileSync,
+    // A Map one pass keeps, so that it looks at each conversation once.
+    looked = null,
   } = {},
 ) {
   const empty = { status: 'unclaimed', reason: null, names: [], fleetIds: [], mintIds: [] }
@@ -488,6 +500,7 @@ export function inspectAgyConversationOwner(
     home,
     transcriptPathAllowed,
     readFileSync,
+    looked,
   })
   const names = evidence.namesList
   const fleetIds = evidence.fleetIdsList

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import fs, { mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import Database from 'better-sqlite3'
@@ -181,6 +181,16 @@ test('two bound agy sessions sharing one cwd each read their own conversation', 
   append(sessionB, 1, MCP_TOOL_HEX)
   await agyActivityTick(agents, deps)
   assert.deepEqual(buffered.map(([id]) => id), ['fleet:agy-a', 'fleet:agy-b'])
+
+  // A pass with nothing new looks at each conversation's files once at most,
+  // while the daemon waits for it.
+  const looks = []
+  const statSync = fs.statSync
+  fs.statSync = (file, ...rest) => { looks.push(String(file)); return statSync(file, ...rest) }
+  try { await agyActivityTick(agents, deps) } finally { fs.statSync = statSync }
+  const files = looks.filter(file => file.includes(sessionA) || file.includes(sessionB))
+  assert.ok(files.length, 'the count sees the looks')
+  assert.deepEqual(files.filter((file, i) => files.indexOf(file) !== i), [])
 })
 
 test('a bound session never falls back to the cwd pointer, and its database path is still checked', async t => {
