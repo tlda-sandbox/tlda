@@ -98,7 +98,7 @@ untracked, so its new files need a `git add`.
 **`_quarto.yml`, `bin/`, `shared/` and `_extensions/` belong to the course, when
 there is one.** An item of a course submits the copies that were last accepted,
 not its own edits to them, and the daemon names the edits it left out. A course is
-a repository whose primary worktree has `_quarto.yml` and either
+a repository whose primary worktree has `_quarto.yml` (or `.yaml`) and either
 `bin/schedule.json` or `_projects/`. Any other project owns these files, and an
 edit to them in its checkout is submitted like any other. An edit made in the
 browser isn't yet: make it in the checkout.

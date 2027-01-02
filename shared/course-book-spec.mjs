@@ -8,7 +8,7 @@ import { parseDocument } from 'yaml'
 // The engine that used to hold these is deleted. Both questions survive it: the
 // declared book roots are read by the surviving config reader, and the declared
 // decks by the module that carried that responsibility out.
-import { bookItemProjectName, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from './quarto-project-config.mjs'
+import { QUARTO_NAMES, bookItemProjectName, bookRootsFrom, findQuartoProjectConfigSync, isAnyProjectConfig } from './quarto-project-config.mjs'
 import { qmdDeckRenderRoots } from './qmd-deck-roots.mjs'
 import { authoredTldaRole, courseItemPlacementErrors, scheduledCourseSources } from './course-item-role.mjs'
 
@@ -295,7 +295,7 @@ export function applyCourseBookRenderSelection(renderSourceDir, membership) {
   return membership
 }
 
-const courseRoot = dir => existsSync(join(dir, '_quarto.yml'))
+const courseRoot = dir => QUARTO_NAMES.some(name => existsSync(join(dir, name)))
   && (existsSync(join(dir, 'bin', 'schedule.json')) || existsSync(join(dir, '_projects')))
 
 // The course whose `_projects/` holds `dir`, read from the path and not from
