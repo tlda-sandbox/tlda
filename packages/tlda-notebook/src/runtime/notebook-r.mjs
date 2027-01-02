@@ -1,6 +1,7 @@
 import { imageBitmapToDataUrl, mountSharedPackageImage, WEBR_CDN_BASE_URL } from './webr-helpers.mjs'
 import { classroomTableMarkdown } from '../core/result-table.mjs'
 import { isNotebookResource } from '../core/standalone-notebook.mjs'
+import { spellOutTidyverse } from '../core/tidyverse.mjs'
 import {
   explicitParallelPlan,
   explicitSequentialPlan,
@@ -318,7 +319,8 @@ export function createNotebookR(setupByQuestion, {
         new Promise((_resolve, reject) => { abandon = reject }),
       ])
     },
-    async execute(question, source, audio) {
+    async execute(question, written, audio) {
+      const source = spellOutTidyverse(written)
       runCount += 1
       session ??= getSession().catch(error => {
         session = undefined

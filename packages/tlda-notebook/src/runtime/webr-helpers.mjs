@@ -80,7 +80,8 @@ export async function mountSharedPackageImage(session, scriptUrl, sharedImage, r
       { packages: [{ blob: new Uint8Array(bytes), metadata }] },
       '/qimg',
     )
-    await runVoidR(session, '.libPaths(c("/qimg", .libPaths()))')
+    // Last, since it can't be written to: whatever else is installed goes into the first.
+    await runVoidR(session, '.libPaths(c(.libPaths(), "/qimg"))')
     mountedPackageSessions.add(session)
   } catch (error) {
     if (required) throw error
