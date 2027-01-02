@@ -295,7 +295,7 @@ function eventIsFailure(event: any, meta: Record<string, any> | null): boolean {
 
 function eventIsInputRequest(event: any, meta: Record<string, any> | null): boolean {
   const type = String(event?.type || event?.event_type || '')
-  if (type === 'plan_approval' || type === 'terminal_attention') return true
+  if (type === 'terminal_attention') return true
   if (meta?.needsInput || meta?.requiresApproval || meta?.requestFeedback) return true
   return false
 }
@@ -336,7 +336,7 @@ export function classifyConversationalEvent(
   if (eventIsInputRequest(event, meta)) return 'primary'
   if (eventIsFailure(event, meta)) return 'primary'
 
-  if (type === 'chat' || type === 'report' || type === 'task_done' || type === 'delegate') {
+  if (type === 'chat' || type === 'report' || type === 'task_done' || type === 'delegate' || type === 'plan_approval') {
     if (event._evType === 'system_notice' && !eventIsFailure(event, meta)) return 'detail'
     return 'primary'
   }

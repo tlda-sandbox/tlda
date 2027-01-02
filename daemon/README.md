@@ -17,7 +17,7 @@ lifecycle, module construction, and RPC/event routing.
 - `local-artifacts.mjs`: machine-local file upload/rechat materialization,
   inbox attachment materialization, and playwright orphan cleanup handlers.
 - `prompt-plan.mjs`: permission prompt detection, auto-accept cooldown/sweep
-  state, surfaced prompt state, and plan-mode prompt extraction/deduping.
+  state and deduplication of surfaced prompts.
 - `goose-supervisor.mjs`: goose sqlite activity polling, turn-end kick state,
   freeze tracking, and idle/stuck/pending goose nudges.
 - `activity-events.mjs`: Claude JSONL turn parsing, activity noise filtering,

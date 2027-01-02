@@ -4709,26 +4709,6 @@ function FleetChatInner({
             : '') +
           `</div>`
         items.push({ key: m._dbId || m._tempId || `${m.timestamp}:${m.from}:build`, html })
-      } else if (m._evType === 'plan_approval' || m.type === 'plan_approval') {
-        flushActivity()
-        specialCount++
-        const agentId: string = m.from || ''
-        const agentObjs: any[] = renderCtx.getAgents()
-        const agentObj = agentObjs.find((a: any) => a.id === agentId)
-        const agentName = agentObj?.friendly_name || agentId.replace('fleet:', '')
-        const planBodyHtml = renderCtx.renderMarkdown(esc(m.text || ''))
-        const planResponseCls = m._planResponse === 'approved' ? ' plan-card-approved' : m._planResponse === 'supervised' ? ' plan-card-supervised' : m._planResponse === 'rejected' ? ' plan-card-rejected' : ''
-        const planAgentAttrs = agentId ? ` class="agent-nick" data-agent-id="${esc(agentId)}" data-agent-name="${esc(agentName)}"${agentNameTitle(agentId, renderCtx)}` : agentNameTitle(agentId, renderCtx)
-        const html = `<div class="plan-card${planResponseCls}" data-agent-id="${esc(agentId)}">` +
-          `<div class="plan-card-header"><span class="plan-card-icon">📋</span>` +
-          `<span class="plan-card-title">Plan from <strong${planAgentAttrs}>${esc(agentName)}</strong>${agentLaunchWarningIcon(agentId, renderCtx)}</span></div>` +
-          `<div class="plan-card-body">${planBodyHtml}</div>` +
-          `<div class="plan-card-actions">` +
-          `<button class="plan-approve-btn" data-agent-id="${esc(agentId)}">✓ Auto</button>` +
-          `<button class="plan-supervised-btn" data-agent-id="${esc(agentId)}">✓ Supervised</button>` +
-          `<button class="plan-reject-btn" data-agent-id="${esc(agentId)}">✗</button>` +
-          `</div></div>`
-        items.push({ key: m._dbId || m._tempId || `${m.timestamp}:${m.from}:plan`, html })
       } else if (m.type === 'kill-session') {
         flushActivity()
         specialCount++
@@ -6454,37 +6434,6 @@ function FleetChatInner({
         if (id && review.dataset.reviewMove) setMoveReview({ id, project: review.dataset.reviewMove })
         return
       }
-      // Plan approval buttons
-      const approveBtn = (e.target as HTMLElement).closest('.plan-approve-btn') as HTMLElement
-      if (approveBtn) {
-        e.stopPropagation()
-        const agentId = approveBtn.dataset.agentId
-        if (agentId) {
-          fleetEphemeral('plan-mode-respond', { agent: agentId, response: 'approve' })
-            .catch((err: Error) => sendMessage(getHumanId(), `⚠️ plan approve failed: ${err.message}`, {}))
-        }
-        return
-      }
-      const supervisedBtn = (e.target as HTMLElement).closest('.plan-supervised-btn') as HTMLElement
-      if (supervisedBtn) {
-        e.stopPropagation()
-        const agentId = supervisedBtn.dataset.agentId
-        if (agentId) {
-          fleetEphemeral('plan-mode-respond', { agent: agentId, response: 'supervised' })
-            .catch((err: Error) => sendMessage(getHumanId(), `⚠️ plan supervised-approve failed: ${err.message}`, {}))
-        }
-        return
-      }
-      const rejectBtn = (e.target as HTMLElement).closest('.plan-reject-btn') as HTMLElement
-      if (rejectBtn) {
-        e.stopPropagation()
-        const agentId = rejectBtn.dataset.agentId
-        if (agentId) {
-          fleetEphemeral('plan-mode-respond', { agent: agentId, response: 'reject' })
-            .catch((err: Error) => sendMessage(getHumanId(), `⚠️ plan reject failed: ${err.message}`, {}))
-        }
-        return
-      }
       if (handleReviewedCardClick(e, liveEventsRef.current, FLEET_API)) return
       // Approve/deny buttons on permission prompt cards
       const lcApproveBtn = (e.target as HTMLElement).closest('.lc-approve-btn') as HTMLElement | null
@@ -7115,7 +7064,7 @@ function FleetChatInner({
 
   // --- Composer host callbacks ---------------------------------------------
   // The shared ChatComposer owns the textarea + voice registration + send-on-
-  // enter; everything chat-specific (viewer context, ref attachments, plan-mode,
+  // enter; everything chat-specific (viewer context, ref attachments,
   // /terminal, file-drop, escalation reset) lives here and is passed back in.
   // Defined as a plain closure (recreated each render, like the old inline
   // handler) so there's no memoization-induced staleness. Every submit trigger
@@ -7157,30 +7106,6 @@ function FleetChatInner({
         const bullets = consumeBulletContexts()
         if (bullets.length > 0 && context) {
           ;(context as any).bullets = bullets
-        }
-        const lc = text.toLowerCase().replace(/[.,!?]+$/, '').trim()
-        const APPROVE_PHRASES = new Set([
-          'go for it', 'do it', 'proceed', 'implement it', 'implement', 'approve',
-          'yes', 'yes do it', "let's go", 'lets go', 'sounds good', 'looks good',
-          'go ahead', 'yeah go for it', 'yep', 'yeah', 'ok', 'okay', 'ship it',
-        ])
-        const REJECT_PHRASES = new Set([
-          'stop', 'abort', "don't do it", 'cancel', 'no', 'reject', 'hold off',
-          'wait', 'hold on', 'never mind', 'nevermind', 'nope', 'nah',
-        ])
-        if (APPROVE_PHRASES.has(lc) || REJECT_PHRASES.has(lc)) {
-          const planResponse = APPROVE_PHRASES.has(lc) ? 'approve' : 'reject'
-          for (const agentId of targets) {
-            const chatLog = chatLogRef.current
-            const hasCard = chatLog
-              ? Array.from(chatLog.querySelectorAll(`.plan-card[data-agent-id="${CSS.escape(agentId)}"]`))
-                  .some(el => !el.classList.contains('plan-card-approved') && !el.classList.contains('plan-card-rejected'))
-              : false
-            if (hasCard) {
-              fleetEphemeral('plan-mode-respond', { agent: agentId, response: planResponse })
-                .catch((e: Error) => console.warn('[fleet-chat] plan-mode-respond failed:', e.message))
-            }
-          }
         }
         const refAttachments = buildRefAttachments(text, editor)
         const sendOpts: any = {

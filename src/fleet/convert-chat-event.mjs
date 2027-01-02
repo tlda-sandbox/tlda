@@ -8,7 +8,7 @@ export function convertChatEvent(e) {
   }
   const type = e.event_type || e.type
   const msg = {
-    type,
+    type: type === 'plan_approval' ? 'chat' : type,
     from: e.from_id || e.from,
     // One event, many recipients. A one-recipient message is an array of length
     // 1; there is no primary recipient.
@@ -18,7 +18,7 @@ export function convertChatEvent(e) {
     recipientCount: e.recipientCount != null
       ? e.recipientCount
       : (Array.isArray(e.recipients) ? e.recipients.length : 0),
-    text: e.text,
+    text: type === 'plan_approval' ? e.text || e.metadata?.planText || '' : e.text,
     timestamp: e.timestamp,
     read: e.read !== undefined ? e.read : false,
     _dbId: e.id,
@@ -65,14 +65,6 @@ export function convertChatEvent(e) {
     msg._agentLabel = e.metadata?.agentLabel || ''
     msg._snippet = e.metadata?.snippet || ''
     msg._promptResponse = e.metadata?.approvedAt ? 'approved' : e.metadata?.rejectedAt ? 'rejected' : ''
-  } else if (type === 'plan_approval') {
-    msg._evType = 'plan_approval'
-    msg._agentId = e.metadata?.agentId || ''
-    msg._agentLabel = e.metadata?.agentLabel || ''
-    msg._planText = e.text || e.metadata?.planText || ''
-    msg._tmuxSession = e.metadata?.tmux_session || ''
-    msg._machineId = e.metadata?.machine_id || ''
-    msg._planResponse = e.metadata?.rejectedAt ? 'rejected' : e.metadata?.approvedAt ? (e.metadata?.mode === 'supervised' ? 'supervised' : 'approved') : ''
   } else if (type === 'terminal_card') {
     msg._evType = 'terminal_card'
     msg._reason = e.metadata?.reason || ''

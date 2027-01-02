@@ -1758,9 +1758,6 @@ terminalRpc = createTerminalRpc({
     agentLiveness.noteSessionKilled(agentId)
     void agentMoves.asleep(agentId)
   },
-  onPlanModeSeen: promptPlan.scheduleCheckForPlanModePrompt,
-  onPlanModeGone: promptPlan.clearPlanMode,
-  hasPlanMode: promptPlan.hasPlanMode,
   validateTmuxOwner: ({ agentId, sessionId, tmuxSession }) => {
     const row = permissionLedger.get(agentId)
     if (!row) throw new Error(`tmux endpoint ownership rejected: no daemon ledger row for ${agentId}`)

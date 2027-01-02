@@ -38,7 +38,6 @@ import { daemonAddress, describeAgentAddress } from '../../shared/agent-move-tar
 import { transferTaskLifecycle } from '../lib/task-lifecycle.mjs'
 import { emitAgentDiedEvent } from '../lib/agent-died-event.mjs'
 import { projectAgentActivityPage } from '../lib/activity-dashboard-projection.mjs'
-import { parsePermissionMode, permissionModeKeypresses } from '../../agent-runtime/status-classifier.mjs'
 import { requireRead, requireOperatorWrite } from '../lib/auth.mjs'
 import { classroomPrincipal } from './classroom.mjs'
 import { quietWindowState } from '../../shared/teaching-guard.mjs'
@@ -1176,47 +1175,6 @@ export function createFleetRouter({ fleetStore, inboxEnv, addInboxGuidance = mes
     } catch (e) {
       const code = e.code === 'NO_DAEMON' ? 503 : 502
       res.status(code).json({ ok: false, error: e.message })
-    }
-  })
-
-  // --- POST /api/plan-mode-toggle ---
-  // Enters plan mode by reading the current mode then sending the right number
-  // of Shift+Tab (BTab) presses to land on plan mode.
-  // Cycle: default → accept-edits → plan → default
-  // body: { agent: <id|name> }
-  router.post('/api/plan-mode-toggle', async (req, res) => {
-    const { agent: agentQuery } = req.body || {}
-    const agent = await fleetStore?.findAgent(agentQuery)
-    if (!agent) { res.status(404).json({ error: 'agent not found' }); return }
-    const seat = await agentRouteOrHttpError(res, agent)
-    if (!seat) return
-
-    try {
-      // Capture current mode
-      const cap1 = await sendDaemonEphemeral(seat.daemon_key, 'capture-pane', { agent_id: agent.id, lines: 5 })
-      const currentMode = parsePermissionMode(cap1?.pane)
-
-      // Toggle: if in plan mode exit to default (1 BTab); otherwise enter plan mode.
-      // Cycle: default → acceptEdits → plan → default
-      const btabs = permissionModeKeypresses(currentMode)
-
-      for (let i = 0; i < btabs; i++) {
-        await sendDaemonEphemeral(seat.daemon_key, 'send-key', { agent_id: agent.id, key: 'BTab' })
-        if (i < btabs - 1) await new Promise(r => setTimeout(r, 150))
-      }
-
-      // Confirm final mode
-      if (btabs > 0) await new Promise(r => setTimeout(r, 300))
-      const cap2 = await sendDaemonEphemeral(seat.daemon_key, 'capture-pane', { agent_id: agent.id, lines: 5 })
-      const finalMode = parsePermissionMode(cap2?.pane)
-
-      // Store permission mode in agent metadata so UI can show persistent badge
-      await fleetStore?.updateAgentMeta(agent.id, { permission_mode: finalMode === 'default' ? null : finalMode })
-      broadcastState(agent.id)
-
-      res.json({ ok: true, mode: finalMode, was: currentMode })
-    } catch (e) {
-      res.status(502).json({ ok: false, error: e.message })
     }
   })
 
