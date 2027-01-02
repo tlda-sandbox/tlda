@@ -64,6 +64,7 @@ function createNotices(host) {
     }
     notice.append(iconButton('close', 'Dismiss', () => notice.remove(), { doc }))
     area.append(notice)
+    return notice
   }
   return {
     say(message) { said.textContent = ''; said.textContent = message },
@@ -97,13 +98,25 @@ export async function mountNotebook({
 
   // Work from another device that comes in before the page is ready is read with the rest below.
   let receive = null
-  // A page that is open shows the homework as it was when it opened.
+  // A page that is open shows the homework as it was when it opened. It is never
+  // reloaded by itself, and only offers to once what was typed is on the server.
   let opened = null
   const onPosted = version => {
-    if (opened && version && version !== opened) {
-      notices.error('This homework was corrected. Reload the page to see it.', { label: 'Reload', retry: () => void Promise.resolve(draft.settle?.()).catch(() => {}).then(() => window.top.location.reload()) })
-    }
+    if (opened && version && version !== opened) void offerReload()
     opened = version || opened
+  }
+  async function offerReload() {
+    const say = (rest, action) => notices.error(`This homework was corrected. ${rest}`, action)
+    const settled = () => Promise.resolve(draft.settle?.()).then(() => true, () => false)
+    for (let said = say('Saving your work…'); said.isConnected;) {
+      if (await settled()) {
+        if (said.isConnected) say('Your work is saved.', { label: 'Reload', retry: () => void settled().then(saved => saved ? window.top.location.reload() : offerReload()) })
+        return
+      }
+      if (!said.isConnected) return
+      said = say(status.value)
+      await new Promise(resolve => setTimeout(resolve, 3000))
+    }
   }
   const draft = await adapter.openDraft((message, failed) => {
     status.value = endStatus.textContent = message

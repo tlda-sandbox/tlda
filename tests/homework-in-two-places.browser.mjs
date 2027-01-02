@@ -371,11 +371,14 @@ test('somebody who had begun a homework is told which exercise was corrected, an
     assert.equal(await notice.count(), 0)
     correct(['Compute.', 'Compute the mean.'])
     // A page that was open all along is told, and nothing on it moves. Two ask for the day at once.
-    await notice.filter({ hasText: 'This homework was corrected. Reload the page to see it.' }).waitFor({ timeout: 12_000 })
+    await notice.filter({ hasText: 'This homework was corrected. Your work is saved.' }).getByRole('button', { name: 'Reload' }).waitFor({ timeout: 12_000 })
     const asked = await Promise.all(Array.from({ length: 6 }, async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/source`, { headers: { 'x-tlda-student-token': before.token } })).json()).corrected?.at))
     assert.deepEqual(new Set(asked), new Set([arrived.toISOString()]))
+    const place = async () => (await on(page).locator('#ans-exr-one').boundingBox()).y
+    const was = await place()
     await Promise.all([page.waitForEvent('load'), notice.getByRole('button', { name: 'Reload' }).click()])
     await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 }); await sleep(500)
+    assert.ok(await until(async () => Math.abs(await place() - was) < 60), `the answer was at ${was} and is at ${await place()} after the reload`)
     assert.deepEqual(await said(page).allInnerTexts(), [`Exercise 36.2 was corrected on ${day}, after you started. See it`, `Corrected on ${day}, after you started.`])
     assert.match(await on(page).locator('#exr-two').innerText(), /Compute the mean\./, 'the corrected question is not on the page')
     assert.ok((await before.saved()).includes('begun before') && !(await before.saved()).includes('Compute the mean.'), 'their own file was changed')
@@ -383,6 +386,29 @@ test('somebody who had begun a homework is told which exercise was corrected, an
     await said(page).first().getByRole('button').click()
     await open(page)
     assert.equal(await said(page).count(), 0, 'it is said again after they looked')
+    // What is not saved yet is not said to be, and cannot be reloaded away.
+    let down = true
+    await context.route('**/draft/source', route => down && route.request().method() === 'PUT' ? route.fulfill({ status: 502, body: '' }) : route.continue())
+    await write(page, ' and after it')
+    correct(['Compute.', 'Compute the median.'])
+    // An unsaved page asks nothing else of the server until its work is in.
+    await sleep(6000)
+    assert.equal(await notice.getByRole('button', { name: 'Reload' }).count(), 0)
+    down = false
+    await notice.filter({ hasText: 'Your work is saved.' }).getByRole('button', { name: 'Reload' }).waitFor({ timeout: 20_000 })
+    assert.ok((await before.saved()).includes('and after it'))
+    // Typed after the button came, and not taken by the server: pressing it keeps the page, and says why.
+    down = true
+    await write(page, ' and at the last moment')
+    await page.evaluate(() => { window.stillThisPage = true })
+    await notice.getByRole('button', { name: 'Reload' }).click()
+    await notice.filter({ hasText: 'The class server isn’t answering.' }).waitFor({ timeout: 20_000 })
+    assert.equal(await notice.getByRole('button', { name: 'Reload' }).count(), 0)
+    assert.equal(await page.evaluate(() => window.stillThisPage), true, 'it reloaded with work that was not saved')
+    assert.match(await on(page).locator('#ans-exr-one').innerText(), /and at the last moment/)
+    down = false
+    await notice.filter({ hasText: 'Your work is saved.' }).waitFor({ timeout: 20_000 })
+    assert.ok((await before.saved()).includes('and at the last moment'))
     // Code they were given to start from is theirs, so the posted one is a page of its own.
     correct(['Compute.', 'Compute the mean.'], ['double(mean(beds$size))', 'double(median(beds$size))'])
     await open(page)

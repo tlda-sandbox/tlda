@@ -73,13 +73,13 @@ function normalizeBookPage(bookPageFile) {
 const postedNames = new Map()
 /** The homework a posted page's own .qmd says it is, read again only when the page changes. */
 async function postedHomeworkName(file) {
-  const { mtimeMs, size } = await stat(file)
+  const { ctimeMs, ino } = await stat(file)
   const known = postedNames.get(file)
-  if (known?.mtimeMs === mtimeMs && known.size === size) return known.name
+  if (known?.ctimeMs === ctimeMs && known.ino === ino) return known.name
   const source = /<script\b[^>]*\bapplication\/x-quarto-qmd\b[^>]*>([\s\S]*?)<\/script>/i.exec(await readFile(file, 'utf8'))?.[1] || ''
   const header = /^\s*---[ \t]*\r?\n([\s\S]*?)\r?\n---/.exec(source)?.[1] || ''
   const name = /^tlda-classroom-assignment[ \t]*:[ \t]*(["']?)(.+?)\1[ \t]*$/m.exec(header)?.[2] || null
-  postedNames.set(file, { mtimeMs, size, name })
+  postedNames.set(file, { ctimeMs, ino, name })
   return name
 }
 
@@ -520,9 +520,10 @@ export function createClassroomDraftManager({
       const found = await stat(file).catch(() => null)
       if (!found) continue
       const known = postedHomeworks.get(file)
-      if (known?.mtimeMs === found.mtimeMs && known.size === found.size) return known
+      // Not its own time and size: two versions can share those.
+      if (known?.ctimeMs === found.ctimeMs && known.ino === found.ino) return known
       const { parts } = extractSeedFromArchive(await readFile(file), assignment.id)
-      const now = { mtimeMs: found.mtimeMs, size: found.size, parts, version: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16) }
+      const now = { ctimeMs: found.ctimeMs, ino: found.ino, mtimeMs: found.mtimeMs, parts, version: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16) }
       postedHomeworks.set(file, now)
       return now
     }
