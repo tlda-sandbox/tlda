@@ -9,8 +9,9 @@ export function updateReferenceDocviews(editor, reference, ownsShape) {
     editor.updateShape({
       id: shape.id,
       type: shape.type,
-      // A document clicked in chat may be showing here; the reference replaces it.
-      props: { ...shape.props, targetShapeId: '', useFullBounds: false, ...reference },
+      // A document clicked in chat, or an old version, may be showing here; the
+      // reference replaces it.
+      props: { ...shape.props, targetShapeId: '', useFullBounds: false, ...(shape.props.version && { version: '' }), ...reference },
     })
     updated++
   }

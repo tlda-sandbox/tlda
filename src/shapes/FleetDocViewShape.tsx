@@ -51,6 +51,7 @@ import { FleetHudRenderGate } from './useIsInViewport'
 import { isLeanVerificationDocView, resolveDocViewTargetShapeId } from './docViewTarget'
 import { isFleetDocviewContentShape } from './fleet-docview-shape-predicate'
 import { DocViewSpacetimeBody, DocViewTimeControls } from './DocViewSpacetime'
+import { DocViewVersionBody } from './DocViewVersion'
 import { useDocViewPlayback } from '../recording/useDocViewPlayback'
 import { timeControlsMode, type TimeControlsMode } from '../recording/docViewPlayback'
 
@@ -98,7 +99,7 @@ export class FleetDocViewShapeUtil extends BaseBoxShapeUtil<any> {
     // means nobody has chosen, which `timeControlsMode` reads as the surface's
     // default. Baking the default in at creation would freeze a classroom's
     // answer onto a shape that later opens somewhere else.
-    return { w: DEFAULT_W, h: DEFAULT_H, sources: DEFAULT_REF_SOURCES, label: '', page: 0, yTop: 0, yBottom: 0, title: '', userId: '', deviceId: '', targetShapeId: '', useFullBounds: false, timeControls: '', recordingId: '' }
+    return { w: DEFAULT_W, h: DEFAULT_H, sources: DEFAULT_REF_SOURCES, label: '', page: 0, yTop: 0, yBottom: 0, title: '', userId: '', deviceId: '', targetShapeId: '', useFullBounds: false, timeControls: '', recordingId: '', version: '' }
   }
   override onTranslate = (initial: any, current: any) => nudgeFleetPanelTranslate(this.editor, initial, current)
   override onResize = (shape: any, info: any) => nudgeFleetPanelResize(this.editor, shape, info)
@@ -484,6 +485,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
   const selectedRecording: string | undefined = shape.props.recordingId || undefined
   const playback = useDocViewPlayback(recordingProject, selectedRecording)
   const replaying = !!selectedRecording
+  // A saved version of the paper, by its hash; the place is `page` and `yTop`.
+  const version: string = replaying ? '' : shape.props.version || ''
 
   const setShapeProps = (props: Record<string, unknown>) => {
     if (!mainEditor) return
@@ -492,7 +495,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
     if (mainEditor.getShape(shape.id)?.isLocked) mainEditor.updateShape({ id: shape.id, type: shape.type, isLocked: false })
     mainEditor.updateShape({ id: shape.id, type: shape.type, props })
   }
-  const canNavigate = !documentView && !replaying && activeSource !== 'errors' && historyIdx >= 0
+  const canNavigate = !documentView && !replaying && !version && activeSource !== 'errors' && historyIdx >= 0
   const revisit = (index: number) => {
     const entries = [...history]
     entries[historyIdx] = { entry: history[historyIdx].entry, camera: clipCamera.current }
@@ -802,6 +805,8 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
       >
         {replaying ? (
           <DocViewSpacetimeBody playback={playback} height={panelH} />
+        ) : version && doc ? (
+          <DocViewVersionBody projectName={doc.projectName} version={version} page={page} yTop={yTop} title={title} width={w} height={panelH} />
         ) : bounds && docviewSurface && mainEditor && (documentView || targetShapeId || svgReady) ? (
           <CanvasClipPanel
             mainEditor={mainEditor}
@@ -829,7 +834,7 @@ function FleetDocViewComponent({ shape }: { shape: any }) {
              sources.length === 0 ? 'no sources' : 'waiting…'}
           </div>
         )}
-        {!replaying && <JumpControls
+        {!replaying && !version && <JumpControls
           onBack={canNavigate && historyIdx > 0 ? () => revisit(historyIdx - 1) : undefined}
           onCenter={canNavigate && docviewSurface ? recenter : undefined}
           onForward={canNavigate && historyIdx + 1 < history.length ? () => revisit(historyIdx + 1) : undefined}
