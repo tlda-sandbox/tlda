@@ -296,10 +296,10 @@ export function lakeLibraryFiles(pkg, { exists, read, list }) {
 // Verification metadata that travels with attached companions: their Lake
 // package's config, pinned dependencies and toolchain, README files under checks/, and each
 // companion's Lean check record, whose status the paper shows.
-const lakeInputs = ['lean-toolchain', 'lake-manifest.json']
+export const LAKE_INPUTS = ['lean-toolchain', 'lake-manifest.json']
 export const isChecksReadme = file => file.startsWith('checks/') && /^readme(?:\.[^/]*)?$/i.test(path.posix.basename(file))
 export const isLeanReadingFile = file => file.endsWith('.lean') || file.endsWith('.lean-check.json') || isChecksReadme(file)
-  || [...LAKE_CONFIGS, ...lakeInputs].includes(path.posix.basename(file))
+  || [...LAKE_CONFIGS, ...LAKE_INPUTS].includes(path.posix.basename(file))
 // What a companion walk learns about one tree, so that every root walked over
 // the same tree resolves, reads and lists each file once. A scope is keyed by
 // the tree and the exclusions its answers depend on. Lifetime is the caller's:
@@ -379,7 +379,7 @@ function addSymbolicDependencies(root, sources, assets, exclude, mainFile, docum
     if (pkg && !packages.has(pkg.config)) {
       packages.add(pkg.config)
       admit(pkg.config)
-      for (const name of lakeInputs) {
+      for (const name of LAKE_INPUTS) {
         const input = path.posix.join(pkg.dir, name)
         if (isFile(input)) admit(input)
       }
