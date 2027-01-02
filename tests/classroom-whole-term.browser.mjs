@@ -106,7 +106,9 @@ try {
     await shot(page, `${name}-1-join`)
     await page.getByRole('button', { name: 'Join', exact: true }).click()
     // A browser without passkeys isn't asked about one.
-    if (await page.evaluate(() => Boolean(window.PublicKeyCredential))) await page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' }).click()
+    const passkey = page.getByRole('button', { name: passkeys ? 'Make a passkey' : 'Not now' })
+    await passkey.or(page.locator('.classroom-reader')).first().waitFor()
+    if (await passkey.count()) await passkey.click()
     await opened(page)
     const row = () => backend.store.db.prepare('SELECT pronouns, picture FROM students WHERE id=?').get(`garden:${student.email}`)
     assert.ok(row().picture, `${name}’s picture was saved before the homework opened`)
