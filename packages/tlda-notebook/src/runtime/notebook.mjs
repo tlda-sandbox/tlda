@@ -1464,12 +1464,19 @@ export async function mountNotebook({
     draft.update(currentText())
     refresh()
   }
-  /** An answer's paragraphs as they stand on the page, without its chunks and its ink. */
+  /** An answer's paragraphs and plots as they stand on the page, without its code and its ink. */
   function paragraphs(id) {
     const [box] = [...containers].find(([, { answer }]) => answer === id) || []
-    const found = (box?.children || []).filter(child => child.kind !== 'cell' && !isInk(child) && !pieces.get(child)?.hidden)
-      .map(block => ({ block, node: nodeOf(block) })).filter(({ node }) => node?.isConnected)
-    return { nodes: found.map(({ node }) => node), keys: wordKeys(found.map(({ block }) => block.raw)) }
+    let waiting = false
+    const found = (box?.children || []).filter(child => !isInk(child) && !pieces.get(child)?.hidden).flatMap(block => {
+      const node = nodeOf(block)
+      if (!node?.isConnected) return []
+      if (block.kind !== 'cell') return [{ said: block.raw, node }]
+      const plots = [...node.querySelectorAll('.nb-result-plot')]
+      waiting ||= !plots.length
+      return plots.map((plot, index) => ({ said: `${block.code}\nplot ${index}`, node: plot }))
+    })
+    return { nodes: found.map(({ node }) => node), keys: wordKeys(found.map(({ said }) => said)), waiting }
   }
   const pinned = new Set(), inPicture = new Map()
   const drawing = {
@@ -1503,10 +1510,11 @@ export async function mountNotebook({
      * somebody is writing in them.
      */
     follow(id, on, scale) {
-      const { nodes, keys } = paragraphs(id)
+      const { nodes, keys, waiting } = paragraphs(id)
       const said = on.words.runs.map(({ t = '' }) => t).join(' ')
-      const index = findWords(on.all, on.all.indexOf(on.key), keys, said, nodes.map(node => node.textContent))
-      if (index < 0) return null
+      const index = findWords(on.all, on.all.indexOf(on.key), keys, said, nodes.map(node => node.matches('.nb-result-plot') ? '' : node.textContent))
+      // A plot is not there before its result has been brought back.
+      if (index < 0) return waiting && on.words.runs.some(({ a }) => a) ? undefined : null
       const span = Math.min(on.words.keys.length, nodes.length - index)
       if (nodes.slice(index, index + span).some(node => node.classList.contains('nb-away'))) return undefined
       // Wider than there is room for here.

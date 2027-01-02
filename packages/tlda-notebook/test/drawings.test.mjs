@@ -80,8 +80,13 @@ test('a paragraph is found again after words are changed, or others are put befo
   const was = wordKeys(['One.', 'Two.', 'Two.', 'Three.'])
   assert.equal(new Set(was).size, 4)
   assert.equal(findWords(was, 1, wordKeys(['Before.', 'One.', 'Two.', 'Two.', 'Three.'])), 2)
-  assert.equal(findWords(was, 3, wordKeys(['One.', 'Two.', 'Two.', 'Three, changed.'])), 3)
-  assert.equal(findWords(was, 0, wordKeys(['One, changed.', 'Two.', 'Two.', 'Three.'])), 0)
+  const changed = ['One.', 'Two.', 'Two.', 'Three, changed.']
+  assert.equal(findWords(was, 3, wordKeys(changed), 'Three.', changed), 3)
+  // Written over by something else, it is gone.
+  const other = ['One.', 'Two.', 'Two.', 'Another thing.']
+  assert.equal(findWords(was, 3, wordKeys(other), 'Three.', other), -1)
+  // A plot says nothing, and is the one in the same place when its code is changed.
+  assert.equal(findWords(was, 3, wordKeys(['One.', 'Two.', 'Two.', 'plot(2)']), '', ['One.', 'Two.', 'Two.', '']), 3)
   assert.equal(findWords(was, 3, wordKeys(['One.', 'Two.', 'Two.'])), -1)
   const now = ['Something above.', 'Surely one.', 'Two.', 'Two.', 'Three.']
   assert.equal(findWords(was, 0, wordKeys(now), 'One.', now), 1)

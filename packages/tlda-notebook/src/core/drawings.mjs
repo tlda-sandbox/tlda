@@ -29,7 +29,7 @@ export function knowDrawings(source, placed) {
 }
 
 /** The strokes of one answer, those on typed words with the words under them. */
-function draw(shapes, capture) {
+function draw(shapes, capture, pictures) {
   const plain = shape => ({ ...shape, meta: {} })
   const strokes = shapes.map(shape => ({ id: shape.id, shape, at: shape.meta.answer }))
   if (!strokes.some(({ at }) => at.on)) return capture(shapes.map(plain))
@@ -37,7 +37,7 @@ function draw(shapes, capture) {
     const own = stroke.at.on && capture([{ ...plain(stroke.shape), x: 0, y: 0 }])
     if (own?.ok) stroke.reach = { top: own.bounds.y, bottom: own.bounds.y + own.bounds.h }
   }
-  const { placed, loose, markup, width, height } = layOut(strokes)
+  const { placed, loose, markup, width, height } = layOut(strokes, pictures)
   if (!markup) return capture(shapes.map(plain))
   const below = loose.length ? capture(loose.map(({ shape }) => plain(shape))) : null
   const ink = capture(shapes.flatMap(shape => {
@@ -66,11 +66,12 @@ export function answerDrawings(records) {
     byAnswer.get(at.id).push({ ...shape, x: at.dx, y: at.dy, parentId: 'page:answer', meta: { answer: at } })
   }
   const drawings = new Map(), assets = records.filter(record => record?.typeName === 'asset')
+  const pictures = new Map(assets.map(({ id, props }) => [id, props?.src]))
   const capture = shapes => captureTldrawToSvg({ records: [...shapes, ...assets] })
   for (const [question, shapes] of byAnswer) {
     shapes.sort((a, b) => a.index < b.index ? -1 : a.index > b.index ? 1 : a.id < b.id ? -1 : 1)
     const ids = shapes.map(({ id }) => id)
-    const picture = draw(shapes, capture)
+    const picture = draw(shapes, capture, pictures)
     // Strokes with nothing in them yet, or a picture that cannot be made, leave what is there.
     if (!picture.ok) { drawings.set(question, { error: picture.error, shapes: ids }); continue }
     drawings.set(question, { path: firstDrawingPath(question).replace(/new(?=\.svg$)/, shortContentHash(picture.svg)), svg: picture.svg, shapes: ids })

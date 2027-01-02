@@ -12,7 +12,7 @@
  * papers have, or carried into an answer.
  */
 import { createContext, useContext, useEffect } from 'react'
-import { DefaultQuickActions, DefaultQuickActionsContent, DefaultSizeStyle, DefaultToolbar, TldrawUiButtonIcon, TldrawUiMenuItem, TldrawUiToolbarButton, atom, react, useTools, useValue, type Editor, type TLShape, type TLShapeId } from 'tldraw'
+import { DefaultQuickActions, DefaultQuickActionsContent, DefaultSizeStyle, DefaultToolbar, TldrawUiButtonIcon, TldrawUiMenuItem, TldrawUiToolbarButton, atom, react, useTools, useValue, type Editor, type TLAsset, type TLAssetId, type TLShape, type TLShapeId } from 'tldraw'
 import { captureTldrawToSvg } from '../../shared/library-capture.mjs'
 import { htmlIframeElements } from '../htmlIframeRegistry'
 import { getCapturableSelectedShapes } from '../libraryCaptureClient'
@@ -34,7 +34,7 @@ type NotebookDrawing = {
   save(drawing: { svg: string; shapes: string[]; y: number }): Promise<boolean>
 }
 /** The typed words a stroke is on, and its place from the top left of the paragraph they begin in. */
-type OnWords = Point & { key: string; n: number; all: string[]; at: number; words: { w: number; h: number; keys: [string, number][]; runs: unknown[] } }
+type OnWords = Point & { key: string; n: number; all: string[]; at: number; words: { w: number; h: number; keys: [string, number][]; runs: unknown[]; pictures?: Record<string, string> } }
 /** `dx` and `dy` are missing until the answer has made a place for its first stroke. */
 type InAnswer = { id: string; dx?: number; dy?: number; on?: OnWords }
 
@@ -125,7 +125,17 @@ export function useAnswerInk(layer: Editor | null, book: Editor | null, page: TL
     const put = (shape: TLShape, answer: InAnswer | null) => {
       const { answer: _, ...meta } = shape.meta as Record<string, unknown>
       // What the page inside the frame made is not an object of this one.
-      if (answer?.on) answer = { ...answer, on: JSON.parse(JSON.stringify(answer.on)) }
+      if (answer?.on) {
+        const on = JSON.parse(JSON.stringify(answer.on)) as OnWords
+        // A plot or photo is kept once, however much is written on it.
+        const fresh = Object.entries(on.words.pictures ?? {}).filter(([id]) => !layer.getAsset(id as TLAssetId))
+        delete on.words.pictures
+        if (fresh.length) {
+          layer.run(() => layer.createAssets(fresh.map(([id, src]) => ({ id: id as TLAssetId, typeName: 'asset', type: 'image', meta: {},
+            props: { name: 'picture', src, w: 1, h: 1, mimeType: src.slice(5, src.indexOf(';')), isAnimated: false } }) as TLAsset)), { history: 'ignore' })
+        }
+        answer = { ...answer, on }
+      }
       layer.store.update(shape.id, now => ({ ...now, meta: (answer ? { ...meta, answer } : meta) as TLShape['meta'] }))
     }
     /** `shape` as it lies now, as part of an answer. */

@@ -1,6 +1,8 @@
 // Which typed words a stroke is on, and how they stand on this page, for the
 // picture that the stroke is handed in with. See `core/drawing-words.mjs`.
 
+import { shortContentHash } from '../../../../shared/svg-markup.mjs'
+
 const SKIP = '.katex-mathml, .nb-ui, script, style, [hidden]'
 const round = value => Math.round(value * 10) / 10
 
@@ -16,13 +18,29 @@ function textNodes(node) {
   return found
 }
 
-/** Whether ink on `box` is on words: over them, or a line drawn just under. */
+const picturesIn = node => [...node.querySelectorAll('img')].filter(image => image.complete && image.naturalWidth && !/-drawing-/.test(image.dataset.nbImage || '') && image.getBoundingClientRect().width > 1)
+
+/** Whether ink on `box` is on words, over them or as a line drawn just under, or on a plot or a photo. */
 export function touches(box, node) {
-  return lineBoxes(node).some(line => {
+  const onPicture = picturesIn(node).some(image => {
+    const at = image.getBoundingClientRect()
+    const [wide, tall] = [Math.min(box.x + box.w, at.right) - Math.max(box.x, at.left), Math.min(box.y + box.h, at.bottom) - Math.max(box.y, at.top)]
+    return wide > 0 && tall > 0 && wide * tall >= 0.3 * box.w * box.h
+  })
+  return onPicture || lineBoxes(node).some(line => {
     const wide = Math.min(box.x + box.w, line.right) - Math.max(box.x, line.left)
     const tall = Math.min(box.y + box.h, line.bottom + 4) - Math.max(box.y, line.top)
     return wide > 0 && tall > 0 && tall >= Math.min(box.h * 0.5, line.height * 0.3)
   })
+}
+
+/** A picture as it is shown, no bigger than it needs to be to look right on a sharp screen. */
+function copyPicture(image, width) {
+  const scale = Math.min(1, (2 * width) / image.naturalWidth, 1600 / Math.max(image.naturalWidth, image.naturalHeight))
+  const vector = /^data:image\/svg|\.svg(?:[?#]|$)/i.test(image.currentSrc || image.src), by = vector ? (2 * width) / image.naturalWidth : scale
+  const canvas = Object.assign(document.createElement('canvas'), { width: Math.max(1, Math.round(image.naturalWidth * by)), height: Math.max(1, Math.round(image.naturalHeight * by)) })
+  canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height)
+  return vector || /\.png(?:[?#]|$)|^data:image\/png/i.test(image.currentSrc || image.src) ? canvas.toDataURL('image/png') : canvas.toDataURL('image/jpeg', 0.82)
 }
 
 let measure = null
@@ -37,8 +55,17 @@ function baseline(rect, style) {
 export function readWords(nodes, keys, scale) {
   const corner = nodes[0].getBoundingClientRect(), last = nodes.at(-1).getBoundingClientRect()
   const X = x => round((x - corner.left) * scale), Y = y => round((y - corner.top) * scale), L = length => round(length * scale)
-  const runs = []
+  const runs = [], pictures = {}
   for (const node of nodes) {
+    for (const image of picturesIn(node)) {
+      const at = image.getBoundingClientRect()
+      let data
+      // One the browser will not let be copied stays out, and its ink is by itself.
+      try { data = copyPicture(image, at.width) } catch { continue }
+      const id = `asset:homework-${shortContentHash(data)}`
+      pictures[id] = data
+      runs.push({ a: id, x: X(at.left), y: Y(at.top), w: L(at.width), h: L(at.height) })
+    }
     const range = node.ownerDocument.createRange()
     for (const text of textNodes(node)) {
       const style = getComputedStyle(text.parentElement)
@@ -82,5 +109,5 @@ export function readWords(nodes, keys, scale) {
     }
   }
   return { w: L(Math.max(...nodes.map(node => node.getBoundingClientRect().right)) - corner.left), h: L(last.bottom - corner.top),
-    keys: nodes.map((node, index) => [keys[index], L(node.getBoundingClientRect().top - corner.top)]), runs }
+    keys: nodes.map((node, index) => [keys[index], L(node.getBoundingClientRect().top - corner.top)]), runs, pictures }
 }

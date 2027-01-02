@@ -1032,6 +1032,33 @@ test('ink on typed words is handed in with the words, follows them, and fits a p
   assert.ok(await until(async () => await inkOn(page).count() === 0 && (await kept()).length === 0), 'it is still in the Library')
 })
 
+test('ink on a plot is handed in with the plot, and is on it again after a reload', { timeout: 90_000, skip: canvasOnly }, async () => {
+  const one = student()
+  await one.editor(source => source.replace(/(#ans-exr-two [^]*?```\{r\}\n)[^]*?\n```/, '$1plot(1:3)\n```'))
+  const page = await one.open(await device())
+  await runCode(page)
+  const plot = on(page).locator('#ans-exr-two .nb-result-plot img')
+  await plot.waitFor({ timeout: 45_000 })
+  await bring(plot)
+  await pickPen(page)
+  const at = await plot.boundingBox(), middle = [at.x + at.width / 2, at.y + at.height / 2]
+  for (const side of [0, 1]) await stroke(page, Array.from({ length: 9 }, (_, i) => [middle[0] + (20 + side * 8) * Math.cos(i * Math.PI / 4), middle[1] + 20 * Math.sin(i * Math.PI / 4)]))
+  assert.ok(await until(async () => await inkOn(page).count() === 2))
+  const picture = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-two'), files = path && await one.files()
+    return files ? strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array()) : ''
+  }
+  assert.ok(await until(async () => { const svg = await picture(); return svg.match(/<image /g)?.length === 1 && svg.match(/<path d="M[^"]* L/g)?.length === 2 }), (await picture()).slice(0, 600))
+  const off = async () => { const [ink, under] = [await inkOn(page).first().boundingBox(), await plot.boundingBox()]; return [ink.x - under.x, ink.y - under.y] }
+  await putPenAway(page)
+  const was = await off()
+  await page.reload()
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  await plot.waitFor({ timeout: 20_000 })
+  assert.ok(await until(async () => await inkOn(page).count() === 2 && (await off()).every((by, i) => Math.abs(by - was[i]) < 2)), `it was at ${was} and is at ${await off()}`)
+  assert.match(await picture(), /<image /)
+})
+
 test('Review shows what goes in and nothing else, in the same place, and Back brings everything back', { timeout: 90_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
