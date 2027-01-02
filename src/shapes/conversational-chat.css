@@ -646,10 +646,33 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
   transform: rotate(135deg);
 }
 
-.fleet-chat-shape--roomy .roomy-work > .fold-collapse-shell,
 .fleet-chat-shape--roomy .roomy-work > .drag-handle,
 .fleet-chat-shape--roomy .roomy-work > .activity-detail > .activity-badge {
   display: none;
+}
+
+/* Keep the riding Collapse control available along an expanded Roomy work block
+   so a long expansion can be closed without scrolling back to the heading,
+   while leaving the heading itself unshifted and clickable. */
+.fleet-chat-shape--roomy .roomy-work > .fold-collapse-shell {
+  top: var(--conv-work-line);
+}
+
+.fleet-chat-shape--roomy .roomy-work:not(.collapsed) > .activity-detail {
+  padding-left: var(--chat-collapse-gutter);
+  min-height: 56px;
+}
+
+.fleet-chat-shape--roomy .roomy-work > .fold-collapse-shell > .semantic-operation-collapse {
+  color: var(--conv-text-muted);
+  opacity: 0.72;
+}
+
+@media (hover: hover) {
+  .fleet-chat-shape--roomy .roomy-work > .fold-collapse-shell > .semantic-operation-collapse:hover {
+    color: var(--conv-text);
+    opacity: 1;
+  }
 }
 
 .fleet-chat-shape--roomy .fleet-chat-log .roomy-work:not(.collapsed) > .activity-detail > .activity-detail-inner > :is(.activity-text-block, .activity-reasoning-block) {

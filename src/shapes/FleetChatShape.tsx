@@ -2997,7 +2997,9 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
         if (work) {
           const open = fold.classList.contains('collapsed')
           setActivityProseExpanded(fold, open)
+          if (open) expandedRows.delete(closedKey)
           remember(open)
+          syncFloatingCollapseFor(fold)
           return
         }
         setActivityProseExpanded(fold, true)
@@ -3078,11 +3080,9 @@ function mountFoldCollapses(root: HTMLElement, expandedRows: Set<string>, result
       closeFold(fold, kind)
     }
     let unmountNative: (() => void) | undefined
-    // The Roomy heading remains the toggle when open.
-    const usesFloatingControl = !fold.classList.contains('roomy-work')
-    if (usesFloatingControl && resultPortals) {
+    if (resultPortals) {
       resultPortals.push(createPortal(<LcCollapseButton host={fold} onCollapse={onCollapse} />, shell, key))
-    } else if (usesFloatingControl) {
+    } else {
       // Plain DOM button avoids spawning a React root + microtask layout flush
       // for every collapsed fold in every chat row.
       const nativeBtn = shell.ownerDocument.createElement('button')

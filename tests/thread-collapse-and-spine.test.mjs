@@ -329,3 +329,23 @@ test('One Light thread spine is softened and collapsed-thread Collapse visibilit
     'open thread must show its Collapse button',
   )
 })
+
+test('Roomy expanded work keeps its floating Collapse control visible and quietly styled', () => {
+  const roomyCss = readFileSync(join(import.meta.dirname, '..', 'src', 'shapes', 'conversational-chat.css'), 'utf8')
+  const chatTsx = readFileSync(join(import.meta.dirname, '..', 'src', 'shapes', 'FleetChatShape.tsx'), 'utf8')
+  assert.doesNotMatch(
+    roomyCss,
+    /\.roomy-work\s*>\s*\.fold-collapse-shell[^{]*\{[^}]*display:\s*none/,
+    'Roomy must not hide .roomy-work > .fold-collapse-shell',
+  )
+  assert.match(
+    roomyCss,
+    /\.fleet-chat-shape--roomy\s+\.roomy-work:not\(\.collapsed\)\s*>\s*\.activity-detail\s*\{[^}]*padding-left:\s*var\(--chat-collapse-gutter\)/,
+    'Expanded Roomy work reserves the collapse gutter on its detail body without shifting its heading',
+  )
+  assert.doesNotMatch(
+    chatTsx,
+    /usesFloatingControl\s*=\s*!fold\.classList\.contains\(['"]roomy-work['"]\)/,
+    'FleetChatShape must mount the floating Collapse control on .roomy-work folds too',
+  )
+})

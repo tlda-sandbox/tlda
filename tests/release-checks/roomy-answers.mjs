@@ -169,6 +169,11 @@ export async function checkRoomy({ browser, origin, project, screen, people, rep
     await press(work(closing).locator('.activity-header'))
     await wait(work(closing).locator('.activity-detail'))
     assert.notEqual(await reader.position(closing), null)
+    const collapse = work(closing).locator(':scope > .fold-collapse-shell > .semantic-operation-collapse')
+    await wait(collapse)
+    await press(collapse)
+    await reader.settle()
+    assert.equal(await reader.position(closing), null)
   })
   await step('a chat to someone else leaves the terminal answer visible', () => checkOtherRecipient({ reader, people }))
 
