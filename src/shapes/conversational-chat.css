@@ -1189,6 +1189,35 @@ body.conv-chat-active #voice-hud {
   cursor: default;
 }
 
+.conv-composer-capsule .conv-slot-btn {
+  color: var(--conv-text-faint);
+}
+
+.conv-composer-capsule :is(.conv-send-btn:not(.is-empty), .conv-mic-btn.is-listening) {
+  color: color-mix(in srgb, var(--conv-accent) 55%, transparent);
+}
+
+/* The words are hidden while dictating. Once visible they speak for themselves. */
+.conv-draft-dot {
+  position: absolute;
+  left: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--conv-ghost);
+  box-shadow: 0 0 0 3px var(--tlda-canvas-background);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-draft-dot {
+  bottom: -2px;
+}
+
+.is-multiline .conv-draft-dot {
+  left: 12px;
+}
+
 /* Keep the field mounted and sized by its draft. The trace replaces only
    the placeholder, or sits below the text when there is already a draft. */
 .conv-composer-field-slot:has(.conv-wave) textarea::placeholder {
@@ -1196,15 +1225,20 @@ body.conv-chat-active #voice-hud {
 }
 
 .conv-wave {
-  /* Two 36px buttons on the right, one on the left, with a 4px gap.
-     Center on the whole box, keeping the bars clear of both ends. */
-  --extra-button: 40px;
+  /* Extend over the 6px gaps, button slots and 7px inset. Cut a small
+     space for each glyph in the trace, including the moving bars. */
+  --wave-ends: linear-gradient(to right, transparent, black 30px, black calc(100% - 30px), transparent);
   position: absolute;
-  left: calc(50% + var(--extra-button) / 2);
-  transform: translateX(-50%);
+  left: -49px;
+  right: -89px;
+  mask-image: var(--wave-ends), linear-gradient(to right,
+    black 11px, transparent 15px 35px, black 39px,
+    black calc(100% - 79px), transparent calc(100% - 75px) calc(100% - 55px),
+    black calc(100% - 51px) calc(100% - 39px), transparent calc(100% - 35px) calc(100% - 15px),
+    black calc(100% - 11px));
+  mask-composite: intersect;
   display: flex;
   justify-content: space-between;
-  width: clamp(0px, 100% - var(--extra-button) + 8px, 100%);
   height: 16px;
   pointer-events: none;
   color: var(--conv-ghost);
@@ -1222,7 +1256,8 @@ body.conv-chat-active #voice-hud {
 
 /* With several lines the field spans the box above the buttons. */
 .conv-composer-row.is-multiline .conv-wave {
-  --extra-button: 0px;
+  inset-inline: -7px;
+  mask-image: var(--wave-ends);
 }
 
 .conv-composer-field-slot:has(textarea:not(:placeholder-shown)) .conv-wave {

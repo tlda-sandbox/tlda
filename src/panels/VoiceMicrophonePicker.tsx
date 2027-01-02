@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react'
 // @ts-ignore — vanilla JS module
-import { chooseVoiceInput, preferredVoiceInput, subscribeVoiceInput, voiceInputObservation } from '../voice.mjs'
+import { chooseVoiceInput, preferredVoiceInput, subscribeVoiceInput, voiceDetails, voiceInputObservation } from '../voice.mjs'
 import {
   playbackSuppressionObservation,
   retryPlaybackSuppression,
@@ -19,6 +19,7 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
   const [suppression, setSuppression] = useState(playbackSuppressionObservation)
   const [inputs, setInputs] = useState<MediaDeviceInfo[]>([])
   const [access, setAccess] = useState('')
+  const [details, setDetails] = useState('')
   const collaborators = useSyncExternalStore(
     subscribeLiveCollaboratorAudio,
     getLiveCollaboratorAudioState,
@@ -157,5 +158,9 @@ export function VoiceMicrophonePicker({ browserManaged }: { browserManaged: bool
       {capture.error && <div>{capture.error}</div>}
       {!browserManaged && access && <div>{access}</div>}
     </div>
+    <details className="prefs-section-summary" onToggle={e => setDetails(e.currentTarget.open ? voiceDetails() : '')}>
+      <summary>Voice details</summary>
+      <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{details}</div>
+    </details>
   </div>
 }

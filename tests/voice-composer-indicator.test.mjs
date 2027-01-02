@@ -314,6 +314,39 @@ test('tapping the owning composer while paused resumes; hud-mode taps do not', a
   }
 })
 
+test('speech still uploading and unanswered speech stay in diagnostics, in both chat layouts', () => {
+  useComposerMode()
+  const { area } = recordingWithComposer()
+  try {
+    const relay = { readyState: 1, bufferedAmount: 64000, send() {}, close() {} }
+    __test.setRelaySocket(relay)
+    __test.tick()
+    assert.equal(__test.statusLabel(), 'buffered')
+    assert.match(voice.voiceDetails(), /send buffer full/)
+    assert.equal(__test.indicatorState().statusText, null)
+    assert.equal(__test.indicatorState().glyph, 'mic')
+    assert.equal(voice.getVoiceStatusSnapshot().reason, null)
+    relay.bufferedAmount = 0
+    __test.speechHeardAt(Date.now() - 15000, 2000)
+    __test.tick()
+    assert.equal(__test.statusLabel(), 'waiting')
+    assert.match(voice.voiceDetails(), /no text yet/)
+    assert.equal(__test.indicatorState().statusText, null)
+    assert.equal(voice.getVoiceStatusSnapshot().reason, null)
+    __test.setLastMicFrameTime(Date.now() - 9000)
+    __test.tick()
+    assert.equal(__test.indicatorState().statusText, null)
+    __test.setLastMicFrameTime(Date.now() - 11000)
+    __test.tick()
+    assert.equal(__test.indicatorState().statusText, 'No mic input')
+    assert.equal(voice.getVoiceStatusSnapshot().reason, 'No mic input')
+  } finally {
+    area.remove()
+    useHudMode()
+    __test.resetForVoiceTest()
+  }
+})
+
 test('a dead mic shows the alert glyph with cyclable details', async () => {
   useComposerMode()
   const { area } = recordingWithComposer()
