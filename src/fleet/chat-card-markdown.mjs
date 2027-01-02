@@ -19,7 +19,7 @@
 // itself; a file export does not), and a cap applied here would be invisible to
 // both.
 //
-// Scope: build, plan, kill-session and interrupt -- the four `rawItems`
+// Scope: build, kill-session and interrupt -- the three `rawItems`
 // branches whose content is metadata the text does not carry. The activity
 // branch has its own renderer and its own formatter and is not handled here.
 import { buildFailureRetentionText } from './build-failure-retention.mjs'
@@ -135,32 +135,6 @@ function buildResultMarkdown(metadata) {
   return lines.join('\n')
 }
 
-// A plan's body is the message text, so the caller prints it. What the card
-// adds is who the plan is from, which answer it has had, and the three choices
-// standing against it.
-//
-// The response is DERIVED, not stored: there is no `_planResponse` on the
-// record. `convert-chat-event.mjs` builds it for the browser out of the fields
-// that are recorded -- `rejectedAt`, `approvedAt` and `mode` -- and the same
-// three fields are read here, so both surfaces answer from the record rather
-// than from each other.
-function planApprovalMarkdown(metadata, { fromLabel }) {
-  const response = metadata?.rejectedAt
-    ? 'rejected'
-    : metadata?.approvedAt
-    ? (metadata?.mode === 'supervised' ? 'supervised' : 'approved')
-    : ''
-  const who = metadata?.agentLabel || fromLabel
-  const state = response ? ` — ${response}` : ' — awaiting an answer'
-  // The buttons are controls and cannot be worked from a transcript, but their
-  // labels are part of what is on the screen: they say what the choices ARE,
-  // which is not recoverable from the plan text.
-  return [
-    `**📋 Plan from ${who}${state}**`,
-    '  _choices: ✓ Auto · ✓ Supervised · ✗_',
-  ].join('\n')
-}
-
 /**
  * The card an event draws in chat, or null when it draws none.
  *
@@ -186,8 +160,6 @@ export function chatCardMarkdown(event, metadata, { fromLabel = '', recipientLab
   let markdown = null
   if (meta.type === 'build_result') {
     markdown = brief ? buildResultBrief(meta) : buildResultMarkdown(meta)
-  } else if (type === 'plan_approval' || event?._evType === 'plan_approval') {
-    markdown = planApprovalMarkdown(meta, { fromLabel: fromLabel || event?.from || 'an agent' })
   } else if (type === 'kill-session') {
     const by = meta.requested_by ? ` by ${fromLabel || meta.requested_by}` : ''
     markdown = `**⚡ Session killed: ${recipientLabels[0] || event?.recipients?.[0] || 'unknown'}${by}**`

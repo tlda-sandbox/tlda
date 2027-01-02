@@ -61,14 +61,6 @@ export function convertChatEvent(e) {
     msg._agentLabel = e.metadata?.agentLabel || ''
     msg._snippet = e.metadata?.snippet || ''
     msg._promptResponse = e.metadata?.approvedAt ? 'approved' : e.metadata?.rejectedAt ? 'rejected' : ''
-  } else if (type === 'plan_approval') {
-    msg._evType = 'plan_approval'
-    msg._agentId = e.metadata?.agentId || ''
-    msg._agentLabel = e.metadata?.agentLabel || ''
-    msg._planText = e.text || e.metadata?.planText || ''
-    msg._tmuxSession = e.metadata?.tmux_session || ''
-    msg._machineId = e.metadata?.machine_id || ''
-    msg._planResponse = e.metadata?.rejectedAt ? 'rejected' : e.metadata?.approvedAt ? (e.metadata?.mode === 'supervised' ? 'supervised' : 'approved') : ''
   } else if (type === 'terminal_card') {
     msg._evType = 'terminal_card'
     msg._reason = e.metadata?.reason || ''
