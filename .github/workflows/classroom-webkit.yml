@@ -91,6 +91,7 @@ jobs:
           git archive "$commit:tests/release-checks" | tar x -C "$stage"
           git archive --format=tar.gz "$commit" > "$stage/app.tar.gz"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update -qq
           # `--try send-position --screens ipad,iphone` runs one of its examples.
           if [[ "$rest" == "--try "* ]]; then
             read -r _ script rest <<< "$rest"
