@@ -340,9 +340,10 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         const chat = page.locator(panel)
         const checkRecipient = async who => {
           if (!roomy) return
-          const label = chat.locator('.conv-picker-trigger .conv-recipient-name')
-          const shown = await label.isVisible() ? (await label.innerText()).trim() : ''
-          if (shown !== who.name) errors.push(`Send to ${who.name} showed “${shown}”`)
+          const button = chat.locator('.conv-picker-trigger')
+          if (await button.textContent()) errors.push('A name appeared on the conversation button')
+          const placeholder = await field.getAttribute('placeholder')
+          if (placeholder !== 'Message ' + who.name) errors.push(`Send to ${who.name} had placeholder “${placeholder}”`)
         }
         await checkRecipient(HELPER)
         const send = chat.locator('.conv-send-btn, .fleet-chat-send-hint').first()

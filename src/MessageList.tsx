@@ -131,23 +131,25 @@ type AnchoredUpScroll = {
 // So this is now the SLOW path, used only where there is no observer entry to
 // read — attaching the scroller. `anchoredGeometryFromEntry` below is the one
 // that runs on every resize.
-const anchoredViewportGeometry = (el: HTMLElement) => {
+const anchoredPadding = (el: HTMLElement) => {
   const style = getComputedStyle(el)
   const paddingTop = Number.parseFloat(style.paddingTop) || 0
-  const paddingBottom = Number.parseFloat(style.paddingBottom) || 0
-  return {
-    viewportHeight: Math.max(0, el.clientHeight - paddingTop - paddingBottom),
-    paddingBottom,
-    padding: paddingTop + paddingBottom,
-  }
+  const bottom = Number.parseFloat(style.paddingBottom) || 0
+  const clearance = Number.parseFloat(style.getPropertyValue('--chat-end-clearance')) || 0
+  return { total: paddingTop + bottom, bottom, clearance }
+}
+type AnchoredPadding = ReturnType<typeof anchoredPadding>
+
+const anchoredViewportGeometry = (el: HTMLElement) => {
+  const padding = anchoredPadding(el)
+  return { viewportHeight: Math.max(0, el.clientHeight - padding.total), padding }
 }
 
 // The same geometry, taken from what the observer was already given.
 //
 // `contentBoxSize` IS clientHeight minus padding, which is exactly
-// viewportHeight — no measurement needed. Only `paddingBottom` is not in the
-// entry, and padding is a CSS constant here (`padding: 4px 0` on
-// `.fleet-chat-log-anchored`), so it is read once and kept.
+// viewportHeight — no measurement needed. The split between padding at
+// each edge and the space for floating controls is read once and kept.
 //
 // Kept HONESTLY rather than assumed: the entry carries the border box too, and
 // border-minus-content is padding plus border. When that total changes — a zoom,
@@ -155,35 +157,17 @@ const anchoredViewportGeometry = (el: HTMLElement) => {
 // re-read. When it has not changed, neither has the padding, and nothing is
 // measured. The alternative was halving the total on the assumption that
 // `4px 0` stays symmetric, which is true today and is not a thing to depend on.
-type AnchoredPaddingCache = { total: number, bottom: number } | null
-
 const anchoredGeometryFromEntry = (
   el: HTMLElement,
   entry: ResizeObserverEntry,
-  cache: AnchoredPaddingCache,
-): { viewportHeight: number, paddingBottom: number, cache: AnchoredPaddingCache } => {
+  cache: AnchoredPadding,
+) => {
   const contentHeight = entry.contentBoxSize?.[0]?.blockSize ?? entry.contentRect.height
   const borderHeight = entry.borderBoxSize?.[0]?.blockSize
-  if (borderHeight == null) {
-    const measured = anchoredViewportGeometry(el)
-    return {
-      viewportHeight: measured.viewportHeight,
-      paddingBottom: measured.paddingBottom,
-      cache: { total: measured.padding, bottom: measured.paddingBottom },
-    }
-  }
+  if (borderHeight == null) return anchoredViewportGeometry(el)
   const total = Math.max(0, borderHeight - contentHeight)
-  if (cache && Math.abs(cache.total - total) < 0.5) {
-    return { viewportHeight: Math.max(0, contentHeight), paddingBottom: cache.bottom, cache }
-  }
-  const style = getComputedStyle(el)
-  const paddingTop = Number.parseFloat(style.paddingTop) || 0
-  const paddingBottom = Number.parseFloat(style.paddingBottom) || 0
-  return {
-    viewportHeight: Math.max(0, contentHeight),
-    paddingBottom,
-    cache: { total: paddingTop + paddingBottom, bottom: paddingBottom },
-  }
+  const padding = Math.abs(cache.total - total) < 0.5 ? cache : anchoredPadding(el)
+  return { viewportHeight: Math.max(0, contentHeight), padding }
 }
 
 type MessageListItem = { key: string | number }
@@ -289,7 +273,7 @@ function browserLocalStorage(): Storage | null {
 export function MessageList<T extends MessageListItem>({
   ref,
   items,
-  replySpace,
+  replySpace: reserved,
   maximized = false,
   className,
   style,
@@ -403,6 +387,19 @@ export function MessageList<T extends MessageListItem>({
   const [heightVersion, setHeightVersion] = useState(0)
   const [scrollVersion, setScrollVersion] = useState(0)
   const [viewportHeight, setViewportHeight] = useState(0)
+  const [endClearance, setEndClearance] = useState(0)
+  // The gap after the last row counts toward the space reserved on Send.
+  const replySpace = useMemo(() => reserved && endClearance
+    ? { key: reserved.key, height: Math.max(0, reserved.height - endClearance) }
+    : reserved, [reserved, endClearance])
+  const applyPadding = useCallback(({ bottom, clearance }: AnchoredPadding) => {
+    // A line can still be visible under the arrow. Scrolling it there
+    // must still leave follow mode, with the same tolerance as before.
+    const slack = bottom - clearance
+    tailEpsRef.current = ANCHORED_BOTTOM_TOLERANCE_PX + slack
+    departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + slack
+    setEndClearance(clearance)
+  }, [])
   // The last height apply() was handed, kept across that effect's re-creations
   // so a real resize can be told from a re-measure. NaN until the first pass.
   const appliedViewportHeightRef = useRef(Number.NaN)
@@ -573,13 +570,13 @@ export function MessageList<T extends MessageListItem>({
     if (!onAtBottomChange) return
     const resolvedTail = reportLastRow && replySpace ? tailTop(viewportHeight, false) : tail ?? tailTop()
     const next = reportLastRow
-      ? (tailModeRef.current && !pendingDepartureRef.current) || resolvedTail - modelTopRef.current <= departEpsRef.current
+      ? (tailModeRef.current && !pendingDepartureRef.current) || resolvedTail - modelTopRef.current <= departEpsRef.current + endClearance
       : Math.abs(modelTopRef.current - resolvedTail) <= tailEpsRef.current
     const prev = lastReportedAtBottomRef.current
     if (prev && prev.fn === onAtBottomChange && prev.value === next) return
     lastReportedAtBottomRef.current = { fn: onAtBottomChange, value: next }
     onAtBottomChange(next)
-  }, [onAtBottomChange, reportLastRow, replySpace, tailTop, viewportHeight])
+  }, [onAtBottomChange, reportLastRow, replySpace, tailTop, viewportHeight, endClearance])
 
   const clampTop = useCallback((top: number) => Math.max(0, Math.min(top, tailTop())), [tailTop])
 
@@ -1022,9 +1019,8 @@ export function MessageList<T extends MessageListItem>({
     if (el) {
       sensorTopRef.current = ANCHORED_SENSOR_MID
       el.scrollTop = ANCHORED_SENSOR_MID
-      const { viewportHeight: nextHeight, paddingBottom } = anchoredViewportGeometry(el)
-      tailEpsRef.current = ANCHORED_BOTTOM_TOLERANCE_PX + paddingBottom
-      departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
+      const { viewportHeight: nextHeight, padding } = anchoredViewportGeometry(el)
+      applyPadding(padding)
       setViewportHeight(nextHeight)
       const decorated = el as HTMLDivElement & {
         __tldaNoteWheelIntent?: MessageListWheelIntent
@@ -1039,7 +1035,7 @@ export function MessageList<T extends MessageListItem>({
         collapseLandingTopRef.current = top
       }
     }
-  }, [setScroller])
+  }, [setScroller, applyPadding])
 
   // One ResizeObserver per scroller element, kept across the effect below. The
   // effect re-runs whenever tailTop()'s identity changes — after every row
@@ -1052,20 +1048,18 @@ export function MessageList<T extends MessageListItem>({
     el: HTMLElement
     observer: ResizeObserver
     height: number
-    paddingBottom: number
-    paddingCache: AnchoredPaddingCache
+    padding: AnchoredPadding
   } | null>(null)
-  const applyViewportRef = useRef<(nextHeight: number, paddingBottom: number) => void>(() => {})
+  const applyViewportRef = useRef<(nextHeight: number, padding: AnchoredPadding) => void>(() => {})
   useEffect(() => () => {
     scrollerObservationRef.current?.observer.disconnect()
     scrollerObservationRef.current = null
   }, [])
 
-  const applyViewport = useCallback((nextHeight: number, paddingBottom: number) => {
+  const applyViewport = useCallback((nextHeight: number, padding: AnchoredPadding) => {
     const el = scrollerRef.current
     if (!el) return
-    tailEpsRef.current = ANCHORED_BOTTOM_TOLERANCE_PX + paddingBottom
-    departEpsRef.current = ANCHORED_FOLLOW_OFF_TOLERANCE_PX + paddingBottom
+    applyPadding(padding)
     const previousHeight = appliedViewportHeightRef.current
     const viewportResized = Number.isFinite(previousHeight) && Math.abs(nextHeight - previousHeight) > 0.5
     appliedViewportHeightRef.current = nextHeight
@@ -1109,7 +1103,7 @@ export function MessageList<T extends MessageListItem>({
     }
     syncAtBottom(nextTailTop)
     onLayoutChange?.(el)
-  }, [syncAtBottom, syncSensorExtent, syncSlice, tailTop, onLayoutChange])
+  }, [syncAtBottom, syncSensorExtent, syncSlice, tailTop, onLayoutChange, applyPadding])
   applyViewportRef.current = applyViewport
 
   useLayoutEffect(() => {
@@ -1130,19 +1124,17 @@ export function MessageList<T extends MessageListItem>({
           const entry = entries[entries.length - 1]
           if (!entry) return
           lastRowBoxCacheRef.current = null
-          const next = anchoredGeometryFromEntry(el, entry, observation.paddingCache)
-          observation.paddingCache = next.cache
+          const next = anchoredGeometryFromEntry(el, entry, observation.padding)
           observation.height = next.viewportHeight
-          observation.paddingBottom = next.paddingBottom
-          applyViewportRef.current(next.viewportHeight, next.paddingBottom)
+          observation.padding = next.padding
+          applyViewportRef.current(next.viewportHeight, next.padding)
         }),
         height: initial.viewportHeight,
-        paddingBottom: initial.paddingBottom,
-        paddingCache: { total: initial.padding, bottom: initial.paddingBottom } as AnchoredPaddingCache,
+        padding: initial.padding,
       }
       observation.observer.observe(el)
       scrollerObservationRef.current = observed = observation
-      applyViewportRef.current(observed.height, observed.paddingBottom)
+      applyViewportRef.current(observed.height, observed.padding)
     }
   })
 

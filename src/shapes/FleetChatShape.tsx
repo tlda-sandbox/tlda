@@ -6991,8 +6991,12 @@ function FleetChatInner({
         read: false,
       }
       if (roomy && chatLogEl) {
-        const line = parseFloat(getComputedStyle(chatLogEl).fontSize) * 1.62
-        visit.sent = { id: tempId, event, height: Math.round(Math.min(chatLogEl.clientHeight / 3, 6 * line)) }
+        const style = getComputedStyle(chatLogEl)
+        const line = parseFloat(style.fontSize) * 1.62
+        // Where the resting gap shares the reply space, allow one turn
+        // break so a short answer, Worked and a second line fit together.
+        const turn = style.getPropertyValue('--chat-end-clearance') ? parseFloat(style.getPropertyValue('--conv-turn-space')) : 0
+        visit.sent = { id: tempId, event, height: Math.round(Math.min(chatLogEl.clientHeight / 3, 6 * line + turn)) }
       }
       injectOptimisticEvent(event, chatEventBufferKey)
       let queued = false
@@ -7601,8 +7605,7 @@ function FleetChatInner({
   }, [])
 
   // --- Conversational actions: New Chat, Switch Presentation ---
-  // The reading filter can name somebody else. Show the same addresses
-  // beside the bubble and in the empty field that Send gets this render.
+  // The placeholder follows Send, even when the reading filter names somebody else.
   const roomyRecipients = roomy ? sendTargets.map(target => {
     const agent = agentById.get(target)
     return agent?.friendly_name || agent?.name || formatReadableAgentTitle(target)
@@ -9065,7 +9068,6 @@ function FleetChatInner({
               grabbing={unreadRailGrabbing}
               roomy={roomyFocus ? {
                 agentId: primaryAgentId,
-                recipients: roomyRecipients,
                 agents,
                 focus: roomyFocus,
                 onFocusChange: value => {
@@ -10543,7 +10545,17 @@ export function FleetUnreadAgentRailView({
     const ids = new Set(near.map(unreadRailRowId))
     return [...near, ...(found.text === finding ? found.rows.filter(row => !ids.has(unreadRailRowId(row))) : [])]
   }, [finding, found, heldRows])
-  const shownRows = useHeldRows(matches, held, finding, unreadRailRowId)
+  const ordered = useHeldRows(matches, held, finding, unreadRailRowId)
+  // The held order starts with unread senders from the folded rail. In
+  // Roomy, show the current conversation first, even while people load.
+  const shownRows = useMemo(() => {
+    const id = roomy?.agentId
+    if (!id || !enlarged || finding) return ordered
+    const current = ordered.find(row => row.id === id)
+    const agent = chatAgent?.id === id ? chatAgent : chatAgents?.find(agent => agent.id === id)
+    if (!current && !agent) return ordered
+    return [current ?? toFleetAgentDirectoryRow(agent), ...ordered.filter(row => row.id !== id)]
+  }, [ordered, enlarged, finding, roomy?.agentId, chatAgent, chatAgents])
   const unreadIds = useMemo(() => new Set(rows.map(unreadRailRowId)), [rows])
   const failed = finding ? found.text === finding && found.failed : enlarged && people.failed
 

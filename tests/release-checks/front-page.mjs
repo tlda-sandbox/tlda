@@ -76,13 +76,11 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
         const gap = await chat.evaluate(el => el.querySelector('.fleet-chat-log-anchored').getBoundingClientRect().top - el.getBoundingClientRect().top)
         if (Math.abs(gap) > 1) problems.push(`The log starts ${gap}px below the chat`)
         const button = '.fleet-chat-shape--roomy:visible .conv-picker-trigger'
-        const recipient = chat.locator('.conv-picker-trigger .conv-recipient-name')
         const checkName = async expected => {
-          const seen = await recipient.evaluate(el => {
-            const box = el.getBoundingClientRect()
-            return el.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2)) ? el.innerText : null
-          }, null, { timeout: 3000 })
-          if (seen !== expected) problems.push(`The recipient was ${seen || 'hidden'} while addressing ${expected}`)
+          const seen = await chat.locator('textarea:visible').last().getAttribute('placeholder')
+          if (seen !== 'Message ' + expected) problems.push(`The placeholder was “${seen}” while addressing ${expected}`)
+          const trigger = chat.locator('.conv-picker-trigger')
+          if (await trigger.textContent() || await trigger.evaluate(el => el.offsetWidth > 39)) problems.push('Conversations grew beyond the bubble')
         }
         await checkName(HELPER.name)
         await chat.evaluate(el => {
@@ -90,17 +88,31 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
             const list = el.querySelector('.conv-agent-list')
             if (!list) return
             first.disconnect()
-            requestAnimationFrame(() => { window.firstPickerNames = list.querySelectorAll('button').length })
+            const menu = list.closest('.conv-agent-popover')
+            const expected = Math.min(296, menu.offsetParent.clientWidth - 32, innerWidth - 32)
+            const widths = new Set()
+            const sizes = new ResizeObserver(() => widths.add(menu.offsetWidth))
+            sizes.observe(menu)
+            window.pickerWidths = () => {
+              sizes.disconnect()
+              return { expected, seen: [...widths] }
+            }
+            requestAnimationFrame(() => { window.firstPickerName = list.querySelector('button')?.textContent || '' })
           })
           first.observe(el, { childList: true, subtree: true })
         })
         const menu = await covers('Conversations', button, '.conv-agent-popover')
         if (await menu.locator('input:focus').count()) problems.push('Find took focus on opening')
-        await page.waitForFunction(() => window.firstPickerNames != null, null, { timeout: 3000 })
-        if (!await page.evaluate(() => window.firstPickerNames)) problems.push('Conversations opened without names')
+        await page.waitForFunction(() => window.firstPickerName != null, null, { timeout: 3000 })
+        const first = await page.evaluate(() => window.firstPickerName)
+        if (first !== HELPER.name) problems.push(`Conversations opened with “${first}” instead of ${HELPER.name}`)
+        // Include the later reply about moving the agent to another project.
+        await sleep(2000)
+        const { expected, seen } = await page.evaluate(() => window.pickerWidths())
+        if (seen.length !== 1 || seen[0] !== expected) problems.push(`Conversations was ${seen.join(' then ')}px wide, expected ${expected}px throughout`)
         await page.keyboard.press('Escape')
         await menu.waitFor({ state: 'hidden' })
-        await reader.press(button + ' .conv-recipient-name')
+        await reader.press(button)
         await menu.waitFor()
         const { width, height } = page.viewportSize()
         if (touch) await page.touchscreen.tap(width - 12, height / 2)
@@ -118,8 +130,13 @@ async function topMenus({ browser, browserOrigin: origin, origin: server, projec
           await reader.settle()
           const field = chat.locator('textarea:visible').last()
           const message = 'Honey from the south hives'
-          await field.fill(message)
           await checkName(OTHER_HELPER.name)
+          await reader.press(button)
+          const recipient = await menu.locator('.conv-agent-list button').first().innerText()
+          if (recipient !== OTHER_HELPER.name) problems.push(`First name was ${recipient} after addressing ${OTHER_HELPER.name}`)
+          await page.keyboard.press('Escape')
+          await menu.waitFor({ state: 'hidden' })
+          await field.fill(message)
           await reader.press('.fleet-chat-shape--roomy:visible .conv-send-btn')
           await until(async () => (await people.storedFromReader(message)).length > 0)
           const end = await people.helperSays('The flowers are open.')
