@@ -5,7 +5,7 @@
  * during scrolling/zooming, preventing rapid mount/unmount thrashing at
  * viewport edges.
  */
-import { Fragment, createContext, createElement, useContext, useSyncExternalStore, type ReactNode } from 'react'
+import { Fragment, createContext, createElement, useContext, useMemo, useSyncExternalStore, type ReactNode } from 'react'
 import { useEditor, useValue } from 'tldraw'
 import type { Editor, TLShapeId, TLViewportId } from 'tldraw'
 import { FLEET_HUD_RIGHT_VIEWPORT_ID, FLEET_HUD_VIEWPORT_ID } from '../wm/fleet-hud-layer'
@@ -77,7 +77,10 @@ export function VisibilityViewportProvider({
   fullDetail?: boolean
   children: ReactNode
 }) {
-  return createElement(VisibilityViewportContext.Provider, { value: { viewportId, keepMounted, fullDetail } }, children)
+  // A new object here redraws every panel inside, each chat in full, whenever
+  // the layer that holds them renders, as it does on each step of a zoom.
+  const value = useMemo(() => ({ viewportId, keepMounted, fullDetail }), [viewportId, keepMounted, fullDetail])
+  return createElement(VisibilityViewportContext.Provider, { value }, children)
 }
 
 export function getOptionalVisibilityViewport(editor: Editor, viewportId: TLViewportId) {
