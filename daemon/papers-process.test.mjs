@@ -130,6 +130,33 @@ test('a save waits one second for the name of who made it, and then goes out wit
   assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /fleet:writer/)
 })
 
+test('a save asks for each of its commits within one second, and settles only what was accepted', async t => {
+  const h = paper(t)
+  const settled = []
+  let asked = 0
+  const { start } = daemon(t, h, { resolveProposalActor: async () => {
+    const question = ++asked
+    await sleep(730)
+    return { actor: 'fleet:writer', consume: revision => { settled.push([question, revision]) } }
+  } })
+  await start()
+  await until('the first version', () => h.history().length === 1)
+  await sleep(900)
+  asked = 0
+  settled.length = 0
+  const startedAt = Date.now()
+  h.save('second\n')
+  await until('the save', () => h.history().at(-1) === 'second')
+  assert.equal(asked, 2, 'two commits, two questions')
+  const took = Date.now() - startedAt
+  assert.ok(took < 1000 + 1200, `took ${took} ms`)
+  // Its second question had no answer in time, so the revision names nobody
+  // and settles nothing.
+  await sleep(600)
+  assert.deepEqual(settled, [])
+  assert.match(git(h.remote, 'log', '-1', '--format=%B', 'refs/tlda/source/paper'), /no-answer-from-daemon/)
+})
+
 test('two saves across a restart of the process arrive, in order, and once', async t => {
   const h = paper(t)
   let hold = null

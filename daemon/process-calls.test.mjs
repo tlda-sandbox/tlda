@@ -1,6 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { setFlagsFromString } from 'node:v8'
+import { runInNewContext } from 'node:vm'
 import { createCallLink } from './process-calls.mjs'
 
 // Two ends over a channel that copies and delivers later, as a process channel does.
@@ -109,4 +111,30 @@ test('what still runs for a process that has gone is nobody\'s call to the next 
   assert.equal((await gone).code, 'ERR_PROCESS_GONE')
   release()
   await other
+})
+
+setFlagsFromString('--expose-gc')
+const gc = runInNewContext('gc')
+
+test('a returned function is kept until it has been called or nobody can call it any more', async () => {
+  const settled = []
+  const { a, b } = ends({}, { credit: name => ({ actor: name, consume: revision => settled.push([name, revision]) }) })
+  const late = []
+  const save = async () => {
+    await a.call('credit', 'body only')
+    const { consume } = await a.call('credit', 'admitted')
+    late.push(Promise.race([a.call('credit', 'late'), Promise.resolve()]))
+    return consume
+  }
+  const consume = await save()
+  await Promise.all(late)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.equal(b.lent, 3)
+  for (let i = 0; i < 50 && b.lent > 1; i++) { gc(); await new Promise(resolve => setTimeout(resolve, 10)) }
+  assert.equal(b.lent, 1, 'the one that can still be called')
+  assert.deepEqual(settled, [], 'letting go settles nothing')
+  await consume('r1')
+  assert.equal(b.lent, 0)
+  assert.deepEqual(settled, [['admitted', 'r1']])
+  assert.equal(a.lent, 0)
 })
