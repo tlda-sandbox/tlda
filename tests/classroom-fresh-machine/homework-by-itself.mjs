@@ -95,7 +95,8 @@ for (const [i, chunk] of wanted.entries()) {
   if (!i) {
     // A slow computer may not have found R yet, and then the key starts nothing.
     // So it is pressed again, as a person would, and last of all Start Session.
-    const idle = async () => /no session running/i.test(await page.locator('.part.panel').innerText().catch(() => ''))
+    // Only R's own greeting or prompt says that it runs: the Console can be empty for a while first.
+    const idle = async () => !/R version \d|^\s*[>+]\s/m.test(await page.locator('.part.panel').innerText().catch(() => ''))
     let presses = 1
     for (; !await until(async () => !await idle(), 45_000) && presses < 5; presses++) {
       await toLine(chunk.at + 1 + chunk.body.findIndex(line => !/^#\|/.test(line)))
