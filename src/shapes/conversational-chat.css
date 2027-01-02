@@ -343,7 +343,7 @@ body:has(.fleet-chat-shape--roomy) .phone-toc-btn {
    inset bars on Power Company and Warm. Keep the ink and the edit marks. */
 .fleet-chat-shape--roomy .fleet-chat-log :is(
   .chat-line, .chat-activity-card, .lifecycle-card, .tool-run-card, .tool-ref,
-  .build-result-card, .kill-session-card, .bullet-card, .plan-mode-badge,
+  .build-result-card, .kill-session-card, .bullet-card,
   .code-block-wrap, .code-block-header, pre, code, .pretty-row-odd,
   .compare-card, .compare-card__badge, .compare-card__header,
   .compare-card__body blockquote, a.compare-card__open
