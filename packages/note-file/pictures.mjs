@@ -83,6 +83,18 @@ export function bare(bytes, type) {
   return bytes
 }
 
+/** The same for a picture's `data:` address; anything else is as it was. */
+export function bareAddress(address) {
+  const picture = pictureIn(address)
+  if (!picture) return address
+  let bytes
+  try { bytes = Uint8Array.from(atob(picture.data.replace(/\s/g, '')), character => character.charCodeAt(0)) } catch { return address }
+  const made = bare(bytes, `image/${picture.type}`)
+  let binary = ''
+  for (let at = 0; at < made.length; at += 0x8000) binary += String.fromCharCode(...made.subarray(at, at + 0x8000))
+  return `data:image/${picture.type};base64,${btoa(binary)}`
+}
+
 const SHAPES = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textpath title desc style clippath mask pattern marker lineargradient radialgradient stop image filter fegaussianblur feoffset feblend fecolormatrix feflood fecomposite femerge femergenode'.split(' '))
 /** Whether a drawing only draws. Anything this doesn't know is a no. */
 export function onlyDraws(text) {

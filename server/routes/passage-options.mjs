@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Router } from 'express'
-import { pictureIn } from '../../packages/note-file/pictures.mjs'
+import { bareAddress, pictureIn } from '../../packages/note-file/pictures.mjs'
 import { picturesIn, readReturnedNote } from '../lib/returned-notes.mjs'
 import { findPassage, passageSpan, placeInVersions, printedNames } from '../../shared/compare-text.mjs'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
@@ -267,7 +267,7 @@ export async function picturesFor(slot, next, existing) {
   for (const { author, pictures } of slot.options) for (const [path, name] of Object.entries(pictures || {})) {
     if (files.has(path) || existing.has(path) || !next.includes(path.slice(slot.file.lastIndexOf('/') + 1))) continue
     const address = (await picturesIn(resolveUploadPath(author.slice('returned:'.length)))).get(name)
-    files.set(path, { path, content: pictureIn(address).data, encoding: 'base64' })
+    files.set(path, { path, content: pictureIn(bareAddress(address)).data, encoding: 'base64' })
   }
   return [...files.values()]
 }

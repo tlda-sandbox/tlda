@@ -1,6 +1,7 @@
 // What a note says to somebody who isn't on tlda. Comments stay out, and a link
 // that only works here becomes its words. The same note always gives the same
 // text, so what comes back can be held against it and the rest put back.
+import { bareAddress } from './pictures.mjs'
 import { FRONTMATTER } from './render.mjs'
 import { nameOf } from './text.mjs'
 
@@ -54,7 +55,7 @@ export function outgoing(note, { id, own = [] } = {}) {
   const pictures = new Map(), names = new Map(), taken = new Set()
   // One on the web too: who has the file shouldn't need a connection, nor be seen opening it.
   const named = address => {
-    if (/^data:/i.test(address)) return address
+    if (/^data:/i.test(address)) return bareAddress(address)
     if (!names.has(address)) { names.set(address, shortName(address, taken)); pictures.set(names.get(address), address) }
     return names.get(address)
   }

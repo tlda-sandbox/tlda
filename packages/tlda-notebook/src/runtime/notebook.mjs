@@ -1469,7 +1469,7 @@ export async function mountNotebook({
   /** Another picture in place of `path`, everywhere it is shown: one step to undo. */
   function replaceMarkdown(path, next) {
     close()
-    const text = currentText().replaceAll(`](${path})`, `](${next})`)
+    const text = adapter.inPlace(currentText(), path, next)
     return text !== currentText() && apply(text)
   }
 

@@ -2,7 +2,7 @@
 // and back by Paste or a drop, which says what it would change first.
 import { cameBack, changes } from './changes.mjs'
 import { incoming } from './incoming.mjs'
-import { withTheirPictures } from './pictures.mjs'
+import { bareAddress, withTheirPictures } from './pictures.mjs'
 
 export const make = (tag, properties, ...children) => { const node = Object.assign(document.createElement(tag), properties); node.append(...children); return node }
 const button = (text, onclick, className = '') => make('button', { type: 'button', onclick, className }, text)
@@ -24,7 +24,7 @@ export function wholeNote({ read, write, readFile, has, className = '' }) {
     const now = read(), whole = /<script type="text\/markdown" id="note">/i.test(text)
     let held
     try { held = whole ? readFile(text) : { markdown: text, pictures: new Map() } } catch (error) { open(make('p', {}, error.message), make('footer', {}, button('Close', event => event.target.closest('dialog').close()))); return }
-    const { markdown, pictures } = withTheirPictures(held.markdown, held.pictures, { known: (name, address) => has(name) === address })
+    const { markdown, pictures } = withTheirPictures(held.markdown, new Map([...held.pictures].map(([name, address]) => [name, bareAddress(address)])), { known: (name, address) => has(name) === address })
     const next = incoming(cameBack(markdown, now), now), different = changes(now, next)
     const list = different.map(words => make('p', {}, ...words.map(([sign, word]) => sign === ' ' ? word : make(sign === '-' ? 'del' : 'ins', {}, word))))
     const shown = [...pictures].map(([name, src]) => make('figure', {}, make('img', { src, alt: '' }), make('figcaption', {}, name)))

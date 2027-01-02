@@ -215,6 +215,9 @@ test('a picture goes out without what was written in it beside the picture', () 
   const chunk = (name, data) => { const head = Buffer.alloc(8); head.writeUInt32BE(data.length); head.write(name, 4); return Buffer.concat([head, Buffer.from(data), Buffer.alloc(4)]) }
   const png = Buffer.concat([photo.subarray(0, 33), chunk('tEXt', 'Author\0Ada'), chunk('eXIf', 'Ada'), photo.subarray(33), Buffer.from('Ada')])
   assert.deepEqual(Buffer.from(bare(png, 'image/png')), photo)
+  // Also one that is written into the Markdown itself.
+  const inline = `![A bed](data:image/jpeg;base64,${jpeg.toString('base64')})\n`
+  assert.equal(outgoing(inline).markdown, `![A bed](data:image/jpeg;base64,${made.toString('base64')})\n`)
   const drawing = '<svg xmlns:sodipodi="s" sodipodi:docname="/home/ada/a.svg"><!-- Ada --><metadata>Ada</metadata><path d="M0 0"/></svg>'
   assert.equal(Buffer.from(bare(Buffer.from(drawing), 'image/svg+xml')).toString(), '<svg xmlns:sodipodi="s"><path d="M0 0"/></svg>')
   for (const [bytes, type] of [[plot, 'image/svg+xml'], ['not a picture', 'image/jpeg'], [Buffer.from([0xff, 0xd8, 0xff, 0xe1]), 'image/jpeg']]) assert.deepEqual(Buffer.from(bare(Buffer.from(bytes), type)), Buffer.from(bytes))

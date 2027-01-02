@@ -9,8 +9,8 @@ import { macrosIn } from '../../shared/markdown-math.mjs'
 import { lineOf, readNoteFile } from './file.mjs'
 import { hasFonts, withMath } from './fonts.mjs'
 import { rFromDisk } from './r-from-disk.mjs'
-import { idIn } from './outgoing.mjs'
-import { bare, pictureIn } from './pictures.mjs'
+import { idIn, withPictures } from './outgoing.mjs'
+import { bareAddress, pictureIn } from './pictures.mjs'
 import { renderNote } from './render.mjs'
 import { fileText, nameOf, noteOf } from './text.mjs'
 import { make, wholeNote } from './whole.mjs'
@@ -24,7 +24,6 @@ const load = (tag, properties) => new Promise((resolve, reject) => {
   node.onerror = () => { node.remove(); reject(new Error(`${Object.values(properties)[0]} did not load.`)) }
   document.head.append(node)
 })
-const toBase64 = bytes => { let binary = ''; for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000)); return btoa(binary) }
 let editor = null
 const loadEditor = () => editor ||= load('script', { src: beside('editor.js'), integrity: EDITOR })
   .then(() => window.TldaNotebookEditor, () => { editor = null; throw new Error('The editor didn’t load. Writing needs a connection the first time.') })
@@ -67,7 +66,7 @@ async function start() {
   const tell = () => draft && say(draft.document === saved && resultsNow() === results ? (saved === began && !savedOnce ? '' : small.matches ? 'Saved. See Downloads' : 'Saved as a new file: check your downloads')
     : unstored.text || unstored.pictures ? (small.matches ? 'Only in this tab' : 'Your changes are only in this tab until you save them')
     : small.matches ? 'Not saved yet' : draft.document === saved ? 'These results aren’t in the file yet' : 'Your changes aren’t in the file yet')
-  const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, capabilities: { ...local.capabilities, pdfs: false, cropsInPlace: true }, pictureUrl: path => pictures.get(path),
+  const adapter = { ...local, name: 'note', downloadQmd: undefined, downloadZip: undefined, repository: undefined, capabilities: { ...local.capabilities, pdfs: false, cropsInPlace: true }, pictureUrl: path => pictures.get(path), inPlace: (text, path, next) => withPictures(text, new Map([[path, next]])),
     async addMedia(scope, payload) { const held = await local.addMedia(scope, payload); absorb(held); return held },
     async openDraft(_status, options) {
       // It keeps in this browser what was typed, for somebody who closes the page; the file has it once it is saved.
@@ -83,9 +82,8 @@ async function start() {
   /** A photo that was added here is one of the note's, without what the camera wrote in it. */
   const absorb = ({ photos = [] }) => {
     for (const { path, url } of photos) {
-      const picture = path && !absorbed.has(path) && pictureIn(url || '')
-      if (!picture) continue
-      pictures.set(path, `data:image/${picture.type};base64,${toBase64(bare(Uint8Array.from(atob(picture.data), character => character.charCodeAt(0)), `image/${picture.type}`))}`)
+      if (!path || absorbed.has(path) || !pictureIn(url || '')) continue
+      pictures.set(path, bareAddress(url))
       absorbed.add(path)
     }
   }

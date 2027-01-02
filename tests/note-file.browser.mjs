@@ -77,7 +77,7 @@ const state = page => page.locator('.note-state').evaluate(node => {
   // With room to spare, as every phone's letters are a little different.
   const words = document.createRange()
   words.selectNodeContents(node)
-  if (node.scrollWidth > node.clientWidth || (innerWidth < 600 && words.getBoundingClientRect().width > node.clientWidth - 10)) throw new Error(`“${node.textContent}” is cut off: it needs ${node.scrollWidth} pixels and has ${node.clientWidth}`)
+  if (node.scrollWidth > node.clientWidth || (innerWidth < 600 && words.getBoundingClientRect().width > node.clientWidth - 10)) throw new Error(`“${node.textContent}” doesn’t fit: it needs ${Math.round(words.getBoundingClientRect().width)} pixels of ${node.clientWidth}, at ${getComputedStyle(node).font}`)
   return node.innerText
 })
 async function saves(page, name, from = 'beds.md.html') {
@@ -288,6 +288,9 @@ test('only what the page shows is in the saved file: no photo that was taken out
   const first = readFileSync(await saves(page, 'with-photo.md.html'), 'utf8')
   assert.deepEqual(shownNames(first).sort(), ['beds-by-light.svg', 'corner.png', whole[1]].sort())
   assert.doesNotMatch(Buffer.from(readNoteFile(first).pictures.get(whole[1]).split(',')[1], 'base64').toString('latin1'), /taken at home/)
+  // With a title, and beside an example of how to write it, which is only words.
+  const example = `\`![Photo](${whole[1]})\``
+  await page.evaluate(([path, example]) => window.noteNotebook.replace(`${window.noteNotebook.currentText().replace(`](${path})`, `](${path} "A bed")`)}\n${example}\n`), [whole[1], example])
   // Cut to its left half, and only that is kept.
   await page.evaluate(() => window.noteNotebook.close())
   await page.getByRole('button', { name: 'Insert', exact: true }).first().evaluate(node => node.click())
@@ -310,11 +313,14 @@ test('only what the page shows is in the saved file: no photo that was taken out
   // It takes the photo's place, and one Undo brings that back.
   await page.waitForFunction(was => window.noteNotebook.currentText() !== was, before)
   const after = await text()
-  assert.equal(after.replace(/photos\/[^)]+/, 'x'), before.replace(/photos\/[^)]+/, 'x'))
+  const cutName = /\]\((photos\/\S+) "A bed"\)/.exec(after)[1]
+  assert.notEqual(cutName, whole[1])
+  assert.equal(after, before.replace(`](${whole[1]} "A bed")`, `](${cutName} "A bed")`))
+  assert.ok(after.includes(example))
   await page.getByRole('button', { name: 'Undo', exact: true }).first().evaluate(node => node.click())
   assert.equal(await text(), before)
   await page.evaluate(after => window.noteNotebook.replace(after), after)
-  const at = await saves(page, 'with-crop.md.html'), saved = readFileSync(at, 'utf8'), cut = /(photos\/[^)]+)\)/.exec(readNoteFile(saved).markdown)[1]
+  const at = await saves(page, 'with-crop.md.html'), saved = readFileSync(at, 'utf8'), cut = cutName
   assert.notEqual(cut, whole[1])
   assert.deepEqual(shownNames(saved).sort(), ['beds-by-light.svg', 'corner.png', cut].sort())
   assert.equal(saved.match(/data:image\//g).length, 3, 'there is another picture in the file')
@@ -336,8 +342,8 @@ test('only what the page shows is in the saved file: no photo that was taken out
   await later.locator('#page p', { hasText: 'We counted' }).click()
   await words(later).waitFor()
   await later.locator('.nb-ui input[type=file][accept="image/*"]:not([capture])').first().setInputFiles({ name: 'b.jpg', mimeType: 'image/jpeg', buffer: await photoOf(later, '#0c0', '#0c0') })
-  await later.waitForFunction(() => (window.noteNotebook.currentText().match(/photos\//g) || []).length > 1)
-  assert.equal(new Set((await later.evaluate(() => window.noteNotebook.currentText())).match(/photos\/[^)]+/g)).size, 2)
+  await later.waitForFunction(() => (window.noteNotebook.currentText().match(/photos\//g) || []).length > 2)
+  assert.equal(new Set((await later.evaluate(() => window.noteNotebook.currentText())).replace(example, '').match(/photos\/[\w.-]+/g)).size, 2)
   assert.deepEqual(errors, [])
 })
 
