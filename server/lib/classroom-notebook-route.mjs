@@ -32,7 +32,7 @@ import {
   zipClassroomDraft,
 } from './classroom-draft-source.mjs'
 import { correctedParts, firstSeen, homeworkParts } from './classroom-homework-corrections.mjs'
-import { classroomRunContext } from './classroom-run-context.mjs'
+import { classroomRunContext, codeForBrowser } from './classroom-run-context.mjs'
 import { findSharedImageInDir } from './deck-r-context.mjs'
 import { CLASSROOM_TABLE_LIMIT } from '../../packages/tlda-notebook/src/core/result-table.mjs'
 import { validateCropMeta, validateSafeSvgMarkup } from '../../packages/tlda-notebook/src/core/crop.mjs'
@@ -699,9 +699,11 @@ export function attachClassroomDraftApiRoutes(router, { store, draftManager, qrS
     const path = [req.params.filePath].flat().join('/')
     if (!RUN_FILE.test(path) || path.split('/').some(part => !part || part.startsWith('.'))) return res.sendStatus(404)
     try {
-      const { repoPath } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
-      const bytes = await readClassroomDraftFile(repoPath, path)
+      const { repoPath, qmdFile } = await draftManager.ensureStudentDraft(req.classroomDraftAssignment, req.classroomPrincipal.studentId)
+      let bytes = await readClassroomDraftFile(repoPath, path)
       if (!bytes) return res.sendStatus(404)
+      // The homework's own R files load the class's packages, as its chunks do.
+      if (/\.r$/i.test(path)) bytes = Buffer.from(codeForBrowser(bytes.toString('utf8'), qmdFile))
       res.set({ 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment' })
       return res.type('application/octet-stream').send(bytes)
     } catch (error) {

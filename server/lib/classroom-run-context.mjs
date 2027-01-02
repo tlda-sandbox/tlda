@@ -6,6 +6,11 @@ const INCLUDE = /\{\{<\s*include\s+(?:"([^"]+)"|'([^']+)'|([^\s>]+))\s*>\}\}/g
 // What `library(tidyverse)` attaches. The bundle itself is not built for the browser's R.
 const TIDYVERSE = ['ggplot2', 'dplyr', 'tidyr', 'readr', 'purrr', 'tibble', 'stringr']
 
+/** R code of a homework, as the browser's R can run it: a chunk, or a file that one sources. */
+export function codeForBrowser(source, qmdFile) {
+  return transformChunkForWebR(source.replace(/\blibrary\(\s*['"]?tidyverse['"]?\s*\)/g, TIDYVERSE.map(name => `library(${name})`).join('; ')), qmdFile)
+}
+
 async function expandIncludes(file, read, open = new Set()) {
   const path = posix.normalize(file).replace(/^\/+/, '')
   if (open.has(path)) return ''
@@ -35,8 +40,7 @@ export async function classroomRunContext(qmdFile, read) {
   const chunks = []
   for (const { before, source } of classroomQmdOutsideCode(document)) {
     if (!isSetupOrBindingChunk(source)) continue
-    chunks.push({ before, source: transformChunkForWebR(
-      source.replace(/\blibrary\(\s*['"]?tidyverse['"]?\s*\)/g, TIDYVERSE.map(name => `library(${name})`).join('; ')), qmdFile) })
+    chunks.push({ before, source: codeForBrowser(source, qmdFile) })
   }
   return { chunks }
 }

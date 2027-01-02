@@ -181,6 +181,7 @@ test('while the class server is down, typing waits for it and handing in says th
   const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
   let down = true
   await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
+  const height = () => on(page).locator('.nb-bar').first().evaluate(bar => Math.round(bar.getBoundingClientRect().height)), before = await height()
   await write(page, 'typed while it was down')
   assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this (phone|device), and goes up when it’s back\.$/.test(await status.innerText())), await status.innerText())
   const bar = await on(page).locator('.nb-bar').first().evaluate(bar => {
@@ -188,6 +189,7 @@ test('while the class server is down, typing waits for it and handing in says th
     return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
   })
   assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
+  assert.equal(await height(), before, 'the homework moved when the message changed')
   await press(button)
   assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())))
   down = false
@@ -784,9 +786,11 @@ test('where tldraw’s license does not cover the address, the homework is a pla
   // A stroke in the student's own layer, as the canvas saves one.
   await page.mouse.click(page.viewportSize().width / 2, 4)
   await page.keyboard.press('d')
-  await page.mouse.move(80, 300)
+  // On the question, and not in an answer, which would take it.
+  const exercise = await on(page).locator('#exr-one').boundingBox(), left = exercise.x + 20, top = exercise.y + 10
+  await page.mouse.move(left, top)
   await page.mouse.down()
-  for (let i = 1; i < 8; i++) await page.mouse.move(80 + i * 8, 300 + i * 4)
+  for (let i = 1; i < 8; i++) await page.mouse.move(left + i * 8, top + i * 4)
   await page.mouse.up()
   assert.ok(await until(async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/drawing`, { headers: { 'x-tlda-student-token': one.token } })).json()).drawn), 'the drawing was not saved')
 
