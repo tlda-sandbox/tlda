@@ -114,7 +114,9 @@ test('actual shutdown closes the executor before stopping source watchers and ex
     let finishFlush, rejectFlush
     const flushed = new Promise((resolve, reject) => { finishFlush = resolve; rejectFlush = reject })
     const context = vm.createContext({
-      shutdownStarted: false, _serverReady: true,
+      shutdownStarted: false, _serverReady: true, http2Recovery: { close() {} }, boundProjectRetry: { stop() {} },
+      // Programs are let go, not ended: one under way still gives its result.
+      setProgramRunner: runner => { assert.equal(runner, null); events.push('programs-direct') },
       sourceSync: { closeAll: async () => events.push('source-close') },
       log: { info() {}, warn: message => warnings.push(message) }, daemonGitExecutor: { close: reason => { events.push(`executor:${reason}`); return Promise.resolve() } },
       // Stopping agy polling flushes its last activity (215d6b975).
@@ -130,12 +132,12 @@ test('actual shutdown closes the executor before stopping source watchers and ex
     const stopped = run('SIGTERM')
     await run('SIGTERM')
     assert.equal(context._serverReady, false)
-    assert.deepEqual(events, ['source-close', 'executor:SIGTERM', 'agy'], 'source admission closes before the flush; transport and stores stay open until it settles')
+    assert.deepEqual(events, ['source-close', 'executor:SIGTERM', 'programs-direct', 'agy'], 'source admission closes before the flush; transport and stores stay open until it settles')
     if (failed) rejectFlush(new Error('index buffer unavailable'))
     else finishFlush()
     await stopped
     await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(events, ['source-close', 'executor:SIGTERM', 'agy', 'ingester', 'store', 'watchers', 'pidfile', 'exit-bound:2000', 'bye', `exit:${failed ? 1 : 0}`])
+    assert.deepEqual(events, ['source-close', 'executor:SIGTERM', 'programs-direct', 'agy', 'ingester', 'store', 'watchers', 'pidfile', 'exit-bound:2000', 'bye', `exit:${failed ? 1 : 0}`])
     assert.deepEqual(warnings, failed ? ['agy final activity flush failed: index buffer unavailable'] : [])
   }
 })

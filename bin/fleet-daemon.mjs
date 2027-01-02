@@ -3759,6 +3759,9 @@ async function shutdown(signal, exitCode = 0) {
     log.warn(`source shutdown failed: ${error?.message || error}`)
   })
   void daemonGitExecutor.close(signal || 'shutdown')
+  // A program under way may finish and give its result within the time exit has;
+  // later ones start directly.
+  setProgramRunner(null)
   // Keep the durable transport available until Agy's final settled prose is
   // buffered, as with the former synchronous flush. Then bound broker close.
   try { await agySupervisor?.stopActivityPolling?.() } catch (error) {
@@ -3769,8 +3772,6 @@ async function shutdown(signal, exitCode = 0) {
   jsonlIngestor.shutdown()
   editOperationStore.close()
   teardownWatchers({ jsonl: false, reason: 'shutdown' })
-  // The last settling above still reads panes.
-  void daemonProgramExecutor.close(signal || 'shutdown')
   unlinkPidfileIfOwnPid(PID_FILE, process.pid)
   // Say goodbye so the server marks this daemon gone now rather than after
   // missed heartbeats; bounded, because shutdown must not hang on the network.

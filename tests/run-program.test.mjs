@@ -37,3 +37,13 @@ test('programs are not niced unless the executor is for source sync, and a close
   assert.ok(await niceness({}) > own)
   assert.equal((await runProgram(process.execPath, ...script('console.log("still")'))).stdout, 'still\n')
 })
+
+test('letting go of the worker leaves a program under way to finish, and starts the next one directly', async t => {
+  const executor = createDaemonGitExecutor({ niced: false })
+  t.after(() => { setProgramRunner(null); return executor.close() })
+  setProgramRunner(executor.execFile)
+  const running = runProgram(process.execPath, ...script('setTimeout(() => console.log("finished"), 300)'))
+  setProgramRunner(null)
+  assert.equal((await runProgram(process.execPath, ...script('console.log("direct")'))).stdout, 'direct\n')
+  assert.equal((await running).stdout, 'finished\n')
+})
