@@ -87,9 +87,11 @@ test('a server that answers with a fault is quoted, not called unreachable', asy
 
 test('the same work twice keeps its first receipt and its mark; different work is a new hand-in beside the old one', async t => {
   const { store, server } = await classroom(t)
-  const first = await handIn(homework(server))
+  // Made once: a ZIP has the time in it, in steps of two seconds.
+  const same = homework(server)
+  const first = await handIn(same)
   store.setStatus('beds', 'garden:bea', 'graded')
-  assert.deepEqual(await handIn(homework(server)), first)
+  assert.deepEqual(await handIn(same), first)
   assert.equal(store.getSubmission('beds', 'garden:bea').gradingStatus, 'graded')
   await handIn({ ...homework(server), archiveBytes: zip('Eight.') })
   const { handIns } = store.getSubmission('beds', 'garden:bea')
