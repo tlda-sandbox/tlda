@@ -76,6 +76,7 @@ test('selected snapshot carries only the exact callout and never changes the act
   const sources = []
   host.CSSStyleSheet.prototype.replaceSync = function (text) { this.insertRule(text) }
   const resources = () => ({
+    cssUrlTokens: snapshotResources(null, null).cssUrlTokens,
     absoluteCssUrls: css => css,
     inlineImage: async image => { sources.push(image.src); image.src = 'data:image/png;base64,AA==' },
     measuredHeight: async () => 200,
