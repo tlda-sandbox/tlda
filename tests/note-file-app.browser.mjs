@@ -1,0 +1,175 @@
+// A note out of the real app and back: the download menu, and the file dropped
+// in a chat. Needs the built app (`dist/`) and Playwright's Chromium.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import net from 'node:net'
+import { chromium, devices } from 'playwright'
+import { readNoteFile } from '../packages/note-file/file.mjs'
+import { plot } from '../packages/note-file/test/example.mjs'
+
+const ROOT = join(import.meta.dirname, '..'), SHOTS = process.env.KEEP
+
+async function freePort() {
+  const s = net.createServer()
+  await new Promise(r => s.listen(0, '127.0.0.1', r))
+  const { port } = s.address()
+  await new Promise(r => s.close(r))
+  return port
+}
+
+async function startServer(dir, cleanups) {
+  const port = await freePort()
+  const config = join(dir, 'config')
+  mkdirSync(config, { recursive: true })
+  writeFileSync(join(config, 'server.yaml'), '{}\n')
+  writeFileSync(join(config, 'daemon.yaml'), [
+    'environments:',
+    '  default: local',
+    '  values:',
+    '    local:',
+    `      database: http://127.0.0.1:${port}`,
+    `      store: http://127.0.0.1:${port}`,
+    '      licenseKey: ""',
+    '',
+  ].join('\n'))
+  const serverEnv = {
+    ...process.env,
+    HOST: '127.0.0.1',
+    PORT: String(port),
+    TLDA_TLS_CERT: join(dir, 'no-tls', 'cert.pem'),
+    TLDA_TLS_KEY: join(dir, 'no-tls', 'key.pem'),
+    PROJECTS_DIR: join(dir, 'projects'),
+    TLDA_FLEET_DB: join(dir, 'fleet.db'),
+    TLDA_SOURCE_BINDING_REGISTRY_PATH: join(dir, 'bindings.json'),
+    TLDA_DEV_SERVER: '1',
+    TLDA_TASK_DOC_STARTUP_FLUSH_DELAY_MS: '-1',
+    TLDA_CONFIG_DIR: config,
+    TLDA_ENV: 'local',
+    TLDA_FLEET_SERVER: `http://127.0.0.1:${port}`,
+    TLDA_SELF_BASE_URL: `http://127.0.0.1:${port}`,
+  }
+  // This is a server process, not a fleet agent: don't inherit the caller's
+  // FLEET_ID into the server's build worker.
+  delete serverEnv.FLEET_ID
+  const child = spawn(process.execPath, ['server/unified-server.mjs', '--i-am-tlda-cli'], {
+    cwd: ROOT,
+    env: serverEnv,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  let output = ''
+  child.stdout.on('data', chunk => { output += chunk })
+  child.stderr.on('data', chunk => { output += chunk })
+  cleanups.push(() => new Promise(resolve => {
+    if (child.exitCode != null) return resolve()
+    child.once('exit', resolve)
+    child.kill('SIGTERM')
+  }))
+  for (const deadline = Date.now() + 90_000; !output.includes('Unified server running');) {
+    if (child.exitCode != null || Date.now() > deadline) {
+      throw new Error(`server did not start: ${output.slice(-3000)}`)
+    }
+    await new Promise(r => setTimeout(r, 50))
+  }
+  return { base: `http://127.0.0.1:${port}`, output: () => output }
+}
+
+async function apiJson(base, method, path, body) {
+  const resp = await fetch(base + path, {
+    method,
+    headers: body ? { 'content-type': 'application/json' } : undefined,
+    body: body ? JSON.stringify(body) : undefined,
+  })
+  const text = await resp.text()
+  let json = null
+  try { json = JSON.parse(text) } catch { /* non-JSON response body; caller inspects text */ }
+  return { status: resp.status, text, json }
+}
+
+async function waitForBuild(base, name, prevBuiltAt, output) {
+  for (const deadline = Date.now() + 180_000; Date.now() < deadline; await new Promise(r => setTimeout(r, 350))) {
+    const info = (await apiJson(base, 'GET', `/api/projects/${encodeURIComponent(name)}`)).json
+    if (!info) continue
+    if (info.buildStatus === 'failed' || info.buildStatus === 'error') {
+      throw new Error(`${name} build ${info.buildStatus}: ${output().slice(-3000)}`)
+    }
+    const stamp = info.lastBuild || info.sourceRevision || ''
+    if (info.buildStatus === 'success' && stamp && stamp !== prevBuiltAt) {
+      return { stamp, sourceRevision: info.sourceRevision }
+    }
+  }
+  throw new Error(`${name} did not finish building in time: ${output().slice(-3000)}`)
+}
+
+const note = `# How many beds to dig
+
+<!-- Ask Ada before sending this. -->
+
+Half shade did best, by [the list](/?project=beds), with $\\hat\\mu = 5$.
+
+![Bars of tomatoes per plant](figures/light.svg)
+`
+
+test('a note goes out of the app as one file, and dropped in a chat it is the note again, with what was changed', { timeout: 150_000 }, async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'note-file-app-')), cleanups = []
+  t.after(async () => { for (const clean of cleanups.reverse()) await clean(); rmSync(dir, { recursive: true, force: true }) })
+  const { base, output } = await startServer(dir, cleanups)
+  assert.equal((await apiJson(base, 'POST', '/api/projects', { name: 'beds', title: 'Beds', documentRoots: [{ path: 'beds.md', format: 'markdown' }] })).status, 201)
+  const files = [['beds.md', note], ['figures/light.svg', plot]]
+  const sent = await apiJson(base, 'POST', '/api/projects/beds/source-room/files', { sourceManifest: files.map(([path]) => path), expectedRevision: null, editedBy: 'note-file-test',
+    files: files.map(([path, text]) => ({ path, encoding: 'base64', content: Buffer.from(text).toString('base64') })) })
+  assert.equal(sent.status, 202, sent.text)
+  await waitForBuild(base, 'beds', '', output)
+
+  const browser = await chromium.launch()
+  cleanups.push(() => browser.close())
+  const open = async options => {
+    const page = await (await browser.newContext(options)).newPage()
+    page.setDefaultTimeout(20_000)
+    page.on('pageerror', error => console.log('[page]', error.message))
+    page.on('console', message => { if (/MarkdownDrop|note/i.test(message.text())) console.log('[page]', message.text()) })
+    await page.goto(`${base}/?project=beds&name=tester`, { waitUntil: 'domcontentloaded' })
+    await page.waitForFunction(() => [...document.querySelectorAll('iframe')].some(frame => { try { return /Half shade/.test(frame.contentDocument.body.innerText) } catch { return false } }))
+    await page.waitForTimeout(1500)
+    return page
+  }
+  const shot = async (page, name) => { if (SHOTS) await page.screenshot({ path: join(SHOTS, `app-${name}.png`) }) }
+  const page = await open({ viewport: { width: 1280, height: 900 } })
+  await shot(page, 'open')
+  const button = page.getByRole('button', { name: 'Download document' }).first()
+  await button.evaluate(node => node.click())
+  const menu = page.getByRole('menu', { name: 'Download formats' })
+  await menu.waitFor()
+  await shot(page, 'menu')
+  assert.deepEqual(await menu.getByRole('menuitem').allInnerTexts(), ['One file, editable (.md.html)', 'PDF (Print / Save as PDF)', 'Markdown (.md)'])
+  const [download] = await Promise.all([page.waitForEvent('download'), menu.getByRole('menuitem').first().click()])
+  assert.equal(download.suggestedFilename(), 'beds.md.html')
+  const file = readFileSync(await download.path(), 'utf8'), held = readNoteFile(file)
+  assert.match(held.markdown, /^---\nnote: [\w-]{9}\n---\n\n# How many beds to dig\n\nHalf shade did best, by the list, with \$\\hat\\mu = 5\$\.\n\n!\[Bars of tomatoes per plant\]\(light\.svg\)\n$/)
+  assert.doesNotMatch(file.replace(/base64,[^)"]*/g, ''), /Ada|project=|figures\/|127\.0\.0\.1|token/)
+
+  // Somebody changes a sentence, and it is dropped into a chat.
+  const composer = page.locator('.fleet-chat-shape textarea').first()
+  await composer.waitFor({ state: 'attached' })
+  await composer.evaluate((area, text) => {
+    const transfer = new DataTransfer()
+    transfer.items.add(new File([text], 'beds.md (1).html', { type: 'text/html' }))
+    for (const type of ['dragenter', 'dragover', 'drop']) area.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer: transfer }))
+  }, file.replace('Half shade did best', 'Half shade did best by far, says my friend'))
+  await page.waitForFunction(() => /\]\(/.test(document.querySelector('.fleet-chat-shape textarea').value))
+  const [, name, address] = /\[([^\]]*)\]\(([^)]+)\)/.exec(await composer.inputValue())
+  assert.match(name, /^\d+-beds\.md$/)
+  const back = await (await fetch(new URL(address, base))).text()
+  assert.match(back, /Half shade did best by far, says my friend, by the list, with \$\\hat\\mu = 5\$\./)
+
+  // Opened as a click on it does, it is a page with its picture.
+  const opened = await (await browser.newContext()).newPage()
+  const part = await apiJson(base, 'POST', '/api/projects/beds/parts/transient', { sourceUrl: address, title: 'beds', clicked: true })
+  await opened.goto(`${base}/docs/beds/${part.json.outputFile}`)
+  await opened.getByText('says my friend').waitFor()
+  assert.deepEqual(await opened.locator('img').evaluateAll(images => images.map(image => image.naturalWidth)), [320])
+  await shot(opened, 'back')
+})

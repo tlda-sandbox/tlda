@@ -1,6 +1,5 @@
 /**
- * MarkdownDropHandler — handles dropping .md/.markdown files onto the canvas,
- * and notes that were downloaded as one file (.md.html).
+ * MarkdownDropHandler — handles dropping .md/.markdown files onto the canvas.
  *
  * Materializes the file into the current project and opens it in a fleet
  * doc-view at the drop position.
@@ -8,37 +7,17 @@
 import { useEffect } from 'react'
 import type { TLViewportId } from 'tldraw'
 import { useEditor } from 'tldraw'
-import { appendToken } from './authToken'
-import { DATABASE_HTTP } from './activeConfig'
-import { useToasts } from './shapes/shapeToasts'
 import { createMarkdownDocviewFromContent } from './shapes/FleetPillShape'
 import { materializeMarkdownChip } from './shapes/markdown-chip-materialize'
 import { fleetInteractionFrame, fleetPointerPagePoint } from './wm/fleet-interaction-frame'
 
-// A second download of the same note is `name.md (1).html`, or `name.md 2.html`.
-const NOTE_FILE = /\.md(?:[ (]+\d+\)?)?\.html?$/i
-
-/** The Markdown of a dropped file. The server takes a note's file apart, and has its pictures. */
-async function markdownIn(file: File): Promise<string> {
-  if (!NOTE_FILE.test(file.name)) return file.text()
-  const base = DATABASE_HTTP.replace(/\/+$/, '')
-  const form = new FormData()
-  form.append('file', file, file.name)
-  const stored = await fetch(appendToken(`${base}/api/upload`), { method: 'POST', body: form })
-  const { url, name, error } = await stored.json().catch(() => ({}))
-  if (!stored.ok || !/\.md$/.test(name || '')) throw new Error(error || 'This page is not a note that was downloaded from tlda.')
-  const note = await fetch(appendToken(`${base}${url}`))
-  if (!note.ok) throw new Error(`The note could not be read back (HTTP ${note.status}).`)
-  return note.text()
-}
-
 function isMarkdownFile(file: File): boolean {
-  return file.name.endsWith('.md') || file.name.endsWith('.markdown') || NOTE_FILE.test(file.name)
+  return file.name.endsWith('.md') || file.name.endsWith('.markdown')
 }
 
 function fileNameToProjectName(filename: string): string {
   // Strip extension
-  const base = filename.replace(NOTE_FILE, '').replace(/\.(md|markdown)$/i, '')
+  const base = filename.replace(/\.(md|markdown)$/i, '')
   // Lowercase, replace non-alphanumeric with '-'
   let name = base.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')
   // Ensure starts with letter or digit
@@ -56,7 +35,6 @@ function dropViewportId(target: EventTarget | null): TLViewportId | undefined {
 
 export function MarkdownDropHandler() {
   const editor = useEditor()
-  const { addToast } = useToasts()
 
   useEffect(() => {
     function handleDragOver(e: DragEvent) {
@@ -94,8 +72,7 @@ export function MarkdownDropHandler() {
 
       for (const file of mdFiles) {
         const name = fileNameToProjectName(file.name)
-        const title = file.name.replace(NOTE_FILE, '').replace(/\.(md|markdown)$/i, '') || name
-        const sourceName = NOTE_FILE.test(file.name) ? `${title}.md` : file.name
+        const title = file.name.replace(/\.(md|markdown)$/i, '') || name
         const screenPoint = { x: e.clientX, y: e.clientY }
         // The drop's own frame, resolved once. `dropViewportId` reads the
         // viewport off the DOM host the file landed on; the frame turns that
@@ -105,10 +82,11 @@ export function MarkdownDropHandler() {
         const frame = fleetInteractionFrame(editor, dropViewportId(e.target))
         const pagePoint = fleetPointerPagePoint(editor, frame, screenPoint)
 
-        void (async () => {
-          const markdown = await markdownIn(file)
+        const reader = new FileReader()
+        reader.onload = async () => {
+          const markdown = typeof reader.result === 'string' ? reader.result : ''
           const projectName = new URLSearchParams(window.location.search).get('project')
-          const materialized = await materializeMarkdownChip({ markdown, title, sourcePath: sourceName })
+          const materialized = await materializeMarkdownChip({ markdown, title, sourcePath: file.name })
           if (!materialized.ok || !materialized.outputFile || !projectName) {
             console.warn('[MarkdownDropHandler] markdown materialize failed:', materialized.error || 'no open project')
             return
@@ -117,13 +95,11 @@ export function MarkdownDropHandler() {
           await createMarkdownDocviewFromContent(editor, pagePoint, title, markdown, {
             materializedDoc: projectName,
             materializedFile: materialized.outputFile,
-            sourceFileName: sourceName,
+            sourceFileName: file.name,
             sourceProjectName: name,
           }, url)
-        })().catch(error => {
-          console.warn(`[MarkdownDropHandler] ${file.name}:`, error)
-          addToast({ title: `${file.name} could not be opened. ${error.message}`, severity: 'error' })
-        })
+        }
+        reader.readAsText(file)
       }
     }
 
@@ -133,7 +109,7 @@ export function MarkdownDropHandler() {
       document.removeEventListener('dragover', handleDragOver, true)
       document.removeEventListener('drop', handleDrop, true)
     }
-  }, [editor, addToast])
+  }, [editor])
 
   return null
 }

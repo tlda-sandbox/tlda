@@ -6,7 +6,9 @@ import { FRONTMATTER } from './render.mjs'
 const AS_IS = /^(?:https?:|mailto:|tel:|data:|#)/i
 // Names that only mean something on somebody's own network.
 const OWN = /^(?:localhost|[^.]+|.*\.(?:local|lan|internal|ts\.net|home\.arpa)|(?:10|127)\..*|192\.168\..*|172\.(?:1[6-9]|2\d|3[01])\..*|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\..*|\[.*\])$/i
-const HOME = /(?:\/(?:Users|home)\/[\w.-]+|\/root|~)(?=\/|\b)/g
+// Where somebody's own files are, which says who they are.
+const HOME = /(?<![\w.~/-])(?:\/(?:Users|home)\/[\w.-]+|\/root)(?=\/|\b)/g
+const PATH = new RegExp(`${HOME.source}(?:\\/[\\w.@+-]+)*\\/([\\w.@+-]+)`, 'g')
 
 /** Whether an address works for anybody. `own` are the hosts of this tlda. */
 export function worksAnywhere(address, own = []) {
@@ -68,10 +70,10 @@ export function outgoing(note, { id, own = [] } = {}) {
     .replace(/<?\bhttps?:\/\/[^\s<>)\]"']*[^\s<>)\]"'.,;:!?]>?/g, all => worksAnywhere(all.replace(/^<|>$/g, ''), own) ? all : '(a page in tlda)')
     .replace(/<?\b(?:texsync|file|tlda):\/\/[^\s<>)\]]+>?/g, '(a file in tlda)')
     // A path on somebody's own machine is the name of a file to anybody else.
-    .replace(/(?:\/(?:Users|home)\/[\w.-]+|\/root|~)(?:\/[\w.@+-]+)*\/([\w.@+-]+)/g, '$1')
+    .replace(PATH, '$1')
   const gone = new Set()
   const inCode = code => /^[ \t>]*(?:```|~~~)/.test(code) ? code.replace(HOME, '~')
-    : code.replace(/(?:\/(?:Users|home)\/[\w.-]+|\/root|~)(?:\/[\w.@+-]+)*\/([\w.@+-]+)/g, '$1')
+    : code.replace(PATH, '$1')
   const body = aroundCode(note.slice(front.length), plain, inCode)
   const end = /\r\n/.test(note) ? '\r\n' : '\n'
   const head = [...kept, ...(id ? [`note: ${id}`] : [])]
@@ -97,5 +99,5 @@ export const idIn = markdown => /^note:[ \t]*([\w-]+)[ \t]*$/m.exec(FRONTMATTER.
 /** What in `markdown` may still only mean something here, to show whoever sends it. */
 export const leftOver = markdown => [...new Set([
   ...markdown.match(/\b(?:fleet:[\w-]+|[\w-]+(?:\.[\w-]+)*\.(?:ts\.net|local))\b/g) || [],
-  ...markdown.match(/(?:\/(?:Users|home)\/[\w.-]+|\/root\/|\/private\/|\/var\/folders\/)\S*/g) || [],
+  ...markdown.match(/(?<![\w.~/-])\/(?:Users|home|root|private|var\/folders)\/\S*/g) || [],
 ])]
