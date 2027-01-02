@@ -492,3 +492,69 @@ test('viewport shrink while slightly off-tail fires onAtBottomChange(false)', as
     await h.cleanup()
   }
 })
+
+// What an iPad's log shows: 1 to 18 ms after a downward wheel at the very end,
+// Safari glides the list up 291px and leaves it there. Following survived the
+// first 250ms and was then let go, as if the reader had scrolled up.
+const wheelIntent = (el: Element, deltaY: number) => (el as HTMLElement & { __tldaNoteWheelIntent?: (deltaY: number, deltaMode: number, deltaX?: number) => void }).__tldaNoteWheelIntent?.(deltaY, 0, 0)
+const settle = (h: Awaited<ReturnType<typeof setupAnchoredHarness>>) => h.act(async () => { await new Promise(resolve => setTimeout(resolve, 320)) })
+type Harness = Awaited<ReturnType<typeof setupAnchoredHarness>>
+const nativeScroll = (h: Harness, delta: number) => h.act(async () => {
+  h.scroller.scrollTop += delta
+  h.scroller.dispatchEvent(new h.dom.window.Event('scroll'))
+})
+
+test('Safari taking the list up while the wheel turns down does not leave the bottom', async () => {
+  const h = await setupAnchoredHarness()
+  try {
+    const onScreen = () => h.getSliceTranslateY() - h.scroller.scrollTop
+    const resting = onScreen()
+    for (let push = 0; push < 3; push++) {
+      wheelIntent(h.scroller, 153)
+      for (const step of [-25, -60, -90, -70, -46]) {
+        await nativeScroll(h, step)
+        assert.equal(onScreen(), resting, 'the newest message stays where it was')
+        await new Promise(resolve => setTimeout(resolve, 50))
+      }
+      await settle(h)
+      assert.equal(h.getLatestTailMode(), true)
+      assert.equal(h.listRef.current!.isAtTail(), true)
+      assert.equal(h.getSensorHeight(), h.scroller.scrollTop + 600, 'the scroll area ends where Safari left the list')
+    }
+    // A reply that grows during the glide is followed too.
+    wheelIntent(h.scroller, 153)
+    await nativeScroll(h, -25)
+    await h.fireRowResize('m29', ROW_H + 80)
+    await nativeScroll(h, -60)
+    await settle(h)
+    assert.equal(h.listRef.current!.isAtTail(), true)
+    assert.equal(onScreen(), resting - 80)
+  } finally {
+    await h.cleanup()
+  }
+})
+
+for (const [by, act] of [
+  ['a wheel up', (h: Harness) => wheelIntent(h.scroller, -40)],
+  ['a key', (h: Harness) => h.scroller.dispatchEvent(new h.dom.window.KeyboardEvent('keydown', { key: 'PageUp', bubbles: true }))],
+  ['a finger', (h: Harness) => h.scroller.dispatchEvent(new h.dom.window.Event('touchstart', { bubbles: true }))],
+  ['a held pointer, as on the scrollbar', (h: Harness) => h.scroller.dispatchEvent(new h.dom.window.MouseEvent('pointerdown', { bubbles: true }))],
+] as const) {
+  test(`${by} right after a push down still leaves the bottom`, async () => {
+    const h = await setupAnchoredHarness()
+    try {
+      wheelIntent(h.scroller, 153)
+      await nativeScroll(h, -25)
+      assert.equal(h.getLatestTailMode(), true)
+      await new Promise(resolve => setTimeout(resolve, 5))
+      await h.act(async () => { act(h) })
+      await nativeScroll(h, -60)
+      await nativeScroll(h, -60)
+      await settle(h)
+      assert.equal(h.getLatestTailMode(), false)
+      assert.equal(h.listRef.current!.isAtTail(), false)
+    } finally {
+      await h.cleanup()
+    }
+  })
+}

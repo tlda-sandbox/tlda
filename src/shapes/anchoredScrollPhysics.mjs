@@ -149,6 +149,44 @@ export function isScrollInputAttributed({
 }
 
 /**
+ * Whether an upward scroll is the browser taking the list back from the bottom
+ * while the reader still pushes down. Safari on an iPad does this: within a few
+ * milliseconds of a downward wheel at the very end, the list glides up to some
+ * earlier position and stays there. Only the hand may leave the bottom, so the
+ * last input decides: a wheel up, a key, a finger or a held pointer since that
+ * wheel makes the scroll the reader's. The glide outlasts the wheel, so each
+ * scroll of it carries the verdict to the next.
+ *
+ * @param {object} params
+ * @param {number} params.now
+ * @param {{ at: number, deltaX: number, deltaY: number } | null} [params.wheel]
+ * @param {number | null} [params.lastTouchAt]
+ * @param {number | null} [params.lastKeyAt]
+ * @param {boolean} [params.touchHeld]
+ * @param {boolean} [params.pointerHeld]
+ * @param {number | null} [params.lastReboundAt]
+ * @param {number} params.wheelWindowMs
+ * @param {number} [params.continuationMs]
+ */
+export function isReboundFromBottom({
+  now,
+  wheel = null,
+  lastTouchAt = null,
+  lastKeyAt = null,
+  touchHeld = false,
+  pointerHeld = false,
+  lastReboundAt = null,
+  wheelWindowMs,
+  continuationMs = DEFAULT_MOMENTUM_CONTINUATION_MS,
+}) {
+  if (!wheel || !(wheel.deltaY > 0) || Math.abs(wheel.deltaX) > wheel.deltaY) return false
+  if (touchHeld || pointerHeld) return false
+  if ((lastTouchAt ?? 0) > wheel.at || (lastKeyAt ?? 0) > wheel.at) return false
+  return now - wheel.at < wheelWindowMs
+    || (lastReboundAt !== null && lastReboundAt >= wheel.at && now - lastReboundAt < continuationMs)
+}
+
+/**
  * Clamp a gesture's target modelTop without jumping when `previousTop` sits
  * above a shrunk `tailTop` (e.g. after off-tail content below the reader shrank).
  * Upward gestures clamp only at 0; downward gestures clamp at `tailTop`.
