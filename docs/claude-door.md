@@ -166,7 +166,9 @@ deployment. Names and addresses are examples.
    and starts. The token is not kept and can be deleted afterwards. The tunnel's
    settings are a file of root's on this Mac. Somebody in the Cloudflare account may
    still be able to send it others; the firewall and sandbox are what confine it. The last lines say whether the address reaches
-   the door from outside, and give the code for the passkey.
+   the door from outside, and give the code for the passkey. Type it on the
+   device, save the passkey there, and then type here the eight characters that the
+   device shows. They name the passkey that was just saved. Until then it does nothing.
 3. **Test it** before connecting: `door status` from outside, and
    `nc -z -G 3 <tlda's address> 443` once as yourself, which connects, and once
    with `sudo -u _claudedoor`, which must not.
