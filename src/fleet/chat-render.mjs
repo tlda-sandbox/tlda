@@ -1,6 +1,7 @@
 import { leanSourceLocation, missingLiteralLeanReference, sourceLineLocation } from '../../shared/lean-line-reference.mjs'
 import { parseCompareMessage, renderCompareCard, resolveCompareCardStatus } from './compare-card.mjs'
 import { renderReviewedAction } from './reviewed-action-card.mjs'
+import { localAppLink } from './tldaUrl.mjs'
 // chat-render.mjs — Standalone chat line renderer.
 //
 // Extracted from chat.mjs for use in tldraw FleetChatShape
@@ -67,7 +68,7 @@ function stripTags(html = '') {
 }
 
 function markdownApiFileLink(href) {
-  const raw = decodeHtmlAttr(href)
+  const raw = localAppLink(decodeHtmlAttr(href))
   const baseOrigin = globalThis.location?.origin || 'https://tlda.local'
   let url
   try {
@@ -196,7 +197,7 @@ function pendingAttachmentFootnoteHtml(renderedPending) {
 export function sourceLinePageUrl(uploadUrl, location) {
   const origin = globalThis.window?.location?.origin || 'https://tlda.local'
   let url
-  try { url = new URL(uploadUrl, origin) } catch { return uploadUrl }
+  try { url = new URL(localAppLink(uploadUrl), origin) } catch { return uploadUrl }
   if (url.origin !== origin || url.pathname !== '/api/file' || !url.searchParams.get('path')) return uploadUrl
   url.searchParams.set('render', 'source')
   url.searchParams.set('line', String(location.line))
@@ -976,7 +977,7 @@ export function renderChatLine(m, ctx) {
   // Render attachments as interactive refs
   function renderAttachChip(a) {
     if (a.type === 'shared-doc') {
-      const rawTarget = String(a.url || a.path || '').trim()
+      const rawTarget = localAppLink(String(a.url || a.path || '').trim())
       if (!rawTarget) return ''
       const fileUrl = /^(?:https?:\/\/|\/api\/)/i.test(rawTarget)
         ? rawTarget

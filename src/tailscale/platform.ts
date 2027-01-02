@@ -98,6 +98,7 @@ export function extractTailnetHost(
 }
 
 export interface TailnetBackendConfig {
+  appAddress?: { primary: string; origin: string }
   pages?: 'store' | 'files' | string
   database?: { http?: string | null; ws?: string | null } | null
   store?: { http?: string | null; ws?: string | null } | null
@@ -131,11 +132,13 @@ export function resolveTailnetBackend(config: TailnetBackendConfig | null | unde
     const parsed = parseOriginAndHost(candidate, baseOrigin)
     if (!parsed) continue
     if (!firstOrigin) firstOrigin = parsed.origin
-    if (isTailnetHost(parsed.hostname)) {
+    const alias = config.appAddress
+    const primary = alias && parsed.origin === alias.origin ? parseOriginAndHost(alias.primary) : null
+    if (isTailnetHost(parsed.hostname) || (primary && isTailnetHost(primary.hostname))) {
       return {
         enabled: true,
         backendOrigin: parsed.origin,
-        tailnetHost: parsed.hostname,
+        tailnetHost: primary?.hostname ?? parsed.hostname,
         reason: 'tailnet',
       }
     }

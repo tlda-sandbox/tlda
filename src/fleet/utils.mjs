@@ -6,7 +6,7 @@ import { marked as _markedFallback } from 'marked'
 import { getAgents, getAgent } from './fleet-data.mjs'
 import { getActiveMacros } from '../katexMacros.ts'
 import { baseMacros } from '../../shared/katex-base-macros.mjs'
-import { isTldaUrl, myTldaUrl } from './tldaUrl.mjs'
+import { isTldaUrl, localAppLink, myTldaUrl } from './tldaUrl.mjs'
 import { pretty_name_plain_text } from '../../shared/pretty_name.mjs'
 import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-normalize.mjs'
 import { chatProposal } from '../../shared/chat-proposal.mjs'
@@ -667,6 +667,12 @@ function docPlaceChip(href, label) {
 export function docPlaceChips(html) {
   // Authored links: `[text](/docs/...#L420)`, and bare URLs linkified above.
   html = html.replace(/<a\b[^>]*\bhref="([^"]+)"[^>]*>([\s\S]*?)<\/a>/g, (whole, href, inner) => {
+    const local = localAppLink(decodeMarkdownInput(href))
+    if (local !== decodeMarkdownInput(href)) {
+      const next = esc(local)
+      whole = whole.replace('href="' + href + '"', () => 'href="' + next + '"')
+      href = next
+    }
     if (isDocAppRoute(href)) return docAppAuthoredLink(whole, href)
     if (/\btitle=/.test(whole)) return addChatLinkClass(whole)
     const bare = inner === href

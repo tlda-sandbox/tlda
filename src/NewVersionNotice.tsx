@@ -17,6 +17,15 @@ function recordingOrCallActive() {
     recorder.requested || recorder.status !== 'idle' || getStickySession().status !== 'idle'
 }
 
+// A scheduled change of address must honor the same unsent-work checks
+// as reloading an old app shell, even during a debounced last keystroke.
+if (typeof window !== 'undefined') {
+  window.addEventListener('tlda-before-address-change', event => {
+    if (recordingOrCallActive() || hasWaitingFleetWrites() || hasUnsettledSourceEditor() ||
+        !confirmComposerDraftsForReload()) event.preventDefault()
+  })
+}
+
 function subscribeToAudioActivity(listener: () => void) {
   const stopCall = subscribeLiveSession(listener)
   const stopDictation = onRecordingChange(listener)

@@ -223,6 +223,7 @@ import { arePrefChanges } from '../shared/pref-changes.mjs'
 import { isReview, ordinaryPreferences, ownsReview } from '../shared/index-review.mjs'
 import { injectPresentationSwitch } from './lib/presentation-switch.mjs'
 import { markAppReaderShell } from './lib/app-link-access.mjs'
+import { addressShell, appAddressRoutes, applyAppAddress, loadAppAddress } from './lib/app-address.mjs'
 import { agentSpansCover, intersectAgentSpans, isChatHistoryEventType, resolveSubscriptionEvents, stampFleetNames } from './lib/fleet-history.mjs'
 import { FleetStoreClient } from './lib/fleet-store-client.mjs'
 import { FleetSearchClient } from './lib/fleet-search-client.mjs'
@@ -4753,6 +4754,7 @@ const app = express()
 const classroomSubmissionFiles = createClassroomSubmissionFiles(liveProjectDir)
 app.locals.classroomSubmissionFiles = classroomSubmissionFiles
 const serverRuntimeConfig = loadServerConfig()
+const appAddress = loadAppAddress(CONFIG_DIR, resolveConfig())
 const serveCourseContent = serverRuntimeConfig.serveCourseContent !== false
 const requireFleetAuthentication = serverRuntimeConfig.requireFleetAuthentication === true
 app.locals.classroomReaderUrls = classroomReaderUrls(serverRuntimeConfig.classroomReaderUrls)
@@ -4793,7 +4795,7 @@ const hostedEvents = serverRuntimeConfig.hostedEvents ? createHostedEvents(serve
   onWorkers: createHostedWorkers({ fleetStore, retire: (id, reason) => markAgentDeadAndRetire(id, reason), changed: id => broadcastState(id) }),
   sendChat: (payload, options) => dispatchInternalChat(payload, options),
   queueCli: cloudCliQueue,
-  attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl()] },
+  attachmentFiles: { uploadsDir: RESOLVED_UPLOAD_DIR, serverOrigins: [getServerUrl(), getFleetServerUrl(), ...(appAddress ? [appAddress.origin] : [])] },
   documents: createHostedDocuments({ serverUrl: getServerUrl(), configDir: CONFIG_DIR,
     environment: getActiveEnvName(), uploadsDir: RESOLVED_UPLOAD_DIR, studentProject, courseProject: name => classroomStore.isCourseDoc(name),
     sendChat: payload => dispatchInternalChat(payload, { hostedDocumentCompletionOwner: payload.from }) }),
@@ -4884,6 +4886,7 @@ if (attendedExecutorGitServer) {
   attendedExecutorGitServer.listen(attendedExecutorGit.listenPort, '127.0.0.1')
 }
 
+if (appAddress) app.use('/api/app-address', appAddressRoutes(appAddress))
 app.use(express.json({ limit: '50mb' }))
 
 // HSTS — after one visit over HTTPS, browser auto-upgrades localhost:5176 to HTTPS
@@ -7091,6 +7094,7 @@ function configForRequest(req) {
   const cfg = resolveConfig()
   if (!serveCourseContent) cfg.classroomCourseUrl = serverRuntimeConfig.classroomCourseUrl
   if (serverRuntimeConfig.historyClock) cfg.historyClock = serverRuntimeConfig.historyClock
+  if (appAddress && applyAppAddress(cfg, appAddress, requestOrigin(req))) return cfg
   try {
     const first = v => String(v || '').split(',')[0].trim()
     const host = first(req.get('x-forwarded-host')) || first(req.get('host'))
@@ -7246,7 +7250,7 @@ app.get('/docs/:project/app{/*coursePath}', async (req, res, next) => {
     : rawHtml.replace('</head>', `${cfgScript}\n</head>`)
   res.set('Cache-Control', 'no-cache')
   res.set('Document-Policy', 'js-profiling')
-  res.type('html').send(markAppReaderShell(html, cfg.pages, cfg.pages === 'files' ? cfg.basePath || '/' : cfg.store.http, [cfg]))
+  res.type('html').send(markAppReaderShell(addressShell(html, cfg), cfg.pages, cfg.pages === 'files' ? cfg.basePath || '/' : cfg.store.http, [cfg]))
 })
 
 // The `static/` tree is the published site — the bytes GitHub Pages will serve,
@@ -8548,7 +8552,7 @@ app.get('/{*path}', async (req, res) => {
       ? rawHtml.replace('<script type="module"', `${cfgScript}\n    <script type="module"`)
       : rawHtml.replace('</head>', `${cfgScript}\n</head>`)
     res.set('Content-Type', 'text/html; charset=utf-8')
-    return res.send(html)
+    return res.send(addressShell(html, cfg))
   }
 
   res.status(404).send('Viewer not built. Run: npm run build')
