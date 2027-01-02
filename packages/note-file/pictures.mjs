@@ -1,6 +1,6 @@
 // The pictures in a note file: nothing goes along that they don't show, and what
 // a friend put in comes back under a name that no picture here has.
-import { withPictures } from './outgoing.mjs'
+import { aroundCode, withPictures } from './outgoing.mjs'
 import { nameOf } from './text.mjs'
 
 const TYPES = { png: 'png', jpeg: 'jpg', gif: 'gif', webp: 'webp', avif: 'avif', 'svg+xml': 'svg' }
@@ -94,6 +94,9 @@ export function bareAddress(address) {
   for (let at = 0; at < made.length; at += 0x8000) binary += String.fromCharCode(...made.subarray(at, at + 0x8000))
   return `data:image/${picture.type};base64,${btoa(binary)}`
 }
+
+/** The same for the pictures that are written into a Markdown text itself, but for those in `ours`. */
+export const bareInline = (markdown, ours = '') => aroundCode(markdown, text => text.replace(/data:image\/[\w+]+(?:;[\w=-]+)*;base64,[\w+/=]+/gi, address => ours.includes(address) ? address : bareAddress(address)))
 
 const SHAPES = new Set('svg g defs symbol use path rect circle ellipse line polyline polygon text tspan textpath title desc style clippath mask pattern marker lineargradient radialgradient stop image filter fegaussianblur feoffset feblend fecolormatrix feflood fecomposite femerge femergenode'.split(' '))
 /** Whether a drawing only draws. Anything this doesn't know is a no. */

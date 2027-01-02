@@ -5,6 +5,7 @@ import markdownItFootnote from 'markdown-it-footnote'
 import { markdownAsDrawn } from '../../shared/markdown-as-drawn.mjs'
 import { mathPlugin } from '../../shared/markdown-math.mjs'
 import { aroundCode } from './outgoing.mjs'
+import { bareInline } from './pictures.mjs'
 
 const TAGS = new Set('a abbr b blockquote br caption center cite code col colgroup dd del details dfn div dl dt em figcaption figure h1 h2 h3 h4 h5 h6 hr i img ins kbd li mark ol p picture pre q s samp small span strike strong sub summary sup table tbody td tfoot th thead tr tt u ul var'.split(' '))
 const ATTRIBUTES = new Set('align alt colspan height href open rowspan span src start title valign width'.split(' '))
@@ -38,7 +39,7 @@ function notPlain(markdown) {
 
 /** Somebody else's `markdown`, with nothing in it that could run but what is in `ours` already. */
 export function incoming(markdown, ours = '') {
-  let plain = markdown
+  let plain = markdown = bareInline(markdown, ours)
   // Taking one piece out can make HTML of what was something else before.
   for (let tries = 0; tries < 5; tries++) {
     const pieces = notPlain(plain).filter(piece => !ours.includes(piece))

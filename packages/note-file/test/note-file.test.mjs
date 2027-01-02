@@ -218,6 +218,10 @@ test('a picture goes out without what was written in it beside the picture', () 
   // Also one that is written into the Markdown itself.
   const inline = `![A bed](data:image/jpeg;base64,${jpeg.toString('base64')})\n`
   assert.equal(outgoing(inline).markdown, `![A bed](data:image/jpeg;base64,${made.toString('base64')})\n`)
+  assert.equal(incoming(inline), outgoing(inline).markdown)
+  assert.equal(incoming(inline, inline), inline, 'one of ours was changed')
+  const example = `\`${inline.trim()}\`\n`
+  assert.equal(incoming(example), example)
   const drawing = '<svg xmlns:sodipodi="s" sodipodi:docname="/home/ada/a.svg"><!-- Ada --><metadata>Ada</metadata><path d="M0 0"/></svg>'
   assert.equal(Buffer.from(bare(Buffer.from(drawing), 'image/svg+xml')).toString(), '<svg xmlns:sodipodi="s"><path d="M0 0"/></svg>')
   for (const [bytes, type] of [[plot, 'image/svg+xml'], ['not a picture', 'image/jpeg'], [Buffer.from([0xff, 0xd8, 0xff, 0xe1]), 'image/jpeg']]) assert.deepEqual(Buffer.from(bare(Buffer.from(bytes), type)), Buffer.from(bytes))

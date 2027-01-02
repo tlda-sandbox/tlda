@@ -10,7 +10,7 @@ import { lineOf, readNoteFile } from './file.mjs'
 import { hasFonts, withMath } from './fonts.mjs'
 import { rFromDisk } from './r-from-disk.mjs'
 import { idIn, withPictures } from './outgoing.mjs'
-import { bareAddress, pictureIn } from './pictures.mjs'
+import { bareAddress, bareInline, pictureIn } from './pictures.mjs'
 import { renderNote } from './render.mjs'
 import { fileText, nameOf, noteOf } from './text.mjs'
 import { make, wholeNote } from './whole.mjs'
@@ -128,7 +128,7 @@ async function start() {
   async function save() {
     notebook.close()
     // Only what the page shows goes into the file: nothing that was taken out, and not what a picture was cut from.
-    const text = notebook.currentText()
+    const written = notebook.currentText(), text = bareInline(written)
     let { title, html } = draw(text), math = ''
     if (/class="katex/.test(html)) {
       math = byId('math')?.textContent || ''
@@ -144,7 +144,7 @@ async function start() {
     link.click()
     link.remove()
     setTimeout(() => URL.revokeObjectURL(link.href), 60_000)
-    saved = text
+    saved = written
     savedOnce = true
     results = resultsNow()
     tell()

@@ -566,3 +566,22 @@ test('a portrait from a phone stands upright in the saved file, without where it
   assert.deepEqual(await offline.locator('#page img[data-name^="photos/"]').evaluate(size), [200, 400, 200])
   assert.deepEqual(await page.locator('#page img[alt^="Photo"]').evaluate(size), [200, 400, 200])
 })
+
+test('a photo that is pasted in with the Markdown, or typed there, is saved without where it was taken', { timeout: 60_000 }, async () => {
+  const { page } = await open(path), photo = `data:image/jpeg;base64,${(await photoOf(page, '#c00', '#00c')).toString('base64')}`
+  const told = address => /taken at home/.test(Buffer.from(address.split(',')[1], 'base64').toString('latin1'))
+  assert.ok(told(photo))
+  const now = () => page.evaluate(() => window.noteNotebook.currentText()), pasted = `${await now()}\n![A bed](${photo})\n`
+  await page.getByRole('button', { name: 'Paste' }).click()
+  await page.getByRole('textbox', { name: 'Paste the whole note here' }).fill(pasted)
+  await page.getByRole('dialog').getByRole('button', { name: 'Make these changes' }).click()
+  await page.locator('#page img[alt="A bed"]').waitFor()
+  // And one that got in without being shown first.
+  await page.evaluate(more => window.noteNotebook.replace(window.noteNotebook.currentText() + more), `\n![Another](${photo})\n`)
+  const at = await saves(page, 'pasted.md.html'), file = readFileSync(at, 'utf8'), all = file.match(/data:image\/jpeg;base64,[\w+/=]+/g)
+  assert.equal(all.length, 4, 'two in the Markdown, and two on the page')
+  assert.deepEqual(all.map(told), [false, false, false, false])
+  const { page: offline } = await open(at, { online: false })
+  assert.deepEqual(await offline.locator('#page img[alt]').evaluateAll(images => images.slice(-2).map(image => image.naturalWidth)), [400, 400])
+  assert.match(await state(page), /check your downloads/)
+})
