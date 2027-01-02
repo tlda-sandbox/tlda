@@ -14658,10 +14658,13 @@ async function handleDaemonWsMessage(ws, msg, context = {}) {
     globalThis._termAttentionDedup.set(dedupKey, now)
     const agent = await fleetStore.getAgent(agent_id)
     const label = agent?.friendly_name || agent_id.slice(0, 12)
+    const to = reason === nativePlanReason
+      ? await whoStarted(agent, { getAgent: id => fleetStore.getAgent(id), fallback: SERVER_OWNER_ID })
+      : SERVER_OWNER_ID
     await fleetStore.share({
       type: 'terminal_attention',
       from: agent_id,
-      to: SERVER_OWNER_ID,
+      to,
       text: text || `${label}: needs attention`,
       metadata: { agentId: agent_id, agentLabel: label, reason: reason || null, snippet: snippet || null },
     })
