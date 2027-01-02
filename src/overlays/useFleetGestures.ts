@@ -42,6 +42,7 @@ import {
   isMyFleetShape,
   nudgeFleetPanelTouchResize,
   nudgeFleetPanelTranslateWithSnaps,
+  settleFleetPanelTranslate,
   type FleetNudgeGuide,
   type FleetSnappedEdges,
 } from '../shapes/fleet-utils'
@@ -1376,6 +1377,12 @@ export function useFleetGestures(opts: {
         log.debug(LOG_NS, 'gesture reset', { previousKind: state.kind, remainingTouches: e.touches.length, eventType: e.type })
       }
       if (e.touches.length < 2) {
+        if (e.type === 'touchend' && state.kind === 'shape' && state.moveActive && !state.resizeActive) {
+          const main = getMainEditor(mainEditor)
+          const current = main.getShape(state.id as TLShape['id'])
+          const fit = current && settleFleetPanelTranslate(main, current)
+          if (fit) main.updateShape(fit)
+        }
         if ((state.kind === 'shape' || state.kind === 'cluster') && state.writeCount > 0) {
           onLayoutChange?.(state.kind === 'shape' ? [state.id] : state.shapes.map(shape => shape.id))
         }

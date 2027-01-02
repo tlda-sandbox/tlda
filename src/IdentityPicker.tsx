@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useFleetIdentity } from './fleet-data-adapter'
 import { subscribeCanPresent } from './authToken'
-import { isUsableIdentityName, sanitizeIdentityName, shouldAutoAssignTemporaryIdentity, shouldUseRequestedIdentity, temporaryIdentityName } from './fleet/identity-persistence.mjs'
+import { isUsableIdentityName, sanitizeIdentityName, shouldAutoAssignTemporaryIdentity, shouldUseRequestedIdentity, temporaryIdentityName } from '../shared/identity-persistence.mjs'
 import { shouldResolveDocumentLayerIdentity } from './classroom/classroomSurface'
 import { classroomApi } from './classroom/api'
 import { classroomFleetIdentity } from './classroom/classroomIdentity'

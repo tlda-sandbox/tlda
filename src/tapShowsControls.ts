@@ -65,7 +65,10 @@ export function installTapShowsControls() {
     // is then what it is lifted from.
     const { target } = from
     if (target?.closest(STRIP)) { show(shown, event.timeStamp); return }
-    const host = target?.closest(HOSTS)
+    // A chat opened inside the Inbox has its own .fleet-shape, but the
+    // buttons that move, resize and close the panel belong to the Inbox.
+    const host = target?.closest('.fleet-inbox-conv-panel')?.closest('.fleet-inbox-shape')
+      ?? target?.closest(HOSTS)
     show(host ? [host] : [], event.timeStamp)
   }, true)
 }

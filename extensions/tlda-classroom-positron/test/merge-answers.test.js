@@ -86,3 +86,21 @@ test('text around the answers changed in two places keeps both', () => {
   once(document, 'My note.')
   once(document, 'Their note.')
 })
+
+test('the picture of an answer’s handwriting is never something to choose between', () => {
+  const drawing = (hash, size = '') => `![](photos/exr-one-drawing-${hash}.svg)${size}`
+  const merge = (base, ours, theirs) => mergeHomework({ base: homework(base, ''), ours: homework(ours, ''), theirs: homework(theirs, '') })
+  // The page makes room for its first stroke while the class server puts the picture in.
+  assert.deepEqual(merge('', `\n${drawing('new')}\n`, `\n${drawing('1a')}\n`), { document: homework(`\n${drawing('1a')}\n`, ''), keptBoth: [] })
+  // More strokes on one device, more words on the other.
+  const both = merge(`So.\n\n${drawing('1a')}`, `So it is.\n\n${drawing('1a', '{width=50%}')}`, `So.\n\nAnd then.\n\n${drawing('2b')}`)
+  assert.deepEqual(both.keptBoth, [])
+  for (const part of ['So it is.', 'And then.', drawing('2b', '{width=50%}')]) once(both.document, part)
+  // Rubbed out on one device, words on the other.
+  assert.doesNotMatch(merge(`So.\n\n${drawing('1a')}`, `So it is.\n\n${drawing('1a')}`, 'So.').document, /drawing/)
+  // Where the words do not fit together, it is there once.
+  const clash = merge(`So.\n\n${drawing('1a')}`, `No.\n\n${drawing('1a')}`, `Yes.\n\n${drawing('2b')}`)
+  assert.deepEqual(clash.keptBoth, ['ans-exr-one'])
+  for (const part of ['No.', 'Yes.', drawing('2b')]) once(clash.document, part)
+  assert.doesNotMatch(clash.document, /-1a\./)
+})

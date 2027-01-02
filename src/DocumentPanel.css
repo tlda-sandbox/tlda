@@ -259,6 +259,12 @@ body {
   opacity: 0;
 }
 
+.doc-panel.doc-panel--button-mode.doc-panel-open,
+body.touch-toc-mode .doc-panel.doc-panel-open {
+  height: calc(100dvh - var(--doc-panel-top));
+  max-height: none;
+}
+
 .toc-zone-width-thumb {
   position: absolute;
   top: 1px;

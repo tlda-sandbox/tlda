@@ -5,7 +5,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { choiceTaskAnswer, isChoiceDismissInput, validateChoiceTaskDismiss } from './choice-task.mjs'
 import { FleetStore } from './fleet-store.mjs'
-import { choiceTaskChips, projectOwnedFleetTasks } from '../../src/shapes/fleet-task-inbox.mjs'
+import { choiceTaskChips, openTasksForOwner } from '../../src/shapes/fleet-task-inbox.mjs'
 
 function makeStore(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-choice-dismiss-'))
@@ -90,7 +90,7 @@ test('FleetStore.dismissChoiceTask closes silently, queues task delta, stays ide
   store.consumeTaskChanges()
 
   const beforeTasks = store.getActiveTasksByAgent(human)
-  assert.equal(projectOwnedFleetTasks(beforeTasks, human).length, 1)
+  assert.equal(openTasksForOwner(beforeTasks, human).length, 1)
   assert.equal(choiceTaskChips(beforeTasks, human).length, 2)
 
   const emitted = []
@@ -129,9 +129,9 @@ test('FleetStore.dismissChoiceTask closes silently, queues task delta, stays ide
   const chatsFromHuman = store.db.prepare("SELECT id FROM events WHERE type = 'chat' AND from_id = ?").all(human)
   assert.equal(chatsFromHuman.length, 0, 'dismissing writes zero chat messages to delegator')
 
-  // Both projectOwnedFleetTasks and choiceTaskChips drop the dismissed task.
+  // Both openTasksForOwner and choiceTaskChips drop the dismissed task.
   const allHumanTasks = [task]
-  assert.equal(projectOwnedFleetTasks(allHumanTasks, human).length, 0)
+  assert.equal(openTasksForOwner(allHumanTasks, human).length, 0)
   assert.equal(choiceTaskChips(allHumanTasks, human).length, 0)
   assert.equal(store.getActiveTasksByAgent(human).length, 0)
 

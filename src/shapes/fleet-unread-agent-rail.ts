@@ -1,4 +1,4 @@
-import { getFleetAgentDirectoryRows, type FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel.ts'
+import { getFleetAgentDirectoryRows, type FleetAgentDirectoryFormatOptions, type FleetAgentDirectoryRowModel } from './FleetAgentDirectoryModel.ts'
 
 export type UnreadRailMode = 'folded' | 'compact' | 'enlarged'
 export type UnreadRailRestingMode = 'folded' | 'compact'
@@ -139,8 +139,9 @@ export function getUnreadAgentRailRows(
   agents: unknown[],
   unreadCounts: Record<string, number>,
   displayedUnreadSenderIds: ReadonlySet<string> = new Set(),
+  options: FleetAgentDirectoryFormatOptions = {},
 ): FleetAgentDirectoryRowModel[] {
-  return getFleetAgentDirectoryRows(agents)
+  return getFleetAgentDirectoryRows(agents, options)
     .filter((row) => (unreadCounts[row.id] || 0) > 0)
     .filter((row) => !displayedUnreadSenderIds.has(row.id))
     .sort((a, b) => lastActiveMs(b.agent) - lastActiveMs(a.agent))

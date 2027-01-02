@@ -278,6 +278,7 @@ export function openClassroomCropModal({
   pdfjsBase = '',
   host = document.body,
   onSave,
+  inPlace = false,
 }) {
   const hostDoc = host?.ownerDocument || document
   const make = (tag, text = '', props = {}) => el(tag, text, props, hostDoc)
@@ -356,8 +357,8 @@ export function openClassroomCropModal({
   })
   saveCopyBtn.dataset.action = 'save-copy-ref'
   saveCopyBtn.setAttribute('aria-label', 'Save to Library & Copy Reference')
-  const saveInsertBtn = make('button', 'Save & insert', { type: 'button', className: 'classroom-nb-crop-primary', disabled: true })
-  actions.append(cancelBtn, saveBtn, saveCopyBtn, saveInsertBtn)
+  const saveInsertBtn = make('button', inPlace ? 'Crop' : 'Save & insert', { type: 'button', className: 'classroom-nb-crop-primary', disabled: true })
+  actions.append(...(inPlace ? [cancelBtn, saveInsertBtn] : [cancelBtn, saveBtn, saveCopyBtn, saveInsertBtn]))
   footer.append(tools, status, actions)
 
   backdrop.append(header, stage, footer)

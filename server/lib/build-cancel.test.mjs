@@ -9,7 +9,7 @@ import { closeProjectStore, createProject, initProjectStore, sourceLifecycleStor
 import { projectRevisionStatus } from './project-revision-status.mjs'
 import { buildCardMetadata } from './build-timings.mjs'
 import { convertChatEvent } from '../../src/fleet/convert-chat-event.mjs'
-import { chatCardMarkdown } from '../../src/fleet/chat-card-markdown.mjs'
+import { chatCardMarkdown } from '../../shared/chat-card-markdown.mjs'
 import { formatActorTrailers } from '../../shared/revision-actor-trailers.mjs'
 
 test('cancel reports only the addressed project, with actual states until worker exit', async t => {

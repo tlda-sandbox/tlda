@@ -3,6 +3,8 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { Router } from 'express'
+import { bareAddress, pictureIn } from '../../packages/note-file/pictures.mjs'
+import { picturesIn, readReturnedNote } from '../lib/returned-notes.mjs'
 import { findPassage, passageSpan, placeInVersions, printedNames } from '../../shared/compare-text.mjs'
 import { defaultTexTarget } from '../../shared/document-roots.mjs'
 import { versionsOfTags } from '../lib/checkout-tags.mjs'
@@ -225,6 +227,51 @@ async function register(req, res) {
   res.json({ slot_id: slot.slot_id, option_id: option.option_id, revision })
 }
 
+/**
+ * POST /passage-options/returned { upload, added_by }: what somebody changed in
+ * a note that came back, as proposals for it, with the wording that was sent
+ * where the passage was changed here as well. Asked again, it answers with the
+ * ones that are there.
+ */
+async function registerReturned(req, res) {
+  const { upload, added_by } = req.body || {}
+  if (!nonempty(upload) || !/^[^/\\\0]+\.md(?:\.html)?$/i.test(upload) || !nonempty(added_by)) throw problem(400, 'Expected upload, the name of an uploaded note, and added_by')
+  const { name, git, revision, slots } = await snapshot(req)
+  const author = `returned:${upload}`, made = slots.filter(slot => slot.options.some(option => option.author === author))
+  if (made.length) return res.json({ slot_ids: made.map(slot => slot.slot_id) })
+  // By the route that stores uploads, which reads this file's neighbors.
+  const { resolveUploadPath } = await import('./fleet.mjs')
+  const note = await readReturnedNote(resolveUploadPath(upload), { own: [req.hostname], only: name, slots }).catch(error => { throw problem(error.code === 'ENOENT' ? 404 : 500, `${upload}: ${error.message}`) })
+  if (!note?.file) throw problem(404, `${upload} is not from a note in ${name}`)
+  const text = (await git.readRevisionFiles(revision, [note.file])).get(note.file).toString('utf8')
+  const author_name = `From ${upload.replace(/^\d{13}-/, '')}`, why = `Came back in ${upload.replace(/^\d{13}-/, '')}, added by ${added_by.trim()}`
+    + (note.sentFound ? '' : '. The version that was sent can’t be found, so this is held against the note as it is now')
+    + (note.refused.length ? `. Left out, because it may do more than draw: ${note.refused.join(', ')}` : '')
+  const ids = []
+  for (const { before, after, sent, pictures } of note.changes) {
+    const input = { file: note.file, before, edited: false }
+    // First how it was, so that what came back is the newest.
+    const was = sent && registerOption(slots, text, revision, { ...input, after: sent, author: `${author}:sent`, author_name: 'As it was sent', why: 'It was changed here as well since it went out' })
+    const { slot } = registerOption(slots, text, revision, { ...input, after, author, author_name, why, pictures, ...(was ? { slot_id: was.slot.slot_id } : {}) })
+    if (!ids.includes(slot.slot_id)) ids.push(slot.slot_id)
+  }
+  const slot_ids = ids.filter(id => slots.some(slot => slot.slot_id === id))
+  await saveSlots(name, slots)
+  for (const id of slot_ids) emitGlobalEvent('passage-options-changed', { name, file: note.file, slot_id: id, action: 'register' })
+  res.json({ slot_ids })
+}
+
+/** What goes into the project with `next`: the pictures it shows that came back with it, and aren't there yet. */
+export async function picturesFor(slot, next, existing) {
+  const { resolveUploadPath } = await import('./fleet.mjs'), files = new Map()
+  for (const { author, pictures } of slot.options) for (const [path, name] of Object.entries(pictures || {})) {
+    if (files.has(path) || existing.has(path) || !next.includes(path.slice(slot.file.lastIndexOf('/') + 1))) continue
+    const address = (await picturesIn(resolveUploadPath(author.slice('returned:'.length)))).get(name)
+    files.set(path, { path, content: pictureIn(bareAddress(address)).data, encoding: 'base64' })
+  }
+  return [...files.values()]
+}
+
 async function withdraw(req, res) {
   const { author, option_id } = req.body ?? {}
   if (!nonempty(author) || !nonempty(option_id)) throw problem(400, 'Expected author and option_id')
@@ -314,6 +361,7 @@ export function passageOptionsRouter({ requireRead, requireOperatorWrite }) {
   }
   router.get(root, requireRead, handle(list))
   router.post(root, requireOperatorWrite, handle(register, true))
+  router.post(root + '/returned', requireOperatorWrite, handle(registerReturned, true))
   router.post(root + '/withdraw', requireOperatorWrite, handle(withdraw, true))
   router.post('/:name/passage-section', requireRead, handle(section))
   router.post(root + '/:slotId/rank', requireOperatorWrite, handle(rank, true))

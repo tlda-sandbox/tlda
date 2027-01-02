@@ -171,8 +171,9 @@ function localTldrawShapeBox(shape) {
   const p = shape.props || {}
   if (shape.type === 'draw' || shape.type === 'highlight') {
     const scale = Number(p.scale) || 1
-    const sx = (Number(p.scaleX) || 1) * scale
-    const sy = (Number(p.scaleY) || 1) * scale
+    // `scale` is the pen's thickness; the points have their own.
+    const sx = Number(p.scaleX) || 1
+    const sy = Number(p.scaleY) || 1
     const pad = ((shape.type === 'highlight' ? HIGHLIGHT_WIDTH[p.size] : PEN_WIDTH[p.size]) || 4) * scale / 2 + 1
     const box = emptyBox()
     for (const seg of p.segments || []) {
@@ -263,8 +264,9 @@ function renderTldrawShapeSvg(shape, worldMatrix, captureOrigin, assetsById, mar
     const isHighlight = shape.type === 'highlight'
     const width = (isHighlight ? HIGHLIGHT_WIDTH : PEN_WIDTH)[p.size] || (isHighlight ? 18 : 3.2)
     const scale = Number(p.scale) || 1
-    const sx = (Number(p.scaleX) || 1) * scale
-    const sy = (Number(p.scaleY) || 1) * scale
+    // `scale` is the pen's thickness; the points have their own.
+    const sx = Number(p.scaleX) || 1
+    const sy = Number(p.scaleY) || 1
     const strokeColor = isHighlight ? (HIGHLIGHT_COLORS[colorKey] || HIGHLIGHT_COLORS.yellow) : stroke
     const closedFill = !isHighlight && p.isClosed
       ? (p.fill === 'solid' ? strokeColor : p.fill === 'semi' ? (SEMI_FILLS[colorKey] || 'rgba(31,35,40,0.08)') : 'none')
@@ -280,7 +282,7 @@ function renderTldrawShapeSvg(shape, worldMatrix, captureOrigin, assetsById, mar
     }
     if (!paths.length) return ''
     const effOpacity = isHighlight ? Math.min(opacity, 0.45) : opacity
-    return `<g transform="${tAttr}" fill="${closedFill}" stroke="${strokeColor}" stroke-width="${num(width * scale)}" stroke-linecap="round" stroke-linejoin="round"${dash} opacity="${num(effOpacity)}">${paths.join('')}</g>`
+    return `<g transform="${tAttr}" fill="${closedFill}" stroke="${strokeColor}" stroke-width="${num(Math.max(width * scale, 1.5))}" stroke-linecap="round" stroke-linejoin="round"${dash} opacity="${num(effOpacity)}">${paths.join('')}</g>`
   }
 
   if (shape.type === 'line') {

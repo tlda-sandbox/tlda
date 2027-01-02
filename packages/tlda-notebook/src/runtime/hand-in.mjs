@@ -1,8 +1,9 @@
-import { strToU8, unzipSync, zipSync } from 'fflate'
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
+import { placeDrawings, placedDrawings } from '../core/drawings.mjs'
 
 // What the page needs to run code or to be edited. A hand-in is only read.
 const NOT_HANDED_IN = 'script[data-api-base], script[src$="live-runtime.js"], script[src*="quarto-ojs"], link[href*="quarto-ojs"], script[type^="webr"], script[type="ojs-module-contents"], script[type^="exercise-"], .exercise-cell'
-const STYLE = `
+export const HAND_IN_STYLE = `
   .tlda-hand-in pre { white-space: pre-wrap; }
   .tlda-hand-in .nb-line { display: block; }
   .tlda-hand-in .nb-line-number { display: none; }
@@ -52,7 +53,7 @@ async function pageFiles(page, address, root, have) {
 const plainPath = path => { try { return decodeURI(path) } catch { return path } }
 
 /** An answer as it reads on the page, without what is there only to edit it. */
-function settle(answer) {
+export function settle(answer) {
   answer.querySelectorAll('button, .nb-ui').forEach(node => node.remove())
   // The browser draws MathML by itself; the other copy KaTeX makes needs its fonts and styles.
   for (const formula of answer.querySelectorAll('.katex')) {
@@ -73,8 +74,11 @@ function settle(answer) {
  * The hand-in: the homework page as posted with this student's answers in its
  * boxes, beside their document and their own files. `answers` holds each
  * question's rendered answer and `own` the ZIP of what the student wrote.
+ * With `answersOnly` it is without what the page shows itself with, to look at
+ * here. `late` has handwriting that did not reach that ZIP in time, and that
+ * `answers` already show: question → its picture, or null where it was erased.
  */
-export async function buildHandIn({ answers, own }) {
+export async function buildHandIn({ answers, own, late = new Map(), answersOnly = false }) {
   const address = new URL(location.pathname, location.origin)
   const root = address.href.slice(0, address.href.indexOf('/draft/page/') + '/draft/page/'.length)
   const pagePath = decodeURIComponent(address.href.slice(root.length))
@@ -95,14 +99,22 @@ export async function buildHandIn({ answers, own }) {
     box.querySelectorAll('.callout-collapse.collapse').forEach(node => node.classList.add('show'))
   }
   const style = page.createElement('style')
-  style.textContent = STYLE
+  style.textContent = HAND_IN_STYLE
   page.head.append(style)
 
   const files = {}
   for (const [name, bytes] of Object.entries(unzipSync(own))) {
     if (!name.endsWith('/')) files[folder + name.slice(name.indexOf('/') + 1)] = bytes
   }
-  Object.assign(files, await pageFiles(page, address, root, files))
+  // Their document says the same as the page.
+  for (const name of late.size ? Object.keys(files).filter(name => name.endsWith('.qmd')) : []) {
+    const before = strFromU8(files[name]), after = placeDrawings(before, new Map([...late].map(([id, made]) => [id, made && made.path])))
+    if (after === before) continue
+    files[name] = strToU8(after)
+    for (const path of placedDrawings(before).values()) if (!after.includes(`(${path})`)) delete files[folder + path]
+  }
+  for (const made of late.values()) if (made) files[folder + made.path] = strToU8(made.svg)
+  if (!answersOnly) Object.assign(files, await pageFiles(page, address, root, files))
   files[pagePath] = strToU8(`<!DOCTYPE html>\n${page.documentElement.outerHTML}`)
-  return { pagePath, bytes: zipSync(files) }
+  return { pagePath, files, bytes: answersOnly ? null : zipSync(files) }
 }

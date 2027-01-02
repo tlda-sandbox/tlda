@@ -20,7 +20,7 @@ let vimOn = false
 
 export function setVim(enabled) {
   vimOn = enabled
-  for (const [view, slot] of vimSlots) view.dispatch({ effects: slot.reconfigure(enabled ? vim() : []) })
+  for (const [view, slot] of vimSlots) view.dispatch({ effects: slot.reconfigure(enabled ? vimKeys : []) })
 }
 
 const leaveByView = new WeakMap()
@@ -128,6 +128,22 @@ const imagePreview = findImage => {
 
 const STREAMS = { r, webr: r, julia, python }
 
+// Vim's block needs a caret drawn here; otherwise it is the browser's own, which
+// Safari can blink without drawing the page again. The editor's own blink is an
+// animation, and has Safari draw the page sixty times a second.
+const blink = ViewPlugin.fromClass(class {
+  constructor(view) { this.view = view; this.restart() }
+  restart() {
+    clearInterval(this.timer)
+    this.view.dom.classList.remove('nb-caret-off')
+    this.timer = setInterval(() => this.view.dom.classList.toggle('nb-caret-off', this.view.hasFocus && !this.view.dom.classList.contains('nb-caret-off')), 600)
+  }
+  update(update) { if (update.selectionSet || update.docChanged || update.focusChanged) queueMicrotask(() => this.timer && this.restart()) }
+  destroy() { clearInterval(this.timer); this.timer = null }
+})
+
+const vimKeys = [vim(), drawSelection({ cursorBlinkRate: 0 }), blink]
+
 const codeColours = language => ViewPlugin.fromClass(class {
   constructor(view) { this.decorations = this.find(view.state) }
   update(update) { if (update.docChanged) this.decorations = this.find(update.state) }
@@ -159,8 +175,7 @@ function mount(parent, text, { caret, extensions, onChange, onCaret, onLeave, on
     doc: text,
     selection: { anchor: Math.max(0, Math.min(caret ?? text.length, text.length)) },
     extensions: [
-      slot.of(vimOn ? vim() : []),
-      drawSelection(),
+      slot.of(vimOn ? vimKeys : []),
       history(),
       keymap.of([
         ...keys,

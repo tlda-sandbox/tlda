@@ -44,6 +44,7 @@ export const fleetDocviewProps = {
   useFullBounds: T.optional(T.boolean),
   timeControls: T.optional(T.string),
   recordingId: T.optional(T.string),
+  version: T.optional(T.string),
 }
 
 export const fleetSourceEditorProps = {

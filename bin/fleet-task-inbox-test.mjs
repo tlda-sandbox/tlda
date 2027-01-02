@@ -3,11 +3,11 @@ import test from 'node:test'
 
 import {
   inboxTaskTransfer,
-  projectOwnedFleetTasks,
+  openTasksForOwner,
 } from '../src/shapes/fleet-task-inbox.mjs'
 
 test('owned active tasks are projected into the inbox without truncating criteria', () => {
-  const projected = projectOwnedFleetTasks([
+  const projected = openTasksForOwner([
     { id: 'mine', agent: 'fleet:skip', status: 'pending', description: 'Mine', success_criteria: ['one', 'two'] },
     { id: 'other', agent: 'fleet:other', status: 'pending', description: 'Other' },
     { id: 'done', agent: 'fleet:skip', status: 'done', description: 'Done' },

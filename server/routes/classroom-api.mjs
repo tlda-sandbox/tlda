@@ -1285,8 +1285,10 @@ export function createClassroomRouter({ store, submissionFiles, projectDir, sour
 
   router.get('/assignments/:assignmentId/submissions/:studentId', (req, res) => {
     const { assignmentId, studentId } = req.params
-    if (!canReadStudent(req.classroomPrincipal, assignmentId, studentId, store)) return res.status(403).json({ error: 'Forbidden' })
-    const row = store.getSubmission(assignmentId, studentId, { includeDrafts: store.isInstructorOf(req.classroomPrincipal, store.getStudent(studentId).courseId) })
+    // Only the course's own instructor is told that nothing was handed in.
+    const instructs = store.isInstructorOf(req.classroomPrincipal, store.getStudent(studentId)?.courseId)
+    if (!instructs && !canReadStudent(req.classroomPrincipal, assignmentId, studentId, store)) return res.status(403).json({ error: 'Forbidden' })
+    const row = store.getSubmission(assignmentId, studentId, { includeDrafts: instructs })
     if (!row) return res.status(404).json({ error: 'Submission not found' })
     res.json(row)
   })

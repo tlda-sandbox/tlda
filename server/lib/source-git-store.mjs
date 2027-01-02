@@ -308,6 +308,11 @@ export function createSourceGitStore({ gitDir }) {
     return [...actors]
   }
 
+  /** The revisions of a project's accepted source that changed `path`, newest first. */
+  async function revisionsOf(project, path) {
+    return (await git(['log', '--format=%H', refFor('source', project), '--', path])).split('\n').filter(Boolean)
+  }
+
   /** One file's bytes out of one revision, without materialising the rest. */
   /**
    * Many blobs from one revision, in ONE spawn.
@@ -570,6 +575,7 @@ export function createSourceGitStore({ gitDir }) {
     readBlobBytes,
     readCommitMeta,
     revisionActors,
+    revisionsOf,
     bundleSince,
 
     head: project => readRef('source', project),

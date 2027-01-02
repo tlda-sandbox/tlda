@@ -1,5 +1,5 @@
 /* eslint-disable react-refresh/only-export-components -- shared hover controller hook lives alongside FleetAgentHoverCard and FleetAgentHoverHost. */
-import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { stopEventPropagation, type Editor } from 'tldraw'
 import { effectiveAgentMetadata } from '../fleet/daemon-capabilities.mjs'
@@ -8,11 +8,13 @@ import { loadTaskReferencePreview } from '../fleet/reference-preview.mjs'
 import { labelsForAgent } from '../../shared/fleet-labels.mjs'
 import { isRuntimeHibernating, runtimeStatusName, sleepingStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { machineOfDaemonKey } from '../../shared/agent-move-target.mjs'
+import { readRememberedSpawnModels, rememberSpawnModels, sanitizeSpawnModelCatalog, spawnModelCatalogContextKey, type SpawnModelCatalogContext, type SpawnModelCatalogStorage } from '../fleet/spawn-model-catalog-memory'
 import { openChatRecordReference } from './fleet-chat-markdown-open'
 import { dragCoordinator } from './dragCoordinator'
 import { hasActiveFleetPill } from './fleet-pill-transient'
 import {
   fleetAgentDisplayLabel,
+  fleetAgentExactModelLabel,
   fleetAgentModelLabel,
   formatFleetAgentActivityHealthForAgent,
   formatFleetAgentHoverOptions,
@@ -120,9 +122,15 @@ function extractNickLabel(nick: HTMLElement): string {
 
 // ---- Shared single-instance hover controller ----
 
+const NO_SPAWN_MODELS: readonly SpawnModelCatalogEntry[] = []
+
 type DirectoryMetadata = {
   projects: readonly string[]
   spawnModels: readonly SpawnModelCatalogEntry[]
+  // The spawn-availability context the shared catalog belongs to, and whether
+  // it is that context's settled reply rather than its remembered list.
+  spawnModelContextKey?: string | null
+  spawnModelsAuthoritative?: boolean
 }
 
 type HoverStoreSnapshot = {
@@ -134,6 +142,18 @@ type HoverStoreSnapshot = {
 let activeHoverState: FleetAgentHoverState | null = null
 let pendingShowTimer: ReturnType<typeof setTimeout> | null = null
 let pendingHideTimer: ReturnType<typeof setTimeout> | null = null
+
+// Remembered catalogs live per spawn-availability context in
+// spawn-model-catalog-memory. The shared directory starts empty: with no
+// context known yet, no remembered list may speak for this page.
+function catalogStorage(): SpawnModelCatalogStorage | null {
+  try {
+    return typeof localStorage === 'undefined' ? null : localStorage
+  } catch {
+    return null
+  }
+}
+
 let sharedDirectory: DirectoryMetadata = { projects: [], spawnModels: [] }
 const stateListeners = new Set<() => void>()
 const portalHosts: symbol[] = []
@@ -239,10 +259,31 @@ function cancelHoverHide() {
   clearPendingHide()
 }
 
-function setHoverSpawnModels(spawnModels: readonly SpawnModelCatalogEntry[], projects = sharedDirectory.projects) {
-  if (sharedDirectory.spawnModels === spawnModels && sharedDirectory.projects === projects) return
-  sharedDirectory = { projects, spawnModels }
+function setHoverSpawnModels(
+  spawnModels: readonly SpawnModelCatalogEntry[],
+  projects = sharedDirectory.projects,
+  options?: { contextKey?: string | null; authoritative?: boolean },
+) {
+  // The caller has already chosen the list for its context (its settled reply,
+  // or that context's remembered list while loading or after a failure), so
+  // publish exactly that: a successful empty reply clears the shared catalog,
+  // and only a settled reply is remembered for next time.
+  const nextModels = sanitizeSpawnModelCatalog(spawnModels) as SpawnModelCatalogEntry[]
+  const contextKey = options?.contextKey ?? null
+  const authoritative = !!options?.authoritative
+  if (authoritative && contextKey) rememberSpawnModels(catalogStorage(), contextKey, nextModels)
+  if (
+    sharedDirectory.spawnModels === nextModels
+    && sharedDirectory.projects === projects
+    && sharedDirectory.spawnModelContextKey === contextKey
+    && !!sharedDirectory.spawnModelsAuthoritative === authoritative
+  ) return
+  sharedDirectory = { projects, spawnModels: nextModels, spawnModelContextKey: contextKey, spawnModelsAuthoritative: authoritative }
   updateStoreSnapshot()
+}
+
+function getLastKnownSpawnModels(contextKey: string): readonly SpawnModelCatalogEntry[] {
+  return readRememberedSpawnModels(catalogStorage(), contextKey) as SpawnModelCatalogEntry[]
 }
 
 function registerPortalHost(hostId: symbol) {
@@ -269,6 +310,7 @@ const FLEET_AGENT_HOVER_ACTIONS = {
   cancelHide: cancelHoverHide,
   dismiss: dismissHover,
   setSpawnModels: setHoverSpawnModels,
+  getLastKnownSpawnModels,
   subscribe: subscribeHoverStore,
   getDirectoryMetadata: () => sharedDirectory,
   extractNickLabel,
@@ -278,9 +320,28 @@ export function useFleetAgentHoverActions() {
   return FLEET_AGENT_HOVER_ACTIONS
 }
 
+// The shared catalog for one spawn-availability context: the directory's list
+// when it belongs to this context, otherwise this context's remembered list.
+// A list remembered or loaded for another user, project or machine never
+// labels this context's rows.
+export function useSharedSpawnModels(context: SpawnModelCatalogContext): readonly SpawnModelCatalogEntry[] {
+  const { subscribe, getDirectoryMetadata, getLastKnownSpawnModels } = useFleetAgentHoverActions()
+  const directory = useSyncExternalStore(subscribe, getDirectoryMetadata, getDirectoryMetadata)
+  const contextKey = spawnModelCatalogContextKey(context)
+  // Directory is a dependency on purpose: the setter writes a settled reply to
+  // storage before publishing it, so a new directory is also the signal that
+  // this context's remembered list may have been replaced (empty included).
+  // Reading only on context change would serve the mount-time list forever.
+  const remembered = useMemo(
+    () => getLastKnownSpawnModels(contextKey),
+    [getLastKnownSpawnModels, contextKey, directory],
+  )
+  return directory.spawnModelContextKey === contextKey ? directory.spawnModels : remembered
+}
+
 export function FleetAgentHoverHost() {
   const [hostId] = useState(() => Symbol('fleet-agent-hover-host'))
-  const { hover, primaryHostId, directory: { spawnModels } } = useSyncExternalStore(
+  const { hover, primaryHostId } = useSyncExternalStore(
     subscribeHoverStore,
     getHoverStoreSnapshot,
     getHoverStoreSnapshot,
@@ -344,7 +405,7 @@ export function FleetAgentHoverHost() {
       nowName={hover.nowName}
       agent={hover.agent}
       agentMetadata={hover.agentMetadata}
-      spawnModels={hover.spawnModels ?? spawnModels}
+      spawnModels={hover.spawnModels}
       anchorRect={hover.rect}
       onMouseEnter={cancelHoverHide}
       onMouseLeave={() => scheduleHoverHide(CARD_LEAVE_HIDE_DELAY_MS)}
@@ -457,18 +518,17 @@ export function FleetAgentHoverCard({
       )
     : []
 
-  const effectiveSpawnModels = spawnModels ?? sharedDirectory.spawnModels
-  const model = !isHuman
-    ? fleetAgentModelLabel(
-        {
-          ...(liveAgent || {}),
-          human: false,
-          metadata: mergedMeta as { model?: string | null },
-          model: String(mergedMeta.model || liveAgent?.model || '') || null,
-        },
-        { spawnModels: effectiveSpawnModels },
-      )
-    : ''
+  // No catalog from the scheduling surface means no proven catalog for its
+  // context; another context's directory list must not label this card.
+  const effectiveSpawnModels = spawnModels ?? NO_SPAWN_MODELS
+  const modelAgent = {
+    ...(liveAgent || {}),
+    human: false,
+    metadata: mergedMeta as { model?: string | null },
+    model: String(mergedMeta.model || liveAgent?.model || '') || null,
+  }
+  const model = !isHuman ? fleetAgentModelLabel(modelAgent, { spawnModels: effectiveSpawnModels }) : ''
+  const modelExact = !isHuman ? fleetAgentExactModelLabel(modelAgent, { spawnModels: effectiveSpawnModels }) : ''
   const optionsLabel = !isHuman ? formatFleetAgentHoverOptions(mergedMeta) : ''
   const activityHealth = !isHuman && liveAgent ? formatFleetAgentActivityHealthForAgent(liveAgent) : ''
 
@@ -646,7 +706,7 @@ export function FleetAgentHoverCard({
               )}
               {locationParts.length > 0 && <div>{locationParts.join(' · ')}</div>}
               {roleLabels.length > 0 && <div>labels: {roleLabels.join(' · ')}</div>}
-              {!isHuman && <div>model: {model || 'not recorded'}</div>}
+              {!isHuman && <div title={modelExact && modelExact !== model ? `model: ${modelExact}` : undefined}>model: {model || 'not recorded'}</div>}
               {!isHuman && <div>options: {optionsLabel}</div>}
               {activityHealth && <div className="fleet-agents-health">{activityHealth}</div>}
             </div>

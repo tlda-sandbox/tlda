@@ -104,7 +104,8 @@ export const SERVER_CONFIG_TOP_LEVEL_KEYS = Object.freeze([
   // `viewer` is the name a browser opens as when it has none. `corrections` is
   // `{ '<event id>': text }`, wording a viewer can read in place of a dictated
   // message's own. `papers` is `[{ from, project, version }]`, in order: the paper
-  // on screen from each time on. Absent = no clock.
+  // on screen from each time on. `linked` is `{ '<project>': 'YYYY-MM-DD' }`, the
+  // day the copy has each other paper as of. Absent = no clock.
   'historyClock',
   'requireFleetAuthentication',
   // The project the index pins first and opens by default as the deployment's book.
@@ -469,6 +470,10 @@ function validateHistoryClock(value, label) {
     || Object.entries(value.corrections).some(([id, text]) => !/^\d+$/.test(id) || typeof text !== 'string' || !text.trim()))) {
     throw new Error(`${label}: historyClock.corrections must map event ids to nonempty text`)
   }
+  if (value.linked !== undefined && (!isRecord(value.linked)
+    || Object.entries(value.linked).some(([project, day]) => !project.trim() || !/^\d{4}-\d\d-\d\d$/.test(day) || Number.isNaN(Date.parse(day))))) {
+    throw new Error(`${label}: historyClock.linked must map project names to days, as in "2026-01-02"`)
+  }
   if (value.tour === undefined) return
   if (!Array.isArray(value.tour)) throw new Error(`${label}: historyClock.tour must be a list of stops`)
   previous = -Infinity
@@ -753,7 +758,7 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
   if (!isRecord(environments.values)) {
     throw new Error(`${label}.values must be an object of named environment entries`)
   }
-  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'frontend', 'fleetDaemon'])
+  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'noteNotebook', 'frontend', 'fleetDaemon'])
   for (const [name, raw] of Object.entries(environments.values)) {
     if (!isRecord(raw)) {
       throw new Error(`tlda environment "${name}" must be an object in ${label}.values`)
@@ -800,6 +805,13 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
       try { url = new URL(raw.publicationUrl) } catch { throw new Error(`tlda environment "${name}": publicationUrl must be an absolute publication base`) }
       if (typeof raw.publicationUrl !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
         throw new Error(`tlda environment "${name}": publicationUrl must be an HTTP(S) base ending in / without credentials, query or fragment`)
+      }
+    }
+    if (raw.noteNotebook !== undefined) {
+      let url
+      try { url = new URL(raw.noteNotebook) } catch { throw new Error(`tlda environment "${name}": noteNotebook must be the absolute address of the folder that note files load their notebook from`) }
+      if (typeof raw.noteNotebook !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
+        throw new Error(`tlda environment "${name}": noteNotebook must be an HTTP(S) base ending in / without credentials, query or fragment`)
       }
     }
   }

@@ -8,8 +8,9 @@
 import { createDocument, drawChats, saveSettings } from './app-copy.mjs'
 import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
-import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
+import { addMicrophone, addSpeechService, quietLine, VOCABULARY } from './speech.mjs'
 import { IOS_USER_AGENT, checkMutedMicRecovery } from './muted-mic.mjs'
+import { refuseMicStart } from './stop-dictation.mjs'
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
 const until = async (check, ms = 10_000) => {
@@ -29,6 +30,55 @@ export async function prepare({ copy, appDir, dir }) {
   const people = await openPeople({ origin: copy.origin, appDir, dir })
   for (let i = 0; i < 3; i++) await people.helperSays(people.passagesOf(2).text)
   return { project, people, close: () => people.close() }
+}
+
+async function chooseConversation(chat, who) {
+  await chat.getByRole('button', { name: 'Conversations' }).tap()
+  await chat.locator('.conv-agent-list').getByText(who.name, { exact: true }).tap()
+  await chat.getByPlaceholder('Message ' + who.name, { exact: true }).waitFor()
+}
+
+// Bring only the older drafts across, so this browser has no remembered chat.
+async function prepareFirstRecipient({ browser, contextOptions, url, page, people }) {
+  await people.otherWorks({ said: 'How are the bees?', wrote: 'Checking hives', ran: 'ls hives' })
+  await people.readerSays('Ready to plant')
+  const previous = await browser.newPage(contextOptions)
+  try {
+    await previous.goto(url)
+    const chat = previous.locator('.fleet-chat-shape:visible').first()
+    const field = chat.locator('textarea').last()
+    await chat.getByPlaceholder('Message ' + HELPER.name, { exact: true }).waitFor()
+    await field.fill('Water the beds')
+    await chooseConversation(chat, OTHER_HELPER)
+    await field.fill('Count the bees')
+    const drafts = await previous.waitForFunction(() => {
+      const drafts = JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')
+      const texts = Object.values(drafts).map(draft => draft.text)
+      if (!texts.includes('Water the beds') || !texts.includes('Count the bees')) return
+      for (const draft of Object.values(drafts)) draft.ts -= 2 * 60 * 60 * 1000
+      return JSON.stringify(drafts)
+    })
+    await page.addInitScript(data => localStorage.setItem('tlda-chat-drafts', data), await drafts.jsonValue())
+  } finally {
+    await previous.close()
+  }
+
+  // Hold the actual lookup until the device has failed to start.
+  let pending = []
+  await page.routeWebSocket(/\/ws\/fleet/, socket => {
+    const server = socket.connectToServer()
+    socket.onMessage(message => {
+      const request = JSON.parse(String(message))
+      if (pending && request.type === 'fleet-search' && request.limit === 1 && request.filterExpression === '!from:fleet:tlda') {
+        pending.push(() => server.send(message))
+      } else server.send(message)
+    })
+  })
+  return () => {
+    if (!pending.length) throw new Error('no recipient lookup')
+    for (const deliver of pending) deliver()
+    pending = null
+  }
 }
 
 const MIC = '.fleet-composer-mic-toggle, .conv-mic-btn'
@@ -90,9 +140,21 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
   const byButton = 'the front page for three messages with Send'
   const byWord = 'the front page for three messages with the send word'
   const acrossSend = 'the front page for three messages with words during Send'
-  for (const place of [byButton, byWord, acrossSend]) places.push([place, '/?name=reader', true])
+  const byEnter = 'the front page for three messages with Enter'
+  const lateStop = 'the front page when the last words arrive after Stop'
+  for (const roomy of [false, true]) places.push([lateStop, '/?name=reader', roomy])
+  const sendStop = 'the front page with Send then Stop'
+  const stopSend = 'the front page with Stop then Send'
+  for (const place of [sendStop, stopSend]) places.push([place, '/?name=reader', true])
+  const room = 'the front page in a quiet room'
+  for (const place of [byButton, byWord, acrossSend, byEnter, room]) places.push([place, '/?name=reader', true])
+  places.push([room, '/?name=reader', false])
   const reconnect = 'the front page after Fleet reconnects'
   if (touch) for (const roomy of [false, true]) places.push([reconnect, '/?name=reader', roomy])
+  const firstRecipient = 'the front page when the first recipient arrives after a microphone failure'
+  if (touch) places.push([firstRecipient, '/?name=reader', true])
+  const switchAfterStop = 'the front page when switching after Stop'
+  if (touch) places.push([switchAfterStop, '/?name=reader', false])
   const switchChat = 'the front page while switching chats'
   if (touch) for (const roomy of [false, true]) places.push([switchChat, '/?name=reader', roomy])
   for (const [place, address, roomy, checkMute] of places) {
@@ -100,10 +162,13 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     const name = checkMute ? `an iOS mute in a paper, ${look}` : `the microphone in ${place}, ${look}`
     if (!name.includes(only)) continue
     const outcome = { name, places: [] }
+    const both = place === sendStop || place === stopSend
+    const switching = place === switchChat || place === switchAfterStop
+    const slowReply = place === acrossSend || both || switching
     await drawChats(server, READER.id, roomy ? 'roomy' : 'compact')
     const context = await browser.newContext(checkMute ? { ...contextOptions, userAgent: IOS_USER_AGENT[screen] } : contextOptions)
     await context.addInitScript(() => { Object.defineProperty(Navigator.prototype, 'webdriver', { configurable: true, get: () => false }) })
-    await addMicrophone(context)
+    await addMicrophone(context, { roomLevel: place === startup ? 0 : 0.004 })
     const page = await context.newPage()
     page.setDefaultTimeout(15_000)
     // Speak the default word on the phone and a configured alternative elsewhere.
@@ -125,17 +190,21 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           }
         })
       }
-      if (place === switchChat) {
-        // Give even a busy WebKit time to switch before the send backstop.
-        await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
+      const releaseRecipient = place === firstRecipient
+        ? await prepareFirstRecipient({ browser, contextOptions, url: origin + address, page, people })
+        : null
+      // Give even a busy WebKit time for both taps or the switch before the backstop.
+      if (slowReply) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
+      if (switching) {
+        // The last case sent to the beekeeper. Start each switch with the gardener.
+        await people.readerSays(place === switchAfterStop ? 'Ready to plant' : 'Which bed should I water?')
         await people.otherWorks({ said: 'How are the bees?', wrote: 'Counting the hives', ran: 'ls hives' })
         await people.helperSays('Ready for a slow reply')
       }
       if (place === byWord && sendWord !== 'send') await saveSettings(server, READER.id, { 'voice-submit-words': 'yarrows' })
-      if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 5000 })
       await page.goto(`${origin}${address}`)
       await page.waitForFunction(() => document.querySelector('.fleet-chat-shape textarea'), null, { timeout: 60_000 })
-      await sleep(4000)
+      if (place !== firstRecipient) await sleep(4000)
       const panel = await page.evaluate(async ({ inbox, front }) => {
         const wait = ms => new Promise(resolve => setTimeout(resolve, ms))
         if (inbox) {
@@ -168,7 +237,109 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           return open.call(devices, options)
         }
       })
-      if (place === byButton || place === byWord || place === acrossSend) {
+      if (place === lateStop || both) {
+        const problems = []
+        const start = both ? await people.helperSays('What goes into each bed?') : null
+        const send = page.locator(panel + ' .conv-send-btn')
+        await field.fill('')
+        await press(mic)
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        // A slow tap can give the reply time to arrive. Hold it until after
+        // the tap and verify that the service heard the whole phrase first.
+        const release = speech.holdReplies()
+        const expected = 'carrots daisies'
+        try {
+          await speech.say(expected.split(' '))
+          if (!await until(() => speech.lastResult() === expected, 3000)) {
+            throw new Error('the service heard “' + speech.lastResult() + '” before Stop')
+          }
+          if (place === sendStop) await press(send)
+          await press(mic)
+          if (place === stopSend) await press(send)
+          if (both && await send.getAttribute('aria-busy') !== 'true') throw new Error('missed the pending send')
+          const ended = await until(() => page.evaluate(() => window.__checksMicTrack?.readyState === 'ended'), 300)
+          if (!ended) problems.push('the microphone track stayed live while waiting for the reply')
+          await speech.say(['grapes'])
+          await sleep(450)
+          const extra = speech.bytesAfterFinalize()
+          if (extra == null) problems.push('the service never received Finalize')
+          // When Send came first, audio before Stop is still legitimate.
+          else if (place !== sendStop && extra) problems.push('the service received ' + extra + ' audio bytes after Finalize')
+          if (speech.lastResult() !== expected) problems.push('after Stop the service heard “' + speech.lastResult() + '”')
+        } finally { release() }
+        if (!await until(async () => !speech.connected() && await mic.getAttribute('aria-pressed') === 'false', 3500)) {
+          problems.push('the microphone did not stop')
+        }
+        if (both) {
+          if (!await until(async () => (await people.storedFromReader('carrots')).some(row => row.id > start), 5500)) {
+            problems.push('the message never arrived')
+          }
+          const end = await people.helperSays('All beds checked')
+          const { events } = await (await fetch(`${server}/api/events/range?type=chat&start=${start}&end=${end}`)).json()
+          const sent = events.filter(e => e.id > start && e.id < end)
+          if (!events.some(e => e.id === end) || sent.length !== 1 || sent[0].from !== READER.id ||
+              sent[0].recipients?.length !== 1 || sent[0].recipients[0] !== HELPER.id || sent[0].text.toLowerCase() !== expected) {
+            problems.push('expected one message to ' + HELPER.name + ', got ' + JSON.stringify(sent.map(e => [e.from, e.recipients, e.text])))
+          }
+          if (await field.inputValue()) problems.push('the sent draft stayed in the field')
+        } else if ((await field.inputValue()).trim().toLowerCase() !== expected) {
+          problems.push('after Stop the field held “' + await field.inputValue() + '”')
+        }
+        outcome.places.push({ where: 'a late transcript', problems, ok: !problems.length })
+      } else if (place === room) {
+        const errors = []
+        const chat = page.locator(panel)
+        await field.fill('')
+        await holdMicOpen()
+        await press(mic)
+        await page.waitForFunction(() => window.__micStarts === 1)
+        await chat.evaluate(root => {
+          window.__quietWarnings = new Set()
+          const collect = () => {
+            for (const line of root.querySelectorAll('.conv-mic-failure, .fleet-voice-strip')) {
+              if (line.textContent.trim()) window.__quietWarnings.add(line.textContent)
+            }
+          }
+          window.__listenForWarning = new MutationObserver(collect)
+          window.__listenForWarning.observe(root, { subtree: true, childList: true, characterData: true })
+          collect()
+          window.__allowMic()
+        })
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        // A false start from the recognizer, with only room noise in the audio.
+        speech.speechStarted()
+        await sleep(60_000)
+        const { warnings, opens } = await page.evaluate(() => {
+          window.__listenForWarning.disconnect()
+          return { warnings: [...window.__quietWarnings], opens: window.__micStarts }
+        })
+        if (opens !== 1 || warnings.length || !speech.connected() || await mic.getAttribute('aria-pressed') !== 'true') {
+          errors.push(JSON.stringify({ opens, warnings, connected: speech.connected() }))
+        }
+        if (roomy && !await chat.locator('.conv-wave').evaluate(quietLine)) errors.push('no flat line during quiet')
+        // Hold the answer to actual speech. The warning must come and go,
+        // and tapping the listening mic must still put every word in the field.
+        const warning = chat.locator(roomy ? '.conv-mic-failure' : '.fleet-voice-strip')
+        speech.speechStarted()
+        const release = speech.holdReplies()
+        try {
+          await speech.say(['apples', 'baskets'])
+          await sleep(2000)
+          if (await warning.isVisible()) errors.push('a warning before the recognizer had time to answer')
+          if (!await until(async () => /no text yet/i.test((await warning.allTextContents()).join(' ')), 11000)) errors.push('no warning for unanswered speech')
+        } finally { release() }
+        if (roomy) await chat.getByRole('button', { name: 'Stop recording' }).waitFor()
+        if (!await until(async () => !await warning.isVisible())) errors.push('warning stayed after words came back')
+        await sleep(2500)
+        await speech.say(['carrots', 'daisies'])
+        await press(mic)
+        if (!await until(async () => (await field.inputValue()).trim().toLowerCase() === 'apples baskets carrots daisies')) {
+          errors.push('words after the pause: ' + await field.inputValue())
+        }
+        outcome.places.push({ where: 'one quiet minute, delayed text and talking again', problems: errors, ok: !errors.length })
+      } else if (place === byButton || place === byWord || place === acrossSend || place === byEnter) {
         const start = await people.helperSays('What goes into each bed?')
         const send = page.locator(panel + ' .conv-send-btn')
         const key = await field.getAttribute('data-composer-draft-key')
@@ -197,7 +368,16 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
             // Put the repeated noun and its command inside the 1.5 s echo window.
             const timing = place === byWord && i === 1 ? { wordMs: 120, gapMs: 50 } : undefined
             await speech.say(place === byWord ? [...rest, sendWord] : rest, timing)
-            if (place !== byWord) await press(send)
+            if (place === byEnter) {
+              if (i === 0) await page.evaluate(() => document.activeElement?.blur())
+              if (i === 1) {
+                await field.focus()
+                await page.keyboard.press('Shift+Enter')
+                if (await field.inputValue() !== '\n') problems.push('Shift+Enter did not insert a newline')
+              }
+              if (i === 2) await mic.focus()
+              await page.keyboard.press('Enter')
+            } else if (place !== byWord) await press(send)
           }
           if (!await until(async () => (await people.storedFromReader(words[0])).some(row => row.id > start), 5500)) {
             problems.push(`no message for “${words.join(' ')}”`)
@@ -279,7 +459,9 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await field.fill('')
         await holdMicOpen()
         await press(mic)
-        await chat.getByText('Can’t hear you yet', { exact: true }).waitFor()
+        await page.waitForFunction(() => window.__micStarts === 1)
+        await sleep(2300)
+        if (await chat.locator('.conv-mic-failure').isVisible()) errors.push('warning while waiting for permission')
         await press(mic)
         await page.evaluate(() => {
           // Deliver the first timer late, before WebKit can post any audio.
@@ -316,16 +498,15 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await press(mic)
         await sleep(350)
         if (await mic.getAttribute('aria-label') !== 'Listening' || await mic.getAttribute('aria-pressed') !== 'true'
-            || await warning.isVisible() || !await chat.locator('.conv-wave').isVisible()) {
+            || await warning.isVisible() || !await chat.locator('.conv-wave').evaluate(quietLine)) {
           errors.push('a second tap while the microphone opened did not leave it lit, quiet and listening')
         }
         await page.evaluate(() => window.__allowMic())
         await press(chat.locator('.conv-send-btn'))
         if (!await until(async () => (await warning.allTextContents()).includes('Nothing heard yet'), 900)) errors.push('empty Send was silent')
-        if (!await until(async () => (await warning.allTextContents()).includes('Can’t hear you yet'), 3000)) errors.push('no warning at two seconds')
-        if (!await until(() => page.evaluate(() => window.__micStarts === 2), 2000)) errors.push('no automatic retry after two seconds of silence')
-        const still = await chat.locator('.conv-wave span').evaluateAll(bars => bars.length && bars.every(b => new DOMMatrix(getComputedStyle(b).transform).d < 0.13))
-        if (!still) errors.push('no still dots during silence')
+        if (!await until(() => page.evaluate(() => window.__micStarts === 2), 3800)) errors.push('no automatic retry after two seconds of zero samples')
+        if ((await warning.allTextContents()).includes('Can’t hear you yet')) errors.push('warning during the automatic retry')
+        if (!await chat.locator('.conv-wave').evaluate(quietLine)) errors.push('no flat line for zero samples')
         if (!await until(async () => (await warning.allTextContents()).includes('The microphone isn’t working. Tap to try again.'), 4500)) {
           errors.push('no way to try again')
         } else {
@@ -388,6 +569,63 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await page.waitForFunction(key => JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text.trim().toLowerCase() === 'radishes',
           await field.getAttribute('data-composer-draft-key'))
         outcome.places.push({ where: 'warning while the mic works but the recognizer is down', problems: [], ok: true })
+      } else if (place === firstRecipient) {
+        const chat = page.locator(panel)
+        if (!(await field.getAttribute('data-composer-draft-key'))?.endsWith('>[]')) throw new Error('a chat was already selected')
+        await field.fill('Plant peas')
+        await press(field)
+        await refuseMicStart(page)
+        await press(mic)
+        await page.waitForFunction(() => window.__checksStopDictation.read().failures === 1)
+        releaseRecipient()
+        await chat.getByPlaceholder('Message ' + HELPER.name, { exact: true }).waitFor()
+        await chat.getByRole('button', { name: 'Retry microphone' }).waitFor()
+        const merged = 'Water the beds\nPlant peas'
+        if (await field.inputValue() !== merged) throw new Error('the first recipient did not get both parts of the draft')
+        await chooseConversation(chat, OTHER_HELPER)
+        if (await mic.getAttribute('aria-pressed') !== 'false') throw new Error('the mic followed a switch to a different person')
+        if (await field.inputValue() !== 'Count the bees') throw new Error('the second draft changed')
+        await chooseConversation(chat, HELPER)
+        const restored = await field.inputValue()
+        if (restored !== merged) throw new Error(`the first draft came back as “${restored}”`)
+        outcome.places.push({ where: 'switching after the first draft loads', problems: [], ok: true })
+      } else if (place === switchAfterStop) {
+        const problems = []
+        const first = await field.getAttribute('data-composer-draft-key')
+        const choose = async who => {
+          await page.locator('.fleet-filter-btn:visible').first().dispatchEvent('pointerup')
+          const row = page.locator('.fleet-filter-choices .fleet-agents-row:visible', { hasText: who.name })
+          await press(row.locator('.fleet-agents-row-main').getByText(who.name).first())
+        }
+        await field.fill('Water')
+        await field.evaluate(box => box.setSelectionRange(box.value.length, box.value.length))
+        await press(mic)
+        if (!await until(speech.connected)) throw new Error('the speech service never connected')
+        await sleep(900)
+        const release = speech.holdReplies()
+        try {
+          await speech.say(['tulips'], { wordMs: 225 })
+          if (!await until(() => speech.lastResult() === 'tulips', 3000)) throw new Error('the recognizer did not hear tulips')
+          await press(mic)
+          const tapped = Date.now()
+          await choose(OTHER_HELPER)
+          await page.locator(panel).getByText('How are the bees?', { exact: false }).first().waitFor()
+          if (first === await field.getAttribute('data-composer-draft-key')) throw new Error('no switch to the second draft')
+          if (await field.inputValue()) problems.push('the first draft followed the switch')
+          await field.fill('Count the bees')
+          if (Date.now() - tapped >= 5000) problems.push('the switch missed the wait for speech')
+        } finally { release() }
+        const saved = await until(() => page.evaluate(key =>
+          JSON.parse(localStorage.getItem('tlda-chat-drafts') || '{}')[key]?.text === 'Water tulips', first), 6000)
+        if (!saved) problems.push('the first draft did not keep the delayed word')
+        if (!await until(async () => !speech.connected() && await mic.getAttribute('aria-pressed') === 'false', 3000)) {
+          problems.push('the stopped recording stayed open in the second chat')
+        }
+        if (await field.inputValue() !== 'Count the bees') problems.push('the second draft changed after the reply')
+        await choose(HELPER)
+        if (!await until(async () => await field.getAttribute('data-composer-draft-key') === first)) throw new Error('the first draft did not reopen')
+        if (await field.inputValue() !== 'Water tulips') problems.push('after returning the first draft held “' + await field.inputValue() + '”')
+        outcome.places.push({ where: 'the two drafts after a delayed final', problems, ok: !problems.length })
       } else if (place === switchChat) {
         // Until the second send, hold the first word at the speech service.
         // A repeated tap belongs to the first draft, a tap in another chat doesn't.
@@ -483,7 +721,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
           if (!await until(async () => await field.inputValue() === wanted, 5000)) lost.push(`stopping left “${await field.inputValue()}”, not “${wanted}”`)
           await page.keyboard.press(engine === 'webkit' ? 'Meta+z' : 'Control+z')
           if (!await until(async () => await field.inputValue() === 'North  south', 2000)) { await page.keyboard.press('Control+z'); if (!await until(async () => await field.inputValue() === 'North  south', 2000)) lost.push(`one Undo left “${await field.inputValue()}”`) }
-          const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ...touch ? [] : [['Enter', () => page.keyboard.press('Enter')]]]
+          const ways = [['Send', () => press(page.locator(`${panel} .conv-send-btn`).first())], ['Enter', () => page.keyboard.press('Enter')]]
           for (const [i, [way, send]] of ways.entries()) {
             await field.fill(''); await sleep(400)
             if (await mic.getAttribute('aria-pressed') !== 'true') await press(mic)
@@ -504,7 +742,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
     report.step(outcome)
     await context.close()
     if (place === byWord && sendWord !== 'send') await saveSettings(server, READER.id, { 'voice-submit-words': 'send, send it, sent' })
-    if (place === acrossSend) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 1500 })
+    if (slowReply) await saveSettings(server, READER.id, { 'voice-finalize-wait-ms': 1500 })
   }
   await drawChats(server, READER.id, null)
 }

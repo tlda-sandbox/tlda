@@ -21,15 +21,22 @@ function equal(actual: unknown, expected: unknown, label: string) {
   if (actual !== expected) throw new Error(`${label}: expected ${String(expected)}, got ${String(actual)}`)
 }
 
-const { formatFleetAgentModel } = await import('./FleetAgentDirectoryModel.ts')
+const { formatFleetAgentModel, formatFleetAgentExactModel } = await import('./FleetAgentDirectoryModel.ts')
 
 // Live-catalog shape: entries the daemon serves (alias + id, no description).
 const catalog = {
   spawnModels: [
     { alias: 'muse', id: 'muse-spark-1.3-contributor' },
-    { alias: 'opus', id: 'claude-opus-5' },
-    { alias: 'astra', id: 'gpt-6.2-astra', aliasOf: 'astra62' },
-    { alias: 'astra62', id: 'gpt-6.2-astra', aliasedBy: 'astra' },
+    { alias: 'opus', id: 'claude-opus-5-6' },
+    { alias: 'opus56', id: 'claude-opus-5-6' },
+    { alias: 'sonnet', id: 'claude-sonnet-5-6' },
+    { alias: 'sonnet56', id: 'claude-sonnet-5-6' },
+    { alias: 'astra', id: 'gpt-6.3-astra', aliasOf: 'astra63' },
+    { alias: 'astra63', id: 'gpt-6.3-astra', aliasedBy: 'astra' },
+    { alias: 'astra62', id: 'gpt-6.2-astra' },
+    { alias: 'astra6', id: 'gpt-6-astra', pinned: true },
+    { alias: 'fable', id: 'claude-fable-5-2' },
+    { alias: 'fable51', id: 'claude-fable-5-2', pinned: true },
     { alias: 'sol', id: 'gpt-6.2-sol', aliasOf: 'sol62' },
     { alias: 'sol62', id: 'gpt-6.2-sol', aliasedBy: 'sol' },
   ],
@@ -38,9 +45,26 @@ const catalog = {
 // A row minted before the rename and a row minted after show one name.
 equal(formatFleetAgentModel('muse-meta', catalog), 'muse', 'retired alias resolves to current')
 equal(formatFleetAgentModel('muse', catalog), 'muse', 'current alias unchanged')
-equal(formatFleetAgentModel('astra62', catalog), 'astra', 'aliased versioned model shows canonical short alias')
+equal(formatFleetAgentModel('astra63', catalog), 'astra', 'aliased versioned model shows its primary alias')
 equal(formatFleetAgentModel('sol62', catalog), 'sol', 'aliased versioned sol62 shows sol')
 equal(formatFleetAgentModel('astra', catalog), 'astra', 'canonical alias unchanged')
+
+// No primary alias is recorded, but the unversioned sibling shares the model
+// id: the versioned name is just the default, so show the shorter name.
+equal(formatFleetAgentModel('sonnet56', catalog), 'sonnet', 'same-id sonnet56 shows sonnet')
+equal(formatFleetAgentModel('opus56', catalog), 'opus', 'same-id opus56 shows opus')
+equal(formatFleetAgentModel('sonnet', catalog), 'sonnet', 'unversioned sibling unchanged')
+
+// Pinned names keep their number, and so does a version the primary alias
+// has moved past (its unversioned sibling now names a different id).
+equal(formatFleetAgentModel('astra6', catalog), 'astra6', 'pinned astra6 keeps its number')
+equal(formatFleetAgentModel('fable51', catalog), 'fable51', 'pinned fable51 keeps its number at the same id')
+equal(formatFleetAgentModel('astra62', catalog), 'astra62', 'astra62 is not the default any more')
+
+// The exact version stays available for tooltips.
+equal(formatFleetAgentExactModel('astra63', catalog), 'astra63', 'exact keeps the versioned alias')
+equal(formatFleetAgentExactModel('sonnet56', catalog), 'sonnet56', 'exact keeps sonnet56')
+equal(formatFleetAgentExactModel('astra', catalog), 'astra', 'exact keeps the primary alias')
 
 // A raw model id still matches the entry by id.
 equal(formatFleetAgentModel('muse-spark-1.3-contributor', catalog), 'muse', 'id matches by id')

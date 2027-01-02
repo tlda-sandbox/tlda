@@ -52,3 +52,16 @@
 .studentAnnotationOverlay .tl-canvas {
   background: transparent !important;
 }
+
+/* On a homework a student picks up their own ink with the select tool. The sheet
+ * stays transparent between the strokes, so the page under it is still typed in.
+ * Each stroke takes the pointer a little beyond its edge, for a finger. */
+.classroom-ink-in-hand .studentAnnotationOverlay[data-capturing='false'][data-write-target='true'] .tl-svg-container path {
+  pointer-events: all;
+  cursor: pointer;
+}
+.classroom-ink-in-hand .studentAnnotationOverlay[data-capturing='false'][data-write-target='true'] .tl-shape[data-shape-type='draw'] .tl-svg-container path:not([stroke]) {
+  stroke: transparent;
+  stroke-width: 12px;
+}
+.classroom-ink-in-hand .studentAnnotationOverlay[data-capturing='false'][data-write-target='true'] .tl-shape[data-shape-type='highlight'] path { pointer-events: none; }

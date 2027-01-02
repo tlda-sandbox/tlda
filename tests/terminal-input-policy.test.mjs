@@ -13,12 +13,13 @@ function makeTerminalRpc({
   onSessionInventoryChanged,
   execFileImpl,
   paneText = '',
+  warn = () => {},
 }) {
   const calls = []
   const inventoryChanges = []
   const rpc = createTerminalRpc({
     tmuxArgs: [],
-    log: { info() {}, warn() {}, error() {} },
+    log: { info() {}, warn, error() {} },
     sendMsg() {},
     detectPrompt: () => ({ type: 'none' }),
     stripAnsi: value => value,
@@ -182,7 +183,7 @@ test('kill-session succeeds when the terminal ledger row is already absent', asy
   assert.deepEqual(inventoryChanges, ['kill-session-unavailable'])
 })
 
-test('kill-session rescans authoritative process inventory after tmux removal', async () => {
+test('kill-session requests a status refresh after tmux removal', async () => {
   const { rpc, calls, inventoryChanges } = makeTerminalRpc({ terminalInputAllowed: false })
   const result = await rpc.handlers['kill-session']({ agent_id: 'fleet:test' })
   assert.deepEqual(result, { ok: true })
@@ -190,41 +191,54 @@ test('kill-session rescans authoritative process inventory after tmux removal', 
   assert.deepEqual(inventoryChanges, ['kill-session'])
 })
 
-test('kill-session waits for authoritative rescan on every terminal outcome', async t => {
+test('kill-session requests a status refresh without holding the terminal outcome', async t => {
   for (const boundary of [
     {
       name: 'removed',
       resolveTerminalAgent: undefined,
       execFileImpl: async () => ({ stdout: '', stderr: '' }),
       reason: 'kill-session',
+      result: { ok: true },
     },
     {
       name: 'already absent',
       resolveTerminalAgent: undefined,
       execFileImpl: async () => { throw Object.assign(new Error('gone'), { stderr: "can't find session" }) },
       reason: 'kill-session-already-absent',
+      result: { ok: true, already_unavailable: true, reason: 'tmux session already absent' },
     },
     {
       name: 'unavailable',
       resolveTerminalAgent: () => null,
       execFileImpl: async () => { throw new Error('tmux must not run') },
       reason: 'kill-session-unavailable',
+      result: { ok: true, already_unavailable: true, terminal_unresolved: true, reason: 'terminal already unavailable' },
     },
   ]) {
-    await t.test(boundary.name, async () => {
+    await t.test(boundary.name, { timeout: 2000 }, async () => {
+      const refresh = Promise.withResolvers()
+      const reasons = []
+      const warnings = []
       const rpc = makeTerminalRpc({
         terminalInputAllowed: false,
         resolveTerminalAgent: boundary.resolveTerminalAgent,
         execFileImpl: boundary.execFileImpl,
-        onSessionInventoryChanged: async reason => {
-          assert.equal(reason, boundary.reason)
-          throw new Error('inventory rescan failed')
+        onSessionInventoryChanged: reason => {
+          reasons.push(reason)
+          return refresh.promise
         },
+        warn: message => warnings.push(message),
       }).rpc
-      await assert.rejects(
-        () => rpc.handlers['kill-session']({ agent_id: 'fleet:test' }),
-        /inventory rescan failed/,
-      )
+      // Drain an unexpected rejection even if the RPC omits its refresh.
+      const refreshSettled = refresh.promise.catch(() => {})
+      try {
+        assert.deepEqual(await rpc.handlers['kill-session']({ agent_id: 'fleet:test' }), boundary.result)
+        assert.deepEqual(reasons, [boundary.reason])
+      } finally {
+        refresh.reject(new Error('status refresh failed'))
+        await refreshSettled
+      }
+      assert.deepEqual(warnings, [`onSessionInventoryChanged(${boundary.reason}) failed: status refresh failed`])
     })
   }
 })

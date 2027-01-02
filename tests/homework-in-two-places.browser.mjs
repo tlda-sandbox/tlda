@@ -29,7 +29,7 @@ const handout = {
   'hw/shared/setup.qmd': strToU8('```{r}\n#| include: false\ndouble <- function(x) 2 * x\n```\n'),
   'hw/data/beds.csv': strToU8('size\n4\n6\n'),
 }
-const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
+const html = '<!doctype html><html><head><title>Homework</title><meta name="viewport" content="width=device-width, initial-scale=1"></head><body><main><div id="exr-one" class="callout callout-exercise"><p>Explain.</p></div><div id="ans-exr-one" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-two" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.2</strong></span></p><div class="callout-header"><div class="callout-title-container"><span class="screen-reader-only">Exercise</span></div></div><p>Compute.</p></div><div id="ans-exr-two" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"></div></div><div id="exr-three" class="callout callout-exercise"><p><span class="theorem-title"><strong>Exercise 36.3</strong></span></p><p>Compare.</p></div><div id="ans-exr-three" class="callout callout-answer"><div class="callout-header"><div class="callout-title-container">Answer</div></div><div class="callout-body"><p>Say which bed is bigger, and why.</p></div></div></main></body></html>'
 const { defaultBrowserType, ...size } = playwright.devices[process.env.TLDA_TEST_DEVICE] || { viewport: { width: 1280, height: 800 } }
 const device = () => browser.newContext(size)
 let dir, backend, browser, origin, students = 0
@@ -83,7 +83,8 @@ function student() {
     await git('commit', '-qam', 'edit')
     await git('push', '-q')
   }
-  return { open, saved, handIns, editor, token }
+  const files = async () => unzipSync(new Uint8Array(await (await fetch(`${origin}/api/classroom/assignments/hw/draft/homework.zip`, { headers: { 'x-tlda-student-token': token } })).arrayBuffer()))
+  return { open, saved, files, handIns, editor, token }
 }
 /** Move the canvas until this is on screen, as a wheel over the page does. */
 async function bring(locator) {
@@ -111,6 +112,8 @@ async function write(page, text, delay = 0) {
   await page.keyboard.press('Control+End')
   await page.keyboard.type(text, { delay })
 }
+/** After handing in, the page shows what went in until somebody goes back to work. */
+const backToWork = page => page.locator('.nb-review-bar').getByRole('button', { name: 'Back' }).click()
 // A chunk's controls are there once it is pointed at, or tapped.
 async function runCode(page) {
   const cell = on(page).locator('#ans-exr-two .nb-cell')
@@ -178,6 +181,7 @@ test('while the class server is down, typing waits for it and handing in says th
   const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
   let down = true
   await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
+  const height = () => on(page).locator('.nb-bar').first().evaluate(bar => Math.round(bar.getBoundingClientRect().height)), before = await height()
   await write(page, 'typed while it was down')
   assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this (phone|device), and goes up when it’s back\.$/.test(await status.innerText())), await status.innerText())
   const bar = await on(page).locator('.nb-bar').first().evaluate(bar => {
@@ -185,6 +189,7 @@ test('while the class server is down, typing waits for it and handing in says th
     return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
   })
   assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
+  assert.equal(await height(), before, 'the homework moved when the message changed')
   await press(button)
   assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())))
   down = false
@@ -445,6 +450,7 @@ test('handing in from the website sends the answers as they read, and what was h
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in .*See what you handed in$/.test(await receipt.innerText())), await receipt.innerText())
+  await backToWork(page)
   await write(page, ' Typed afterwards.')
   assert.ok(await until(async () => (await one.saved()).includes('Typed afterwards')))
 
@@ -491,7 +497,6 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   const photo = files[qmd.slice(0, qmd.lastIndexOf('/') + 1) + decodeURI(name)]
   assert.ok(photo?.length, `${name} is not in the ZIP: ${Object.keys(files)}`)
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
   const [handedIn] = await Promise.all([page.context().waitForEvent('page'), press(receipt.locator('a'))])
@@ -499,7 +504,62 @@ test('a photo added on the page is in its answer, in the downloaded ZIP, and in 
   assert.equal(await handedIn.locator('#ans-exr-one img').evaluate(image => image.naturalWidth), 1)
 })
 
-test('handing in says first what is missing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
+test('Run is where a hand finds it: straight across from the code, or after a tap on it, in the homework’s own code too', { timeout: 60_000 }, async () => {
+  const one = student()
+  await one.editor(source => source.replace('```{r}\n#| label: cell-two', 'Words above the code.\n\n```{r}\n#| label: cell-two'))
+  const context = await device()
+  // The homework's own code, which this page shows and the others do not.
+  const shown = `<div class="cell"><div class="sourceCode cell-code"><pre class="sourceCode r"><code class="sourceCode r">beds &lt;- read.csv("data/beds.csv")</code></pre></div></div><div id="exr-two" `
+  await context.route(/\/draft\/page(?:$|[/?])/, async route => {
+    const response = await route.fetch()
+    if (!/html/.test(response.headers()['content-type'])) return route.fulfill({ response })
+    await route.fulfill({ response, body: (await response.text()).replace('<div id="exr-two" ', () => shown) })
+  })
+  const page = await one.open(context)
+  assert.equal(await on(page).locator('.nb-cell[data-locked] .nb-code:visible').count(), 1)
+  const given = on(page).locator('.nb-cell[data-locked]:has(.nb-code:visible)').first(), own = on(page).locator('#ans-exr-two .nb-cell')
+  for (const cell of [given, own]) {
+    const run = cell.locator('button[aria-label="Run"]'), code = cell.locator('.nb-code').last()
+    await bring(cell)
+    if (size.hasTouch) await press(code)
+    else {
+      await page.mouse.move(2, 2)
+      const from = await code.boundingBox(), to = await run.boundingBox()
+      await page.mouse.move(from.x + 60, from.y + from.height / 2)
+      await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 30 })
+    }
+    assert.ok(await until(() => run.evaluate(button => {
+      const { x, y, width, height } = button.getBoundingClientRect()
+      return button.contains(document.elementFromPoint(x + width / 2, y + height / 2)) && getComputedStyle(button.parentElement).opacity === '1'
+    }), 3000), 'Run is not under the pointer')
+  }
+  if (size.hasTouch) return
+  // The gap above a chunk is still where new text goes.
+  const code = await own.locator('.nb-code').last().boundingBox()
+  await page.mouse.move(code.x + 60, code.y + 5)
+  await page.mouse.move(code.x + 60, code.y - 12, { steps: 5 })
+  await page.mouse.down()
+  await page.mouse.up()
+  await on(page).locator('#ans-exr-two .cm-content').waitFor({ timeout: 5000 })
+  await page.keyboard.type('More of them.')
+  assert.ok(await until(async () => /Words above the code\.\n\nMore of them\.\n\n```\{r\}\n#\| label: cell-two/.test(await one.saved())), await one.saved())
+})
+
+test('a plot goes into its answer at a press, and into the Library with it', { timeout: 90_000 }, async () => {
+  const one = student()
+  await one.editor(source => source.replace(/(#ans-exr-two [^]*?```\{r\}\n)[^]*?\n```/, '$1plot(1:3)\n```'))
+  const page = await one.open(await device())
+  await runCode(page)
+  const plot = on(page).locator('#ans-exr-two .nb-result-plot')
+  await plot.waitFor({ timeout: 45_000 })
+  await bring(plot)
+  if (!size.hasTouch) await plot.hover()
+  await plot.getByRole('button', { name: 'Put in answer' }).click()
+  assert.ok(await until(async () => /#ans-exr-two [^]*?```\n\n!\[[^\]]*\]\(photos\/two-plot-01\.\w+\)[^]*?\n:::/.test(await one.saved())), await one.saved())
+  await on(page).locator('#ans-exr-two .nb-image img').waitFor()
+})
+
+test('handing in says what is missing and asks nothing, and a lost answer is not a second hand-in', { timeout: 60_000 }, async () => {
   const one = student()
   const page = await one.open(await device())
   const button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
@@ -508,12 +568,30 @@ test('handing in says first what is missing, and a lost answer is not a second h
   assert.ok(here.x + here.width <= width && Math.abs(here.y + here.height / 2 - saved.y - saved.height / 2) < 4, 'Hand in is not on the screen beside how the work is saved')
   assert.equal(await on(page).getByRole('button', { name: 'Vim keys' }).count(), width > 600 ? 1 : 0)
   await press(button)
-  const dialog = page.locator('dialog')
-  await dialog.waitFor()
-  assert.match(await dialog.innerText(), /1 of the 3 questions has no answer yet[^]*has not been run/)
-  await dialog.getByRole('button', { name: 'Go back' }).click()
-  assert.equal(await one.handIns(), 0)
+  // It asks nothing: it hands in, and says what it noticed.
+  const notes = page.locator('.nb-review-notes')
+  assert.ok(await until(async () => await one.handIns() === 1), 'it was not handed in')
+  // What came with the homework is no answer, and is nothing the student should have run.
+  const all = '3 without an answer: question 1, 36.2, 36.3'
+  const said = async () => { if (width <= 600) { assert.equal((await notes.innerText()).trim(), '3 without an answer'); await notes.locator('summary').click() } return (await notes.locator('p').allInnerTexts()).join('\n') }
+  assert.ok(await until(() => notes.isVisible()))
+  assert.equal(await said(), all)
+  assert.match(await page.locator('.nb-review-bar').innerText(), /Handed in \d+:\d\d [AP]M\s+Hand in again/)
+  assert.equal(await on(page).locator('#ans-exr-one .callout-body').innerText(), 'No answer')
+  await backToWork(page)
+  // Review says the same before, and its links go there.
+  await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-review'))
+  await notes.waitFor()
+  assert.equal(await said(), all)
+  await notes.getByRole('link', { name: '36.2' }).click()
+  if (width <= 600) assert.equal(await notes.getByRole('link').first().isVisible(), false)
+  const below = async () => (await on(page).locator('#exr-two').boundingBox()).y - (await page.locator('.nb-review-bar').boundingBox()).height
+  if (!plain) assert.ok(await until(async () => Math.abs(await below() - 12) < 6), `question 2 is at ${await below()}`)
+  await backToWork(page)
 
+  // The same files again would be the same hand-in.
+  await write(page, 'First words.')
+  await page.keyboard.press('Escape')
   let uploads = 0
   await page.route('**/mine/upload**', async route => {
     if (uploads++) return route.continue()
@@ -521,17 +599,23 @@ test('handing in says first what is missing, and a lost answer is not a second h
     return route.abort()
   })
   await press(button)
-  await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => /^Handed in/.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())), await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())
-  assert.deepEqual([uploads, await one.handIns()], [2, 1])
+  assert.ok(await until(async () => uploads === 2 && /^Handed in/.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())), await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())
+  assert.equal(await one.handIns(), 2)
   // The bar after the last answer says the same, and its button hands in as well.
   const end = on(page).locator('.nb-end-bar')
-  assert.match(await end.innerText(), /Saved[^]*Hand in[^]*Handed in/)
+  await backToWork(page)
+  assert.match(await end.innerText(), /Saved[^]*Review[^]*Hand in[^]*Handed in/)
   assert.ok(await end.evaluate(node => Boolean(document.querySelector('#ans-exr-three').compareDocumentPosition(node) & Node.DOCUMENT_POSITION_FOLLOWING)))
   await write(page, 'Changed since.')
+  await page.keyboard.press('Escape')
+  assert.ok(await until(async () => /Changed since/.test(await one.saved())))
+  await one.editor(source => source.replace('double(mean(beds$size))', 'double(max(beds$size))'))
+  assert.ok(await until(async () => /max/.test(await on(page).locator('#ans-exr-two .nb-code').first().innerText())))
   await press(end.getByRole('button', { name: 'Hand in' }))
-  await dialog.getByRole('button', { name: 'Hand in anyway' }).click()
-  assert.ok(await until(async () => await one.handIns() === 2), 'the button at the end did nothing')
+  assert.ok(await until(async () => await one.handIns() === 3), 'the button at the end did nothing')
+  await notes.waitFor()
+  if (width <= 600) { assert.equal((await notes.innerText()).trim(), '1 without an answer · 1 not run'); await notes.locator('summary').click() }
+  assert.deepEqual(await notes.locator('p').allInnerTexts(), ['1 without an answer: 36.3', '1 not run: 36.2'])
 })
 
 test('a hand-in repeated after its answer was lost does not take the place of a later one, or of its mark', { timeout: 60_000 }, async () => {
@@ -554,7 +638,6 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
     return route.abort()
   })
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
   assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText())), await receipt.innerText())
   const now = backend.store.getSubmission('hw', later.studentId)
@@ -564,8 +647,8 @@ test('a hand-in repeated after its answer was lost does not take the place of a 
   assert.ok(asked, 'the page never asked for the last hand-in')
   assert.doesNotMatch(await receipt.innerText(), /2020/)
   // Pressing it again is a new hand-in.
+  await backToWork(page)
   await press(on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in'))
-  await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   assert.ok(await until(async () => await one.handIns() === 3), 'handing in again on purpose did nothing')
 })
 
@@ -575,7 +658,6 @@ test('a hand-in sent again by itself after its answer was lost does not come bac
   const receipt = page => on(page).locator('.nb-receipt').first()
   const handIn = async page => {
     await press(on(page).getByRole('button', { name: 'Hand in', exact: true }).first())
-    await page.locator('dialog').getByRole('button', { name: 'Hand in anyway' }).click()
   }
   await write(first, 'The older answer.')
   assert.ok(await until(async () => /The older answer/.test(await shown(second))))
@@ -653,13 +735,30 @@ test('the homework is on the canvas: it moves off to the side, can be drawn besi
   await aside(other)
   assert.ok(await until(async () => await ink(other) === 1), 'the drawing is not on the other device')
 
+  // A click just after the page was moved is a click on what is there.
+  const empty = on(other).locator('#ans-exr-one .nb-empty')
+  for (const by of [40, -40, 40, -40]) {
+    await empty.evaluate((node, deltaY) => node.dispatchEvent(new WheelEvent('wheel', { deltaY, bubbles: true, cancelable: true })), by)
+    await sleep(30)
+    const { x, y } = await empty.boundingBox()
+    await other.mouse.click(x + 12, y + 30)
+    await on(other).locator('#ans-exr-one .cm-content').waitFor({ timeout: 3000 })
+    await other.keyboard.press('Escape')
+    await empty.waitFor()
+  }
   await write(other, '')
-  for (let line = 0; line < 25; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
-  const caret = () => on(other).locator('.cm-cursor-primary').evaluate(node => {
+  for (let line = 0; line < 50; line++) { await other.keyboard.type('more', { delay: 4 }); await other.keyboard.press('Enter'); await other.keyboard.press('Enter') }
+  const caret = () => on(other).locator('.cm-content').evaluate(() => {
+    const { focusNode: at } = document.getSelection(), node = (at.nodeType === 3 ? at.parentElement : at).closest('.cm-line')
     const box = window.frameElement.getBoundingClientRect()
     return box.top + node.getBoundingClientRect().bottom * box.width / window.frameElement.offsetWidth
   })
   assert.ok(await until(async () => { const at = await caret(); return at > 0 && at < other.viewportSize().height }), `the caret is at ${await caret()} of ${other.viewportSize().height}`)
+  // Nothing asked for while the typing was too fast for the canvas comes after, and moves the page past it.
+  await sleep(2500)
+  assert.ok(await caret() > 0 && await caret() < other.viewportSize().height, `the caret went to ${await caret()} of ${other.viewportSize().height}`)
+  // An open answer that nobody is typing in has nothing that is drawn over and over.
+  assert.deepEqual(await on(other).locator('body').evaluate(() => document.getAnimations().filter(({ playState, effect }) => playState === 'running' && effect.getTiming().iterations === Infinity).map(({ animationName }) => animationName)), [])
   // Down here the bar is out of sight. Hand in has come along where there is room, and on a phone covers nothing.
   const corner = other.locator('.nb-hand-in-corner').getByRole('button', { name: 'Hand in' })
   if (width > 600) await corner.waitFor()
@@ -728,9 +827,11 @@ test('where tldraw’s license does not cover the address, the homework is a pla
   // A stroke in the student's own layer, as the canvas saves one.
   await page.mouse.click(page.viewportSize().width / 2, 4)
   await page.keyboard.press('d')
-  await page.mouse.move(80, 300)
+  // On the question, and not in an answer, which would take it.
+  const exercise = await on(page).locator('#exr-one').boundingBox(), left = exercise.x + 20, top = exercise.y + 10
+  await page.mouse.move(left, top)
   await page.mouse.down()
-  for (let i = 1; i < 8; i++) await page.mouse.move(80 + i * 8, 300 + i * 4)
+  for (let i = 1; i < 8; i++) await page.mouse.move(left + i * 8, top + i * 4)
   await page.mouse.up()
   assert.ok(await until(async () => (await (await fetch(`${origin}/api/classroom/assignments/hw/draft/drawing`, { headers: { 'x-tlda-student-token': one.token } })).json()).drawn), 'the drawing was not saved')
 
@@ -796,7 +897,8 @@ test('the posted page takes answers until the class goes over to its server, and
     const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.getByRole('button', { name: 'Choose photo or PDF' }).click()])
     await chooser.setFiles({ name: 'paper.png', mimeType: 'image/png', buffer: picture })
     await page.locator('#ans-exr-one img').waitFor()
-    assert.ok(await until(async () => /Saved locally/.test(await page.locator('.nb-bar > output').innerText())))
+    await sleep(700)
+    assert.ok(await until(async () => await page.locator('.nb-bar > output').innerText() === 'Saved in this browser'))
     await open('ready')
     assert.match(await page.locator('#ans-exr-one').innerText(), /Typed on the posted page/)
 
@@ -819,4 +921,559 @@ test('the posted page takes answers until the class goes over to its server, and
     const [, photo] = /Typed on the posted page\.[^]*!\[[^\]]*\]\(<?([^)>]+)>?\)/.exec(text) || []
     assert.ok(photo && files[names.find(name => name.endsWith(`/${photo}`))]?.length, `the photo did not come along: ${names}`)
   } finally { site.close() }
+})
+
+// Handwriting: a stroke through these points of the page in the frame, from a place in one of its boxes.
+async function pickPen(page) {
+  await (page.viewportSize().width > 600 ? page.locator('[data-testid="tools.draw"]') : page.getByRole('button', { name: 'Draw', exact: true })).click()
+  await sleep(200)
+}
+async function putPenAway(page) {
+  await (page.viewportSize().width > 600 ? page.locator('[data-testid="tools.select"]') : page.getByRole('button', { name: 'Put the drawing tools away' })).click()
+  await sleep(200)
+}
+async function stroke(page, points) {
+  await page.mouse.move(...points[0])
+  await page.mouse.down()
+  for (const point of points.slice(1)) await page.mouse.move(...point, { steps: 4 })
+  await page.mouse.up()
+}
+const inkOn = page => page.locator('.studentAnnotationOverlay .tl-shape[data-shape-type="draw"]')
+const pictureIn = (document, id) => new RegExp(`#ans-${id} [^]*?\\n:::`).exec(document)?.[0].match(/photos\/[\w-]+-drawing-\w+\.svg/g) || []
+
+test('a stroke that starts in an answer belongs to it, and is handed in with every other device’s', { timeout: 90_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'Typed first.')
+  assert.ok(await until(async () => /Typed first/.test(await one.saved())))
+  await page.keyboard.press('Escape')
+  await bring(on(page).locator('#ans-exr-one'))
+  const box = () => on(page).locator('#ans-exr-one').boundingBox()
+  const { x, y, width, height } = await box()
+  await pickPen(page)
+  const from = [x + width * 0.4, y + height * 0.7]
+  // Out over the edge of the answer, and a stray mark that starts above it and runs in.
+  await stroke(page, [from, [from[0] + 50, from[1] + 20], [from[0] + 90, y + height + 30]])
+  assert.ok(await until(async () => await inkOn(page).count() === 1))
+  const id = await inkOn(page).evaluate(node => node.id || node.dataset.shapeId)
+  const own = page => page.locator(`.studentAnnotationOverlay .tl-shape:is([id="${id}"], [data-shape-id="${id}"])`)
+  await stroke(page, [[x + width * 0.7, y - 12], [x + width * 0.75, y + height * 0.5]])
+  assert.ok(await until(async () => await inkOn(page).count() === 2), 'the strokes are not on the canvas')
+  const first = own(page), drawn = await first.boundingBox()
+  assert.ok(await until(async () => pictureIn(await one.saved(), 'exr-one').length === 1 && !/-new\.svg/.test(await one.saved())), await one.saved())
+  await sleep(6000)
+  const now = await first.boundingBox(), holds = await box()
+  assert.ok(Math.abs(now.x - drawn.x) < 2 && Math.abs(now.y - drawn.y) < 2, `the stroke moved by ${now.x - drawn.x}, ${now.y - drawn.y} after it was drawn`)
+  assert.ok(holds.y + holds.height >= now.y + now.height - 1, 'the answer does not hold its ink')
+  const picture = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-one'), files = await one.files()
+    return strFromU8(files[Object.keys(files).find(name => path && name.endsWith(path))] || new Uint8Array())
+  }
+  const strokesIn = svg => svg.match(/<path d="M[^"]* L/g)?.length || 0
+  assert.equal(pictureIn(await one.saved(), 'exr-one').length, 1)
+  assert.equal(strokesIn(await picture()), 1, 'the mark that started outside is in the picture')
+  assert.equal(pictureIn(await on(page).locator('body').evaluate(() => tldaNotebook.currentText()), 'exr-one').length, 1)
+
+  // Text typed above it moves the ink down with its answer.
+  const gap = async page => (await own(page).boundingBox()).y - (await on(page).locator('#ans-exr-one .nb-image').boundingBox()).y
+  const apart = await gap(page)
+  await putPenAway(page)
+  await press(on(page).locator('#ans-exr-one .nb-piece', { hasText: 'Typed first' }), { position: { x: 12, y: 10 } })
+  await on(page).locator('#ans-exr-one .cm-content').waitFor()
+  await page.keyboard.press('Control+End')
+  await page.keyboard.type(' And more.')
+  for (let line = 0; line < 4; line++) { await page.keyboard.press('Enter'); await page.keyboard.press('Enter'); await page.keyboard.type('more') }
+  assert.ok(await until(async () => (await own(page).boundingBox()).y > now.y + 30), 'the ink stayed behind')
+  assert.ok(await until(async () => Math.abs(await gap(page) - apart) < 2), `the ink is ${await gap(page)} into its answer and was ${apart}`)
+
+  // On another device it is in the same answer, and what is drawn there is in the same picture.
+  const other = await one.open(await device())
+  assert.ok(await until(async () => await inkOn(other).count() === 2), 'the strokes are not on the other device')
+  await bring(on(other).locator('#ans-exr-one .nb-image'))
+  assert.ok(await until(async () => Math.abs(await gap(other) - apart) < 2), `on the other device it is ${await gap(other)} in, not ${apart}`)
+  await pickPen(other)
+  const room = await on(other).locator('#ans-exr-one .nb-image').boundingBox()
+  await stroke(other, [[room.x + room.width * 0.3, room.y + 12], [room.x + room.width * 0.3 + 40, room.y + 30]])
+  assert.ok(await until(async () => strokesIn(await picture()) === 2), 'both devices’ strokes are not in the picture')
+  assert.ok(await until(async () => await inkOn(page).count() === 3))
+
+  // Undo takes back a stroke and not the picture, and then the picture when nothing is left of it.
+  await other.keyboard.press('ControlOrMeta+z')
+  assert.ok(await until(async () => strokesIn(await picture()) === 1), 'undo did not take out one stroke')
+  await other.keyboard.press('ControlOrMeta+Shift+z')
+  assert.ok(await until(async () => strokesIn(await picture()) === 2), 'redo did not bring it back')
+
+  // A stroke drawn just before handing in is handed in.
+  await pickPen(page)
+  await bring(on(page).locator('#ans-exr-one .nb-image'))
+  const spot = await on(page).locator('#ans-exr-one .nb-image').boundingBox()
+  await stroke(page, [[spot.x + 60, spot.y + 14], [spot.x + 100, spot.y + 34]])
+  await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in').evaluate(button => button.click())
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
+  assert.ok(await until(async () => /^Handed in/.test(await receipt.innerText()), 20_000), await receipt.innerText())
+  const [handedIn] = await Promise.all([page.context().waitForEvent('page'), receipt.locator('a').evaluate(link => link.click())])
+  await handedIn.waitForLoadState()
+  const shownThere = handedIn.locator('#ans-exr-one img')
+  assert.equal(await shownThere.count(), 1)
+  assert.ok(await shownThere.evaluate(image => image.naturalWidth) > 40, 'the picture is not there')
+  assert.equal(strokesIn(await handedIn.evaluate(async () => (await fetch(document.querySelector('#ans-exr-one img').src)).text())), 3)
+})
+
+test('handwriting in an answer with nothing else stays where it is put, through a reload, and goes in and out with a drag', { timeout: 90_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  const saved = async id => pictureIn(await one.saved(), id)
+  const byId = (page, id) => page.locator(`.studentAnnotationOverlay .tl-shape:is([id="${id}"], [data-shape-id="${id}"])`)
+  const newest = async (page, known) => (await inkOn(page).evaluateAll(nodes => nodes.map(node => node.id || node.dataset.shapeId))).find(id => !known.includes(id))
+  await bring(on(page).locator('#ans-exr-one'))
+  const empty = on(page).locator('#ans-exr-one .nb-empty'), { x, y, width, height } = await empty.boundingBox()
+  await pickPen(page)
+  await stroke(page, [[x + width / 2, y + height / 2], [x + width / 2 + 60, y + height / 2 + 15]])
+  assert.ok(await until(async () => await inkOn(page).count() === 1))
+  const first = await newest(page, []), put = await byId(page, first).boundingBox()
+  assert.ok(await until(async () => (await saved('exr-one')).length === 1))
+  await sleep(6000)
+  const still = await byId(page, first).boundingBox()
+  assert.ok(Math.abs(still.x - put.x) < 2 && Math.abs(still.y - put.y) < 2, `it moved by ${still.x - put.x}, ${still.y - put.y}`)
+  // There is still a place to type above it, and the words go above it.
+  await putPenAway(page)
+  await press(empty, { position: { x: 12, y: 10 } })
+  await on(page).locator('#ans-exr-one .cm-content').waitFor()
+  await page.keyboard.type('Words above.')
+  assert.ok(await until(async () => /#ans-exr-one [^]*?Words above\.\n+!\[\]\(photos\/exr-one-drawing-/.test(await one.saved())), await one.saved())
+
+  // Scratch work carried into an answer is in it, and carried out is not.
+  await page.reload()
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  assert.ok(await until(async () => await inkOn(page).count() === 1), 'the handwriting is gone after a reload')
+  await bring(on(page).locator('#ans-exr-three'))
+  const three = on(page).locator('#ans-exr-three .callout-body'), question = on(page).locator('#exr-three')
+  const [box, above] = [await three.boundingBox(), await question.boundingBox()]
+  await pickPen(page)
+  const start = [above.x + above.width * 0.6, above.y + above.height / 2]
+  await stroke(page, [start, [start[0] + 60, start[1] + 6]])
+  assert.ok(await until(async () => await inkOn(page).count() === 2))
+  const second = await newest(page, [first])
+  await sleep(1500)
+  assert.deepEqual(await saved('exr-three'), [], 'scratch work is in an answer')
+  await page.locator('[data-testid="tools.select"]').click()
+  const carry = async to => {
+    const at = await byId(page, second).boundingBox(), from = [at.x + at.width / 2, at.y + at.height / 2]
+    await stroke(page, [from])
+    await sleep(700) // not a double click
+    await stroke(page, [from, [from[0], from[1] + 8], to, [to[0] + 1, to[1]]])
+  }
+  await carry([box.x + box.width * 0.6, box.y + box.height / 2])
+  assert.ok(await until(async () => (await saved('exr-three')).length === 1 && !/-new/.test((await saved('exr-three'))[0])), 'it was not put in the answer')
+  const now = await question.boundingBox()
+  await carry([now.x + now.width * 0.6, now.y + now.height / 2])
+  assert.ok(await until(async () => (await saved('exr-three')).length === 0), 'it is still in the answer')
+  assert.equal(await inkOn(page).count(), 2, 'the strokes themselves are gone')
+
+  // The plain page has no canvas, and shows the picture.
+  const reader = await (await device()).newPage()
+  await reader.goto(`${origin}/classroom/assignments/hw/draft?classroomToken=${one.token}`)
+  await reader.goto(`${origin}/classroom/assignments/hw/draft/page`)
+  const image = reader.locator('#ans-exr-one img')
+  await image.waitFor()
+  assert.ok(await until(() => image.evaluate(image => image.naturalWidth > 40)), 'the picture does not show on the plain page')
+
+  // An editor gets it with the homework, and what the editor sends keeps it.
+  await one.editor(source => source.replace('Words above.', 'Words above, from the editor.'))
+  assert.match(await one.saved(), /from the editor\.[^]*-drawing-/)
+  assert.equal((await saved('exr-one')).length, 1)
+
+  // Rubbed out, it is out of the answer.
+  await page.keyboard.press('Escape')
+  await bring(on(page).locator('#ans-exr-one'))
+  const gone = await byId(page, first).boundingBox()
+  await stroke(page, [[gone.x + gone.width / 2, gone.y + gone.height / 2]])
+  await page.keyboard.press('Delete')
+  assert.ok(await until(async () => await inkOn(page).count() === 1), 'it was not rubbed out')
+  assert.ok(await until(async () => !/drawing/.test(await one.saved())), await one.saved())
+  assert.match(await one.saved(), /from the editor/)
+})
+
+test('ink on typed words is handed in with the words, follows them, and fits a phone', { timeout: 90_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'This sentence is the wrong one.')
+  await page.keyboard.press('Escape')
+  const line = page => on(page).locator('#ans-exr-one .nb-piece', { hasText: 'wrong one' })
+  await bring(line(page))
+  const at = await line(page).boundingBox()
+  await pickPen(page)
+  await stroke(page, [[at.x + 90, at.y + at.height / 2], [at.x + 200, at.y + at.height / 2 + 2]])
+  const picture = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-one'), files = path && await one.files()
+    return files ? strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array()) : ''
+  }
+  assert.ok(await until(async () => /wrong one\.<\/text>/.test(await picture())), `the crossed-out words are not in the picture: ${await picture()}`)
+  const off = async page => (await inkOn(page).first().boundingBox()).y - (await line(page).boundingBox()).y
+  const was = await off(page)
+  // Words written above do not leave the ink behind, and changed ones are changed in the picture.
+  await putPenAway(page)
+  await press(line(page), { position: { x: 20, y: 10 } })
+  await on(page).locator('#ans-exr-one .cm-content').waitFor()
+  await page.keyboard.press('Control+Home')
+  await page.keyboard.type('Something above.\n\nSurely: ')
+  await page.keyboard.press('Escape')
+  assert.ok(await until(async () => /Surely: This sentence is the wrong one\.<\/text>/.test(await picture())), await picture())
+  assert.ok(await until(async () => /Something above\.\n\nSurely: This sentence is the wrong one\.\n\n!\[\]\(photos/.test(await one.saved())), await one.saved())
+
+  // It is in the answer's Library by itself, as it is now, under one name.
+  const kept = async () => ((await (await fetch(`${origin}/api/classroom/assignments/hw/draft/library`, { headers: { 'x-tlda-student-token': one.token } })).json()).questions['exr-one']?.photos || []).filter(item => !item.removed)
+  const held = await kept()
+  assert.deepEqual(held.map(({ name }) => name), ['Handwriting'])
+  assert.match(await (await fetch(new URL(held[0].url, origin), { headers: { 'x-tlda-student-token': one.token } })).text(), /Surely: This sentence/)
+
+  // A screen of another size shows it on the same words, or in the picture where it is too wide.
+  const other = await one.open(await browser.newContext(size.hasTouch ? { viewport: { width: 1280, height: 800 } } : { ...playwright.devices['iPhone 13'], defaultBrowserType: undefined }))
+  await bring(line(other))
+  const fits = () => other.evaluate(() => window.visualViewport.scale > 0.95 && document.documentElement.scrollWidth <= window.innerWidth + 1)
+  const shownThere = async () => {
+    if (await on(other).locator('#ans-exr-one.nb-ink-picture img').evaluate(image => image.naturalWidth > 100).catch(() => false)) return !await inkOn(other).first().isVisible()
+    return await inkOn(other).count() === 1 && Math.abs(await off(other) - was) < 30
+  }
+  assert.ok(await until(async () => await shownThere() && await fits()), `elsewhere the ink is ${await off(other).catch(error => error.message)} from its words`)
+  // With the words gone, the ink is only ink.
+  await one.editor(source => source.replace('Surely: This sentence is the wrong one.', ''))
+  assert.ok(await until(async () => { const svg = await picture(); return /<path d="M/.test(svg) && !/wrong one/.test(svg) }), await picture())
+  // On a phone the tools leave the answer clear: one row at the bottom, with what writes in it first.
+  if (page.viewportSize().width <= 600) {
+    await pickPen(page)
+    const row = await page.locator('.tlui-main-toolbar').boundingBox(), all = page.viewportSize()
+    assert.ok(row.y > all.height - 110 && row.width >= 260, JSON.stringify(row))
+    assert.deepEqual(await page.locator('.tlui-main-toolbar [data-value][data-toolbar-visible="true"]').evaluateAll(nodes => nodes.map(node => node.dataset.value).slice(0, 4)), ['draw', 'highlight', 'eraser', 'undo'])
+    const count = await inkOn(page).count()
+    await stroke(page, [[200, 300], [240, 310]])
+    assert.ok(await until(async () => await inkOn(page).count() === count + 1))
+    await page.locator('[data-testid="phone-undo"]').click()
+    assert.ok(await until(async () => await inkOn(page).count() === count), 'undo did nothing')
+    await putPenAway(page)
+  }
+  // Rubbed out, it is out of the Library as well.
+  await pickPen(page)
+  await bring(on(page).locator('#ans-exr-one'))
+  await page.locator('[data-testid="tools.select"]').click()
+  // It has only just come off its words, and may still be on its way to its own place.
+  let left = await inkOn(page).first().boundingBox()
+  assert.ok(await until(async () => { const was = left; await sleep(600); left = await inkOn(page).first().boundingBox(); return Math.abs(was.y - left.y) < 1 && Math.abs(was.x - left.x) < 1 }))
+  await stroke(page, [[left.x + left.width / 2, left.y + left.height / 2]])
+  await page.keyboard.press('Delete')
+  assert.ok(await until(async () => await inkOn(page).count() === 0 && (await kept()).length === 0), 'it is still in the Library')
+})
+
+test('ink on a plot is handed in with the plot, and is on it again after a reload', { timeout: 90_000, skip: canvasOnly }, async () => {
+  const one = student()
+  await one.editor(source => source.replace(/(#ans-exr-two [^]*?```\{r\}\n)[^]*?\n```/, '$1plot(1:3)\n```'))
+  const page = await one.open(await device())
+  await runCode(page)
+  const plot = on(page).locator('#ans-exr-two .nb-result-plot img')
+  await plot.waitFor({ timeout: 45_000 })
+  await bring(plot)
+  await pickPen(page)
+  const at = await plot.boundingBox(), middle = [at.x + at.width / 2, at.y + at.height / 2]
+  for (const side of [0, 1]) await stroke(page, Array.from({ length: 9 }, (_, i) => [middle[0] + (20 + side * 8) * Math.cos(i * Math.PI / 4), middle[1] + 20 * Math.sin(i * Math.PI / 4)]))
+  assert.ok(await until(async () => await inkOn(page).count() === 2))
+  const picture = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-two'), files = path && await one.files()
+    return files ? strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array()) : ''
+  }
+  assert.ok(await until(async () => { const svg = await picture(); return svg.match(/<image /g)?.length === 1 && svg.match(/<path d="M[^"]* L/g)?.length === 2 }), (await picture()).slice(0, 600))
+  const off = async () => { const [ink, under] = [await inkOn(page).first().boundingBox(), await plot.boundingBox()]; return [ink.x - under.x, ink.y - under.y] }
+  await putPenAway(page)
+  const was = await off()
+  await page.reload()
+  await on(page).locator('html[data-tlda-notebook="ready"]').waitFor({ timeout: 20_000 })
+  await plot.waitFor({ timeout: 20_000 })
+  assert.ok(await until(async () => await inkOn(page).count() === 2 && (await off()).every((by, i) => Math.abs(by - was[i]) < 2)), `it was at ${was} and is at ${await off()}`)
+  assert.match(await picture(), /<image /)
+})
+
+test('Review shows what goes in and nothing else, in the same place, and Back brings everything back', { timeout: 90_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await runCode(page)
+  assert.ok(await until(async () => /10/.test(await on(page).locator('#ans-exr-two .nb-output').innerText()), 45_000))
+  await write(page, 'What I think.')
+  await page.keyboard.press('Escape')
+  assert.ok(await until(async () => /What I think/.test(await one.saved())))
+  if (!plain) {
+    await bring(on(page).locator('#exr-one'))
+    const { x, y, width, height } = await on(page).locator('#exr-one').boundingBox()
+    await pickPen(page)
+    await stroke(page, [[x + width * 0.5, y + height / 2], [x + width * 0.7, y + height / 2 + 4]])
+    await putPenAway(page)
+    assert.ok(await until(async () => await inkOn(page).count() === 1))
+  }
+  await bring(on(page).locator('#ans-exr-one'))
+  if (plain) await on(page).locator('#exr-one').evaluate(node => node.scrollIntoView({ block: 'start' }))
+  const place = () => on(page).locator('#exr-one').boundingBox()
+  const was = await place(), bar = page.locator('.nb-review-bar'), shownIn = id => on(page).locator(`#ans-exr-${id} .callout-body`).innerText()
+  const look = async () => { await on(page).locator('.nb-review').first().evaluate(button => button.click()); await bar.waitFor() }
+  const near = async () => Math.abs((await place()).y - was.y) < 2
+  await look()
+  assert.match(await bar.innerText(), /Back\s+What you’ll hand in\s+Hand in/)
+  assert.equal((await shownIn('one')).trim(), 'What I think.')
+  assert.match(await shownIn('two'), /10/)
+  assert.ok(await until(near), 'the exercise moved')
+  assert.equal(await inkOn(page).isVisible().catch(() => false), false, 'scratch work is shown')
+  assert.equal(await page.locator('[data-testid="tools.draw"]:visible, .classroom-draw-tools:visible, .nb-plus:visible').count(), 0, 'there is something to draw or write with')
+  await on(page).locator('#ans-exr-one .callout-body').click({ position: { x: 20, y: 8 } })
+  await page.keyboard.type('d not this')
+  assert.equal(await on(page).locator('.cm-content').count(), 0, 'it can be typed in')
+  // Changed elsewhere, it shows that.
+  await one.editor(source => source.replace('What I think.', 'What I think now.'))
+  assert.ok(await until(async () => (await shownIn('one')).trim() === 'What I think now.'), await shownIn('one'))
+
+  await bar.getByRole('button', { name: 'Back' }).click()
+  assert.ok(await until(near), 'Back went somewhere else')
+  assert.equal(await on(page).locator('.nb-reviewed').count(), 0)
+  if (!plain) assert.ok(await until(async () => await inkOn(page).isVisible()), 'the scratch work is gone')
+  assert.ok((await on(page).locator('#ans-exr-two .nb-cell').count()) > 0)
+  assert.doesNotMatch(await one.saved(), /not this/)
+
+  // Out of reach of the class server it is what this device has.
+  await page.context().setOffline(true)
+  await look()
+  assert.match(await bar.innerText(), /Saved on this (?:phone|device)\./)
+  assert.equal((await shownIn('one')).trim(), 'What I think now.')
+  assert.match(await shownIn('two'), /10/)
+  await page.context().setOffline(false)
+  await bar.getByRole('button', { name: 'Hand in' }).click()
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000), await bar.innerText())
+  assert.equal((await shownIn('one')).trim(), 'What I think now.')
+  assert.equal(await one.handIns(), 1)
+  await bar.getByRole('button', { name: 'Back' }).click()
+  await write(page, ' And more.')
+  assert.ok(await until(async () => /And more/.test(await one.saved())))
+})
+
+test('handing in while the canvas is behind has what was erased and drawn here, and what another device drew', { timeout: 120_000, skip: canvasOnly }, async () => {
+  const one = student()
+  const context = await device()
+  // Only the strokes are held back: the class server answers everything else.
+  let held = false
+  const sockets = new Set()
+  await context.routeWebSocket(url => url.pathname.includes('/sync/'), socket => {
+    const server = socket.connectToServer()
+    sockets.add(socket)
+    socket.onMessage(message => { if (!held) server.send(message) })
+    server.onMessage(message => { if (!held) socket.send(message) })
+  })
+  const release = async () => { held = false; for (const socket of sockets) await socket.close().catch(() => {}); sockets.clear() }
+  const page = await one.open(context)
+  await write(page, 'Typed first.')
+  await page.keyboard.press('Escape')
+  await bring(on(page).locator('#ans-exr-one'))
+  const draw = async page => {
+    await pickPen(page)
+    const { x, y, width, height } = await on(page).locator('#ans-exr-one').boundingBox()
+    await stroke(page, [[x + width * 0.6, y + height * 0.8], [x + width * 0.6 + 40, y + height * 0.8 + 8]])
+    await putPenAway(page)
+  }
+  const strokesIn = svg => svg.match(/<path d="M[^"]* L/g)?.length || 0
+  const atServer = async () => {
+    // Both from one download: a stroke that is still arriving gives its picture another name.
+    const files = await one.files(), names = Object.keys(files), [path] = pictureIn(strFromU8(files[names.find(name => name.endsWith('.qmd'))]), 'exr-one')
+    return path ? strokesIn(strFromU8(files[names.find(name => name.endsWith(path))] || new Uint8Array())) : 0
+  }
+  const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
+  const inReview = async () => {
+    assert.equal(await on(page).locator('#ans-exr-one .nb-reviewed').count(), 1)
+    const images = on(page).locator('#ans-exr-one .nb-reviewed img')
+    if (!await images.count()) return 0
+    return strokesIn(await images.evaluate(async image => (await fetch(image.src)).text()))
+  }
+  /** Review, then hand in, and say how many strokes each shows; what went in has to agree with itself. */
+  const goesIn = async () => {
+    await button('.nb-review')
+    await bar.waitFor({ timeout: 20_000 })
+    const reviewed = await inReview()
+    await bar.getByRole('button', { name: 'Hand in' }).click()
+    assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000), await bar.innerText())
+    assert.equal(await inReview(), reviewed, 'Review and what was handed in differ')
+    await backToWork(page)
+    const [handedIn] = await Promise.all([context.waitForEvent('page'), on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt a').evaluate(link => link.click())])
+    await handedIn.waitForLoadState()
+    const sent = await handedIn.evaluate(async () => {
+      const images = [...document.querySelectorAll('#ans-exr-one img')].map(image => image.getAttribute('src'))
+      return { images, source: await (await fetch('hw.qmd')).text(), svg: images.length ? await (await fetch(images[0])).text() : '' }
+    })
+    await handedIn.close()
+    assert.match(sent.source, /Typed first\./)
+    assert.deepEqual(pictureIn(sent.source, 'exr-one'), sent.images, 'the page and the source handed in differ')
+    assert.equal(strokesIn(sent.svg), reviewed, 'the picture handed in is not the one in Review')
+    return reviewed
+  }
+
+  await draw(page)
+  assert.ok(await until(async () => await atServer() === 1), await one.saved())
+  // Erased, it leaves the Library; brought back just as it was, it is there again under its own name.
+  const inLibrary = async () => ((await (await fetch(`${origin}/api/classroom/assignments/hw/draft/library`, { headers: { 'x-tlda-student-token': one.token } })).json()).questions['exr-one']?.photos || []).filter(item => !item.removed).map(item => item.path)
+  const [name, ...more] = await inLibrary()
+  assert.ok(/handwriting/.test(name) && !more.length, `${name} ${more}`)
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.ok(await until(async () => await atServer() === 0 && !(await inLibrary()).length), 'it is still in the Library')
+  await page.keyboard.press('ControlOrMeta+Shift+z')
+  assert.ok(await until(async () => await atServer() === 1))
+  assert.deepEqual(await inLibrary(), [name], 'it did not come back to the Library')
+  held = true
+  await page.keyboard.press('ControlOrMeta+z')
+  assert.ok(await until(async () => await inkOn(page).count() === 0))
+  assert.equal(await goesIn(), 0, 'an erased drawing was handed in')
+  assert.equal(await atServer(), 1, 'the strokes were not held back')
+  await draw(page)
+  await draw(page)
+  assert.ok(await until(async () => await inkOn(page).count() === 2))
+  assert.equal(await goesIn(), 2, 'strokes that were late are not in')
+  await release()
+  assert.ok(await until(async () => await atServer() === 2, 30_000), 'the strokes never arrived')
+
+  // What this canvas has not heard of yet is not erased.
+  const other = await one.open(await device())
+  assert.ok(await until(async () => await inkOn(other).count() === 2))
+  await sleep(6000)
+  held = true
+  await bring(on(other).locator('#ans-exr-one'))
+  await draw(other)
+  assert.ok(await until(async () => await atServer() === 3))
+  assert.equal(await goesIn(), 3, 'the other device’s stroke is not in')
+  assert.equal(await inkOn(page).count(), 2, 'this canvas was not behind')
+  assert.equal(await atServer(), 3, 'handing in took the other device’s stroke out of the homework')
+
+  // Strokes no picture can be made of are kept, and it says that they are not in.
+  await on(page).locator('body').evaluate(() => {
+    const { drawing } = tldaNotebook
+    Object.defineProperty(drawing, 'drawn', { get: () => () => new Map([['exr-one', { error: 'made up', shapes: ['shape:a'] }]]), set() {} })
+  })
+  // The rest of that stroke has come, and this page has heard of it.
+  await sleep(2000)
+  // Where another device's stroke gets there just then, it says so, and the next press hands that in too.
+  await page.route('**/homework.zip?own=*', async route => { await one.editor(source => source.replace('Typed first.', 'Typed first, and elsewhere.')); await route.continue() }, { times: 1 })
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => await receipt.innerText() === 'Not handed in. This homework changed while it was being handed in.', 20_000), await receipt.innerText())
+  assert.equal(await bar.count(), 0)
+  await until(async () => /and elsewhere/.test(await on(page).locator('#ans-exr-one').innerText()))
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => await bar.count() && /Handed in[^]*1 with handwriting left out/.test(await bar.innerText()), 20_000), await receipt.innerText())
+})
+
+test('a Review that took longer than handing in does not take the receipt’s place, and keeps no pictures', { timeout: 90_000 }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  await write(page, 'What I think.')
+  const over = size.viewport.width > 600 ? page : on(page)
+  await over.locator('.nb-plus[aria-label="Insert"]:visible').first().click()
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), over.getByRole('button', { name: 'Choose photo or PDF' }).click()])
+  await chooser.setFiles({ name: 'beds.png', mimeType: 'image/png', buffer: picture })
+  assert.ok(await until(async () => /!\[[^\]]*\]\([^)]+\)/.test(await one.saved())), await one.saved())
+  let asked = 0, free
+  const wait = new Promise(resolve => { free = resolve })
+  await page.context().route('**/draft/homework.zip?own=*', async route => { if (++asked === 1) await wait; await route.continue().catch(() => {}) })
+  const bar = page.locator('.nb-review-bar'), button = name => on(page).locator(`.nb-bar:not(.nb-end-bar) ${name}`).evaluate(node => node.click())
+  await button('.nb-review')
+  assert.ok(await until(async () => asked === 1))
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText().catch(() => '')), 20_000))
+  const answered = page.waitForResponse(/homework\.zip\?own=/)
+  free()
+  await answered
+  await sleep(1500)
+  assert.match(await bar.innerText(), /Handed in[^]*Hand in again/, 'the older Review took the receipt’s place')
+  assert.equal(await one.handIns(), 1)
+  await backToWork(page)
+
+  // A Review opened while it is being sent does not send it a second time.
+  let sends = 0, answer
+  const sent = new Promise(resolve => { answer = resolve })
+  await page.context().route('**/mine/upload?*', async route => { sends++; const response = await route.fetch(); await sent; await route.fulfill({ response }) })
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => sends === 1))
+  await button('.nb-review')
+  await bar.waitFor()
+  const press = bar.locator('.nb-hand-in')
+  assert.equal(await press.isDisabled(), true, 'it can be handed in twice at once')
+  await press.evaluate(node => { node.disabled = false; node.click() })
+  await sleep(1500)
+  answer()
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText())), await bar.innerText())
+  await sleep(1000)
+  assert.equal(sends, 1, 'it was sent twice')
+  assert.equal(await press.isDisabled(), false, 'it cannot be handed in again')
+  await page.context().unroute('**/mine/upload?*')
+  await backToWork(page)
+
+  // Each look gives back the pictures of the one before.
+  await on(page).locator('body').evaluate(body => {
+    const view = body.ownerDocument.defaultView, { createObjectURL, revokeObjectURL } = view.URL
+    view.looks = new Set()
+    view.URL.createObjectURL = blob => { const url = createObjectURL.call(view.URL, blob); view.looks.add(url); return url }
+    view.URL.revokeObjectURL = url => { view.looks.delete(url); revokeObjectURL.call(view.URL, url) }
+  })
+  const kept = () => on(page).locator('body').evaluate(() => [...window.looks].length)
+  await button('.nb-review')
+  await bar.waitFor()
+  const first = await kept()
+  assert.ok(first > 0, 'no picture was made, so nothing is measured')
+  await bar.getByRole('button', { name: 'Hand in' }).click()
+  assert.ok(await until(async () => /Handed in/.test(await bar.innerText()), 20_000))
+  assert.equal(await kept(), first, 'the earlier pictures are still held')
+  await backToWork(page)
+  assert.equal(await kept(), 0, 'pictures are held after Back')
+
+  // What is in stays in, with its receipt, where it cannot be shown.
+  await on(page).locator('body').evaluate(() => { document.importNode = () => { throw new Error('made up') } })
+  const receipt = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt')
+  await receipt.evaluate(node => { node.textContent = '' })
+  await button('.nb-hand-in')
+  assert.ok(await until(async () => (await receipt.innerText()).trim() && !/…/.test(await receipt.innerText()), 20_000))
+  assert.match(await receipt.innerText(), /^Handed in .*See what you handed in/)
+  assert.equal(await page.locator('.nb-review-bar').count(), 0)
+})
+
+test('a finger or a Pencil writes in an answer, a resting hand adds nothing, and a finger brushing over ink leaves it where it is',
+  { timeout: 60_000, skip: canvasOnly || !size.hasTouch && 'by touch only' || (process.env.TLDA_TEST_BROWSER === 'webkit' && 'only Chromium can be sent a Pencil') }, async () => {
+  const one = student()
+  const page = await one.open(await device())
+  const input = await page.context().newCDPSession(page)
+  const finger = async (points, rest = null) => {
+    const at = ([x, y], id = 0) => ({ x, y, id })
+    await input.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at(points[0])] })
+    for (const point of points.slice(1)) { await input.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [at(point)] }); await sleep(16) }
+    await input.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  }
+  await bring(on(page).locator('#ans-exr-one'))
+  const { x, y, width, height } = await on(page).locator('#ans-exr-one .nb-empty').boundingBox()
+  await pickPen(page)
+  const from = [x + width * 0.5, y + height * 0.4]
+  await finger([from, [from[0] + 20, from[1] + 4], [from[0] + 50, from[1] + 10]])
+  assert.ok(await until(async () => await inkOn(page).count() === 1), 'the finger drew nothing')
+  // The Pencil, with two points of a hand down beside it.
+  const pen = (type, x, y) => input.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 })
+  const hand = (type, up) => input.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: from[0] + 90, y: from[1] + 90 - up, id: 0 }, { x: from[0] + 120, y: from[1] + 100 - up, id: 1 }] })
+  await pen('mousePressed', from[0], from[1] + 20)
+  await pen('mouseMoved', from[0] + 6, from[1] + 21)
+  await hand('touchStart', 0)
+  for (let i = 1; i <= 6; i++) { await pen('mouseMoved', from[0] + 6 + i * 8, from[1] + 21 + i); await hand('touchMove', i) }
+  await hand('touchEnd')
+  await pen('mouseReleased', from[0] + 54, from[1] + 27)
+  assert.ok(await until(async () => await inkOn(page).count() === 2), `there are ${await inkOn(page).count()} strokes`)
+  const drawn = async () => {
+    const [path] = pictureIn(await one.saved(), 'exr-one'), files = path && await one.files()
+    return files ? strFromU8(files[Object.keys(files).find(name => name.endsWith(path))] || new Uint8Array()).match(/<path d="M[^"]* L/g)?.length : 0
+  }
+  assert.ok(await until(async () => await drawn() === 2), `${await drawn()} of 2 strokes are in the picture`)
+
+  await page.locator('[data-testid="tools.select"]').tap()
+  await sleep(600)
+  const ink = inkOn(page).first(), lies = await ink.boundingBox()
+  const middle = [lies.x + lies.width / 2, lies.y + lies.height / 2]
+  await finger([middle, [middle[0], middle[1] + 30], [middle[0], middle[1] + 200]])
+  await sleep(800)
+  const after = await ink.boundingBox()
+  assert.ok(Math.abs(after.x - lies.x) < 2 && Math.abs(after.y - lies.y) < 2, `a finger took the ink along by ${after.x - lies.x}, ${after.y - lies.y}`)
+  assert.equal(await drawn(), 2)
 })

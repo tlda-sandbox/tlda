@@ -8,6 +8,8 @@
 // position comes from the stretches: inside one, record time runs `speed` times
 // as fast as playing time; between two, it jumps.
 
+import { historicalPagePath } from '../shared/historical-tex.mjs'
+
 export type HistoryStretch = { from: string; to: string; speed?: number }
 /** The paper on screen from a time on: its project, and which saved version. */
 export type HistoryPaper = { from: string; project: string; version?: string }
@@ -51,7 +53,7 @@ export function isHeldBack(timestamp: unknown, now: number, recordEnd: number): 
 }
 
 export const historyConfig = typeof window === 'undefined' ? undefined
-  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: HistoryPaper[] } } }).__TLDA_CONFIG__?.historyClock
+  : (window as { __TLDA_CONFIG__?: { historyClock?: { stretches: HistoryStretch[]; tour?: unknown[]; viewer?: string; corrections?: Record<string, string>; papers?: HistoryPaper[]; linked?: Record<string, string> } } }).__TLDA_CONFIG__?.historyClock
 const stretches = historyConfig ? timeline(historyConfig.stretches) : null
 const total = stretches ? stretches[stretches.length - 1].end : 0
 const recordEnd = stretches ? stretches[stretches.length - 1].to : 0
@@ -94,6 +96,40 @@ export function atHistoryVersion(url: string): string {
   const base = paper?.version && `/docs/${encodeURIComponent(paper.project)}/`
   const at = base ? url.indexOf(base) : -1
   return base && at >= 0 ? `${url.slice(0, at + base.length)}at-${paper.version}/${url.slice(at + base.length)}` : url
+}
+
+/** Whether the page opened on a paper that plays. Any other is one a link went to, in a tab of its own. */
+export function opensReplay(papers: readonly HistoryPaper[], search: string): boolean {
+  const project = new URLSearchParams(search).get('project')
+  return !project || !papers.length || papers.some(paper => paper.project === project)
+}
+
+let drawn = ''
+/** Said by the page once a saved version is on the canvas: its clock gets there first. */
+export function historyVersionDrawn(version: string | undefined): void {
+  drawn = version ?? ''
+  publish()
+}
+export function getDrawnHistoryVersion(): string { return drawn }
+
+const calendarDay = new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric', timeZone: 'UTC' })
+
+/** What a preview of a paper says it is. In a history copy that is the day the copy has the paper as of, whatever the clock says. */
+export function previewDating(project: string): string {
+  if (!historyConfig) return 'Live'
+  const day = historyConfig.linked?.[project]
+  return day ? calendarDay.format(Date.parse(day)) : ''
+}
+
+/** Whether a history copy brought this version's pages along. */
+export function isCopiedVersion(project: string, version: string): boolean {
+  return !!historyConfig?.papers?.some(paper => paper.project === project && paper.version === version)
+}
+
+/** A page file as a saved version of a project had it. A history copy has its versions beside the output; a tlda renders them from history. */
+export function savedVersionUrl(project: string, version: string, file: string): string {
+  return isCopiedVersion(project, version) ? `/docs/${encodeURIComponent(project)}/at-${version}/${file}`
+    : historicalPagePath(encodeURIComponent(project), version, file)
 }
 
 export function getHistoryClock(): HistoryClock | null { return snapshot }

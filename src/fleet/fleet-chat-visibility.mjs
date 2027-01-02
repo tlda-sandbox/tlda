@@ -1,6 +1,14 @@
 import { runtimeStatusName } from '../../shared/fleet-runtime-status.mjs'
 import { isUsageLimitRefusal } from '../../shared/fleet-event-activity.mjs'
 
+// The recipients of a delivery may include observers. Only the addressed
+// people belong on its To line, in their Inbox and on their read receipts.
+export function recipientIds(m) {
+  if (Array.isArray(m?.addressed_to)) return m.addressed_to.filter(Boolean)
+  if (Array.isArray(m?.metadata?.addressed_to)) return m.metadata.addressed_to.filter(Boolean)
+  return Array.isArray(m?.recipients) ? m.recipients.filter(Boolean) : []
+}
+
 // Diagnostic events remain in the agent's history. Observing that agent's
 // conversation must not turn its compiler output into the reader's problem.
 // This reads event facts, never today's subscriptions or historical addresses.

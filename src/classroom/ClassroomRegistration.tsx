@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { classroomApi, classroomProfiles, type ClassroomIdentity } from './api'
+import { useEffect, useRef, useState } from 'react'
+import { classroomApi, classroomDraftHref, classroomProfiles, type ClassroomIdentity } from './api'
 import { ProfileFields } from './ClassroomPicture'
 import { cropPicture, type Crop } from './cropPicture'
 import { classroomCourseId, readClassroomToken, rememberClassroomToken } from './classroomToken'
@@ -21,6 +21,8 @@ export function ClassroomRegistration() {
   const params = new URLSearchParams(window.location.search)
   const project = params.get('project')
   const connecting = params.has('challenge')
+  // The homework that somebody came here from, to be taken back to.
+  const homework = connecting ? null : params.get('homework')
   const [courses, setCourses] = useState<Course[] | null>(null)
   const [named] = useState(() => params.has('course'))
   const [courseId, setCourseId] = useState(params.get('course') || '')
@@ -73,8 +75,9 @@ export function ClassroomRegistration() {
     return () => { live = false }
   }, [courseId, step])
 
-  /** Back to the page this was opened from, the editor that asked, or the class. */
+  /** Back to the homework or page this was opened from, the editor that asked, or the class. */
   const next = (() => {
+    if (homework) return classroomDraftHref(homework)
     if (project && !connecting) return classroomRegistrationHref(window.location.href, project, ACTIVE_CONFIG.classroomCourseUrl)
     const url = new URL(window.location.href)
     if (connecting) url.searchParams.set('workspace', 'classroom-connect')
@@ -82,6 +85,17 @@ export function ClassroomRegistration() {
     url.searchParams.set('course', courseId || classroomCourseId())
     return url.href
   })()
+
+  // Somebody who has just joined goes straight to the homework, once their picture
+  // is saved. Nobody else does: where the homework sends them back here again, as
+  // when the browser keeps no cookie, the two pages would take turns for ever.
+  const joined = useRef<Promise<boolean> | null>(null)
+  useEffect(() => {
+    if (step !== 'done' || !homework) return
+    let live = true
+    void joined.current?.then(saved => { if (live && saved) window.location.replace(classroomDraftHref(homework)) })
+    return () => { live = false }
+  }, [step, homework])
 
   const act = async (work: () => Promise<void>) => {
     if (busy) return
@@ -93,12 +107,13 @@ export function ClassroomRegistration() {
     // Kept before anything else is shown, so closing the tab here loses nothing.
     rememberClassroomToken(courseId, registered.enrollmentToken, { id: `student:${registered.student.id}`, displayName: registered.student.displayName })
     setMember({ role: 'student', studentId: registered.student.id, courseId, displayName: registered.student.displayName, preferredName: registered.student.displayName })
-    if (crop) void cropPicture(crop).then(blob => classroomProfiles(courseId).upload(blob, registered.enrollmentToken)).catch(() => setPictureError(true))
+    joined.current = !crop ? Promise.resolve(true) : cropPicture(crop).then(blob => classroomProfiles(courseId).upload(blob, registered.enrollmentToken)).then(() => true, () => { setPictureError(true); return false })
     setStep(passkeysSupported() ? 'passkey' : 'done')
   })
   const joinWithPasskey = () => act(async () => {
     await signInWithClassroomPasskey(courseId, classroomApi, { join: true })
     setMember(await classroomApi.me())
+    joined.current = Promise.resolve(true)
     setStep('done')
   })
 
@@ -130,7 +145,7 @@ export function ClassroomRegistration() {
     {courseId && step === 'done' && <section className="classroomTokenResult">
       <h2>You’re in {title}</h2>
       <p>Signed in as {member?.displayName || member?.preferredName}.</p>
-      <a className="classroomContinueLink" href={next}>{connecting ? 'Connect your editor' : params.get('location') ? 'Back to the page' : 'Go to class'}</a>
+      <a className="classroomContinueLink" href={next}>{connecting ? 'Connect your editor' : homework ? 'Go to the homework' : params.get('location') ? 'Back to the page' : 'Go to class'}</a>
       {!connecting && <ConnectPositron courseId={courseId} className="classroomContinueLink" />}
     </section>}
     {pictureError && <p role="alert" className="classroomError">Your picture didn’t save. You can add it in your account.</p>}

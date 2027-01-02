@@ -4,6 +4,10 @@ name: A lab's packages on a fresh machine
 # packages at all, and once with the older CVXR somebody may already have.
 on:
   workflow_dispatch:
+    inputs:
+      qmd:
+        description: A .qmd to run there instead of the lab's, in base64. Its last chunk prints "the answer is 1 2"
+        type: string
   push:
     branches: ['claude/admiring-planck-4l24rz']
     paths: ['.github/workflows/lab-packages-fresh-machine.yml', 'tests/classroom-fresh-machine/lab-install-test/**']
@@ -12,7 +16,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: lab-packages-${{ github.ref }}
+  group: lab-packages-${{ github.ref }}-${{ inputs.qmd && github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -34,11 +38,13 @@ jobs:
         with:
           node-version: 22
       - name: Driver
+        env: { QMD: '${{ inputs.qmd }}' }
         run: |
           mkdir "$RUNNER_TEMP/packages"
           node -p "JSON.stringify({ private: true, dependencies: { fflate: require('./package-lock.json').packages['node_modules/fflate'].version, playwright: '1.62.0' } })" > "$RUNNER_TEMP/packages/package.json"
           (cd "$RUNNER_TEMP/packages" && npm install --no-audit --no-fund)
           mv "$RUNNER_TEMP/packages/node_modules" node_modules
+          if [ -n "$QMD" ]; then echo "$QMD" | base64 -d > tests/classroom-fresh-machine/lab-install-test/lab-install-test.qmd; fi
           node -e "const f = require('fflate'), fs = require('fs'), n = 'lab-install-test/lab-install-test.qmd'; fs.writeFileSync('lab.zip', f.zipSync({ [n]: fs.readFileSync('tests/classroom-fresh-machine/' + n) }))"
       - name: Positron
         run: |

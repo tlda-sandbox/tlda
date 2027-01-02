@@ -232,6 +232,8 @@ export function createLocalStandaloneAdapter({
   localStorageImpl = undefined,
   fetchImpl = undefined,
   downloadImpl = triggerBrowserDownload,
+  onLibraryStored = () => {},
+  takenPath = () => false,
 } = {}) {
   const href = locationHref !== undefined ? locationHref : (typeof location !== 'undefined' ? location.href || '' : '')
   const pathname = locationPathname !== undefined ? locationPathname : (typeof location !== 'undefined' ? location.pathname || '' : '')
@@ -284,7 +286,7 @@ export function createLocalStandaloneAdapter({
     if (!libraryLoaded) {
       libraryLoaded = backing.getLibrary(key).then(saved => {
         const rows = saved?.value
-        libraryState = createStandaloneLibraryState(Array.isArray(rows) ? rows : [])
+        libraryState = createStandaloneLibraryState(Array.isArray(rows) ? rows : [], { taken: takenPath })
         return libraryState
       })
     }
@@ -396,7 +398,7 @@ export function createLocalStandaloneAdapter({
           if (outcome?.persisted === 'memory') {
             updateStatus(UNSAVED_TAB_ONLY_MESSAGE, true)
           } else {
-            updateStatus('Saved locally in this browser')
+            updateStatus('Saved in this browser')
           }
         } catch (error) {
           updateStatus(`Could not save locally: ${error?.message || error}`, true)
@@ -406,7 +408,7 @@ export function createLocalStandaloneAdapter({
       if (hasLocalEdits) {
         updateStatus('Restored local draft from this browser')
       } else if (restoredFromStorage) {
-        updateStatus('Local standalone draft (saved in this browser)')
+        updateStatus('Saved in this browser')
       } else if (isAnswersOnly) {
         updateStatus('Checking browser storage…')
         const seedOutcome = await backing.putDraft(key, { document: currentDoc, updatedAt: new Date().toISOString() })
@@ -414,7 +416,7 @@ export function createLocalStandaloneAdapter({
         if (seedOutcome?.persisted === 'memory') {
           updateStatus(UNSAVED_TAB_ONLY_MESSAGE, true)
         } else {
-          updateStatus('Local standalone draft (saved in this browser)')
+          updateStatus('Saved in this browser')
         }
       } else {
         updateStatus('Your edits save in this browser')
@@ -443,6 +445,10 @@ export function createLocalStandaloneAdapter({
       }
     },
 
+    /** Pictures that came with a text somebody put in, by their names in it, kept as the text is. */
+    storedPictures: async () => (await backing.getDraft(`${key}#pictures`)).value || {},
+    storePictures: async pictures => onLibraryStored(await backing.putDraft(`${key}#pictures`, pictures)),
+
     async listLibrary() {
       const state = await ensureLibraryState()
       return state.listAll()
@@ -451,14 +457,14 @@ export function createLocalStandaloneAdapter({
     async addMedia(questionId, payload) {
       const state = await ensureLibraryState()
       const formatted = state.add(questionId, payload)
-      await backing.putLibrary(key, state.snapshot())
+      onLibraryStored(await backing.putLibrary(key, state.snapshot()))
       return formatted
     },
 
     async removeMedia(questionId, kind, id, { source = '' } = {}) {
       const state = await ensureLibraryState()
       const formatted = state.remove(questionId, kind, id, { source })
-      await backing.putLibrary(key, state.snapshot())
+      onLibraryStored(await backing.putLibrary(key, state.snapshot()))
       return formatted
     },
 

@@ -1,4 +1,4 @@
-export function projectOwnedFleetTasks(tasks, myId) {
+export function openTasksForOwner(tasks, myId) {
   if (!myId) return []
   return tasks
     .filter(task => task.agent === myId && task.status !== 'done' && task.status !== 'retracted')
@@ -15,7 +15,7 @@ export function projectOwnedFleetTasks(tasks, myId) {
 }
 
 export function choiceTaskChips(tasks, myId) {
-  return projectOwnedFleetTasks(tasks, myId).flatMap(task =>
+  return openTasksForOwner(tasks, myId).flatMap(task =>
     (task.choice?.options || []).map((option, optionIndex) => ({
       ...option, id: `${task.id}:${optionIndex}`, kind: 'suggest', title: task.description,
       present: { chat: true }, ts: Date.parse(task.delegatedAt), text: option.text || '',

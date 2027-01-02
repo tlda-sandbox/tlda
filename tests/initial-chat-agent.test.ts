@@ -17,10 +17,14 @@ const AGENTS = [
 ]
 const chat = (from: string, ...recipients: string[]) => ({ from, recipients })
 /** Who `me` gets, given their own newest chat and everybody's, newest first. */
-async function pick(mine: object[], everybody: object[]) {
+async function pick(mine: ReturnType<typeof chat>[], everybody: object[]) {
   const asked: { limit?: number; agent?: string; filterExpression?: string }[] = []
   const chosen = await resolveInitialChatAgent('fleet:me', {
-    search: async (_query, limit, filters) => { asked.push({ limit, ...filters }); return filters?.agent ? mine : everybody },
+    search: async (_query, limit, filters) => {
+      asked.push({ limit, ...filters })
+      if (!filters?.agent) return everybody
+      return mine.filter(row => !filters.fromOnly || row.from === filters.agent).slice(0, limit)
+    },
     describe: async ids => { assert.ok(ids.length <= 20, 'the server refuses more'); return AGENTS.filter(agent => ids.includes(agent.id)) },
   })
   return { chosen, asked }
@@ -40,7 +44,9 @@ test('someone who has spoken to anybody gets them back, whoever they are, in one
     const { chosen, asked } = await pick([chat('fleet:me', id)], [chat('fleet:prof', 'fleet:writer')])
     assert.deepEqual([chosen, asked.length], [id, 1])
   }
-  assert.equal((await pick([chat('fleet:writer', 'fleet:me')], [])).chosen, 'fleet:writer')
+  const incoming = chat('fleet:dev', 'fleet:me')
+  const { chosen, asked } = await pick([incoming, chat('fleet:me', 'fleet:writer')], [incoming])
+  assert.deepEqual([chosen, asked.length], ['fleet:writer', 1])
 })
 
 test('with no agent to be found, the chat is their own', async () => {

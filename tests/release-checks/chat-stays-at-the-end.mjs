@@ -103,6 +103,12 @@ export async function run({ browser, browserOrigin: origin, project, screen, set
     await reader.scroll(-700)
     await reader.settle()
     if (!await until(async () => await arrow.count() > 0, 3000)) return { ok: false, problems: [...problems, 'no arrow after scrolling up'] }
+    const offset = await arrow.first().evaluate(el => {
+      const button = el.getBoundingClientRect()
+      const chat = el.closest('.fleet-chat-shape').getBoundingClientRect()
+      return button.left + button.width / 2 - chat.left - chat.width / 2
+    })
+    if (Math.abs(offset) >= 1) problems.push(`the arrow is ${offset}px from the center of the chat`)
     const newest = people.passagesOf(4)
     await people.helperSays(newest.text)
     await reader.waitToArrive(newest.marks[3])

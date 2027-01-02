@@ -12,19 +12,21 @@ async function fixture() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tlda-grade-404-'))
   const store = new ClassroomStore(path.join(dir, 'classroom.db'))
   store.upsertCourse({ id: 'c1', title: 'Course', preferredName: 'Instructor' })
+  const instructor = store.registerInstructor({ courseId: 'c1', displayName: 'Instructor', universityLogin: 'instructor', token: 'instructor-secret' })
   store.upsertStudent({ id: 'ada', courseId: 'c1', displayName: 'Ada', enrollmentToken: 'secret' })
+  store.upsertStudent({ id: 'bo', courseId: 'c1', displayName: 'Bo', enrollmentToken: 'other-secret' })
   store.upsertAssignment({ id: 'hw1', courseId: 'c1', title: 'HW1', dueAt: '2026-09-01T20:00:00Z' })
 
   const app = express()
   app.use(express.json())
-  app.use('/api/classroom', createClassroomRouter({ store, resolvePrincipal: () => ({ role: 'instructor' }) }))
+  app.use('/api/classroom', createClassroomRouter({ store, resolvePrincipal: req => req.headers['x-test-role'] === 'classmate' ? { role: 'student', studentId: 'bo', courseId: 'c1' } : ({ role: 'instructor', instructorId: instructor.id, courseId: 'c1' }) }))
   const server = await new Promise(resolve => {
     const listening = app.listen(0, '127.0.0.1', () => resolve(listening))
   })
   const base = `http://127.0.0.1:${server.address().port}/api/classroom`
   return {
-    post: route => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' }),
-    get: route => fetch(base + route),
+    post: (route, body) => fetch(base + route, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }),
+    get: (route, role = '') => fetch(base + route, { headers: { 'x-test-role': role } }),
     close() {
       server.close()
       store.close()
@@ -33,11 +35,11 @@ async function fixture() {
   }
 }
 
-for (const route of ['grade', 'return']) {
+for (const [route, body] of [['grade', {}], ['return-sticky', { problemId: 'exr-one', bookRoomId: 'doc-book' }]]) {
   test(`POST ${route} on a missing submission answers 404 JSON`, async () => {
     const f = await fixture()
     try {
-      const response = await f.post(`/assignments/hw1/submissions/ada/${route}`)
+      const response = await f.post(`/assignments/hw1/submissions/ada/${route}`, body)
       assert.equal(response.status, 404)
       assert.equal(response.headers.get('content-type')?.includes('application/json'), true)
       assert.deepEqual(await response.json(), { error: 'Submission not found' })
@@ -53,6 +55,8 @@ test('missing-submission POSTs match the sibling GET contract', async () => {
     const response = await f.get('/assignments/hw1/submissions/ada')
     assert.equal(response.status, 404)
     assert.deepEqual(await response.json(), { error: 'Submission not found' })
+    assert.equal((await f.get('/assignments/hw1/submissions/ada', 'classmate')).status, 403, 'a classmate learned who has not handed in')
+    assert.equal((await f.get('/assignments/hw1/submissions/nobody')).status, 403)
   } finally {
     f.close()
   }

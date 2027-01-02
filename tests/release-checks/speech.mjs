@@ -9,9 +9,20 @@ const FRAME = 320 // 20 ms
 export const VOCABULARY = ['apples', 'baskets', 'carrots', 'daisies', 'empties', 'ferns', 'grapes', 'hedges', 'insects', 'jars', 'kettles', 'ladders', 'melons', 'nettles', 'onions', 'potatoes', 'quinces', 'radishes', 'seedlings', 'tulips', 'urns', 'violets', 'willows', 'yarrows']
 const toneOf = i => 400 + i * 110
 
+// Evaluated in the browser. Quiet means one continuous line, not a row
+// of minimum-height bars or an invisible recording indicator.
+export function quietLine(wave) {
+  const line = getComputedStyle(wave, '::before')
+  return !wave.hasAttribute('data-speaking') && getComputedStyle(wave).opacity === '1'
+    && line.content !== 'none' && line.height === '1px' && +line.opacity > 0 && +line.opacity < 1
+    && line.backgroundColor !== 'rgba(0, 0, 0, 0)' && wave.clientWidth > 0
+    && Math.abs(parseFloat(line.width) - wave.clientWidth) < 1
+    && wave.childElementCount > 0 && Array.from(wave.children).every(bar => bar.getBoundingClientRect().height === 0)
+}
+
 /** Gives every page of this context a microphone that hears `say`. */
-export async function addMicrophone(context) {
-  await context.addInitScript(() => {
+export async function addMicrophone(context, { roomLevel = 0.004 } = {}) {
+  await context.addInitScript(roomLevel => {
     localStorage.setItem('tlda:device-pref:voice-backend', 'deepgram-sdk')
     let audio = null, tone, level
     const open = async () => {
@@ -20,12 +31,13 @@ export async function addMicrophone(context) {
         tone = audio.createOscillator(); level = audio.createGain(); level.gain.value = 0
         tone.connect(level); tone.start()
         // A room is never quite silent, and the app takes real silence for a dead microphone.
-        const room = audio.createOscillator(), hush = audio.createGain(); room.frequency.value = 60; hush.gain.value = 0.004; room.connect(hush); room.start()
+        const room = audio.createOscillator(), hush = audio.createGain(); room.frequency.value = 60; hush.gain.value = roomLevel; room.connect(hush); room.start()
         level.hush = hush
       }
       const out = audio.createMediaStreamDestination()
       level.connect(out); level.hush.connect(out)
       if (audio.state !== 'running') await audio.resume()
+      window.__checksMicTrack = out.stream.getAudioTracks()[0]
       return out.stream
     }
     window.__checksSay = async (tones, wordMs, gapMs) => {
@@ -56,7 +68,7 @@ export async function addMicrophone(context) {
       enumerateDevices: async () => [{ kind: 'audioinput', deviceId: 'default', label: 'Microphone', groupId: 'one', toJSON() { return this } }],
     }
     Object.defineProperty(Navigator.prototype, 'mediaDevices', { configurable: true, get: () => devices })
-  })
+  }, roomLevel)
 }
 
 /** Which word a 20 ms frame of sound is part of, or -1 for none. */
@@ -84,6 +96,8 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
   let left = new Int16Array(0), run = { word: -1, frames: 0 }, words = [], quiet = 0
   let receivedBytes = 0, heardThrough = 0
   let held = null
+  let lastResult = ''
+  let finalizedAt = null
   const later = message => {
     const to = socket
     const build = typeof message === 'function' ? message : () => message
@@ -93,6 +107,7 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
   }
   const result = (epochBox, final, asked = false) => {
     const text = words.join(' ')
+    lastResult = text
     const answeredPcmBytes = heardThrough
     later(() => ({ type: 'transcript', text, answeredPcmBytes, is_final: final, speech_final: final && !asked, from_finalize: asked, start: 0, duration: 1, timestamp: Date.now(), epoch: epochBox.value, words: [] }))
   }
@@ -150,7 +165,10 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
         ready()
       }
       else if (asked.type === 'start') setTimeout(() => { asleep = false; ready() }, asleep ? 1200 : 0)
-      else if (asked.type === 'finalize') finish(true, liveEpoch)
+      else if (asked.type === 'finalize') {
+        finalizedAt ??= receivedBytes
+        finish(true, liveEpoch)
+      }
     })
   })
   return {
@@ -160,6 +178,9 @@ export async function addSpeechService(page, { delayMs = 120, vocabulary = VOCAB
     /** The recognizer behind the bridge goes away, with whatever it was still working out. */
     restart: () => { asleep = true; left = new Int16Array(0); run = { word: -1, frames: 0 }; words = []; quiet = 0; later({ type: 'epoch_loss', epoch: liveEpoch.value }) },
     connected: () => !!socket,
+    lastResult: () => lastResult,
+    bytesAfterFinalize: () => finalizedAt == null ? null : receivedBytes - finalizedAt,
+    speechStarted: () => later({ type: 'speech_started', epoch: liveEpoch.value }),
     holdReplies() {
       const replies = []
       held = replies
