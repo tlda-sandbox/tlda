@@ -24,7 +24,7 @@ export function createLeanBuildRequest({ bindingsFor, repository, send, bot = nu
     const agent = await fleetStore.getAgent(bot.agent), listed = agent?.metadata?.lean_jobs?.find(row => String(row.request) === job)
     // The bot lists what has not ended, and what ended in the last day.
     if (!listed && now() - Date.parse(event.timestamp) > BOT_LISTS_MS && !await fleetStore.isUnreadPending(Number(job), bot.agent)) {
-      return { job, ...ask, state: 'expired', text: 'This check ended more than a day ago. Its result is in the message that the Lean bot sent you.' }
+      return { job, ...ask, state: 'expired', text: 'The Lean bot no longer lists this check. It lists one for a day after it ends. Look for its message to you, or ask again.' }
     }
     const { request: _request, ...row } = listed || { state: 'queued', since: event.timestamp }
     const quiet = now() - (Date.parse(agent?.last_seen) || 0) > BOT_QUIET_MS

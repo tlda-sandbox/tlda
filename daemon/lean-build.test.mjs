@@ -127,5 +127,5 @@ test('a paper on the Lean bot\'s list goes to its inbox from whoever asked, and 
   // Off the bot's list after a day: ended, and not waiting. One it never read still waits.
   agent.metadata.lean_jobs = []; now += 25 * 3600_000
   assert.equal((await status()).state, 'queued')
-  unread = false; assert.equal((await status()).state, 'expired'); assert.match((await status()).text, /in the message/)
+  unread = false; assert.equal((await status()).state, 'expired'); assert.match((await status()).text, /no longer lists/)
 })
