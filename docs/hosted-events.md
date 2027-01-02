@@ -690,7 +690,7 @@ leaving a batch unread can make subsequent fetches return the same page.
 Use `view: "recent"` to inspect new messages without acknowledging older context.
 Both views share canonical read state, and each receipt authorizes only its own
 fetched batch. A receipt
-lasts 15 minutes and is bound to one recipient/thread/credential configuration.
+lasts 15 minutes (two hours for a web chat) and is bound to one recipient/thread/credential configuration.
 Its HMAC key is held only by the server, so a bearer holder cannot mint receipts
 for unfetched mail. Restarting the server invalidates outstanding receipts:
 fetch again. A network error after acknowledgment can leave mail already read;
