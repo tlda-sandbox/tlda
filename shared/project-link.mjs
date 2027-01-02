@@ -13,7 +13,8 @@
 
 // A label's colons stay as written: they are legal in a query and the link is
 // read by people before it is clicked.
-const query = value => encodeURIComponent(value).replace(/%3A/gi, ':')
+// Parentheses would end the Markdown link it is in.
+const query = value => encodeURIComponent(value).replace(/%3A/gi, ':').replace(/[()]/g, sign => `%${sign.charCodeAt(0).toString(16)}`)
 
 /** @param {{ project: string, history?: string | null, edits?: string | null, page?: number | null, item?: string | null, target?: string | null }} place */
 export function projectLinkHref({ project, history = null, edits = null, page = null, item = null, target = null }) {

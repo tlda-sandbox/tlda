@@ -14,7 +14,7 @@ import { firstDeclaredRoot, normalizeDocumentRoots } from '../../shared/document
 import MarkdownIt from 'markdown-it'
 import markdownItAnchor from 'markdown-it-anchor'
 import markdownItFootnote from 'markdown-it-footnote'
-import katex from 'katex'
+import { macrosIn, mathPlugin } from '../../shared/markdown-math.mjs'
 import { createHash } from 'node:crypto'
 import { normalizeChatDisplayMathDelimiters } from '../../shared/chat-math-normalize.mjs'
 import { readFileSync, writeFileSync, mkdirSync, cpSync, existsSync, readdirSync } from 'fs'
@@ -25,18 +25,10 @@ import { getBuildReporter } from './build-runner.mjs'
 import { createDocumentManifest } from './document-manifest.mjs'
 import { scanMarkdownDependencyClosure } from '../../shared/markdown-deps.mjs'
 import { KATEX_SHRINK_TO_FIT_SCRIPT } from '../../shared/katex-shrink-to-fit.mjs'
-import { stripVolatileMarkdownMarkersForRender } from '../../shared/markdown-volatile.mjs'
+import { FRONTMATTER_RE, stripMarkdownFrontmatter, withoutMarkersForRender } from '../../shared/markdown-as-drawn.mjs'
 import { baseMacros } from '../../shared/katex-base-macros.mjs'
 
-const FRONTMATTER_RE = /^---[ \t]*\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/
-
-export function stripMarkdownFrontmatter(source, { preserveLineNumbers = true } = {}) {
-  const text = String(source ?? '')
-  const match = text.match(FRONTMATTER_RE)
-  if (!match) return text
-  if (!preserveLineNumbers) return text.slice(match[0].length)
-  return match[0].replace(/[^\r\n]/g, '') + text.slice(match[0].length)
-}
+export { stripMarkdownFrontmatter }
 
 function markdownFrontmatter(source) {
   const text = String(source ?? '')
@@ -130,156 +122,7 @@ function expandMarkdownIncludes(source, { baseDir = null, visited = new Set() } 
 // macros.json instead. Without the middle scope a macro he defines once, in the
 // main document, renders as red error text in every part.
 export function extractMacros(source, { baseDir = null } = {}) {
-  source = baseDir ? expandMarkdownIncludes(source, { baseDir }) : String(source ?? '')
-  const macros = {}
-  const preambleRe = /\$\$([\s\S]*?)\$\$/g
-  let m
-  while ((m = preambleRe.exec(source)) !== null) {
-    const block = m[1]
-    if (!block.includes('\\newcommand') && !block.includes('\\DeclareMathOperator')) continue
-    // \newcommand{\name}[nargs]{body}
-    for (const cm of block.matchAll(/\\newcommand\{(\\[a-zA-Z]+)\}(?:\[(\d+)\])?\{/g)) {
-      const name = cm[1]
-      const nargs = parseInt(cm[2] || '0')
-      // Find the matching closing brace
-      let depth = 1, i = cm.index + cm[0].length
-      while (i < block.length && depth > 0) {
-        if (block[i] === '{') depth++
-        if (block[i] === '}') depth--
-        i++
-      }
-      const body = block.slice(cm.index + cm[0].length, i - 1)
-      // Double '#' that aren't argument refs (#1, #2..) — KaTeX uses # for args
-      macros[name] = body.replace(/#(?![1-9])/g, '##')
-    }
-    // \DeclareMathOperator{\name}{text}
-    for (const cm of block.matchAll(/\\DeclareMathOperator\*?\{(\\[a-zA-Z]+)\}\{([^}]*)\}/g)) {
-      macros[cm[1]] = `\\operatorname{${cm[2]}}`
-    }
-  }
-  return macros
-}
-
-let _macros = {}
-
-function mathPlugin(md) {
-  // Display math: $$...$$
-  md.block.ruler.before('fence', 'math_block', (state, startLine, endLine, silent) => {
-    let pos = state.bMarks[startLine] + state.tShift[startLine]
-    let max = state.eMarks[startLine]
-    const src = state.src
-
-    if (src.charCodeAt(pos) !== 0x24 || src.charCodeAt(pos + 1) !== 0x24) return false
-
-    pos += 2
-    let firstLine = src.slice(pos, max)
-
-    if (silent) return true
-
-    // Find closing $$
-    let nextLine = startLine
-    let found = false
-    let lastContent = firstLine
-
-    if (firstLine.trimEnd().endsWith('$$')) {
-      found = true
-      lastContent = firstLine.slice(0, firstLine.lastIndexOf('$$'))
-    } else {
-      nextLine++
-      while (nextLine < endLine) {
-        pos = state.bMarks[nextLine] + state.tShift[nextLine]
-        max = state.eMarks[nextLine]
-        const line = src.slice(pos, max)
-        if (line.trimEnd().endsWith('$$')) {
-          lastContent = line.slice(0, line.lastIndexOf('$$'))
-          found = true
-          break
-        }
-        nextLine++
-      }
-    }
-
-    if (!found) return false
-
-    // Collect math content
-    let mathContent
-    if (nextLine === startLine) {
-      mathContent = lastContent.trim()
-    } else {
-      const lines = []
-      for (let i = startLine; i <= nextLine; i++) {
-        const lp = state.bMarks[i] + state.tShift[i]
-        const lm = state.eMarks[i]
-        let line = src.slice(lp, lm)
-        if (i === startLine) line = line.slice(2)
-        if (i === nextLine) line = lastContent
-        lines.push(line)
-      }
-      mathContent = lines.join('\n').trim()
-    }
-
-    state.line = nextLine + 1
-
-    const token = state.push('math_block', 'math', 0)
-    token.block = true
-    token.content = mathContent
-    token.map = [startLine, state.line]
-    token.markup = '$$'
-    return true
-  }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] })
-
-  // Inline math: $...$
-  md.inline.ruler.after('escape', 'math_inline', (state, silent) => {
-    const src = state.src
-    const pos = state.pos
-    if (src[pos] !== '$') return false
-    if (src[pos + 1] === '$') return false  // not display math start
-
-    // Find closing $
-    let end = pos + 1
-    while (end < src.length) {
-      if (src[end] === '\\') { end += 2; continue }
-      if (src[end] === '$') break
-      end++
-    }
-    if (end >= src.length) return false
-
-    const content = src.slice(pos + 1, end)
-    if (!content.trim()) return false
-    if (!silent) {
-      const token = state.push('math_inline', '', 0)
-      token.markup = '$'
-      token.content = content
-    }
-    state.pos = end + 1
-    return true
-  })
-
-  // Render tokens
-  md.renderer.rules.math_inline = (tokens, idx) => {
-    try {
-      return katex.renderToString(tokens[idx].content, { throwOnError: false, strict: false, displayMode: false, macros: { ..._macros } })
-    } catch (e) {
-      return `<span class="math-error">${tokens[idx].content}</span>`
-    }
-  }
-
-  md.renderer.rules.math_block = (tokens, idx) => {
-    const content = tokens[idx].content
-    // Skip preamble-only blocks (just \newcommand/\DeclareMathOperator definitions)
-    if (/^[\s\\]*(newcommand|DeclareMathOperator|def\b)/.test(content.trim()) && !content.includes('=')) {
-      return '' // suppress preamble block from output
-    }
-    // Same line anchor every other block gets (see installLineAnchorPlugin):
-    // without it a formula reads back unanchored and the highlight cannot point.
-    const mapLine = tokens[idx].map?.[0]
-    const anchor = mapLine != null ? ` id="line-${mapLine + 1}"` : ''
-    try {
-      return `<p${anchor}>` + katex.renderToString(content, { throwOnError: false, strict: false, displayMode: true, macros: { ..._macros } }) + '</p>\n'
-    } catch (e) {
-      return `<p${anchor} class="math-error">${tokens[idx].content}</p>\n`
-    }
-  }
+  return macrosIn(baseDir ? expandMarkdownIncludes(source, { baseDir }) : String(source ?? ''))
 }
 
 // ---- Extract title from markdown source ----
@@ -876,17 +719,16 @@ export function renderMarkdownColumnHtml({ sourceBytes, source = sourceBytes?.to
   // in. Without the root (unit tests pass bare strings) only the given source
   // is scanned, exactly as before.
   const ownBaseDir = sourceRoot && sourceFile ? dirname(join(sourceRoot, sourceFile)) : null
-  _macros = { ...baseMacros, ...macros, ...extractMacros(source, { baseDir: ownBaseDir }) }
+  const ownMacros = { ...baseMacros, ...macros, ...extractMacros(source, { baseDir: ownBaseDir }) }
   const renderSource = normalizeChatDisplayMathDelimiters(stripMarkdownFrontmatter(source))
   const explicitHeadingIds = new Map()
   renderSource.split('\n').forEach((line, index) => {
     const match = line.match(/^#{1,6}\s+.*?\s+\{#([\w-]+)\}\s*$/)
     if (match) explicitHeadingIds.set(index, match[1])
   })
-  const processedSource = stripVolatileMarkdownMarkersForRender(renderSource)
-    .replace(/(^#{1,6}[^\n]*?)\s*\{#[\w-]+\}/gm, '$1')
+  const processedSource = withoutMarkersForRender(renderSource)
   const md = new MarkdownIt({ html: true, linkify: true, typographer: true })
-    .use(mathPlugin)
+    .use(mathPlugin, { macros: ownMacros })
     .use(markdownItFootnote)
     .use(markdownItAnchor, { slugify: headingId })
   let mermaidIndex = 0

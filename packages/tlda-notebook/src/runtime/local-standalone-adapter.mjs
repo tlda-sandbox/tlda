@@ -232,6 +232,8 @@ export function createLocalStandaloneAdapter({
   localStorageImpl = undefined,
   fetchImpl = undefined,
   downloadImpl = triggerBrowserDownload,
+  onLibraryStored = () => {},
+  takenPath = () => false,
 } = {}) {
   const href = locationHref !== undefined ? locationHref : (typeof location !== 'undefined' ? location.href || '' : '')
   const pathname = locationPathname !== undefined ? locationPathname : (typeof location !== 'undefined' ? location.pathname || '' : '')
@@ -284,7 +286,7 @@ export function createLocalStandaloneAdapter({
     if (!libraryLoaded) {
       libraryLoaded = backing.getLibrary(key).then(saved => {
         const rows = saved?.value
-        libraryState = createStandaloneLibraryState(Array.isArray(rows) ? rows : [])
+        libraryState = createStandaloneLibraryState(Array.isArray(rows) ? rows : [], { taken: takenPath })
         return libraryState
       })
     }
@@ -443,6 +445,10 @@ export function createLocalStandaloneAdapter({
       }
     },
 
+    /** Pictures that came with a text somebody put in, by their names in it, kept as the text is. */
+    storedPictures: async () => (await backing.getDraft(`${key}#pictures`)).value || {},
+    storePictures: async pictures => onLibraryStored(await backing.putDraft(`${key}#pictures`, pictures)),
+
     async listLibrary() {
       const state = await ensureLibraryState()
       return state.listAll()
@@ -451,14 +457,14 @@ export function createLocalStandaloneAdapter({
     async addMedia(questionId, payload) {
       const state = await ensureLibraryState()
       const formatted = state.add(questionId, payload)
-      await backing.putLibrary(key, state.snapshot())
+      onLibraryStored(await backing.putLibrary(key, state.snapshot()))
       return formatted
     },
 
     async removeMedia(questionId, kind, id, { source = '' } = {}) {
       const state = await ensureLibraryState()
       const formatted = state.remove(questionId, kind, id, { source })
-      await backing.putLibrary(key, state.snapshot())
+      onLibraryStored(await backing.putLibrary(key, state.snapshot()))
       return formatted
     },
 
