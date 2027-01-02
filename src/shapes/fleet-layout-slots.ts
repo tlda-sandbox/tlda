@@ -14,8 +14,8 @@ import { chatWithFilter, type FleetPillDropFilter } from './fleet-pill-drop-filt
 import { setCameraForApp } from '../appCameraMoves'
 import { isPhoneViewport } from '../phoneViewport'
 
-/** `filter` names whose chat a chat panel shows; without it a reused panel keeps its own. */
-export type SlotPanel = PanelRect & { type: FleetPanelType; side: FleetMarginSide; filter?: FleetPillDropFilter; trafficMode?: string }
+/** `filter` names whose chat a chat panel shows; without it a reused panel keeps its own. `props` are any others the panel is to have. */
+export type SlotPanel = PanelRect & { type: FleetPanelType; side: FleetMarginSide; filter?: FleetPillDropFilter; trafficMode?: string; props?: Record<string, unknown> }
 export type LayoutSlots = Record<number, SlotPanel[]>
 const empty: LayoutSlots = {}
 export function deviceLayouts() {
@@ -43,17 +43,17 @@ export function arrangePanels(editor: Editor, view: HudPlacement, panels: SlotPa
   const mine = (p: { shape: { id: string } }) => !own || own.has(p.shape.id)
   const updates: TLShapePartial[] = [], creates: TLShapePartial[] = []
   for (const panel of panels) {
-    const { type, side, w, h, filter, trafficMode } = panel
+    const { type, side, w, h, filter, trafficMode, props } = panel
     const position = panelPosition(view, { ...panel, x: view.edges[side] + panel.x }, side)
     const addressed = filter && chatWithFilter(unused.map(p => p.shape), filter)
     const existing = addressed ? unused.findIndex(p => p.shape === addressed)
       : unused.findIndex(p => mine(p) && p.shape.type as string === type)
     if (existing >= 0) {
       const { shape } = unused.splice(existing, 1)[0]
-      updates.push({ id: shape.id, type: shape.type, ...position, meta: { ...shape.meta, ...position.meta }, props: { w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } } as TLShapePartial)
+      updates.push({ id: shape.id, type: shape.type, ...position, meta: { ...shape.meta, ...position.meta }, props: { w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }), ...props } } as TLShapePartial)
     } else {
       creates.push(withNewChatDefault({ id: createShapeId(), type, ...position, opacity: 1,
-        props: { ...fleetPanelDefaultProps(type), userId, deviceId, w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }) } }) as TLShapePartial)
+        props: { ...fleetPanelDefaultProps(type), userId, deviceId, w, h, ...(filter && { filter }), ...(trafficMode && { trafficMode }), ...props } }) as TLShapePartial)
     }
   }
   editor.markHistoryStoppingPoint()

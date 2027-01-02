@@ -102,6 +102,14 @@ export function opensReplay(papers: readonly HistoryPaper[], search: string): bo
   return !project || !papers.length || papers.some(paper => paper.project === project)
 }
 
+let drawn = ''
+/** Said by the page once a saved version is on the canvas: its clock gets there first. */
+export function historyVersionDrawn(version: string | undefined): void {
+  drawn = version ?? ''
+  publish()
+}
+export function getDrawnHistoryVersion(): string { return drawn }
+
 /** A page file as a saved version of a project had it. A history copy has its versions beside the output; a tlda renders them from history. */
 export function savedVersionUrl(project: string, version: string, file: string): string {
   const base = `/docs/${encodeURIComponent(project)}/`

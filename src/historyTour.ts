@@ -22,6 +22,7 @@ import { fleetFilterForPillDrop } from './shapes/fleet-pill-drop-filter'
 import { getLayoutReadabilityTokens } from './readabilityProfile'
 import { readingLeft } from './paperReadingWidth'
 import { currentDocumentInfo } from './loaders/types'
+import { PDF_HEIGHT } from './layoutConstants'
 
 export type TourStop = {
   at: string
@@ -35,11 +36,21 @@ export type TourStop = {
   /** What those chats show: only messages, those and what the agent wrote, or everything. */
   traffic?: 'chat' | 'quiet' | 'normal'
   card?: string
+  /**
+   * A page of an earlier version, in a doc view beside the paper and level with
+   * it. It goes with the next stop that has none. `title` says which it is, and
+   * `paperTitle` which the paper is.
+   */
+  before?: { version: string; page: number; title?: string; paperTitle?: string }
+  /** Lines of the paper's page that stay lit as long as the earlier one is there: how far down they start and end (0 to 1). */
+  lit?: [number, number][]
 }
-type Stop = Required<Pick<TourStop, 'page' | 'down' | 'paper' | 'chats' | 'traffic'>> & { position: number; card: string }
+type Stop = Required<Pick<TourStop, 'page' | 'down' | 'paper' | 'chats' | 'traffic'>> & Pick<TourStop, 'before' | 'lit'> & { position: number; card: string }
 /** The parts of the view the guide may move, each by itself. */
 export type TourLink = 'camera' | 'layout'
-export type TourState = Record<TourLink, boolean> & { cards: boolean; card: string }
+export type TourState = Record<TourLink, boolean> & { cards: boolean; card: string; beside: Beside | null }
+/** The doc view with the earlier version, while the guide has it up, and the version the paper was at. */
+export type Beside = { panel: string; version?: string; stop: Stop }
 
 const CARDS_KEY = 'tlda:history-tour-cards'
 const GLIDE_MS = 600
@@ -56,6 +67,8 @@ for (const stop of (historyConfig?.tour ?? []) as TourStop[]) {
     chats: stop.chats ?? before?.chats ?? [],
     traffic: stop.traffic ?? before?.traffic ?? 'normal',
     card: stop.card ?? '',
+    before: stop.before,
+    lit: stop.lit,
   })
 }
 
@@ -69,7 +82,7 @@ function cardsPreference(): boolean {
   try { return localStorage.getItem(CARDS_KEY) !== 'off' } catch { return true }
 }
 
-let state: TourState = { camera: true, layout: true, cards: cardsPreference(), card: stops[0]?.card ?? '' }
+let state: TourState = { camera: true, layout: true, cards: cardsPreference(), card: stops[0]?.card ?? '', beside: null }
 /** The stop whose camera, and whose layout, was last put up. */
 let cameraAt: Stop | null = null
 let layoutAt: Stop | null = null
@@ -79,6 +92,8 @@ let position = -1
 let wasPlaying = false
 /** The panels the guide put there; the viewer's own are left alone. */
 let placed: ReadonlySet<string> = new Set()
+/** The stop whose chats are where the guide last put them, in full. */
+let chatsAt: Stop | null = null
 let moving = 0
 let watched: Editor | null = null
 let waiting: ReturnType<typeof setTimeout> | null = null
@@ -152,28 +167,62 @@ function paperPages(editor: Editor) {
     .sort((a, b) => a.y - b.y)
 }
 
+/** A page narrower than this can't be read beside another one and a chat. */
+const READABLE_PAGE = 600
+
+/**
+ * Where a stop's paper starts, and its panels. With an earlier version there are
+ * two pages of one size. Where they'd be too small beside the chat, they share
+ * the window, and the chat stays under the doc view.
+ */
+function screenFor(editor: Editor, stop: Stop) {
+  const viewport = editor.getViewportScreenBounds()
+  const { gap, marginGap } = getLayoutReadabilityTokens(viewport)
+  const left = readingLeft(editor)
+  const top = 48
+  const h = viewport.h - top - 88 // Clear of the clock.
+  const covers = !!stop.before && viewport.w * stop.paper < READABLE_PAGE
+  const paperW = covers ? (viewport.w - left - 2 * marginGap) / 2 : viewport.w * stop.paper
+  const end = viewport.w - paperW - marginGap
+  const column = (right: number) => ({ x: right - Math.max(240, right - left), y: top, w: Math.max(240, right - left), h })
+  const before = stop.before && { x: end - paperW, y: top, w: paperW, h }
+  return {
+    viewport, gap, covers, paperW, before,
+    chats: covers && before ? before : column(before ? before.x - gap : end),
+  }
+}
+
+/** The paper's top, in the window, when its page is at the top of it. */
+const PAPER_TOP = 24
+
 function cameraFor(editor: Editor, stop: Stop) {
   const page = paperPages(editor)[stop.page - 1]
   if (!page) return null
-  const viewport = editor.getViewportScreenBounds()
-  const z = viewport.w * stop.paper / page.w
-  return { x: viewport.w / z - page.maxX, y: 24 / z - (page.y + stop.down * page.h), z }
+  const { viewport, paperW } = screenFor(editor, stop)
+  const z = paperW / page.w
+  return { x: viewport.w / z - page.maxX, y: PAPER_TOP / z - (page.y + stop.down * page.h), z }
 }
 
 async function arrange(editor: Editor, stop: Stop, opening: boolean): Promise<void> {
-  const viewport = editor.getViewportScreenBounds()
-  const { gap, marginGap } = getLayoutReadabilityTokens(viewport)
-  const top = 48
-  const bottom = 88 // Clear of the clock.
-  const paperLeft = viewport.w * (1 - stop.paper)
-  const w = Math.max(240, paperLeft - marginGap - readingLeft(editor))
-  const h = (viewport.h - top - bottom - gap * (stop.chats.length - 1)) / Math.max(1, stop.chats.length)
-  const panels = stop.chats.map((agent, index): SlotPanel => ({
-    type: 'fleet-chat', side: 'left', x: paperLeft - marginGap - w, y: top + index * (h + gap), w, h,
+  const { gap, covers, paperW, before, chats } = screenFor(editor, stop)
+  const chatH = (chats.h - gap * (stop.chats.length - 1)) / Math.max(1, stop.chats.length)
+  const page = paperPages(editor)[stop.page - 1]
+  // A doc view that comes over the chats, or goes from over them, moves none.
+  const chatsStay = !opening && !!chatsAt && (covers ? sameChats(chatsAt, stop) : sameLayout({ ...chatsAt, before: undefined }, stop))
+    && stop.chats.length > 0 && [...placed].some(id => editor.getShape(id as TLShapeId)?.type as string === 'fleet-chat')
+  const panels: SlotPanel[] = chatsStay ? [] : stop.chats.map((agent, index) => ({
+    type: 'fleet-chat', side: 'left', x: chats.x, y: chats.y + index * (chatH + gap), w: chats.w, h: chatH,
     // The quieter views are of a conversation, so they take its filter.
     filter: stop.traffic === 'normal' ? fleetFilterForPillDrop('agent', agent) : [[['dm', agent]]],
     trafficMode: stop.traffic,
   }))
+  if (stop.before && before && page) {
+    // Level with the paper: as far down its page as the paper's is at this height.
+    const down = stop.down + (before.y - PAPER_TOP) / (page.h / page.w * paperW)
+    panels.push({ type: 'fleet-docview', side: 'left', ...before, props: {
+      version: stop.before.version, page: stop.before.page, yTop: down * PDF_HEIGHT, yBottom: 0, title: stop.before.title ?? '',
+    } })
+  }
   const placement = async () => {
     for (let tries = 0; tries < 50 && !hudPlacement(editor); tries++) await new Promise(requestAnimationFrame)
     return hudPlacement(editor)
@@ -185,8 +234,8 @@ async function arrange(editor: Editor, stop: Stop, opening: boolean): Promise<vo
   // With every panel closed the HUD has no frame to place panels by. The first
   // one makes it.
   if (panels.length && isFirstPanel(editor)) {
-    const [{ filter, trafficMode, ...rect }] = panels
-    await createHudPanel(editor, 'fleet-chat', rect, { filter, trafficMode })
+    const [{ type, filter, trafficMode, props, x, y, w, h }] = panels
+    await createHudPanel(editor, type, { x, y, w, h }, { ...(filter && { filter }), ...(trafficMode && { trafficMode }), ...props })
   }
   const view = await placement()
   if (!view || editor.isDisposed) return
@@ -194,11 +243,19 @@ async function arrange(editor: Editor, stop: Stop, opening: boolean): Promise<vo
   // and the paper may be anywhere if the viewer has the camera.
   const besidePaper = panels.map(panel => ({ ...panel, x: panel.x - view.edges.left }))
   // A paper opens on the guide's view alone, not on what was left there before.
-  placed = new Set(arrangePanels(editor, view, besidePaper, opening ? undefined : placed))
+  const stay = chatsStay ? [...placed].filter(id => editor.getShape(id as TLShapeId)?.type as string === 'fleet-chat') : []
+  const own = new Set([...placed].filter(id => !stay.includes(id)))
+  const ids = arrangePanels(editor, view, besidePaper, opening ? undefined : own)
+  placed = new Set([...stay, ...ids])
+  if (!chatsStay) chatsAt = covers ? null : stop
+  const panel = stop.before && ids.find(id => editor.getShape(id as TLShapeId)?.type as string === 'fleet-docview')
+  update({ beside: panel ? { panel, version: getHistoryPaper()?.version, stop } : null })
 }
 
 const sameCamera = (a: Stop | null, b: Stop) => !!a && a.page === b.page && a.down === b.down && a.paper === b.paper
-const sameLayout = (a: Stop | null, b: Stop) => !!a && a.paper === b.paper && a.traffic === b.traffic && a.chats.join('\n') === b.chats.join('\n')
+const sameChats = (a: Stop, b: Stop) => a.traffic === b.traffic && a.chats.join('\n') === b.chats.join('\n')
+const sameLayout = (a: Stop | null, b: Stop) => !!a && a.paper === b.paper && sameChats(a, b)
+  && JSON.stringify([a.before, a.lit]) === JSON.stringify([b.before, b.lit])
 
 /**
  * Panels keep their distance from the paper's edge. When only the paper is to
@@ -323,7 +380,8 @@ export function startTour(): () => void {
     if (restoredAt <= seenAt || !paperIsReady(editor, Date.now() - restoredAt)) return
     watched = editor
     placed = new Set()
-    cameraAt = layoutAt = null
+    cameraAt = layoutAt = chatsAt = null
+    update({ beside: null })
     stopGlide()
     const clock = getHistoryClock()
     const stop = clock && stopAt(clock.position)

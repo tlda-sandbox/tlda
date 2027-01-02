@@ -32,6 +32,24 @@ export function onShapeChangeUpdate(shapeId: string, fn: () => void): () => void
   }
 }
 
+// Regions that stay lit until whoever set them takes them away, in place of what
+// a new build lights for a moment.
+const heldRegions = new Map<string, ChangeRegion[]>()
+
+export function highlightsOf(shapeId: string): ChangeRegion[] {
+  return heldRegions.get(shapeId) ?? changeStore.get(shapeId) ?? []
+}
+
+export function holdHighlights(shapeId: string, regions: ChangeRegion[]): () => void {
+  heldRegions.set(shapeId, regions)
+  notifyShapeListeners(shapeId)
+  return () => {
+    if (heldRegions.get(shapeId) !== regions) return
+    heldRegions.delete(shapeId)
+    notifyShapeListeners(shapeId)
+  }
+}
+
 function notifyShapeListeners(shapeId: string) {
   const listeners = shapeListeners.get(shapeId)
   if (listeners) {

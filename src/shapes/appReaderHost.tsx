@@ -44,7 +44,7 @@ import { resolveSlideFrame } from '../slideFramePlace'
 import { goToDeckPlace, hideSlide, showAnySlidePreview } from '../sourceSlideHover'
 import { anchorIndex, anchorKey, getIndexDeferredAnchors, getNavigateToAnchor } from '../stores/anchorIndex'
 import { targetHolding } from '../sourceMap'
-import { changeStore, onShapeChangeUpdate, type ChangeRegion } from '../stores/changeStore'
+import { highlightsOf, onShapeChangeUpdate, type ChangeRegion } from '../stores/changeStore'
 import { getPageUrl, getPageFilename } from '../stores/pageUrlStore'
 import { log } from '../logger'
 import { setPageRenderHash } from '../stores/renderHashStore'
@@ -1450,10 +1450,10 @@ function useAppSvgPage(page: ReaderSvgPage, isNearViewport: boolean, content: Re
   }, [editor, isNearViewport, projectName, shape.id, shape.props.pageIndex, shape.props.compareHash7, shape.props.compareRef])
 
   // Subscribe to change store for THIS shape's highlights only (not all shapes)
-  const [highlights, setHighlights] = useState<ChangeRegion[]>(() => changeStore.get(shape.id) || [])
+  const [highlights, setHighlights] = useState<ChangeRegion[]>(() => highlightsOf(shape.id))
   useEffect(() => {
     return onShapeChangeUpdate(shape.id, () => {
-      setHighlights(changeStore.get(shape.id) || [])
+      setHighlights(highlightsOf(shape.id))
     })
   }, [shape.id])
 
