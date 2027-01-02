@@ -416,6 +416,10 @@ export function ClassroomApp() {
   const licensed = useCanvasIsLicensed()
   if (params().get('workspace') === 'classroom-register') return <ClassroomRegistration />
   if (params().get('workspace') === 'classroom-connect') return <ClassroomConnectEditor />
+  if (readerAsked && !identity && !page && !error && !otherClass && !params().get('transfer') && !params().get('classroomToken')
+    && !params().get('location') && !params().get('document') && !params().get('privateProject') && params().get('course')) {
+    return <ClassroomRegistration />
+  }
   return <ClassroomReaderConnection><main className="classroom-app" data-notebook={page?.notebook ? '' : undefined}>
     <ClassroomCourseButton label={status?.course.title || 'Classroom'}>
       <strong>{status?.course.title || 'Classroom'}</strong>

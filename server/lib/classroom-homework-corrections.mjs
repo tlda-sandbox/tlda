@@ -4,6 +4,12 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 
 const DATA_FILE = /\.(?:csv|tsv|txt|json|rds|rda|rdata|xlsx?|dta|parquet)$/i
+const INTERNAL_SUPPORT_PATH = /(?:^|\/)(?:[^/]+\.qmd\.support|\.support|\.[^/]+|_extensions|_quarto|__MACOSX)\//i
+const normalizePath = path => String(path || '').replace(/\\/g, '/').replace(/^\.\//, '')
+const isHomeworkDataFile = path => {
+  const normalized = normalizePath(path)
+  return DATA_FILE.test(normalized) && !INTERNAL_SUPPORT_PATH.test(normalized)
+}
 const hash = text => crypto.createHash('sha256').update(text).digest('hex').slice(0, 16)
 
 /**
@@ -27,7 +33,7 @@ export function homeworkParts(qmd, files = []) {
     if (!code && /^\s*:{3,}\s*$/.test(line)) open.pop()
   }
   return Object.fromEntries([...[...parts].map(([key, words]) => [key, words.replace(/\n{2,}/g, '\n').trim()]).filter(([, words]) => words).map(([key, words]) => [key, hash(words)]),
-    ...files.filter(file => DATA_FILE.test(file.path)).map(file => [`/${file.path}`, hash(file.bytes)])])
+    ...files.filter(file => isHomeworkDataFile(file.path)).map(file => [`/${normalizePath(file.path)}`, hash(file.bytes)])])
 }
 
 /**
@@ -36,7 +42,7 @@ export function homeworkParts(qmd, files = []) {
  * box, with any starting code, is the student's own, so `box` says to look there.
  */
 export function correctedParts({ began, posted, own = {} }) {
-  const changed = Object.keys(posted).filter(key => posted[key] !== began[key] && posted[key] !== own[key])
+  const changed = Object.keys(posted).filter(key => posted[key] !== began[key] && posted[key] !== own[key] && (key[0] !== '/' || isHomeworkDataFile(key.slice(1))))
   const named = mark => changed.filter(key => key[0] === mark).map(key => key.slice(1))
   const exercises = [...new Set(changed.filter(key => !/^[#`/]/.test(key)).map(key => key.replace(/^ans-/, '')))]
   return { exercises: exercises.map(id => ({ id, box: changed.includes(`ans-${id}`) })), sections: named('#'), code: named('`'), data: named('/') }

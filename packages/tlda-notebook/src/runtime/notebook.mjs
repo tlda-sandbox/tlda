@@ -1821,11 +1821,14 @@ export async function mountNotebook({
       return
     }
     const wasOpen = Boolean(active)
+    const activeScope = active ? scopeOf({ start: active.start, end: active.end }) : null
+    const activeWasCell = Boolean(active?.piece?.cell)
+    const clickedAnswer = [...containers].find(([, entry]) => entry.answer && entry.element.contains(target))
     close()
     body.querySelector('.nb-current')?.classList.remove('nb-current')
     // The homework's own code cannot be changed, but it can be run.
     if (piece?.cell) { piece.element.classList.add('nb-current'); return }
-    if (!wasOpen && body.contains(target)) writeInGap(event)
+    if ((!wasOpen || (clickedAnswer && (clickedAnswer[1].answer !== activeScope || activeWasCell))) && body.contains(target)) writeInGap(event)
   })
   document.addEventListener('keydown', event => {
     const mod = event.metaKey || event.ctrlKey
@@ -1864,20 +1867,35 @@ export async function mountNotebook({
   /** Below the last piece of an answer, or beside a chunk, a click starts new text. */
   function writeInGap(event) {
     if (textLocked) return
+    const target = event.target instanceof Element ? event.target : event.target?.parentElement
+    const answer = target ? [...containers].find(([, entry]) => entry.answer && entry.element.contains(target)) : null
     const list = editable().filter(piece => !piece.hidden)
     let above = null
     let below = null
     for (const piece of list) {
       const box = piece.element.getBoundingClientRect()
-      if (!box.width || event.clientX < box.left || event.clientX > box.right) continue
+      if (!box.width) continue
+      if (!answer && (event.clientX < box.left || event.clientX > box.right)) continue
+      if (answer && scopeOf(piece.block) !== answer[1].answer) continue
       if (box.bottom <= event.clientY) above = piece
       else if (box.top >= event.clientY) { below = piece; break }
     }
-    const answer = [...containers].find(([, entry]) => entry.answer && entry.element.contains(event.target))
-    if (above && answer && scopeOf(above.block) !== answer[1].answer) above = null
-    if (below && answer && scopeOf(below.block) !== answer[1].answer) below = null
     const near = piece => piece && Math.min(Math.abs(piece.element.getBoundingClientRect().bottom - event.clientY), Math.abs(piece.element.getBoundingClientRect().top - event.clientY)) < 48
-    if (above && ((answer && !below) || (near(above) && (above.cell || below?.cell)))) write(above.block.end, { after: above.element })
+    if (above && ((answer && !below) || (near(above) && (above.cell || below?.cell)))) {
+      if (!editorModule) last = above
+      write(above.block.end, { after: above.element })
+      return
+    }
+    if (answer) {
+      const inAnswer = list.filter(piece => scopeOf(piece.block) === answer[1].answer)
+      const tail = above || inAnswer.at(-1)
+      if (tail) {
+        if (!editorModule) last = tail
+        write(tail.block.end, { after: tail.element })
+      } else {
+        write(answer[0].children.find(isInk)?.start ?? answer[0].end - 1, { home: answer[1].body })
+      }
+    }
   }
 
   function caretFrom(event, piece) {

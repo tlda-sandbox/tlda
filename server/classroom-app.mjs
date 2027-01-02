@@ -232,8 +232,20 @@ export function createClassroomBackend({ database, filesRoot, roomsRoot, clientL
     if (!shell) return res.status(503).type('text/plain').send('This server has no built front end to open the class in: dist/classroom.html is missing.')
     return res.set('Cache-Control', 'no-cache').type('html').send(shell)
   })
-  // What somebody types by hand.
-  app.get('/', (_req, res) => res.redirect(302, `/${app.locals.classroomFrontendEntry}`))
+  // What somebody types by hand. Preserve query params (such as `?course=...`)
+  // and send unsigned-in visitors landing on a course link straight to that
+  // course's join/sign-in page instead of dropping `course` onto an empty page.
+  app.get('/', (req, res) => {
+    const queryIndex = req.originalUrl.indexOf('?')
+    const search = queryIndex >= 0 ? req.originalUrl.slice(queryIndex) : ''
+    const params = new URLSearchParams(search)
+    if (params.get('course') && !params.has('workspace') && !params.has('transfer') && !params.has('classroomToken')
+      && !params.has('location') && !params.has('document') && !params.has('privateProject') && !principalFor(req)) {
+      params.set('workspace', 'classroom-register')
+      return res.redirect(302, `/${app.locals.classroomFrontendEntry}?${params.toString()}`)
+    }
+    return res.redirect(302, `/${app.locals.classroomFrontendEntry}${search}`)
+  })
   app.use('/classroom', createClassroomDraftPageRouter({
     store,
     draftManager: classroomDraftManager,
