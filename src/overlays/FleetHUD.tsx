@@ -9,7 +9,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { computed, react, useValue } from 'tldraw'
-import type { Editor, TLShape, TLShapeId, TLViewportId } from 'tldraw'
+import type { Editor, TLEventInfo, TLShape, TLShapeId, TLViewportId } from 'tldraw'
 import { installSourceEditorClickThrough } from './source-editor-click-through'
 import { CanvasClipPanel, syncCanvasClipPanelViewportCamera, type ClipBounds } from '../CanvasClipPanel'
 import { attachFleetHudWheel } from './fleet-hud-wheel'
@@ -1353,36 +1353,51 @@ export function FleetHUD({
       }
     }, { source: 'all', scope: 'document' })
 
+    let finishTranslate: (() => void) | undefined
     const handlePointerUp = () => {
-      if (draggingRef.current) {
+      if (!draggingRef.current) return
+      const movedIds = [...moved]
+      moved.clear()
+      draggingRef.current = false
+      const finish = () => {
         const t0 = probe.isEnabled('hud') ? performance.now() : 0
-        draggingRef.current = false
         // A panel move is an explicit position choice too. Without retaining
         // its camera frame, reload re-anchors the moved panel's far edge to the
         // document margin and undoes the user's recovery of an offscreen editor.
         const baseAnchor = hudAnchorRef.current
         const effectiveAnchor = readHudCameraAnchor()
-        if (moved.size && baseAnchor && effectiveAnchor) {
+        if (movedIds.length && baseAnchor && effectiveAnchor) {
           const flowAxis = fleetHudLayoutAxis(mainEditor)
-          if (flowAxis === 'y') finishHudMove(mainEditor, [...moved])
+          if (flowAxis === 'y') finishHudMove(mainEditor, movedIds)
           const anchor = fleetHudAnchorForPersistence({ flowAxis, baseAnchor, effectiveAnchor })
           saveAnchorOffsets(mainEditor, anchor.panOffset, anchor.cameraY, flowAxis, marginOffsetsRef.current ?? undefined)
           hudAnchorPositionedRef.current = true
           userPannedRef.current = true
         }
-        moved.clear()
         const bounds = resetFleetBoundsTracker()
         setFleetBounds(bounds)
         if (probe.isEnabled('hud')) {
           probe.record('hud', 'hud-bounds-pointerup-reset', performance.now() - t0, { bounds })
         }
       }
+      // Capture the drag before pointer-up clears pointing. Apply the HUD margin
+      // after tldraw processes the final translate against its original layer.
+      if (mainEditor.isIn('select.translating')) finishTranslate = finish
+      else finish()
+    }
+    const onEditorEvent = (event: TLEventInfo) => {
+      if (event.type !== 'pointer' || event.name !== 'pointer_up') return
+      const finish = finishTranslate
+      finishTranslate = undefined
+      finish?.()
     }
     window.addEventListener('pointerup', handlePointerUp, true)
+    mainEditor.on('event', onEditorEvent)
 
     return () => {
       unsub()
       window.removeEventListener('pointerup', handlePointerUp, true)
+      mainEditor.off('event', onEditorEvent)
     }
   }, [keepMargins, mainEditor, readHudCameraAnchor, readMaintainedFleetBounds, resetFleetBoundsTracker])
 

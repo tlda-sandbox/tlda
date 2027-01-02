@@ -998,7 +998,7 @@ export async function dropPillOnTarget(
       : { filter: fleetFilterForPillDrop(draggedPillType, value) }
     if (frame.viewportId && hudOrigins(createEditor)) {
       const pointer = pagePointToClient(editor, pagePoint, frame.viewportId)
-      const rect = panelPreview(createEditor, pointer, FLEET_TOOL_DIMS['fleet-chat'])
+      const rect = panelPreview(createEditor, pointer, FLEET_TOOL_DIMS['fleet-chat'], 'fleet-chat')
       await createHudPanel(createEditor, 'fleet-chat', rect, target)
       return
     }
@@ -1300,7 +1300,7 @@ export class FleetPillShapeUtil extends BaseBoxShapeUtil<any> {
       const pointer = { x: origin.x + shape.props.w / 2, y: origin.y + shape.props.h / 2 }
       const over = hudPanels(editor, origins).some(p => pointer.x >= p.x && pointer.x <= p.x + p.w &&
         pointer.y >= p.y && pointer.y <= p.y + p.h)
-      return { over, rect: over ? null : panelPreview(editor, pointer, FLEET_TOOL_DIMS['fleet-chat']) }
+      return { over, rect: over ? null : panelPreview(editor, pointer, FLEET_TOOL_DIMS['fleet-chat'], 'fleet-chat') }
     }, [editor, shape, frame, isAgentPill])
 
     // Hide ghost when the pill is over an existing fleet shape (drop = filter update, not new chat)

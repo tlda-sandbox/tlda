@@ -11,6 +11,7 @@ import { currentVisibleViewportSize, fitPanelOnScreen, fitPanelOpening, FLEET_HU
 import { fleetLayoutMarginSide, type FleetMarginSide } from './fleet-layout-wrap'
 import { spatialDeckStripInView } from './document-pages'
 import { isMyFleetShape } from './fleet-ownership'
+import { canMatchFleetPanelSize } from './fleet-nudge-grid'
 import { getDeviceId, getHumanId } from '../fleet/fleet-data.mjs'
 
 export type PanelRect = { x: number; y: number; w: number; h: number }
@@ -39,13 +40,16 @@ export function hudPanels(editor: Editor, origins: Origins) {
   })
 }
 
-export function panelPreview(editor: Editor, pointer: Point, { w, h }: Pick<PanelRect, 'w' | 'h'>) {
+export function panelPreview(editor: Editor, pointer: Point, { w, h }: Pick<PanelRect, 'w' | 'h'>, type?: string) {
   const free = { x: pointer.x - w / 2, y: pointer.y - h / 2, w, h }
   const origins = hudOrigins(editor)
   if (!origins) return free
   const { gap, totalH } = getLayoutReadabilityTokens(currentVisibleViewportSize() ?? editor.getViewportScreenBounds())
   const top = FLEET_HUD_DEFAULT_TOP_PAD_PX + FLEET_HUD_VIEWPORT_FRAME_TOP_PX
-  return fitPanelOpening(pointer, free, hudPanels(editor, origins), gap, getFleetNudgeStrengthPx(), top, top + totalH)
+  const panels = hudPanels(editor, origins).map(({ shape, x, y, w, h }) => ({
+    x, y, w, h, matchSize: type !== undefined && canMatchFleetPanelSize(type) && canMatchFleetPanelSize(shape.type) && shape.rotation === 0,
+  }))
+  return fitPanelOpening(pointer, free, panels, gap, getFleetNudgeStrengthPx(), top, top + totalH)
 }
 
 /**
