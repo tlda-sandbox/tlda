@@ -1280,6 +1280,8 @@ setInterval(() => {
 // themselves via WS 'login' (returning) or 'register' (new human) messages.
 const SERVER_OWNER_NAME = process.env.TLDA_USER || (() => { try { return os.userInfo()?.username } catch { return 'user' } })()
 const SERVER_OWNER_ID = `fleet:${SERVER_OWNER_NAME}`
+// The reader can have a different Fleet identity from the server account.
+const CHAT_OWNER_ID = process.env.TLDA_CHAT_OWNER_ID?.trim() || SERVER_OWNER_ID
 const SERVER_BOOT_ID = Date.now()   // unique per server start; daemon uses this to detect restarts
 // How far before a reconnecting panel's newest row a post-restart catch-up
 // starts reading; see subscribe-filter.
@@ -1898,7 +1900,7 @@ setShadowMirrorHandler(mirrorShadowViaDaemon)
 //
 const readSubscriptionCatchUp = createCatchUpReader(fleetSearchStore)
 const filterSubscriptions = createFilterSubscriptions({
-  ownerId: SERVER_OWNER_ID,
+  ownerId: CHAT_OWNER_ID,
   ownerActivityHiddenIds: ownerActivityHiddenIdsFor(fleetStore),
   getAgentsByIds: async (agentIds) => {
     const ids = [...new Set((agentIds || []).filter(Boolean))]
@@ -8312,8 +8314,8 @@ const addGuidanceHints = createInboxGuidanceHints({
   config: serverRuntimeConfig.inboxGuidanceHints, ownerId: SERVER_OWNER_ID, sendProjectSourceDaemon,
 })
 const addInboxPresence = createInboxPresence({
-  ownerId: SERVER_OWNER_ID,
-  ownerName: SERVER_OWNER_NAME,
+  ownerId: CHAT_OWNER_ID,
+  ownerName: CHAT_OWNER_ID.replace(/^fleet:/, ''),
   isHere: humanId => humanPresence.connectionCount(humanId) > 0,
   presenceSince: humanId => runtimeStatusStore.evidenceFor(humanId)?.human_presence_at_ms ?? null,
   viewingFor: humanId => viewingPresence.latestFor(humanId),
@@ -13527,6 +13529,7 @@ async function dispatchFleetWsMessage(ws, msg) {
         })
         const reader = {
           serverOwnerId: SERVER_OWNER_ID, serverOwnerName: SERVER_OWNER_NAME,
+          chatOwnerId: CHAT_OWNER_ID,
           readerId: humanId || SERVER_OWNER_ID,
         }
         const readHistory = ({ after = null, page }) => {

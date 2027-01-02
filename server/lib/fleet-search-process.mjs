@@ -17,7 +17,7 @@ const readBlockPage = store.db.transaction(page =>
 const LOCAL_METHODS = {
   async querySubscriptionCatchUp({ filter, humanId, humanName, limit, after, reader, spans }) {
     const subscriptions = createFilterSubscriptions({
-      ownerId: reader.serverOwnerId,
+      ownerId: reader.chatOwnerId ?? reader.serverOwnerId,
       ownerActivityHiddenIds: ownerActivityHiddenIdsFor(store),
       getAgentsByIds: ids => store.getAgentsByIds(ids),
       loadMembershipSpans: (labels, bounds) => spans ?? store.filterMembershipSpans(labels, bounds),
