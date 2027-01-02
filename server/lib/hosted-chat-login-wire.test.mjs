@@ -172,6 +172,9 @@ test('a web chat started from tlda has its name and task before it comes, and a 
     const { chats } = await rpc('web-chats', {})
     assert.deepEqual(chats.map(({ name, connector, unread }) => [name, connector, unread.length]).sort(), [['reader', 'fleet:gemini-connector', 1], ['reader-jr', 'fleet:gemini-connector', 0]])
     assert.doesNotMatch(JSON.stringify(chats), /proof|closely/)
+    // Its mail waits for an email, and the sender is told so.
+    const sent = await rpc('chat', { to: made.agent_id, message: 'And the appendix.' })
+    assert.match(sent.receipts[0].reason, /waits in their inbox until an email starts the chat/)
   } catch (error) {
     error.message += '\nServer log:\n' + readFileSync(logPath, 'utf8').slice(-4000)
     throw error

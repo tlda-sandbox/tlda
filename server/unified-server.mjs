@@ -11864,6 +11864,8 @@ async function dispatchFleetWsMessage(ws, msg) {
         // must name death, not a mechanism — "no daemon route" reads as a
         // transient routing fault and invites a retry that can never work.
         if (recipientAgent.dead) return 'recipient is dead — reanimate it to deliver'
+        // A web chat has no connection to notify. An email starts it, once it has unread mail.
+        if (hostedConfigured && !hostedRoute && to.startsWith('fleet:gemini-')) return 'it waits in their inbox until an email starts the chat, which can take half an hour'
         if (hostedConfigured) return hostedRoute ? null : 'recipient has no active hosted event subscription'
         // ONLY while it is still starting. Past its deadline a shell is an
         // unreachable agent, and blocking here is what made 1,675 rows accept
