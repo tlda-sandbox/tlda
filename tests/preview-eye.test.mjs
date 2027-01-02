@@ -152,8 +152,16 @@ test('a tap on the eye opens its preview, though the chat sends no click after a
     t.tap(t.eye)
     assert.deepEqual(t.calls, [['open', 'a']], `${mode}: the lift of a tap opens`)
     // Where a click does follow the tap, it does not open a second time.
+    // Nor do the mouse events a browser makes up after a tap open it again, or
+    // close it, by the eye's path or the surface's own.
+    let left = 0
+    t.eye.addEventListener('mouseleave', () => left++)
+    t.m.fire(t.eye, 'mouseover')
     t.m.fire(t.eye, 'click')
+    t.m.fire(t.eye, 'mouseout')
+    t.eye.dispatchEvent(new t.m.dom.window.MouseEvent('mouseleave'))
     assert.deepEqual(t.calls, [['open', 'a']])
+    assert.equal(left, 0)
     t.calls.length = 0
     // A finger that moved was scrolling.
     t.pointer(t.eye, 'pointerdown', { clientX: 10, clientY: 10 })
