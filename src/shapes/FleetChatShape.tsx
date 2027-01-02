@@ -54,7 +54,7 @@ import { bindChatProposal, highlightSyntax, langFromFilePath, renderMarkdown as 
 import { ANCHORED_SENSOR_MID, MessageList, type MessageListHandle, type MessageListPaint } from '../MessageList'
 import { fitKatexDisplayEquations } from '../../shared/katex-shrink-to-fit.mjs'
 // @ts-ignore — vanilla JS module
-import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, stopPendingVoiceInput, isRecording, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
+import { initVoice, setVoiceTarget, resetTranscript, toggleRecording, stopRecording, sendCurrentText, submitWhenVoiceFinal, stopPendingVoiceInput, isRecording, isRecordingInto, onVoiceTargetChange, onRecordingChange, dumpVoiceTarget, onVoiceIndicatorChange, getVoiceIndicatorState, activateVoiceIndicatorStatus, setVoiceAccumulator, clearVoiceAccumulator, ownsVoiceAccumulator, retryQuietMicrophone, onMicLevelChange, getVoiceStatusSnapshot, subscribeVoiceInput } from '../voice.mjs'
 import './conversational-chat.css'
 import {
   applyDeferredDictationEdit,
@@ -7479,7 +7479,7 @@ function FleetChatInner({
     text: voiceIndicator.stripText, title: voiceIndicator.stripTitle, action: voiceIndicator.stripAction,
   } : null
 
-  // Dictation begun by the shortcut: its words appear in the box as you speak.
+  // The shortcut and a tap from another chat initially target the textarea.
   const convLiveVoice = composerRecording && voiceIndicator.isTarget
 
   const toggleComposerVoice = () => {
@@ -7639,11 +7639,41 @@ function FleetChatInner({
     if (!isRecording()) toggleRecording()
   }, [composerDraftKey])
 
+  // A tap in another box moves the mic there. Use the same hidden draft
+  // as its own Record button, before the recognizer can write into the field.
+  useLayoutEffect(() => {
+    if (!roomy) return
+    const followMic = () => {
+      if (isRecordingInto(inputRef.current)) startConversationalDictation()
+    }
+    followMic()
+    return onVoiceTargetChange(followMic)
+  }, [roomy, composerRecording, startConversationalDictation])
+
   useEffect(() => {
     const wave = convWaveRef.current
     if (!showWave || !wave) return
-    const bars = Array.from(wave.children) as HTMLElement[]
-    const levels = bars.map(() => 0)
+    // Every width shows the same eight seconds. Resizing changes only the
+    // number of bars between the first and last sample.
+    const levels = Array<number>(32).fill(0)
+    let bars: HTMLSpanElement[] = []
+    const draw = () => {
+      bars.forEach((bar, i) => {
+        const at = i * (levels.length - 1) / (bars.length - 1)
+        const left = Math.floor(at)
+        const right = Math.ceil(at)
+        const level = levels[left] + (levels[right] - levels[left]) * (at - left)
+        bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(level)).toFixed(2)})`
+      })
+    }
+    const observer = new ResizeObserver(([entry]) => {
+      const count = Math.max(2, Math.round(entry.contentRect.width / 6))
+      if (count === bars.length) return
+      bars = Array.from({ length: count }, () => document.createElement('span'))
+      wave.replaceChildren(...bars)
+      draw()
+    })
+    observer.observe(wave)
     let sum = 0, samples = 0
     let quiet: number
     const unsubLevel = onMicLevelChange((heard: number) => {
@@ -7665,11 +7695,10 @@ function FleetChatInner({
       levels.shift()
       levels.push(samples ? sum / samples : 0)
       samples = sum = 0
-      bars.forEach((bar, i) => {
-        bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(levels[i])).toFixed(2)})`
-      })
+      draw()
     }, 250)
     return () => {
+      observer.disconnect()
       unsubLevel()
       window.clearTimeout(quiet)
       window.clearInterval(paint)
@@ -9556,9 +9585,7 @@ function FleetChatInner({
                 <div className="conv-composer-field-slot">
                   {dropGhost}
                   {showWave && (
-                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true">
-                      {Array.from({ length: 32 }, (_, i) => <span key={i} />)}
-                    </span>
+                    <span ref={convWaveRef} className="conv-wave" aria-hidden="true" />
                   )}
                   <InputHighlightUnderlay inputRef={inputRef} />
                   <ChatComposer
