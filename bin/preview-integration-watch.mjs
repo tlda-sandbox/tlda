@@ -83,9 +83,9 @@ async function main(argv) {
   }
   // What assembles the tree: this checkout's revision and the destination
   // configuration files it reads (an absent one is recorded as absent).
-  const revision = execFileSync('git', ['-C', CHECKOUT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+  // Read on every pass: a page-only update changes the checkout under this process.
   const appIdentity = () => ({
-    revision,
+    revision: execFileSync('git', ['-C', CHECKOUT, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim(),
     configuration: [configDir, process.env.TLDA_PREVIEW_PUBLICATION_DESTINATION].filter(Boolean)
       .flatMap(dir => ['daemon.yaml', 'server.yaml'].map(file => join(dir, file)))
       .map(path => [path, existsSync(path) ? createHash('sha256').update(readFileSync(path)).digest('hex') : null]),

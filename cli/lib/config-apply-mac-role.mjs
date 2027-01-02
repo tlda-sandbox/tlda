@@ -849,7 +849,9 @@ export async function verifyRole(role, sha, configs, environment, priorPids = nu
   }
   if (listeners.includes('executor')) {
     const executor = await requestJSON('http://127.0.0.1:7711/health')
-    if (executor.ok !== true || executor.revision !== sha) throw new Error(`Executor is not healthy at ${sha}`)
+    // After a page-only update the stamp keeps the revision of the code the executor runs.
+    const revision = json(join(role, 'checkout/server/build-info.json')).serverSha || sha
+    if (executor.ok !== true || executor.revision !== revision) throw new Error(`Executor is not healthy at ${revision}`)
   }
   if (listeners.includes('static')) {
     const staticResponse = await request('http://127.0.0.1:5180/', { signal: AbortSignal.timeout(5000) })

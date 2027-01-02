@@ -205,6 +205,7 @@ function controls(h, from, to, { failCandidate = false, corruptStaged = null, dr
       if (rooted.length) rooted.forEach(path => need('git', path))
       else if (!args.some(arg => inside(arg))) throw new Error(`containment: git without a scratch path: ${args.join(' ')}`)
     } else if (command === 'sh') need('sh', args[0])
+    else if (command === process.execPath && args[0].endsWith('/restart-scope.mjs')) args.slice(0, 2).forEach(path => need('node', path))
     else if (command === process.execPath) need('node', args[args.length - 1])
     else throw new Error(`containment: refusing to execute ${command}`)
     return execFileSync(command, args, { ...options, env: { ...h.env, TASK_TEST_ACTIONS: h.actions } })
@@ -225,7 +226,7 @@ function controls(h, from, to, { failCandidate = false, corruptStaged = null, dr
     configPath: join(h.role, 'config/deploy.json'), gitEnv: { ...h.env },
     zero: '0'.repeat(40), receiverPaths, listeners, KNOWN_LISTENERS: listeners,
     rollingBack: false, stage: '', abortReason: undefined, logFd: undefined, childGroups: new Set(), recentOutput: '',
-    process: { pid: process.pid, ppid: 1, env: {}, on() {}, stderr: { on() {} }, argv: [] },
+    process: { pid: process.pid, ppid: 1, execPath: process.execPath, version: process.version, env: {}, on() {}, stderr: { on() {} }, argv: [] },
     setInterval: () => 0, clearInterval() {}, console, URL,
   })
   vm.runInContext(sourceText ? functionsFrom(sourceText) : functions, context)
@@ -392,6 +393,100 @@ test('an asset link failure removes partial preparation without stopping the old
       assert.equal(restored.mtimeMs, originals[i].mtimeMs)
     }
   })
+})
+
+// Most updates change only the page. The role keeps running then, and its
+// checkout is updated where it stands.
+function seedCommit(h, files) {
+  for (const [path, text] of Object.entries(files)) {
+    fs.mkdirSync(dirname(join(h.seed, path)), { recursive: true })
+    fs.writeFileSync(join(h.seed, path), text)
+  }
+  h.git(h.seed, 'add', '.')
+  h.git(h.seed, 'commit', '-m', Object.keys(files).join(' '))
+  const sha = h.git(h.seed, 'rev-parse', 'HEAD')
+  fetchInto(h, sha)
+  return sha
+}
+const scopeText = fs.readFileSync(new URL('../restart-scope.mjs', import.meta.url), 'utf8')
+// A role the current receiver started, at a release that can say what changes.
+async function startedRole(t) {
+  const h = fixture(t)
+  const { B, C } = h.shas
+  await receive(h, B, C)
+  accept(h, B, C)
+  const S = seedCommit(h, { 'scripts/restart-scope.mjs': scopeText, 'server/unified-server.mjs': "import './lib/a.mjs'\nread('named.ts')\n",
+    'server/lib/a.mjs': 'export {}\n', 'src/page.ts': '1\n', 'src/named.ts': '1\n' })
+  await receive(h, C, S)
+  accept(h, C, S)
+  return { h, S }
+}
+const stops = h => actionsOf(h).split('\n').filter(line => line.startsWith('stop')).length
+
+test('a page-only update keeps every process and updates the checkout in place', async t => {
+  const { h, S } = await startedRole(t)
+  const P = seedCommit(h, { 'src/page.ts': '2\n', 'docs/note.md': 'n\n' })
+  const before = { actions: actionsOf(h), inode: fs.statSync(h.checkout).ino, dist: fs.statSync(join(h.checkout, 'dist')).ino }
+  const c = await receive(h, S, P)
+  assert.ok(c.events.includes('only the page changed: every process keeps running'), c.events.join('\n'))
+  assert.equal(actionsOf(h), before.actions, 'nothing was stopped or started')
+  assert.equal(fs.statSync(h.checkout).ino, before.inode, 'the processes keep their working directory')
+  assert.notEqual(fs.statSync(join(h.checkout, 'dist')).ino, before.dist, 'the new client is served')
+  assertState(h, P)
+  assert.equal(JSON.parse(fs.readFileSync(join(h.checkout, 'server/build-info.json'))).serverSha, S)
+  accept(h, S, P)
+  assert.deepEqual(fs.readdirSync(h.role).filter(name => name.startsWith('.')), [])
+  // A second one still names the revision the processes run.
+  const Q = seedCommit(h, { 'src/page.ts': '3\n' })
+  await receive(h, P, Q)
+  accept(h, P, Q)
+  assert.equal(actionsOf(h), before.actions)
+  assert.equal(JSON.parse(fs.readFileSync(join(h.checkout, 'server/build-info.json'))).serverSha, S)
+  // And the server's own change restarts it, with a stamp of its own.
+  const R = seedCommit(h, { 'server/lib/a.mjs': 'export const a = 1\n' })
+  await receive(h, Q, R)
+  accept(h, Q, R)
+  assert.equal(actionsOf(h), `${before.actions}stop\nstart\n`)
+  assertState(h, R)
+  assert.equal('serverSha' in JSON.parse(fs.readFileSync(join(h.checkout, 'server/build-info.json'))), false)
+})
+
+test('an update restarts the role when a page file is one the server names, or its configuration changed, or nothing recorded the start', async t => {
+  const { h, S } = await startedRole(t)
+  let from = S
+  const restarts = async (files, prepare = () => {}) => {
+    const to = seedCommit(h, files)
+    prepare()
+    const before = stops(h)
+    const c = await receive(h, from, to)
+    accept(h, from, to)
+    from = to
+    return { restarted: stops(h) > before, why: c.events.find(e => e.startsWith('restarting the role: ')) }
+  }
+  assert.deepEqual(await restarts({ 'src/page.ts': 'control\n' }), { restarted: false, why: undefined })
+  const named = await restarts({ 'src/named.ts': '2\n' })
+  assert.ok(named.restarted); assert.match(named.why, /src\/named\.ts/)
+  const config = await restarts({ 'src/page.ts': '4\n' }, () => fs.appendFileSync(join(h.role, 'config/deployments/imac-testing/server.yaml'), 'changed: 1\n'))
+  assert.ok(config.restarted); assert.match(config.why, /imac-testing\/server\.yaml/)
+  const unrecorded = await restarts({ 'src/page.ts': '5\n' }, () => fs.rmSync(join(h.role, 'run/started.json')))
+  assert.ok(unrecorded.restarted); assert.match(unrecorded.why, /not recorded/)
+  assert.deepEqual(await restarts({ 'src/page.ts': '6\n' }), { restarted: false, why: undefined })
+})
+
+test('a page-only update that does not verify puts the previous page back without a restart', async t => {
+  const { h, S } = await startedRole(t)
+  const P = seedCommit(h, { 'src/page.ts': '2\n' })
+  const before = { actions: actionsOf(h), dist: hashTree(join(h.checkout, 'dist')), stamp: fs.readFileSync(join(h.checkout, 'server/build-info.json'), 'utf8') }
+  const c = controls(h, S, P)
+  const verify = c.context.verify
+  c.context.verify = async (sha, ...rest) => { if (sha === P) throw new Error('page control failed'); return verify(sha, ...rest) }
+  try { await assert.rejects(c.context.pre(), /page control failed/) } finally { c.close() }
+  assert.equal(actionsOf(h), before.actions)
+  assertState(h, S)
+  assert.deepEqual(hashTree(join(h.checkout, 'dist')), before.dist)
+  assert.equal(fs.readFileSync(join(h.checkout, 'server/build-info.json'), 'utf8'), before.stamp)
+  assert.equal(fs.existsSync(lockPath(h)), false)
+  assert.deepEqual(fs.readdirSync(h.role).filter(name => name.startsWith('.')), [])
 })
 
 test('two roots: deploying and rolling back one leaves the other untouched', async t => {

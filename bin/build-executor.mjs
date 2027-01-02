@@ -88,7 +88,7 @@ const RSYNC_CONF = join(ROOT, 'rsyncd.conf')
 const RSYNC_SECRETS = join(ROOT, 'rsyncd.secrets')
 const RSYNC_PIDFILE = join(ROOT, 'rsync-daemon.pid')
 const BUILD_INFO = readBuildInfo(fileURLToPath(new URL('../server/build-info.json', import.meta.url)))
-const REVISION = BUILD_INFO.ok ? BUILD_INFO.buildInfo.gitSha : null
+const REVISION = BUILD_INFO.ok ? BUILD_INFO.buildInfo.serverSha : null
 
 if (!TOKEN) {
   console.error('[build-executor] TLDA_BUILD_EXECUTOR_TOKEN is required; refusing to run an unauthenticated executor')

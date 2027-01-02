@@ -2180,7 +2180,7 @@ function defaultBuildTransport(config, makeRemote) {
   const token = process.env.TLDA_BUILD_EXECUTOR_TOKEN || (envTokensOnly ? null : executor.token)
   const gitToken = process.env.TLDA_BUILD_EXECUTOR_GIT_TOKEN || (envTokensOnly ? null : executor.git?.token)
   const buildInfo = readBuildInfo(join(dirname(fileURLToPath(import.meta.url)), '..', 'build-info.json'))
-  const expectedRevision = buildInfo.ok ? buildInfo.buildInfo.gitSha : null
+  const expectedRevision = buildInfo.ok ? buildInfo.buildInfo.serverSha : null
 
   // Named, never valued. A config token that is being ignored is worth saying —
   // somebody wrote it expecting it to work — but printing it would put the
@@ -2216,7 +2216,7 @@ export function buildTransportFor(config, makeRemote = createRemoteTransport) {
     console.warn('[build] attended executor needs both dedicated tokens and server build info; using the default executor')
     return fallback
   }
-  const revision = buildInfo.buildInfo.gitSha
+  const revision = buildInfo.buildInfo.serverSha
   const remote = makeRemote({
     executorUrl: executor.url,
     token,
@@ -2267,7 +2267,7 @@ export function initBuildDispatcher({ onRebaseRequired } = {}) {
     timeBudgetMs: config.buildTimeBudgetMs,
     storePath: join(getProjectsDir(), '.build-queue.sqlite'),
     notifyHeadChanged: (...args) => headNotifier?.(...args),
-    executorInfo: { label: executorLabel, revision: buildInfo.ok ? buildInfo.buildInfo.gitSha : null },
+    executorInfo: { label: executorLabel, revision: buildInfo.ok ? buildInfo.buildInfo.serverSha : null },
     previewIntegration: boundPreviewIntegrationOptions(),
   })
   return activeDispatcher

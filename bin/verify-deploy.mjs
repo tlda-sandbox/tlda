@@ -24,6 +24,7 @@ import { basename, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { parse as parseYaml } from 'yaml'
+import { restartScope } from '../scripts/restart-scope.mjs'
 
 const HEX_SHA_RE = /^[0-9a-f]{7,40}$/i
 
@@ -123,6 +124,16 @@ function readDaemonLockForPid(configDir, pid) {
   return null
 }
 
+// A machine keeps its daemon, and its whole release, through an update that
+// changes nothing in them (scripts/restart-scope.mjs). Returns why an older
+// revision is the right one here, or null.
+function keptAt(observed, expected, part, scopeImpl) {
+  try {
+    if (scopeImpl({ running: observed, candidate: expected, part }).restart) return null
+    return `kept at ${observed}: ${expected} changes nothing in the ${part}`
+  } catch { return null }
+}
+
 async function fetchWithTimeout(fetchImpl, url, timeoutMs) {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(new Error(`timed out after ${timeoutMs}ms`)), timeoutMs)
@@ -149,6 +160,7 @@ export async function verifyDeploy({
   readFileImpl = readFileSync,
   psImpl = defaultProcessList,
   lockLookupImpl = readDaemonLockForPid,
+  scopeImpl = question => restartScope({ dir: resolve(fileURLToPath(import.meta.url), '..', '..'), ...question }),
   observedAt = new Date().toISOString(),
 }) {
   if (typeof origin !== 'string' || !origin.trim()) {
@@ -208,9 +220,10 @@ export async function verifyDeploy({
     try {
       const target = String(readlinkImpl(currentLink))
       const symlinkSha = basename(target)
-      const ok = shaMatches(expectedSha, symlinkSha)
+      const kept = shaMatches(expectedSha, symlinkSha) ? null : keptAt(symlinkSha, expectedSha, 'release', scopeImpl)
+      const ok = shaMatches(expectedSha, symlinkSha) || Boolean(kept)
       record('daemon.symlink', ok,
-        ok ? `${currentLink} -> ${target}` : `expected=${expectedSha}, observed=${symlinkSha} (${currentLink} -> ${target})`,
+        ok ? `${currentLink} -> ${target}${kept ? ` (${kept})` : ''}` : `expected=${expectedSha}, observed=${symlinkSha} (${currentLink} -> ${target})`,
         { currentLink, target, symlinkSha })
     } catch (error) {
       record('daemon.symlink', false, `cannot read symlink ${currentLink}: ${error?.message || error}`, { currentLink })
@@ -219,9 +232,10 @@ export async function verifyDeploy({
     try {
       const text = readFileImpl(daemonLog, 'utf8')
       const stamp = parseLatestRuntimeStamp(text)
-      const ok = stamp != null && shaMatches(expectedSha, stamp.sha) && stamp.env === envName
+      const kept = !stamp || shaMatches(expectedSha, stamp.sha) ? null : keptAt(stamp.sha, expectedSha, 'daemon', scopeImpl)
+      const ok = stamp != null && (shaMatches(expectedSha, stamp.sha) || Boolean(kept)) && stamp.env === envName
       const detail = ok
-        ? `stamp=${stamp.sha} env=${stamp.env} root=${stamp.root}`
+        ? `stamp=${stamp.sha} env=${stamp.env} root=${stamp.root}${kept ? ` (${kept})` : ''}`
         : stamp
           ? `expected sha=${expectedSha} env=${envName}, observed sha=${stamp.sha} env=${stamp.env} root=${stamp.root} in ${daemonLog}`
           : `no "tlda-runtime sha=" boot stamp found in ${daemonLog}`
@@ -238,7 +252,8 @@ export async function verifyDeploy({
         const proc = procs[0]
         const lock = lockLookupImpl(configDir, proc.pid)
         const lockInstall = lock?.installPath ?? null
-        const lockOk = !lockInstall || lockInstall.includes(`${envName}-releases/`) && shaMatches(expectedSha, lockInstall.split(`${envName}-releases/`)[1]?.split('/')[0] ?? '')
+        const lockSha = lockInstall?.split(`${envName}-releases/`)[1]?.split('/')[0] ?? ''
+        const lockOk = !lockInstall || shaMatches(expectedSha, lockSha) || Boolean(lockSha && keptAt(lockSha, expectedSha, 'daemon', scopeImpl))
         const ok = procs.length === 1 && lockOk
         const detail = ok
           ? `pid=${proc.pid} ppid=${proc.ppid} installPath=${lockInstall ?? '(no matching lock file)'} cmd=${proc.command}`
