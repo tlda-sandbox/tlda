@@ -49,11 +49,13 @@ export const NOTEBOOK_STYLES = `
 @media (pointer: coarse) { .nb-button { min-width: 36px; height: 36px; } .nb-icon svg { width: 18px; height: 18px; } }
 
 /* Bar */
-.nb-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem .6rem; min-height: 28px; margin: .4rem 0 1.1rem; }
+.nb-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem .6rem; min-height: 2.4em; margin: .4rem 0 1.1rem; }
+/* One height, whatever it says: when the connection goes, nobody's page moves. */
 .nb-status { color: var(--nb-muted); }
+.nb-bar > output.nb-status { flex: 1 1 0; min-width: 10rem; line-height: 1.2; }
 .nb-receipt, .nb-drawing { flex-basis: 100%; }
 .nb-receipt:empty { display: none; }
-@media (max-width: 600px) { .nb-bar { flex-wrap: wrap; } .nb-bar > output.nb-status { flex: 1 1 0; min-width: 0; } .nb-bar > output.nb-failed { flex-basis: 100%; } .nb-bar-tools { flex: none; } }
+@media (max-width: 600px) { .nb-bar > output.nb-status { flex: 1 0 100%; display: flex; align-items: flex-end; min-height: 2.4em; } .nb-bar-tools { flex: none; } }
 .nb-working::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: .4rem; border-radius: 50%; background: var(--nb-accent); vertical-align: 1px; }
 .nb-bar-tools { display: flex; align-items: center; gap: 1px; margin-left: auto; }
 .nb-menu { position: relative; margin: 0; }
@@ -102,7 +104,7 @@ table.nb-piece::before { content: none; }
 .nb-page .cm-editor { background: transparent; color: inherit; font: inherit; }
 .nb-page .cm-editor.cm-focused { outline: none; }
 .nb-page .cm-scroller { font: inherit; line-height: inherit; overflow-x: visible; }
-.nb-page .cm-content { padding: 0; caret-color: var(--nb-accent); }
+.nb-page .cm-content { padding: 0; caret-color: var(--nb-accent); box-shadow: none; }
 .nb-page .cm-line { padding: 0; }
 .nb-page .cm-content ::selection { background: color-mix(in srgb, var(--nb-accent) 22%, transparent); }
 .nb-page .cm-cursor { border-left: 2px solid var(--nb-accent); margin-left: -1px; }

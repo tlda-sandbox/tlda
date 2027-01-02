@@ -181,6 +181,7 @@ test('while the class server is down, typing waits for it and handing in says th
   const status = on(page).locator('.nb-bar > output'), button = on(page).locator('.nb-bar:not(.nb-end-bar) .nb-hand-in')
   let down = true
   await page.route('**/api/classroom/assignments/hw/**', route => down ? route.fulfill({ status: 502, body: 'Bad gateway' }) : route.continue())
+  const height = () => on(page).locator('.nb-bar').first().evaluate(bar => Math.round(bar.getBoundingClientRect().height)), before = await height()
   await write(page, 'typed while it was down')
   assert.ok(await until(async () => /^The class server isn’t answering\. Your work is saved on this (phone|device), and goes up when it’s back\.$/.test(await status.innerText())), await status.innerText())
   const bar = await on(page).locator('.nb-bar').first().evaluate(bar => {
@@ -188,6 +189,7 @@ test('while the class server is down, typing waits for it and handing in says th
     return { wider: document.documentElement.scrollWidth - innerWidth, over: [...bar.querySelectorAll('*')].filter(node => node.getBoundingClientRect().right > edge + 1).length, lines: Math.round(output.getBoundingClientRect().height / parseFloat(getComputedStyle(output).lineHeight)) }
   })
   assert.ok(bar.wider <= 0 && !bar.over && bar.lines < 4, `the message does not fit the page: ${JSON.stringify(bar)}`)
+  assert.equal(await height(), before, 'the homework moved when the message changed')
   await press(button)
   assert.ok(await until(async () => /^Not handed in\. The class server isn’t answering\./.test(await on(page).locator('.nb-bar:not(.nb-end-bar) .nb-receipt').innerText())))
   down = false
