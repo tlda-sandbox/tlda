@@ -15,6 +15,9 @@ Object.assign(globalThis, { window: dom.window, document: dom.window.document, l
   localStorage: dom.window.localStorage, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, Node: dom.window.Node,
   getComputedStyle: dom.window.getComputedStyle.bind(dom.window), MutationObserver: dom.window.MutationObserver, IS_REACT_ACT_ENVIRONMENT: true,
   requestAnimationFrame: (fn: FrameRequestCallback) => setTimeout(fn, 0), cancelAnimationFrame: (id: number) => clearTimeout(id) })
+// tldraw opens this on import to share preferences between tabs. In Node the
+// open channel keeps the process alive after the test has passed.
+Reflect.deleteProperty(globalThis, 'BroadcastChannel')
 const { act, createElement, memo } = await import('react')
 const { createRoot } = await import('react-dom/client')
 const { VisibilityViewportProvider, useVisibilityViewportId } = await import('../src/shapes/useIsInViewport')
