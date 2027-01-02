@@ -122,3 +122,13 @@
 /* Shown on a wall or a tablet across a table, where the chat's light weight is
    too faint. Only a history copy has the clock. */
 body:has(.history-clock-dock) .fleet-chat-shape { font-weight: 400 !important; }
+/* Previews are much of what there is to do in a replay, so a finger gets a full
+   target around each link's eye, and can see it. */
+@media (pointer: coarse) {
+  body:has(.history-clock-dock) .tlda-preview-eye { position: relative; opacity: 0.75; }
+  body:has(.history-clock-dock) .tlda-preview-eye::after {
+    content: '';
+    position: absolute;
+    inset: calc(50% - 22px) calc(50% - 22px);
+  }
+}

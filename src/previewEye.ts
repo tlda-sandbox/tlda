@@ -131,6 +131,9 @@ export function bindPreviewEyes(
     if (!hit) return
     const related = (e as MouseEvent).relatedTarget as Node | null
     if (related && hit.eye.contains(related)) return
+    // The mouse events a browser sends after a tap are not a pointer resting here.
+    if (e.timeStamp - touchOpenedAt < 700) return
+    tapped.delete(hit.eye)
     if (eyeTriggerOpens('hover', mode())) open(hit, 'hover')
   }
   const onOut = (e: Event) => {
@@ -138,10 +141,19 @@ export function bindPreviewEyes(
     if (!hit) return
     const related = (e as MouseEvent).relatedTarget as Element | null
     if (related && hit.eye.contains(related)) return
+    if (tapped.has(hit.eye)) return
     handlers.close(hit.link, hit.eye, related, false)
+  }
+  // A surface may close its preview when the pointer leaves the eye. After a tap
+  // no pointer was there: a browser reports one leaving anyway.
+  const onLeave = (e: Event) => {
+    if (tapped.has(e.target as HTMLElement)) e.stopImmediatePropagation()
   }
   let touchDown: { eye: HTMLElement; x: number; y: number } | null = null
   let touchOpenedAt = -Infinity
+  /** Eyes last opened by a tap. A tap elsewhere or Esc closes their previews, and no
+   *  pointer leaving: a late one from this eye would close the next eye's. */
+  const tapped = new WeakSet<HTMLElement>()
   const onDown = (e: Event) => {
     const hit = eyeAndLink(e.target)
     if (!hit) return
@@ -165,6 +177,7 @@ export function bindPreviewEyes(
     if (Math.abs(pointer.clientX - down.x) > 16 || Math.abs(pointer.clientY - down.y) > 16) return
     e.stopPropagation()
     touchOpenedAt = e.timeStamp
+    tapped.add(hit.eye)
     if (eyeTriggerOpens('click', mode())) open(hit, 'click')
   }
   const onClick = (e: Event) => {
@@ -173,6 +186,7 @@ export function bindPreviewEyes(
     e.preventDefault()
     e.stopPropagation()
     if (e.timeStamp - touchOpenedAt < 700) return
+    tapped.delete(hit.eye)
     if (eyeTriggerOpens('click', mode())) open(hit, 'click')
   }
   // A press outside the eye closes its preview through the surface's own leave
@@ -189,6 +203,7 @@ export function bindPreviewEyes(
   const doc = root.ownerDocument ?? (root as Document)
   root.addEventListener('mouseover', onOver)
   root.addEventListener('mouseout', onOut)
+  root.addEventListener('mouseleave', onLeave, true)
   root.addEventListener('pointerdown', onDown, true)
   root.addEventListener('pointerup', onUp, true)
   root.addEventListener('click', onClick, true)
@@ -197,6 +212,7 @@ export function bindPreviewEyes(
   return () => {
     root.removeEventListener('mouseover', onOver)
     root.removeEventListener('mouseout', onOut)
+    root.removeEventListener('mouseleave', onLeave, true)
     root.removeEventListener('pointerdown', onDown, true)
     root.removeEventListener('pointerup', onUp, true)
     root.removeEventListener('click', onClick, true)
