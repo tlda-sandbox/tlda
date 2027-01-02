@@ -13,7 +13,7 @@ import vm from 'node:vm'
 // role-stop.sh, whose pkill patterns are machine-wide.
 const checkout = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const start = join(checkout, 'scripts/imac-role/role-start.sh')
-const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_CHAT_LOGIN_TOKEN', 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
+const WATCHED = ['TLDA_PAPER_ASSISTANT_TOKEN', 'TLDA_CHAT_LOGIN_TOKEN', 'TLDA_GEMINI_CHAT_LOGIN_TOKEN', 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN', 'TLDA_ENV', 'QUARTO_R', 'TLDA_PREVIEW_INTEGRATION', 'TLDA_PREVIEW_ARTIFACT_STORE', 'TLDA_PREVIEW_COURSE_PROJECT', 'TLDA_PREVIEW_PROJECT', 'TLDA_BUILD_UTILITY_SMALL', 'TLDA_LAUNCH_TOKEN', 'TLDA_LAUNCH_TOKEN_X', 'IMAC_SNEAK', 'OWNER_TOKEN', 'TLDA_BROKER_PASSWORD', 'TLDA_CLASSROOM_DB', 'TLDA_CLASSROOM_FILES_DIR', 'TLDA_CLASSROOM_ROOMS_DIR', 'TLDA_CLASSROOM_READER_URLS', 'TLDA_FLEET_DB', 'PROJECTS_DIR']
 
 function scratchRole(t, imacEnv) {
   const home = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), 'role-start-env-')))
@@ -161,6 +161,8 @@ test('a credential in config/secrets reaches the testing server alone, and never
   fs.writeFileSync(join(h.role, 'config/secrets/TLDA_CHAT_LOGIN_TOKEN'), chatToken, { mode: 0o600 })
   const geminiToken = 'f'.repeat(64)
   fs.writeFileSync(join(h.role, 'config/secrets/TLDA_GEMINI_CHAT_LOGIN_TOKEN'), geminiToken, { mode: 0o600 })
+  const chatgptToken = '9'.repeat(64)
+  fs.writeFileSync(join(h.role, 'config/secrets/TLDA_CHATGPT_CHAT_LOGIN_TOKEN'), chatgptToken, { mode: 0o600 })
   // Unrecognized files must not be exported.
   for (const name of ['IMAC_SNEAK', 'OWNER_TOKEN', 'bad-name']) fs.writeFileSync(join(h.role, 'config/secrets', name), 'x', { mode: 0o600 })
   const result = run(h)
@@ -173,6 +175,8 @@ test('a credential in config/secrets reaches the testing server alone, and never
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_CHAT_LOGIN_TOKEN'), 'unset')
   assert.equal(value(lines.testing, 'TLDA_GEMINI_CHAT_LOGIN_TOKEN'), geminiToken)
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_GEMINI_CHAT_LOGIN_TOKEN'), 'unset')
+  assert.equal(value(lines.testing, 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN'), chatgptToken)
+  for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_CHATGPT_CHAT_LOGIN_TOKEN'), 'unset')
   assert.equal(value(lines.testing, 'IMAC_SNEAK'), 'unset')
   assert.equal(value(lines.testing, 'OWNER_TOKEN'), 'unset')
   for (const name of ['preview', 'executor', 'watcher']) assert.equal(value(lines[name], 'TLDA_LAUNCH_TOKEN'), 'unset', `the token does not reach ${name}`)

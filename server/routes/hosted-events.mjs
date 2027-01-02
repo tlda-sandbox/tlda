@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import express from 'express'
-import { CHAT_LOGIN_INSTRUCTIONS, HOSTED_EVENT_NAME, HOSTED_NOTIFICATION_INSTRUCTIONS, HostedRpcError, MCP_VERSION, rpcError } from '../lib/hosted-events.mjs'
+import { chatLoginInstructions, HOSTED_EVENT_NAME, HOSTED_NOTIFICATION_INSTRUCTIONS, HostedRpcError, MCP_VERSION, rpcError } from '../lib/hosted-events.mjs'
 
 const META = 'io.modelcontextprotocol/'
 const object = value => value && typeof value === 'object' && !Array.isArray(value)
@@ -147,7 +147,7 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
       // These callers' MCP clients take a non-200 answer as a broken connection, so
       // a failed call is answered as a tool result the chat can read.
       if (body.method === 'tools/call' && (legacy || binding.chatLogin || binding.chatSession)) toolFailure = legacy ? {} : { resultType: 'complete' }
-      const instructions = binding.chatLogin ? CHAT_LOGIN_INSTRUCTIONS : INSTRUCTIONS
+      const instructions = binding.chatLogin ? chatLoginInstructions(binding) : INSTRUCTIONS
       if (observe && binding && !chatRefused) {
         try { observe(requestMetaObservation(binding, body.method, params.name, meta)) } catch { /* observation never fails a request */ }
       }
@@ -160,8 +160,10 @@ export function createHostedEventsRouter(service, { observe, ready = null, appSu
         case 'server/discover': result = { supportedVersions: [MCP_VERSION], capabilities: { tools: {}, events: {} }, _meta: { [META + 'serverInfo']: { name: 'tlda-hosted', version: '1.0.0' } }, instructions }; break
         case 'events/list':
           if (params.cursor != null) throw rpcError(-32602, 'Invalid cursor')
-          if (binding.paperAssistant || binding.chatLogin) { result = { events: [] }; break }
-          result = { events: [{ name: HOSTED_EVENT_NAME, description: `A TLDA direct notification selected by the recipient’s existing policy. Contains canonical event and configured thread identifiers. ${HOSTED_NOTIFICATION_INSTRUCTIONS}`, delivery: ['webhook'], inputSchema: { type: 'object', properties: { recipient_id: { type: 'string', enum: discoveryBindings.map(value => value.recipientId) } }, required: ['recipient_id'], additionalProperties: false }, payloadSchema: { type: 'object', properties: { recipient_id: { type: 'string' }, hosted_thread_id: { type: 'string' }, event_id: { type: 'integer' } }, required: ['recipient_id', 'hosted_thread_id', 'event_id'], additionalProperties: false } }] }; break
+          if (binding.paperAssistant || (binding.chatLogin && !binding.chatLogin.events)) { result = { events: [] }; break }
+          // A chat's agent can be made after this list was read.
+          const recipient = binding.chatLogin ? { type: 'string', description: 'The recipient_id that login returned in this chat.' } : { type: 'string', enum: discoveryBindings.map(value => value.recipientId) }
+          result = { events: [{ name: HOSTED_EVENT_NAME, description: `A TLDA direct notification selected by the recipient’s existing policy. Contains canonical event and configured thread identifiers. ${HOSTED_NOTIFICATION_INSTRUCTIONS}`, delivery: ['webhook'], inputSchema: { type: 'object', properties: { recipient_id: recipient }, required: ['recipient_id'], additionalProperties: false }, payloadSchema: { type: 'object', properties: { recipient_id: { type: 'string' }, hosted_thread_id: { type: 'string' }, event_id: { type: 'integer' } }, required: ['recipient_id', 'hosted_thread_id', 'event_id'], additionalProperties: false } }] }; break
         case 'events/subscribe': result = await service.subscribe(binding, params); break
         case 'events/unsubscribe': result = await service.unsubscribe(binding, params); break
         case 'tools/list':

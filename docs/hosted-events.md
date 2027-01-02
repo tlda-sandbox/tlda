@@ -131,14 +131,16 @@ chatMessages: all
 `recipientId` identifies the connector in this file only. No agent needs to exist
 for it, and none is created. Keep it stable: chats belong to it. `maxAgents`
 counts living chat agents, defaults to 50 and accepts 1 through 1000. Optional
-`prefix` (`claude-ai`, the default, or `gemini`) chooses the enrolled recipient
+`prefix` (`claude-ai`, the default, `gemini` or `chatgpt-web`) chooses the enrolled recipient
 ID prefix (`fleet:<prefix>-<24 hex>`) and generated name (`<prefix>-<8 hex>`).
 Agents reading a message from such an ID, in `inbox`, `thread` or
 `search`, local or hosted, see a note from tlda that it starts ordinary work but is
 not the owner's own approval. The ID decides it, so nothing in the message can change or remove it.
-Dedicated tokens are `TLDA_CHAT_LOGIN_TOKEN` (Claude) and
-`TLDA_GEMINI_CHAT_LOGIN_TOKEN` (Gemini); the front door checks whichever token
-files are present and forwards the matching bearer token to `/mcp/hosted`.
+Dedicated tokens are `TLDA_CHAT_LOGIN_TOKEN` (Claude),
+`TLDA_GEMINI_CHAT_LOGIN_TOKEN` (Gemini) and `TLDA_CHATGPT_CHAT_LOGIN_TOKEN` (ChatGPT).
+The front door checks the first two, whichever token files are present, and forwards
+the matching bearer token to `/mcp/hosted`. ChatGPT comes through its own
+[tunnel](#private-connection) instead.
 `chatLogin` cannot be combined with `claudeCloud`, `openaiCloud`,
 `paperAssistant` or `leanBuildProjects`.
 
@@ -191,7 +193,18 @@ files are present and forwards the matching bearer token to `/mcp/hosted`.
 - Marking an agent dead ends its key permanently and frees its place.
 
 A chat has no event subscription, so a message cannot start a turn in it, unless
-[an email does](#web-chats). Every tool result other than `inbox` says
+[an email does](#web-chats) or its connector has `chatLogin: {events: true}`.
+
+With `events: true`, for a platform with MCP Events such as ChatGPT, each chat can
+subscribe to the mail of its own agent, at one of `callbackOrigins`. `login` tells the
+chat how, until it has done so, and the notice never contains the key. The platform
+names the agent by its `recipient_id` and sends no key, so whoever holds the bearer can
+subscribe for any of this connector's chats, as they could `reattach` them. A chat is
+woken only for mail it may read. `reattach` ends the subscription, and the chat that
+took the agent over sets up its own. Delete the automation in the chat it left.
+Otherwise that chat's platform can subscribe again while the new one has not.
+
+Every tool result other than `inbox` says
 when the chat has unread mail.
 
 The key appears in the chat's transcript. It keeps chats apart; it is not a

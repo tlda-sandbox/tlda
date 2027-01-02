@@ -23,14 +23,14 @@ const config = extra => ({ namespace: 'local-test', callbackOrigins: ['https://c
 
 // The real worker-backed store, router and MCP client. `restart` is a second
 // service over the same database, as a restarted server is.
-async function setup(t, extra) {
+async function setup(t, extra, options = {}) {
   const dbPath = join(root, randomBytes(5).toString('hex') + '.db')
   const store = new FleetStoreClient(dbPath, { taskDoc: false })
   t.after(() => store.close())
   for (const id of ['fleet:peer']) await store.upsertAgent({ id, friendly_name: id.slice(6), dead: false, human: false })
   const observed = [], sends = []
   async function start(extra) {
-    const service = createHostedEvents(config(extra), { fleetStore: store, studentProject: () => false, environment: { TEST_HOSTED_TOKEN: token },
+    const service = createHostedEvents(config(extra), { fleetStore: store, studentProject: () => false, environment: { TEST_HOSTED_TOKEN: token }, ...options,
       sendChat: async payload => { sends.push(payload); return { ok: true } } })
     const app = express(); app.use(createHostedEventsRouter(service, { ready: service.rehydrate(), observe: value => observed.push(value) }))
     const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve)); t.after(() => server.close())
@@ -45,6 +45,10 @@ async function setup(t, extra) {
   const mail = (to, text) => store.insertEventRecord({ type: 'chat', from: 'fleet:peer', to, text, timestamp: new Date().toISOString(), unread: true }, { notify: false })
   return { store, start, mail, observed, sends, dbPath, ...await start(extra) }
 }
+const strictCall = url => async (method, params, headers = {}) => (await fetch(url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
+  'mcp-protocol-version': MCP_VERSION, 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
+body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
+  'io.modelcontextprotocol/clientInfo': { name: 'strict', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) })).json()
 const refused = (result, pattern) => { assert.equal(result.isError, true); assert.match(result.content[0].text, pattern) }
 
 test('connecting and listing tools makes no agent; every tool but login needs the key', async t => {
@@ -133,10 +137,7 @@ test('names in use, reserved or unaddressable make no agent', async t => {
 
 test('the 2026-07-28 path works too, and an operator readback names the configured thread', async t => {
   const f = await setup(t)
-  const strict = async (method, params, headers = {}) => (await fetch(f.url, { method: 'POST', headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json',
-    'mcp-protocol-version': MCP_VERSION, 'mcp-method': method, ...(params.name ? { 'mcp-name': params.name } : {}), ...headers },
-  body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: { 'io.modelcontextprotocol/protocolVersion': MCP_VERSION,
-    'io.modelcontextprotocol/clientInfo': { name: 'strict', version: '1' }, 'io.modelcontextprotocol/clientCapabilities': {} } } }) })).json()
+  const strict = strictCall(f.url)
   assert.match((await strict('server/discover', {})).result.instructions, /Call login once/)
   assert.deepEqual((await strict('events/list', {})).result.events, [])
   const a = (await strict('tools/call', { name: 'login', arguments: {} })).result.structuredContent
@@ -152,7 +153,7 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1 } }))
   assert.doesNotThrow(() => check({ chatLogin: { maxAgents: 1, prefix: 'gemini' } }))
   assert.doesNotThrow(() => check({ chatLogin: { prefix: 'claude-ai' } }))
-  for (const chatLogin of [true, { maxAgents: 0 }, { prefix: 'other' }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
+  for (const chatLogin of [true, { maxAgents: 0 }, { prefix: 'other' }, { events: 'yes' }, { other: 1 }]) assert.throws(() => check({ chatLogin }))
   assert.throws(() => check({ openaiCloud: { owner: 'o', sessionHash: 'a'.repeat(64) }, initializeClient: undefined }), /plain binding/)
   assert.throws(() => check({ documentRead: true, leanBuildProjects: ['p'] }), /plain binding/)
   assert.doesNotThrow(() => check({ chatProjects: ['a', 'b'] }))
@@ -167,7 +168,7 @@ test('chatLogin is validated and its recipient ids are reserved', () => {
   assert.throws(() => check({ chatLogin: undefined, chatMessages: 'all' }), /belongs to a chatLogin/)
   assert.throws(() => check({ chatLogin: undefined, chatExcludedAgentsFile: '/tmp/x' }), /belongs to a chatLogin/)
   assert.throws(() => check({ recipientId: 'fleet:claude-ai-' + 'a'.repeat(24) }), /reserved chat-login/)
-  assert.throws(() => check({ recipientId: 'fleet:gemini-' + 'a'.repeat(24) }), /reserved chat-login/)
+  for (const prefix of ['gemini-', 'chatgpt-web-']) assert.throws(() => check({ recipientId: `fleet:${prefix}` + 'a'.repeat(24) }), /reserved chat-login/)
 })
 
 test('reattach moves one agent and its mail to a new key and ends the old one', async t => {
@@ -187,6 +188,56 @@ test('reattach moves one agent and its mail to a new key and ends the old one', 
   assert.deepEqual((await restarted.call('inbox', { session_key: moved.session_key })).structuredContent.messages.map(message => message.text), ['waiting'])
   await f.store.markDead(a.recipient_id)
   refused(await restarted.call('reattach', { agent: a.recipient_id }), /no living chat agent/)
+})
+
+test('with `events`, each chat can have its own mail start it, and only its own', async t => {
+  const posts = [], post = async (url, request) => {
+    const body = JSON.parse(request.body)
+    if (body.type === 'verification') return { status: 200, body: JSON.stringify({ challenge: body.challenge }) }
+    posts.push([url, body.data]); return { status: 200, body: '' }
+  }
+  const excluded = join(root, 'excluded-events'); writeFileSync(excluded, 'fleet:hidden\n', { mode: 0o600 })
+  const f = await setup(t, { initializeClient: true, chatLogin: { prefix: 'chatgpt-web', events: true } }, { post })
+  const strict = strictCall(f.url), to = (chat, url) => ({ name: 'tlda.inbox.notification', arguments: { recipient_id: chat }, delivery: { mode: 'webhook', url, secret: `whsec_${Buffer.alloc(32, 7).toString('base64')}` } })
+  assert.match((await strict('server/discover', {})).result.instructions, /only after this chat has set up its notifications/)
+  const [event] = (await strict('events/list', {})).result.events
+  assert.equal(event.inputSchema.properties.recipient_id.enum, undefined, 'agents are made later')
+  const made = await f.call('login', { name: 'one' }), a = made.structuredContent, b = await f.login({ name: 'two' })
+  assert.match(a.recipient_id, /^fleet:chatgpt-web-[a-f0-9]{24}$/)
+  const setupText = made.content[1].text
+  assert.ok(setupText.includes(a.recipient_id)); assert.ok(!setupText.includes(a.session_key), 'the key stays out of what goes into an automation')
+
+  const row = await f.mail(a.recipient_id, 'before')
+  assert.equal((await f.service.notify(a.recipient_id, { sourceEventId: Number(row.id) })).ok, false); assert.equal(posts.length, 0)
+  assert.ok((await strict('events/subscribe', to(a.recipient_id, 'https://callback.example/a'))).result.id)
+  assert.equal((await f.call('login', { session_key: a.session_key })).content.length, 1, 'nothing left to set up')
+  assert.equal(await f.service.hasRoute(a.recipient_id), true); assert.equal(await f.service.hasRoute(b.recipient_id), false)
+  assert.equal((await f.service.notify(a.recipient_id, { sourceEventId: Number(row.id) })).ok, true)
+  assert.deepEqual(posts.map(([url, data]) => [url, data.recipient_id, data.event_id]), [['https://callback.example/a', a.recipient_id, Number(row.id)]])
+
+  // Somebody else's agent, the connector itself, and another origin.
+  for (const id of ['fleet:peer', connector, 'fleet:chatgpt-web-' + 'f'.repeat(24)]) assert.ok((await strict('events/subscribe', to(id, 'https://callback.example/x'))).error !== undefined, id)
+  assert.match((await strict('events/subscribe', to(b.recipient_id, 'https://other.example/b'))).error.message, /origin is not authorized/)
+
+  // A restart keeps it. Another chat that takes the agent over starts without it.
+  const again = await f.start({ initializeClient: true, chatLogin: { prefix: 'chatgpt-web', events: true } })
+  assert.equal(await again.service.hasRoute(a.recipient_id), true)
+  const moved = await again.call('reattach', { agent: a.name })
+  assert.equal(await again.service.hasRoute(a.recipient_id), false); assert.match(moved.content[1].text, /no event subscription/)
+  assert.ok((await strictCall(again.url)('events/subscribe', to(a.recipient_id, 'https://callback.example/new'))).result.id)
+  // Switched off, nothing that was stored is used.
+  const off = await f.start({ initializeClient: true, chatLogin: { prefix: 'chatgpt-web' } })
+  assert.equal(await off.service.hasRoute(a.recipient_id), false)
+
+  // Mail that the chat may not read does not start it.
+  const own = { initializeClient: true, chatMessages: 'own', chatExcludedAgentsFile: excluded, chatLogin: { prefix: 'chatgpt-web', events: true } }
+  const limited = await f.start(own), before = posts.length
+  await f.store.upsertAgent({ id: 'fleet:hidden', friendly_name: 'hidden', dead: false, human: false })
+  const from = async id => Number((await f.store.insertEventRecord({ type: 'chat', from: id, to: a.recipient_id, text: 'x', timestamp: new Date().toISOString(), unread: true }, { notify: false })).id)
+  await limited.service.notify(a.recipient_id, { sourceEventId: await from('fleet:hidden') })
+  assert.equal(posts.length, before)
+  const readable = await from(b.recipient_id); await limited.service.notify(a.recipient_id, { sourceEventId: readable })
+  assert.deepEqual(posts.slice(before).map(([, data]) => data.event_id), [readable])
 })
 
 test('any call tells a chat about its own waiting mail', async t => {
