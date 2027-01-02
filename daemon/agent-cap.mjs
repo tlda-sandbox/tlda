@@ -56,6 +56,23 @@ export function isBotLaunch({ kind = null, harness = null } = {}) {
   return bot(kind) || bot(harness)
 }
 
+// Somebody who starts an agent, or writes to one directly, is waiting for it.
+// That launch is never the one refused or made to wait; it counts like any
+// other, so the next one an agent asks for finds the box fuller. Only the
+// server can say that a person asked: it knows who is connected. On this
+// machine anybody's command says `localhost` is human, agents' included.
+export function askedByPerson(requester) {
+  return requester?.human === true && requester.id !== LOCALHOST.id
+}
+export const LOCALHOST = Object.freeze({ id: 'localhost', human: true })
+/** The parameters of a command given on this machine, which cannot name a person. */
+export function fromThisMachine(params = {}) {
+  return params.requester?.human ? { ...params, requester: LOCALHOST } : params
+}
+export function neverRefused(launch = {}) {
+  return isBotLaunch(launch) || launch.byPerson === true
+}
+
 export function agentCapFromConfig(config) {
   const value = config?.agentCap
   if (value === undefined || value === null) return NO_CAP
@@ -102,7 +119,8 @@ export function agentCapRefusal(operation, census = {}) {
   }
   return `${operation} refused: ${awake} slot${awake === 1 ? '' : 's'} occupied on ${where}, cap is ${cap}. `
     + 'Nothing was queued — this launch is declined, not deferred. '
-    + `Hibernate one, or raise the ceiling with \`tlda agent cap ${awake + 1}\`.${evidence}`
+    + (/^wake\b/.test(operation) ? 'This machine is full: hibernate one of its agents first.' : 'Start it in the cloud instead, with `machine: "cloud"`.')
+    + evidence
 }
 
 // Reservations exist only while actual launch calls are in progress. They are
@@ -291,8 +309,8 @@ export function createAgentCapGate({
           + 'One agent holds at most one launch slot.',
         ), { code: 'launch-agent-in-flight' })
       }
-      // Bots share the mutex but bypass refusal; they remain exempt at a full cap.
-      if (!isBotLaunch(launch)) {
+      // These share the mutex but bypass refusal; they remain exempt at a full cap.
+      if (!neverRefused(launch)) {
         const state = await observeRuntimesLocked()
         const runtimes = new Set(state.names || [])
         const pending = [...inFlight].filter(slot => !hasLaunchedRuntime(state, slot))

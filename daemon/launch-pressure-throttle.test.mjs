@@ -269,3 +269,13 @@ test('deferred notification wakes hold under raised pressure with reason and dra
   assert.equal(deferred.size(), 0)
   assert.equal(wokenAt[1].at - wokenAt[0].at, 5_000)
 })
+
+test('what a person asked for does not wait for memory, and the next launch is spaced from it', async () => {
+  let at = 1000
+  const throttle = createLaunchPressureThrottle({
+    probePressure: async () => ({ probed: true, level: 4, raised: true, observedAt: 'then' }), now: () => at, sleep: async ms => { at += ms },
+  })
+  assert.equal((await throttle.admit('wake', { name: 'x', byPerson: true })).bypassed, 'person')
+  assert.equal(throttle.lastLaunchAt(), 1000)
+  await assert.rejects(throttle.admit('wake', { name: 'y', pressureMaxWaitMs: 0 }), error => error.code === 'memory-pressure-held')
+})
