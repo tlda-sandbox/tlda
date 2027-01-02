@@ -126,7 +126,7 @@ import { createContinuousProfiler } from '../server/lib/continuous-profiler.mjs'
 import {
   projectWorldsPath,
 } from '../shared/project-worlds.mjs'
-import { agentCapFromConfig, createAgentCapGate } from './agent-cap.mjs'
+import { agentCapFromConfig, askedByPerson, createAgentCapGate, fromThisMachine } from './agent-cap.mjs'
 import { createLaunchPressureThrottle, mintPressureReporter } from './launch-pressure-throttle.mjs'
 import { recipeForWake } from '../shared/bot-declaration.mjs'
 import { cachedSeatUsage, observeClaudeUsage } from '../agent-launch/availability.mjs'
@@ -626,7 +626,7 @@ setInterval(() => {
   if (!deferredWakes.size()) return
   deferredWakes.serve().catch(error => log.warn(`[notification-symptom] deferred notification wakes: census failed: ${error?.message || error}`))
 }, DEFERRED_WAKE_CENSUS_MS).unref?.()
-async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, trace_id, sender }) {
+async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, trace_id, sender, by_person = false }) {
   if (!agent_id) throw new Error('missing agent_id')
   if (!symptom) throw new Error('missing symptom')
   log.warn(`[notification-symptom] ${agent_id}: ${symptom}` +
@@ -670,11 +670,12 @@ async function rpcNotificationSymptom({ agent_id, symptom, observed_at, detail, 
     lastSuggestRestartByAgent.set(agent_id, Date.now())
   }
 
-  const notice = { sender, trace_id }
+  // `by_person`: somebody wrote to this agent and to nobody else, and is waiting.
+  const notice = { sender, trace_id, by_person: by_person === true }
   if (actionForSymptom(symptom) === 'ensure-process' && notificationStarts.paused(agent_id)) {
     return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, paused: true }
   }
-  if (actionForSymptom(symptom) === 'ensure-process' && deferredWakes.refreshIfPending(agent_id, observed_at, notice)) {
+  if (actionForSymptom(symptom) === 'ensure-process' && !notice.by_person && deferredWakes.refreshIfPending(agent_id, observed_at, notice)) {
     log.warn(`[notification-symptom] ${agent_id}: ${symptom} -> not acted (its wake is deferred until a slot frees)`)
     return { ok: true, agent_id, symptom, recorded: true, acted: false, action: null, deferred: true }
   }
@@ -993,7 +994,7 @@ agySupervisor = createAgySupervisor({
 })
 
 const agentLauncher = createAgentLauncher({
-  onBeforeLaunch: launch => launchCap.reserve('spawn', launch),
+  onBeforeLaunch: launch => launchCap.reserve('spawn', { ...launch, byPerson: askedByPerson(launch.requester) }),
   activeEnvName: ACTIVE_ENV,
   configDir: CONFIG_DIR,
   loadDaemonLaunchConfig,
@@ -1449,7 +1450,7 @@ const sendStartupProblem = (agentId, problem) => sendMsg({ type: 'agent-startup-
 daemonMintCore = createDaemonMintCore({
   store: mintStore,
   getProjectSourceDir: sourceSync.getSourceDir,
-  onBeforeLaunch: launch => launchCap.reserve('mint', launch),
+  onBeforeLaunch: launch => launchCap.reserve('mint', { ...launch, byPerson: askedByPerson(launch.requester) }),
   onStartupProblem: sendStartupProblem,
   envName: ACTIVE_ENV,
   recoverExistingRuntime: recoverPartialMintRuntime,
@@ -1587,6 +1588,7 @@ const wakeMint = createDaemonWakeCore({
     name: facts.friendlyName,
     kind: facts.launchRecipe?.kind,
     harness: facts.launchRecipe?.modelSpec?.harness,
+    byPerson: wakeParams.notice?.by_person === true || askedByPerson(wakeParams.requester),
     onRuntimeExited: () => notificationStarts.exited(facts.fleetId, wakeParams.notice),
     onLifecycleEvent: wakeParams.onLifecycleEvent,
     checkWaiting: () => {
@@ -2686,10 +2688,10 @@ transportProgress.start()
 const daemon = part.serve({
   rpc: machineRpc,
   local: {
-    mint: rpcMint,
-    wake: params => rpcWake(params, { cause: 'local lifecycle socket (tlda agent wake on this machine)', local: true }),
+    mint: params => rpcMint(fromThisMachine(params)),
+    wake: params => rpcWake(fromThisMachine(params), { cause: 'local lifecycle socket (tlda agent wake on this machine)', local: true }),
     restart: rpcRestart,
-    spawn: agentLauncher.handlers.spawn,
+    spawn: params => agentLauncher.handlers.spawn(fromThisMachine(params)),
   },
   // What the papers' part asks here.
   operations: {

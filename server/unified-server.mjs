@@ -9302,7 +9302,7 @@ setInterval(() => { void releaseHeldNotifications('retry') }, HELD_NOTIFICATION_
 // notifications: no process, or no MCP) and `channel-silent` (its MCP pulls
 // and does not acknowledge). See `readerSymptom` in server/lib/fleet-broker.mjs
 // and the daemon's action map in daemon/notification-symptom-action.mjs.
-async function reportNotificationSymptom(agent, symptom, traceId = null, observedAt = new Date().toISOString(), sender = null) {
+async function reportNotificationSymptom(agent, symptom, traceId = null, observedAt = new Date().toISOString(), sender = null, byPerson = false) {
   if (!symptom) return
   const route = await processRoute(agent.id)
   const daemonKey = route?.daemon_key || null
@@ -9338,16 +9338,19 @@ async function reportNotificationSymptom(agent, symptom, traceId = null, observe
   }
   // Return the request fact, not the eventual wake verdict. A daemon may wait
   // for its harness prompt; that wait must not hold the sender's receipt.
-  void recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender)
+  void recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender, byPerson)
   return report
 }
 
-async function recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender) {
+async function recordNotificationRemedy(agent, symptom, traceId, observedAt, daemonKey, sender, byPerson) {
   try {
     const remedy = await sendDaemonDurable(daemonKey, 'notification-symptom', {
       agent_id: agent.id,
       symptom,
       sender,
+      // Somebody wrote to this agent alone and is waiting for it, so the daemon
+      // starts it on a full machine too (daemon/agent-cap.mjs).
+      ...(byPerson ? { by_person: true } : {}),
       observed_at: observedAt,
       // The daemon echoes this on its `channel-unreachable` emission so the
       // sustained-gap signal lands on the trace of the wake that produced it.
@@ -9497,7 +9500,7 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
       return { ok: true, delivered: true, status: 'bot-socket-connected', channel_health: channelHealth }
     }
     const recipientRuntime = runtimeStatusStore.project(agent)
-    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at, asker)
+    const report = await reportNotificationSymptom(agent, 'no-channel', traceId, channelHealth.observed_at, asker, source.byPerson === true)
     const wakeRequest = recipientRuntime.status === 'hibernating' && report ? report : null
     if (traceId) controlPlaneTraces.append({
       trace_id: traceId, component: 'server', operation: 'wake.request', status: 'symptom-reported',
@@ -9527,7 +9530,7 @@ async function requestWake(agentId, nudgeText = null, asker = null, traceId = nu
   }
   const symptom = channelHealth.symptom === 'unknown' ? null : channelHealth.symptom
   const recipientRuntime = runtimeStatusStore.project(agent)
-  const report = symptom ? await reportNotificationSymptom(agent, symptom, traceId, channelHealth.observed_at, asker) : null
+  const report = symptom ? await reportNotificationSymptom(agent, symptom, traceId, channelHealth.observed_at, asker, source.byPerson === true) : null
   const wakeRequest = symptom === 'no-channel' && recipientRuntime.status === 'hibernating' && report
     ? report : null
   const status = symptom ? 'symptom-reported' : 'notification-published'
@@ -12199,8 +12202,11 @@ async function dispatchFleetWsMessage(ws, msg) {
     // Broker acceptance and a live reader are separate observations. A held
     // notice or an observed channel fault must be visible in the sender's reply.
     const notificationOutcomes = new Map()
+    // Somebody who writes to one agent alone is waiting for it.
+    const personWaits = recipients.length === 1 && !!(await fleetStore.getAgent?.(from))?.human
     for (const wake of wakeRequests.filter(w => !w.offBroker)) {
-      const result = await requestWake(wake.to, wake.text, wake.asker, wake.traceId, wake.source)
+      const source = personWaits && wake.addressed ? { ...wake.source, byPerson: true } : wake.source
+      const result = await requestWake(wake.to, wake.text, wake.asker, wake.traceId, source)
       if (result?.status === 'bot-socket-connected') {
         notificationOutcomes.set(wake.to, {
           delivery: 'notified',
