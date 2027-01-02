@@ -3506,7 +3506,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     return addCompareContext(divRef.current!, itemKey, (text, macros) => renderMarkdownUtil(esc(text), macros, { breaks: false }))
   }, [processed, itemKey])
 
-  const lastWorkText = useRef('')
   // Restore expand state after dangerouslySetInnerHTML replaces the DOM.
   useLayoutEffect(() => {
     const t0 = probe.isEnabled('chat') ? performance.now() : 0
@@ -3516,14 +3515,6 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     const reportedIds = reportedActivityIdsRef.current
     const newlyRendered: Array<{ from?: string; _dbId?: string; timestamp?: string }> = []
     el.querySelectorAll<HTMLElement>('.chat-activity-card').forEach(card => {
-      if (card.classList.contains('roomy-work')) {
-        const summary = card.querySelector<HTMLElement>('.activity-latest-prose')
-        const text = summary?.textContent || ''
-        if (summary && (lastWorkText.current || summary.classList.contains('roomy-live')) && lastWorkText.current !== text) {
-          summary.classList.add('roomy-updated')
-        }
-        lastWorkText.current = text
-      }
       if (!card.dataset.browserMountedAtMs) {
         card.dataset.browserMountedAtMs = String(mountedAtMs)
       }
