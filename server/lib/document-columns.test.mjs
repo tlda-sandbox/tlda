@@ -152,6 +152,58 @@ test('an existing undeclared Markdown page gets an explicit refusal without read
   }), null)
 })
 
+test('same-basename multi-chapter Quarto roots attach distinct Paper ⇄ Lean columns alongside TeX roots', async () => {
+  const { writePaperLean } = await import('./paper-lean.mjs')
+  const name = 'multi-qmd-lean'
+  const roots = ['ch1/index.qmd', 'ch2/index.qmd', 'ch1_index.qmd']
+  const srcDir = seedSource(name, {
+    'main.tex': '\\documentclass{article}\\begin{document}\\begin{theorem}\\label{thm:tex}TeX.\\end{theorem}\\end{document}\n',
+    'ch1/index.qmd': '[One]{#clm-one}\n',
+    'ch2/index.qmd': '[Two]{#clm-two}\n',
+    'ch1_index.qmd': '[Under]{#clm-under}\n',
+    'checks/All.lean': [
+      '-- ---- \\ref{thm:tex} ----\n-- > TeX.\ntheorem t0 : True := trivial',
+      '-- ---- \\ref{clm-one} ----\n-- > One\ntheorem t1 : True := trivial',
+      '-- ---- \\ref{clm-two} ----\n-- > Two\ntheorem t2 : True := trivial',
+      '-- ---- \\ref{clm-under} ----\n-- > Under\ntheorem t3 : True := trivial',
+    ].join('\n\n'),
+  })
+  const project = {
+    name,
+    format: 'svg',
+    mainFile: 'main.tex',
+    documentRoots: [
+      { path: 'main.tex', format: 'svg' },
+      ...roots.map(path => ({ path, format: 'qmd' })),
+    ],
+  }
+  writeFileSync(join(projectsDir, name, 'project.json'), JSON.stringify(project))
+  const outDir = join(projectsDir, name, 'output')
+  mkdirSync(outDir, { recursive: true })
+  const rev = 'd'.repeat(40)
+  await writePaperLean({
+    name, srcDir, outDir, mainFiles: ['main.tex'], sourceRevision: rev, readingInput: rev,
+    readAcceptedReadings: async paths => new Set(paths),
+  })
+  for (const root of roots) {
+    await writePaperLean({
+      name, srcDir, outDir, mainFiles: [root], roots, sourceRevision: rev, readingInput: rev,
+      readAcceptedReadings: async paths => new Set(paths),
+    })
+  }
+  const cols = (await listLazyMarkdownColumns(name, { project, srcDir })).filter(c => c.tldaRole === 'paper-lean')
+  assert.equal(new Set(cols.map(c => c.file)).size, 4)
+  assert.deepEqual(
+    cols.map(c => [c.paperPage.file ?? 'tex', c.paperPage.anchor ?? null]),
+    [
+      ['tex', null],
+      ['ch1/index.html', 'clm-one'],
+      ['ch2/index.html', 'clm-two'],
+      ['ch1_index.html', 'clm-under'],
+    ],
+  )
+})
+
 test.after(async () => {
   // The store opens a database client; without closing it `node --test` never
   // exits and the suite reads as a hang rather than a failure.

@@ -741,7 +741,7 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     if (ownPages) {
       pageInfos = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && document.pages.some(page => page.file === part.paperPage?.file))
       // One that lost its last claim while nobody was looking still has its column on the canvas.
-      if (!pageInfos.length && !editor.store.allRecords().some(record => record.typeName === 'shape' && record.id.startsWith(`shape:${partsName}-page-`))) return
+      if (!pageInfos.length && !editor.store.allRecords().some(record => record.typeName === 'shape' && (record.id.startsWith(`shape:${partsName}-page-`) || record.id.startsWith(`shape:paper-lean-handle-${document.name}`)))) return
     }
     const unindexed = pageInfos.filter(part => part.tldaRole === BESIDE_PAPER_ROLE && !part.paperLeanEntries)
     if (unindexed.length) {
@@ -779,8 +779,13 @@ async function refreshSvgProjectParts(editor: Editor, document: SvgDocument) {
     }
     shownPaper.get(editor)?.()
     shownPaper.delete(editor)
-    if (!ownPages || document.pages.length < 2) watchBesidePaper(editor, papers[0]?.parts ?? [], document.pages, document.name, onOwner)
-    else {
+    if (!ownPages || document.pages.length < 2) {
+      const parts = papers[0]?.parts ?? []
+      watchBesidePaper(editor, parts, document.pages, document.name, onOwner)
+      if (ownPages && !parts.length && editor.getShape(paperLeanHandleId(document.name))) {
+        removeDocumentPageShapes(editor, [paperLeanHandleId(document.name)])
+      }
+    } else {
       // Of several pages, the column is that of the one that is open, and each has a handle of its own. One that has no Lean anymore loses it.
       const handleKey = (page: SvgPage) => page === document.pages[0] ? document.name : `${document.name}-${page.file}`
       leaveBesidePaper(editor)

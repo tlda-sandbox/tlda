@@ -785,3 +785,144 @@ Rounding works.
     assert.equal(at(rows, 'eq:two').aliases, undefined)
   }
 })
+
+test('TeX \\input refuses paths escaping the project root while reading in-project inputs', () => {
+  const seen = []
+  const files = {
+    'paper/main.tex': String.raw`\documentclass{article}
+\begin{document}
+\input{../secret}
+\input{/etc/passwd}
+\input{~/secret}
+\input{sections/inside}
+\begin{theorem}\label{thm:ok} Uses Assumption~\ref{as:in}. \end{theorem}
+\end{document}`,
+    'paper/sections/inside.tex': String.raw`\begin{assumption}\label{as:in} Inside root. \end{assumption}`,
+    'secret.tex': String.raw`\begin{assumption}\label{as:leaked} Outside root. \end{assumption}`,
+  }
+  const { rows } = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'paper/main.tex', read: f => { seen.push(f); return files[f] ?? null }, theoremMap: {}, body: true }],
+    companions: [],
+  })
+  assert.ok(at(rows, 'as:in'))
+  assert.equal(at(rows, 'as:leaked'), undefined)
+  assert.ok(!seen.some(f => f.startsWith('..') || f.startsWith('/') || f.startsWith('~')), `unexpected escaped read: ${seen.join(', ')}`)
+})
+
+test('macro definitions in printedText do not swallow following \\emph prose or \\begin{theorem} environments across blank lines', () => {
+  const tex = String.raw`\documentclass{article}
+\begin{document}
+\newcommand{\R}{\mathbb{R}}
+\DeclareMathOperator{\argmin}{arg\,min}
+
+\emph{Assume x is positive.}
+
+\providecommand*{\Id}[1][x]{#1}
+\begin{theorem}\label{thm:private}
+Assume secret premise.
+\end{theorem}
+
+\begin{theorem}\label{thm:public}
+Then $x \in \R$.
+\end{theorem}
+\end{document}
+`
+  const content = String.raw`def Pos : Prop := True
+def Sec : Prop := True
+
+-- ---- \ref{thm:public} ----
+-- > Then $x \in \R$.
+-- hypothesis: Pos — Assume x is positive
+-- hypothesis: Sec — Assume secret premise
+theorem pub (p : Pos) (s : Sec) : True := trivial
+`
+  const { rows } = paperLeanCorrespondence({
+    targets: [{ target: 'main', root: 'main.tex', read: f => f === 'main.tex' ? tex : null, theoremMap: {}, body: true }],
+    companions: [{ file: 'checks/Macro.lean', content }],
+  })
+  const byName = Object.fromEntries(at(rows, 'thm:public').lean.leanOnly.map(h => [h.name, h]))
+  // Running-text \emph{...} after \newcommand + \DeclareMathOperator remains printed elsewhere.
+  assert.equal(byName.Pos.role, 'elsewhere')
+  assert.equal(byName.Pos.notPrinted, undefined)
+  // \begin{theorem}\label{thm:private} after \providecommand* stays a theorem environment, never leaked into runningText.
+  assert.equal(byName.Sec.role, 'hypothesis')
+  assert.deepEqual(byName.Sec.notPrinted, ['Assume secret premise'])
+})
+
+test('leanUses counts only assumed binders/premises, ignoring conclusions, tactic bodies, provedBy proof bodies, and unrelated .Bounded names', () => {
+  const tex = String.raw`\begin{theorem}\label{thm:uses} If $f$ is bounded, $2f$ is bounded. \end{theorem}
+\begin{theorem}\label{thm:defclaim} If $g$ is bounded, $3g$ is bounded. \end{theorem}`
+  const content = String.raw`namespace OtherNs
+def Bounded (n : ℕ) : ℕ := n
+end OtherNs
+
+structure Carrier where
+  Bounded : Prop
+
+namespace Checks
+def Bounded (f : ℕ → ℕ) : Prop := True
+
+-- ---- \ref{thm:uses} ----
+-- > If $f$ is bounded, $2f$ is bounded.
+-- hypothesis: Bounded — $f$ is bounded
+theorem uses_once (f : ℕ → ℕ) (c : Carrier) (_hc : c.Bounded) (_ho : OtherNs.Bounded 0 = 0) (_hm : Metric.Bounded f) (hf : Bounded f) :
+    Bounded (fun n => 2 * f n) := by
+  have h2 : Bounded (fun n => f n) := hf
+  exact hf
+
+theorem defclaim_proof (g : ℕ → ℕ) (hg : Bounded g) : Bounded (fun n => 3 * g n) := by
+  have h3 : Bounded (fun n => g (n + 1)) := hg
+  exact hg
+
+-- ---- \ref{thm:defclaim} ----
+-- > If $g$ is bounded, $3g$ is bounded.
+-- proved by: defclaim_proof
+-- hypothesis: Bounded — $g$ is bounded
+def DefClaim : Prop :=
+  ∀ (g : ℕ → ℕ), Bounded g → Bounded (fun n => 3 * g n)
+end Checks
+`
+  const file = 'checks/Uses.lean'
+  const sha256 = createHash('sha256').update(content).digest('hex')
+  const checkRec = JSON.stringify({
+    version: 1,
+    toolchain: 'leanprover/lean4:v4.36.0',
+    file,
+    sha256,
+    ok: true,
+    checkedAt: '2027-01-02T00:00:00Z',
+    endpoints: [
+      {
+        label: 'thm:uses',
+        name: 'Checks.uses_once',
+        statement: '∀ (f : ℕ → ℕ) (c : Carrier), c.Bounded → OtherNs.Bounded 0 = 0 → Metric.Bounded f → Checks.Bounded f → Checks.Bounded (fun n => 2 * f n)',
+        axioms: [],
+        sorry: false,
+      },
+      {
+        label: 'thm:defclaim',
+        name: 'Checks.DefClaim',
+        provedBy: 'Checks.defclaim_proof',
+        statement: 'Checks.DefClaim',
+        axioms: [],
+        sorry: false,
+      },
+    ],
+  })
+  // Both with and without a checked kernel statement, Bounded is assumed once per theorem.
+  for (const records of [new Map(), new Map([[file, checkRec]])]) {
+    const { rows } = paperLeanCorrespondence({
+      targets: [{ target: 'main', root: 'main.tex', read: f => f === 'main.tex' ? tex : null, theoremMap: {}, body: true }],
+      companions: [{ file, content }],
+      records,
+    })
+    const u1 = at(rows, 'thm:uses').lean.leanOnly.filter(h => h.name === 'Bounded')
+    assert.equal(u1.length, 1)
+    assert.equal(u1[0].role, 'printed')
+    assert.equal(u1[0].unquoted, undefined)
+    const u2 = at(rows, 'thm:defclaim').lean.leanOnly.filter(h => h.name === 'Bounded')
+    assert.equal(u2.length, 1)
+    assert.equal(u2[0].role, 'printed')
+    assert.equal(u2[0].unquoted, undefined)
+  }
+})

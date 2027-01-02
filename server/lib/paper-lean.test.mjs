@@ -1481,3 +1481,15 @@ test("an excerpt carries the type of each term Lean elaborated on its lines, pla
   assert.equal(placed(read({ names: [], at: [] })), null)
   assert.ok(!read({ names: [], at: [] }).includes('data-lean-terms'))
 })
+
+test('quotedHtml escapes prose HTML around $$...$$ display math and escaped \\$ signs without mis-pairing delimiters', async () => {
+  const { quotedHtml } = await import('./paper-lean.mjs')
+  assert.equal(
+    quotedHtml('$$a < b$$ and <script>alert(1)</script> and $$c > d$$'),
+    '$$a \\lt  b$$ and &lt;script&gt;alert(1)&lt;/script&gt; and $$c \\gt  d$$',
+  )
+  assert.equal(
+    quotedHtml('costs \\$5 < \\$10 & <b>bold</b> with $x < y$'),
+    'costs \\$5 &lt; \\$10 &amp; &lt;b&gt;bold&lt;/b&gt; with $x \\lt  y$',
+  )
+})
