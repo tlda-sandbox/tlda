@@ -9761,7 +9761,7 @@ async function main() {
       }
       case 'preview': {
         const { runPreviewCli } = await import('./lib/preview-cli.mjs')
-        const code = runPreviewCli(args.slice(1))
+        const code = await runPreviewCli(args.slice(1))
         if (code !== 0) process.exit(code)
         break
       }

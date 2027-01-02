@@ -2,6 +2,7 @@
 import fs from 'fs'
 import path from 'path'
 import os from 'os'
+import { FILES_NOW } from './file-facts.mjs'
 
 const MIME_MAP = {
   png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
@@ -16,7 +17,7 @@ export function guessMimeType(fileName) {
 
 // Chat path mentions are not permission to disclose credential stores. Inspect
 // names and symlink metadata only; never open a protected file to classify it.
-export function assertChatAttachmentPathAllowed(filePath) {
+export async function assertChatAttachmentPathAllowed(filePath) {
   const protectedPath = candidate => {
     const normalized = path.resolve(candidate).replace(/\\/g, '/').toLowerCase()
     const name = path.posix.basename(normalized)
@@ -30,7 +31,7 @@ export function assertChatAttachmentPathAllowed(filePath) {
   const refuse = () => { throw new Error('Protected credential or secret path: file not read or uploaded') }
   if (protectedPath(filePath)) refuse()
   let real
-  try { real = fs.realpathSync(filePath) }
+  try { real = await fs.promises.realpath(filePath) }
   catch (error) {
     if (error.code === 'ENOENT' || error.code === 'ENOTDIR') return
     throw error
@@ -61,24 +62,27 @@ function boundSourceDirs(configDir, envName) {
 // UNIQUE MATCH ONLY: if two projects hold that filename there is no right
 // answer, and guessing which one is worse than not resolving. A name containing
 // a slash is a path and is left alone -- it says where it means.
-function uniqueBoundFileNamed(basename, configDir, envName) {
+function uniqueBoundFileNamed(basename, configDir, envName, files) {
   if (!basename || basename.includes('/')) return null
   const hits = []
   for (const dir of boundSourceDirs(configDir, envName)) {
     const candidate = path.join(dir, basename)
-    try { if (fs.statSync(candidate).isFile()) hits.push(candidate) } catch { /* not there */ }
+    if (files.isFile(candidate)) hits.push(candidate)
     if (hits.length > 1) return null
   }
   return hits.length === 1 ? hits[0] : null
 }
 
+// `options.files` answers which files exist; withFileFacts gives one that does
+// not block.
 export function resolveFilePath(filePath, cwd, options = {}) {
+  const files = options.files || FILES_NOW
   const expanded = filePath.replace(/^~\//, os.homedir() + '/')
   if (path.isAbsolute(expanded)) return expanded
   const underCwd = cwd ? path.resolve(cwd, expanded) : expanded
-  try { if (fs.existsSync(underCwd)) return underCwd } catch { /* fall through */ }
+  if (files.exists(underCwd)) return underCwd
   const configDir = options.configDir || path.join(os.homedir(), '.config', 'tlda')
-  const found = uniqueBoundFileNamed(expanded, configDir, options.envName || process.env.TLDA_ENV || null)
+  const found = uniqueBoundFileNamed(expanded, configDir, options.envName || process.env.TLDA_ENV || null, files)
   return found || underCwd
 }
 
@@ -119,6 +123,6 @@ export async function uploadBufferToServer(buf, fileName, serverBaseUrl, timeout
 // Upload a local file to the fleet server's /api/upload endpoint.
 // Returns { url, fileName, mimeType } or throws on failure.
 export async function uploadFileToServer(absPath, serverBaseUrl, timeoutMs = 10000) {
-  assertChatAttachmentPathAllowed(absPath)
-  return uploadBufferToServer(fs.readFileSync(absPath), path.basename(absPath), serverBaseUrl, timeoutMs)
+  await assertChatAttachmentPathAllowed(absPath)
+  return uploadBufferToServer(await fs.promises.readFile(absPath), path.basename(absPath), serverBaseUrl, timeoutMs)
 }

@@ -2602,7 +2602,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
     if (!doc || (!line && !pageNum)) {
       return { content: [{ type: 'text', text: 'Missing required parameters: doc, (line or page)' }], isError: true };
     }
-    const selectedMarkdown = resolveMarkdownSelectorBody(args, { extraBodyFields: ['choices', 'options_file'] });
+    const selectedMarkdown = await resolveMarkdownSelectorBody(args, { extraBodyFields: ['choices', 'options_file'] });
     if (selectedMarkdown.error) {
       return { content: [{ type: 'text', text: selectedMarkdown.error }], isError: true };
     }
@@ -2783,7 +2783,7 @@ const handleToolWithOutput = withToolOutput(async (request) => {
   if (name === 'note' && args.id) {
     const { project: doc, id } = args;
     let { text } = args;
-    const selectedMarkdown = resolveMarkdownSelectorBody(args);
+    const selectedMarkdown = await resolveMarkdownSelectorBody(args);
     if (selectedMarkdown.error) {
       return { content: [{ type: 'text', text: selectedMarkdown.error }], isError: true };
     }

@@ -6,16 +6,16 @@ import test from 'node:test'
 import { detectAttachments, uploadAttachments } from '../shared/message-processing.mjs'
 import { assertChatAttachmentPathAllowed, uploadFileToServer } from '../shared/chat-file-processing.mjs'
 
-test('known store, environment and private-key names are refused without opening files', () => {
+test('known store, environment and private-key names are refused without opening files', async () => {
   for (const file of ['tokens.json', 'credentials.json', '.netrc', '.env', '.env.local', 'runtime.env',
     '.ssh/id_ed25519', '.aws/config', '.gnupg/private', '.azure/accessTokens.json',
     '.config/gcloud/application_default_credentials.json', 'id_rsa', '.ssh/service.key']) {
-    assert.throws(() => assertChatAttachmentPathAllowed(path.join('/nonexistent-example', file)), /Protected credential or secret path/)
+    await assert.rejects(() => assertChatAttachmentPathAllowed(path.join('/nonexistent-example', file)), /Protected credential or secret path/)
   }
   // Secrets are refused by location, not by file extension.
   for (const file of ['report.txt', 'plot.png', 'docs/credential-handling.md', 'config/default.yaml',
     'docs/table_design.key', 'service.key', 'tls-key.pem', 'bundle.p12', 'cert.pfx']) {
-    assert.doesNotThrow(() => assertChatAttachmentPathAllowed(path.join('/nonexistent-example', file)))
+    await assert.doesNotReject(() => assertChatAttachmentPathAllowed(path.join('/nonexistent-example', file)))
   }
 })
 

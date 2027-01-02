@@ -14,6 +14,7 @@
 // (relevant-files.json) doesn't exist. Mirror of the server's own ref-scan in
 // build-markdown.mjs (which keep in sync if these patterns change).
 import path from 'path'
+import { fileExists } from './file-facts.mjs'
 import os from 'os'
 import fs from 'fs'
 import { readFile, realpath, stat } from 'fs/promises'
@@ -625,7 +626,7 @@ export async function rewriteMarkdownDepsToUrls(body, baseDir, upload) {
   const missing = []
   let uploaded = 0
   for (const { ref, abs } of deps) {
-    if (!abs || !fs.existsSync(abs)) { missing.push(ref); continue }
+    if (!abs || !(await fileExists(abs))) { missing.push(ref); continue }
     let url
     try { ({ url } = await upload(abs)) }
     catch { missing.push(ref); continue }

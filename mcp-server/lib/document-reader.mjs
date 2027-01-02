@@ -1633,7 +1633,7 @@ function viewUploadCache(recordPath, artifactId) {
       const hydrates = args?.hydratesMcpImages !== undefined
         ? Boolean(args.hydratesMcpImages)
         : harnessHydratesMcpImages();
-      const result = previewLocalArtifact(args?.path, {
+      const result = await previewLocalArtifact(args?.path, {
         cwd: args?.cwd || process.env.PWD || process.cwd(),
         configDir: CONFIG_DIR,
         envName: getActiveEnvName(),

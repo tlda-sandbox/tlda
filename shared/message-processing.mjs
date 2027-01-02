@@ -4,6 +4,7 @@ import { describeFetchError } from './fetch-error.mjs'
 import { parseSourceLineReference, sourceLineLocation } from './lean-line-reference.mjs'
 import fs from 'fs'
 import path from 'path'
+import { FILES_NOW, fileExists, withFileFacts } from './file-facts.mjs'
 import { assertChatAttachmentPathAllowed, guessMimeType, resolveFilePath, uploadBufferToServer, uploadFileToServer } from './chat-file-processing.mjs'
 import { sha256Buffer } from './inbox-reference-materialization.mjs'
 import { rewriteMarkdownDepsToUrls } from './markdown-deps.mjs'
@@ -19,21 +20,21 @@ const pathLineRe = new RegExp(`${pathRe.source}(?::([1-9]\\d*)(?:-([1-9]\\d*))?(
 // route, not a file on this machine: it names a place for the reader's chat to
 // render as a chip. Only when nothing exists at that path.
 const DOC_ROUTE_RE = /(?<![\w/.])\/docs\/[^\s)<>"']+\.html(?:\?[^\s#)<>"']*)?(?:#[^\s)<>"']*)?/g
-function isDocRoute(target) {
+function isDocRoute(target, files) {
   const bare = String(target || '').split(/[?#]/)[0]
-  return /^\/docs\/[^\s]+\.html$/.test(bare) && !fs.existsSync(bare)
+  return /^\/docs\/[^\s]+\.html$/.test(bare) && !files.exists(bare)
 }
 
-function isRelativeAppRoute(target) {
+function isRelativeAppRoute(target, files) {
   const raw = String(target || '').trim()
   if (!raw) return false
   if (raw === '/' || raw.startsWith('/?') || raw.startsWith('?')) return true
   const bare = raw.split(/[?#]/)[0]
-  if (/^\/(?:docs|app|classroom)(?:\/|$)/.test(bare) && !fs.existsSync(bare)) return true
+  if (/^\/(?:docs|app|classroom)(?:\/|$)/.test(bare) && !files.exists(bare)) return true
   return false
 }
 
-function markdownHrefToLocalPath(href, agentCwd) {
+function markdownHrefToLocalPath(href, agentCwd, files) {
   let target = String(href || '').trim()
   if (!target) return null
   if (target.startsWith('<') && target.endsWith('>')) target = target.slice(1, -1)
@@ -49,17 +50,17 @@ function markdownHrefToLocalPath(href, agentCwd) {
   } catch (err) {
     if (!(err instanceof TypeError)) throw err
   }
-  if (isDocRoute(target) || isRelativeAppRoute(target)) return null
+  if (isDocRoute(target, files) || isRelativeAppRoute(target, files)) return null
   if (/^[a-zA-Z][a-zA-Z\d+.-]*:/.test(target) || target.startsWith('//') || target.startsWith('#')) {
     return null
   }
   const hasLocalPrefix = /^(?:~?\/|\.{1,2}\/|\.[\w-]+\/)/.test(target)
-  const resolved = resolveFilePath(target, agentCwd)
-  if (hasLocalPrefix || fs.existsSync(resolved)) return resolved
+  const resolved = resolveFilePath(target, agentCwd, { files })
+  if (hasLocalPrefix || files.exists(resolved)) return resolved
   return null
 }
 
-function apiFileUrlToLocalPath(raw, serverBaseUrl = null) {
+function apiFileUrlToLocalPath(raw, serverBaseUrl, files) {
   const target = String(raw || '').trim()
   if (!target) return null
   let url
@@ -81,7 +82,7 @@ function apiFileUrlToLocalPath(raw, serverBaseUrl = null) {
       isConfiguredServer = false
     }
   }
-  if (!isRelative && !isLocalhost && (!isConfiguredServer || !fs.existsSync(filePath))) return null
+  if (!isRelative && !isLocalhost && (!isConfiguredServer || !files.exists(filePath))) return null
   return filePath
 }
 
@@ -90,6 +91,7 @@ function apiFileUrlToLocalPath(raw, serverBaseUrl = null) {
 // resolvedMessage, inlineAttachments } where inlineAttachments entries have { type:
 // 'file', id, path, name } — no url yet (call uploadAttachments next).
 export function detectAttachments(message, agentCwd, serverBaseUrl = null, options = {}) {
+  const files = options.files || FILES_NOW
   const inlineAttachments = []
   const masked = []
   const maskToken = (kind, raw) => {
@@ -106,33 +108,33 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
   // or non-file authored links are masked before bare-path detection so labels
   // like [docs/report.md](https://...) are not validated as files.
   working = working.replace(/(?<!!)\[([^\]\n]*)\]\(((?:\\.|[^)\\\n])+)\)/g, (m, label, href) => {
-    const apiPath = apiFileUrlToLocalPath(href, serverBaseUrl)
-    let filePath = apiPath || markdownHrefToLocalPath(href, agentCwd)
+    const apiPath = apiFileUrlToLocalPath(href, serverBaseUrl, files)
+    let filePath = apiPath || markdownHrefToLocalPath(href, agentCwd, files)
     // The explicit link still shares a snapshot. Upload the file, and carry
     // the source location separately. A literal colon-named file that exists
     // keeps its existing attachment semantics.
     let location = null
-    if (!apiPath && (!filePath || !fs.existsSync(filePath))) {
+    if (!apiPath && (!filePath || !files.exists(filePath))) {
       const ref = parseSourceLineReference(filePath || href)
-      const source = ref && (filePath ? ref.path : markdownHrefToLocalPath(ref.path, agentCwd))
+      const source = ref && (filePath ? ref.path : markdownHrefToLocalPath(ref.path, agentCwd, files))
       if (source) {
         filePath = source
         location = { line: ref.line, ...(ref.endLine ? { endLine: ref.endLine } : {}) }
       }
     }
-    if (!filePath || (options.keepMissing && !fs.existsSync(filePath))) return maskToken('L', m)
+    if (!filePath || (options.keepMissing && !files.exists(filePath))) return maskToken('L', m)
     const id = attIdx++
     const attachment = { type: 'file', id, path: filePath, name: path.basename(filePath), label, ...location }
-    if (!fs.existsSync(filePath)) attachment.broken = true
+    if (!files.exists(filePath)) attachment.broken = true
     inlineAttachments.push(attachment)
     return `{{att:${id}}}`
   })
   // 3a. Markdown image syntax is the explicit request to render an image.
   // Keep that wrapper while materializing a local target as an attachment.
   working = working.replace(/!\[([^\]\n]*)\]\(((?:\\.|[^)\\\n])+)\)/g, (match, alt, href) => {
-    const filePath = apiFileUrlToLocalPath(href, serverBaseUrl) || markdownHrefToLocalPath(href, agentCwd)
-    if (!filePath || (options.keepMissing && !fs.existsSync(filePath))) return maskToken('L', match)
-    if (fs.existsSync(filePath)) {
+    const filePath = apiFileUrlToLocalPath(href, serverBaseUrl, files) || markdownHrefToLocalPath(href, agentCwd, files)
+    if (!filePath || (options.keepMissing && !files.exists(filePath))) return maskToken('L', match)
+    if (files.exists(filePath)) {
       const id = attIdx++
       inlineAttachments.push({ type: 'file', id, path: filePath, name: path.basename(filePath) })
       return `![${alt}](image#${id})`
@@ -144,10 +146,10 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
   // 3a-bis. Plain local file API URLs are attachment requests too. This catches
   // pasted `/api/file?path=/tmp/...` links before the general URL mask below.
   working = working.replace(/\bhttps?:\/\/[^\s)]+|(?<!["'=])\/api\/file\?[^\s)]+/g, (m) => {
-    const filePath = apiFileUrlToLocalPath(m, serverBaseUrl)
-    if (!filePath || (options.keepMissing && !fs.existsSync(filePath))) return maskToken('U', m)
+    const filePath = apiFileUrlToLocalPath(m, serverBaseUrl, files)
+    if (!filePath || (options.keepMissing && !files.exists(filePath))) return maskToken('U', m)
     const id = attIdx++
-    if (fs.existsSync(filePath)) {
+    if (files.exists(filePath)) {
       inlineAttachments.push({ type: 'file', id, path: filePath, name: path.basename(filePath) })
     } else {
       inlineAttachments.push({ type: 'file', id, path: filePath, name: path.basename(filePath), broken: true })
@@ -161,19 +163,19 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
   // consumed in 3a above; this only masks plain URLs.)
   working = working.replace(/\bhttps?:\/\/[^\s)]+/g, (m) => maskToken('U', m))
   // 3a-quater. Bare tlda document routes stay as written (see DOC_ROUTE_RE).
-  working = working.replace(DOC_ROUTE_RE, (m) => (isDocRoute(m) ? maskToken('U', m) : m))
+  working = working.replace(DOC_ROUTE_RE, (m) => (isDocRoute(m, files) ? maskToken('U', m) : m))
   // 3b. Bare file paths — any match enters the pipeline; missing files are marked broken.
   // A `:N` or `:N-M` written right after the path is the line it names: it
   // is carried on the attachment, not left behind as text after the chip.
   working = working.replace(pathLineRe, (match, filePath, line, endLine) => {
-    const resolved = resolveFilePath(filePath, agentCwd)
+    const resolved = resolveFilePath(filePath, agentCwd, { files })
     const location = line ? sourceLineLocation(filePath, line, endLine ?? null) : null
     // A range that runs backwards names no line: the path alone is attached.
     const unread = line && !location ? match.slice(filePath.length) : ''
     options.onBarePath?.(filePath, resolved)
-    if (options.keepMissing && !fs.existsSync(resolved)) return match
+    if (options.keepMissing && !files.exists(resolved)) return match
     if (
-      fs.existsSync(resolved) &&
+      files.exists(resolved) &&
       typeof options.preserveBarePath === 'function' &&
       options.preserveBarePath({ raw: match, filePath, resolved, agentCwd })
     ) {
@@ -181,7 +183,7 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
     }
     const id = attIdx++
     const lines = location ? { line: location.line, ...(location.endLine ? { endLine: location.endLine } : {}) } : null
-    if (fs.existsSync(resolved)) {
+    if (files.exists(resolved)) {
       inlineAttachments.push({ type: 'file', id, path: resolved, name: path.basename(resolved), ...lines })
     } else {
       inlineAttachments.push({ type: 'file', id, path: resolved, name: path.basename(resolved), ...lines, broken: true })
@@ -203,7 +205,7 @@ export function detectAttachments(message, agentCwd, serverBaseUrl = null, optio
 // spans are read with its path pattern too, bare names included, since a path
 // quoted in code still tells the reader a file is there. Fenced blocks (commands, logs) and URLs
 // are not checked. Runs where the sender's files are: in the sender's MCP.
-export function missingLocalReferences(message, agentCwd, serverBaseUrl = null) {
+export function missingLocalReferences(message, agentCwd, serverBaseUrl = null, files = FILES_NOW) {
   const missing = []
   // A bare token in prose counts as a path only when it is shaped like one: it
   // holds a `/` or starts with `./` or `~/`. `node.js` in a sentence is a word.
@@ -211,7 +213,7 @@ export function missingLocalReferences(message, agentCwd, serverBaseUrl = null) 
   const onBarePath = (raw, resolved) => {
     if (!raw.includes('/')) bareWords.add(resolved)
   }
-  const { inlineAttachments } = detectAttachments(message, agentCwd, serverBaseUrl, { onBarePath })
+  const { inlineAttachments } = detectAttachments(message, agentCwd, serverBaseUrl, { onBarePath, files })
   for (const att of inlineAttachments) {
     if (att.broken && !bareWords.has(att.path)) missing.push({ path: att.path })
   }
@@ -219,10 +221,10 @@ export function missingLocalReferences(message, agentCwd, serverBaseUrl = null) 
   for (const [, span] of outsideFences.matchAll(/`([^`\n]+)`/g)) {
     const quoted = span
       .replace(/\bhttps?:\/\/\S+/g, ' ')
-      .replace(DOC_ROUTE_RE, m => (isDocRoute(m) ? ' ' : m))
+      .replace(DOC_ROUTE_RE, m => (isDocRoute(m, files) ? ' ' : m))
     for (const [, filePath] of quoted.matchAll(pathRe)) {
-      const resolved = resolveFilePath(filePath, agentCwd)
-      if (!fs.existsSync(resolved)) missing.push({ path: resolved })
+      const resolved = resolveFilePath(filePath, agentCwd, { files })
+      if (!files.exists(resolved)) missing.push({ path: resolved })
     }
   }
   const seen = new Set()
@@ -236,10 +238,10 @@ export async function uploadAttachments(inlineAttachments, serverBaseUrl, option
     ? Number(options.maxBytes)
     : null
   for (const att of inlineAttachments) {
-    if (att.path && fs.existsSync(att.path)) {
+    if (att.path && await fileExists(att.path)) {
       try {
-        assertChatAttachmentPathAllowed(att.path)
-        const stat = fs.statSync(att.path)
+        await assertChatAttachmentPathAllowed(att.path)
+        const stat = await fs.promises.stat(att.path)
         if (!stat.isFile()) {
           att.broken = true
           att.error = `not a regular file: ${att.path}`
@@ -274,7 +276,7 @@ export async function uploadAttachments(inlineAttachments, serverBaseUrl, option
         // them. Fixing it here rather than there fixes every future reader of
         // the file, not one drag path.
         const isMarkdown = /\.(?:md|markdown)$/i.test(String(att.name || att.path))
-        let buf = fs.readFileSync(att.path)
+        let buf = await fs.promises.readFile(att.path)
         let rewritten = null
         if (isMarkdown) {
           const original = buf.toString('utf8')
@@ -321,7 +323,7 @@ export async function uploadAttachments(inlineAttachments, serverBaseUrl, option
 // Returns { resolvedMessage, inlineAttachments, brokenPaths } with att.url populated.
 // brokenPaths lists files that were referenced but don't exist or failed upload.
 export async function processMessageText(message, agentCwd, serverBaseUrl, options = {}) {
-  const { resolvedMessage, inlineAttachments } = detectAttachments(message, agentCwd, serverBaseUrl, options)
+  const { resolvedMessage, inlineAttachments } = await withFileFacts(files => detectAttachments(message, agentCwd, serverBaseUrl, { ...options, files }))
   await uploadAttachments(inlineAttachments, serverBaseUrl, options)
   const brokenPaths = inlineAttachments.filter(a => a.broken).map(a => a.path)
   return { resolvedMessage, inlineAttachments, brokenPaths }
