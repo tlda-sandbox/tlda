@@ -139,6 +139,8 @@ const STILL_MS = 3000
 const pressed = new Set<number>()
 let lastInput = 0
 let shownAt = 0
+/** A paper the guide has opened and nobody has touched since: all its panels are the guide's. */
+let untouched = false
 
 // A press on the clock or the card is not one on the view.
 const onTheView = (event: Event) => !(event.target instanceof Element && event.target.closest('.history-clock-dock, .history-tour-card'))
@@ -148,6 +150,7 @@ function onInput(event: Event): void {
     return
   }
   if (!onTheView(event)) return
+  untouched = false
   if (event.type === 'pointerdown') pressed.add((event as PointerEvent).pointerId)
   lastInput = Date.now()
   stopGlide() // Their hand on a gliding view stops it there.
@@ -421,6 +424,7 @@ export function startTour(): () => void {
     opened.add(paper)
     // Until an earlier page has come, the paper opens as the stop before has it.
     const view = pageIsThere(stop, lookAgain(clock.playing)) ? stop : stops[stops.indexOf(stop) - 1] ?? stop
+    untouched = true
     show(editor, view, { camera: first || state.camera, layout: first || state.layout, opening: true, glide: false })
     for (const later of stops) if (later.project === paper) pageIsThere(later)
   }, 100)
@@ -434,14 +438,15 @@ export function startTour(): () => void {
   }
   window.addEventListener('resize', onResize)
   // While a paper opens, tlda lays out its own panels and has the HUD place them
-  // anew, sometimes after the guide. Then the guide's go back to their places. A
-  // viewer who asks for that has pressed something, and keeps what they get.
+  // anew, sometimes after the guide. Then the guide's go back to their places, in
+  // that paper's opening only: from the viewer's first touch on, panels can be
+  // theirs, and so can a reset.
   let replacing: ReturnType<typeof setTimeout> | undefined
   const onReset = () => {
     clearTimeout(replacing)
     replacing = setTimeout(() => {
       const editor = getMainEditor()
-      if (layoutAt && state.layout && editor && editor === watched && lastInput < shownAt) show(editor, layoutAt, { layout: true, opening: true })
+      if (untouched && layoutAt && state.layout && editor && editor === watched) show(editor, layoutAt, { layout: true, opening: true })
     }, 50)
   }
   window.addEventListener(FLEET_HUD_RESET_EVENT, onReset)
