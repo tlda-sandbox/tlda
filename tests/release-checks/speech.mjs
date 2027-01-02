@@ -9,6 +9,17 @@ const FRAME = 320 // 20 ms
 export const VOCABULARY = ['apples', 'baskets', 'carrots', 'daisies', 'empties', 'ferns', 'grapes', 'hedges', 'insects', 'jars', 'kettles', 'ladders', 'melons', 'nettles', 'onions', 'potatoes', 'quinces', 'radishes', 'seedlings', 'tulips', 'urns', 'violets', 'willows', 'yarrows']
 const toneOf = i => 400 + i * 110
 
+// Evaluated in the browser. Quiet means one continuous line, not a row
+// of minimum-height bars or an invisible recording indicator.
+export function quietLine(wave) {
+  const line = getComputedStyle(wave, '::before')
+  return !wave.hasAttribute('data-speaking') && getComputedStyle(wave).opacity === '1'
+    && line.content !== 'none' && line.height === '1px' && +line.opacity > 0 && +line.opacity < 1
+    && line.backgroundColor !== 'rgba(0, 0, 0, 0)' && wave.clientWidth > 0
+    && Math.abs(parseFloat(line.width) - wave.clientWidth) < 1
+    && wave.childElementCount > 0 && Array.from(wave.children).every(bar => bar.getBoundingClientRect().height === 0)
+}
+
 /** Gives every page of this context a microphone that hears `say`. */
 export async function addMicrophone(context, { roomLevel = 0.004 } = {}) {
   await context.addInitScript(roomLevel => {

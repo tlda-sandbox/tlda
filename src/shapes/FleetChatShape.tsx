@@ -7676,7 +7676,7 @@ function FleetChatInner({
         const left = Math.floor(at)
         const right = Math.ceil(at)
         const level = levels[left] + (levels[right] - levels[left]) * (at - left)
-        bar.style.transform = `scaleY(${Math.max(0.12, Math.sqrt(level)).toFixed(2)})`
+        bar.style.transform = `scaleY(${Math.sqrt(level).toFixed(2)})`
       })
     }
     const observer = new ResizeObserver(([entry]) => {
@@ -7694,11 +7694,12 @@ function FleetChatInner({
         dictation.current.heard = true
         sum += heard
         if (!wave.hasAttribute('data-speaking')) wave.setAttribute('data-speaking', '')
-        // A pause hides the drawing alone. Keep the mic and the words.
+        // Settle the bars onto the line without stopping the mic.
         window.clearTimeout(quiet)
         quiet = window.setTimeout(() => {
           wave.removeAttribute('data-speaking')
           levels.fill(0)
+          draw()
         }, 1500)
       }
       samples++

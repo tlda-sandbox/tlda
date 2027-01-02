@@ -8,7 +8,7 @@
 import { createDocument, drawChats, saveSettings } from './app-copy.mjs'
 import { HELPER, openPeople, OTHER_HELPER, READER } from './people.mjs'
 import { SCREENS } from './reader.mjs'
-import { addMicrophone, addSpeechService, VOCABULARY } from './speech.mjs'
+import { addMicrophone, addSpeechService, quietLine, VOCABULARY } from './speech.mjs'
 import { IOS_USER_AGENT, checkMutedMicRecovery } from './muted-mic.mjs'
 import { refuseMicStart } from './stop-dictation.mjs'
 
@@ -318,7 +318,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         if (opens !== 1 || warnings.length || !speech.connected() || await mic.getAttribute('aria-pressed') !== 'true') {
           errors.push(JSON.stringify({ opens, warnings, connected: speech.connected() }))
         }
-        if (roomy && await chat.locator('.conv-wave').evaluate(node => Number(getComputedStyle(node).opacity) !== 0)) errors.push('a waveform during quiet')
+        if (roomy && !await chat.locator('.conv-wave').evaluate(quietLine)) errors.push('no flat line during quiet')
         // Hold the answer to actual speech. The warning must come and go,
         // and tapping the listening mic must still put every word in the field.
         const warning = chat.locator(roomy ? '.conv-mic-failure' : '.fleet-voice-strip')
@@ -498,7 +498,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         await press(mic)
         await sleep(350)
         if (await mic.getAttribute('aria-label') !== 'Listening' || await mic.getAttribute('aria-pressed') !== 'true'
-            || await warning.isVisible() || await chat.locator('.conv-wave').evaluate(node => Number(getComputedStyle(node).opacity) !== 0)) {
+            || await warning.isVisible() || !await chat.locator('.conv-wave').evaluate(quietLine)) {
           errors.push('a second tap while the microphone opened did not leave it lit, quiet and listening')
         }
         await page.evaluate(() => window.__allowMic())
@@ -506,7 +506,7 @@ export async function run({ browser, origin: server, browserOrigin: origin, proj
         if (!await until(async () => (await warning.allTextContents()).includes('Nothing heard yet'), 900)) errors.push('empty Send was silent')
         if (!await until(() => page.evaluate(() => window.__micStarts === 2), 3800)) errors.push('no automatic retry after two seconds of zero samples')
         if ((await warning.allTextContents()).includes('Can’t hear you yet')) errors.push('warning during the automatic retry')
-        if (await chat.locator('.conv-wave').evaluate(node => Number(getComputedStyle(node).opacity) !== 0)) errors.push('waveform for zero samples')
+        if (!await chat.locator('.conv-wave').evaluate(quietLine)) errors.push('no flat line for zero samples')
         if (!await until(async () => (await warning.allTextContents()).includes('The microphone isn’t working. Tap to try again.'), 4500)) {
           errors.push('no way to try again')
         } else {
