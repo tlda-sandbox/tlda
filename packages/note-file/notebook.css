@@ -1,0 +1,36 @@
+.note #tools { background: #fff; border-bottom: 1px solid #e5e7eb; }
+.note .nb-bar { flex-wrap: nowrap; height: 100%; min-height: 0; margin: 0; padding: 0; gap: .2rem; }
+.note .nb-bar-tools { flex: none; gap: 2px; }
+.note .note-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #57606a; }
+.note .nb-bar [role=button] { -webkit-user-select: none; user-select: none; }
+.note .note-save { opacity: 1; border: 1px solid #d0d7de; border-radius: 999px; padding: 0 14px; margin-left: 6px; }
+/* On a phone what the file's state is comes first; a chunk has its own Run. */
+@media (max-width: 600px) { .note .note-save { padding: 0 8px; margin-left: 3px; } .note .note-whole { padding: 0 4px; } .note .nb-undo { min-width: 32px; width: 32px; } .note .nb-bar-tools > :is([aria-label="Run all chunks"], [aria-label="Show hidden code"]) { display: none; } }
+/* What R is doing stands where the file's state does, for as long as it does it. */
+.note .nb-working { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.note .note-state:has(~ .nb-working:not([hidden])) { display: none; }
+/* It goes to the top, where there is room for it, before it is seen. */
+.note #page > .nb-bar { display: none; }
+/* Opening a paragraph takes no more room than reading it: what goes with the editor lies over what is below. */
+.note .nb-page .nb-foot { position: absolute; left: 0; right: 0; top: 100%; min-height: 0; pointer-events: none; }
+.note .nb-foot > * { pointer-events: auto; }
+.note .nb-tex-preview { position: relative; z-index: 5; flex: 0 1 auto; padding: .3rem .8rem; border: 1px solid #e5e7eb; border-radius: 6px; background: #fff; box-shadow: 0 2px 8px rgb(0 0 0 / 8%); }
+.note .nb-tex-preview.nb-blank { display: none; }
+/* On a phone the + is at the top beside Save while something is open, where it covers no words; what is for the whole note waits until it is closed. */
+.note .nb-foot-phone > .nb-plus { position: fixed; z-index: 11; top: .35rem; right: calc(1.25rem + 101px); width: 34px; height: 34px; border: 0; background: transparent; }
+@media (max-width: 600px) { .note:has(.nb-foot-phone) .nb-bar .note-whole { display: none; } }
+/* A picture is as large here as on the page that is in the file, and only a PDF has pages to go through. */
+.note .nb-image:not([style*="width"]) > img { max-height: none; }
+.note .nb-image > .nb-grip, .note .nb-figure > figcaption, .classroom-nb-crop-pdf-nav[hidden] { display: none; }
+/* Only a note with code has buttons for code. */
+.note:not(.note-code) :is(.nb-bar-tools > [aria-label="Run all chunks"], .nb-bar-tools > [aria-label="Show hidden code"]) { display: none; }
+.note-changes { font: 16px/1.5 system-ui, sans-serif; width: min(44rem, 92vw); max-height: 80vh; border: 1px solid #d0d7de; border-radius: 8px; padding: 1rem; box-sizing: border-box; color: #1f2328; background: #fff; }
+.note-changes > div { overflow: auto; max-height: 60vh; white-space: pre-wrap; }
+.note-changes textarea { width: 100%; height: 30vh; box-sizing: border-box; font: inherit; }
+.note-changes footer { display: flex; justify-content: flex-end; gap: .4rem; padding-top: 1rem; }
+.note-changes button { font: inherit; color: inherit; background: #fff; border: 1px solid #d0d7de; border-radius: 6px; padding: .4em .8em; cursor: pointer; }
+.note-changes figure { margin: 1rem 0 0; }
+.note-changes figure img { max-width: 100%; max-height: 12rem; }
+.note-changes figcaption { color: #57606a; font-size: .85em; }
+.note-changes del { background: #ffebe9; }
+.note-changes ins { background: #dafbe1; text-decoration: none; }

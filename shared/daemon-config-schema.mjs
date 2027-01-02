@@ -753,7 +753,7 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
   if (!isRecord(environments.values)) {
     throw new Error(`${label}.values must be an object of named environment entries`)
   }
-  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'frontend', 'fleetDaemon'])
+  const allowed = new Set([...STRICT_SERVER_FIELDS, 'runtimeRoot', 'pages', 'basePath', 'publicationUrl', 'noteNotebook', 'frontend', 'fleetDaemon'])
   for (const [name, raw] of Object.entries(environments.values)) {
     if (!isRecord(raw)) {
       throw new Error(`tlda environment "${name}" must be an object in ${label}.values`)
@@ -800,6 +800,13 @@ export function validateStrictEnvironments(environments, label = 'daemon.yaml en
       try { url = new URL(raw.publicationUrl) } catch { throw new Error(`tlda environment "${name}": publicationUrl must be an absolute publication base`) }
       if (typeof raw.publicationUrl !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
         throw new Error(`tlda environment "${name}": publicationUrl must be an HTTP(S) base ending in / without credentials, query or fragment`)
+      }
+    }
+    if (raw.noteNotebook !== undefined) {
+      let url
+      try { url = new URL(raw.noteNotebook) } catch { throw new Error(`tlda environment "${name}": noteNotebook must be the absolute address of the folder that note files load their notebook from`) }
+      if (typeof raw.noteNotebook !== 'string' || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !url.pathname.endsWith('/')) {
+        throw new Error(`tlda environment "${name}": noteNotebook must be an HTTP(S) base ending in / without credentials, query or fragment`)
       }
     }
   }

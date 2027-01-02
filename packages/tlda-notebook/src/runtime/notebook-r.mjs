@@ -112,6 +112,7 @@ export function createNotebookR(setupByQuestion, {
   getSavedDataState = () => ({ files: [], provenance: {} }),
   onWorkerChange = null,
   onInstall = null,
+  unreachable = '',
 } = {}) {
   let session
   let activeWebR = null
@@ -232,14 +233,16 @@ export function createNotebookR(setupByQuestion, {
     }
     const url = new URL('webr.mjs', WEBR_CDN_BASE_URL).href
     // A browser may remember that an address failed, so the second try has one of its own.
-    const { WebR } = await import(/* @vite-ignore */ url).catch(() => import(/* @vite-ignore */ `${url}?again=${Date.now()}`)).catch(() => { throw new Error(NO_R) })
+    const { WebR } = await import(/* @vite-ignore */ url)
+      .catch(() => import(/* @vite-ignore */ `${url}?again=${Date.now()}`))
+      .catch(error => { throw new Error(unreachable || NO_R, { cause: error }) })
     const webR = new WebR({ baseUrl: WEBR_CDN_BASE_URL })
     try {
       await webR.init()
       return webR
     } catch (error) {
       webR.close?.()
-      throw new Error(NO_R, { cause: error })
+      throw new Error(unreachable || NO_R, { cause: error })
     }
   }
 

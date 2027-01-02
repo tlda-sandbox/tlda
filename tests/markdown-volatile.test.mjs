@@ -17,8 +17,8 @@ import { commitSnapshot, currentVersion } from '../server/lib/shadow-repo.mjs'
 import {
   markdownVersionTriggerProjection,
   maskVolatileMarkdown,
-  stripVolatileMarkdownMarkersForRender,
 } from '../shared/markdown-volatile.mjs'
+import { stripVolatileMarkdownMarkersForRender } from '../shared/markdown-as-drawn.mjs'
 
 test('heading and fenced volatile objects are masked as whole objects', () => {
   const source = [

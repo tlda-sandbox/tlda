@@ -357,7 +357,7 @@ export function formatStandaloneQuestionLibrary(items = []) {
  * memory in tests). Enforces crop provenance, parent ownership, and linked-file
  * removal refusal identically to the Classroom server API.
  */
-export function createStandaloneLibraryState(initialRows = []) {
+export function createStandaloneLibraryState(initialRows = [], { taken = () => false } = {}) {
   const rows = Array.isArray(initialRows) ? initialRows.map(r => ({ ...r })) : []
 
   function rowsFor(questionId) {
@@ -395,8 +395,11 @@ export function createStandaloneLibraryState(initialRows = []) {
     const maxSeq = rowsFor(questionId)
       .filter(r => groupKinds.includes(r.kind))
       .reduce((max, r) => Math.max(max, Number(r.seq) || 0), 0)
-    const seq = maxSeq + 1
-    const path = typeof validated.pathForSeq === 'function' ? validated.pathForSeq(seq) : null
+    const pathFor = seq => typeof validated.pathForSeq === 'function' ? validated.pathForSeq(seq) : null
+    let seq = maxSeq + 1
+    // A picture the notebook came with has its name already.
+    while (taken(pathFor(seq))) seq++
+    const path = pathFor(seq)
     rows.push({
       questionId,
       id,
