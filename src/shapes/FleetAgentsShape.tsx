@@ -47,6 +47,7 @@ import { useFleetInteractionFrame } from '../wm/useFleetInteractionFrame'
 import { FLEET_HUD_RIGHT_VIEWPORT_ID } from '../wm/fleet-hud-layer'
 import { cancelWMDrop, finishWMDrop, updateWMDrop } from '../wm/drop-targets'
 import { useAvailableSpawnModels } from '../fleet/useAvailableSpawnModels'
+import { chooseLabelSpawnModels, spawnModelCatalogContextKey } from '../fleet/spawn-model-catalog-memory'
 import { useConnectedDaemons } from '../fleet/useConnectedDaemons'
 import { ProjectContext } from '../PanelContext'
 import { activeMintToken, completeMintToken, CLOUD_MACHINE, NO_PROJECT, focusMintOption, mintActiveOptionKey, mintCandidateDisplayLabel, mintMachineDisplayNames, mintOptionCandidates, mintOptionLabels, mintOptionSpecs, mintSelection, moveToMintField, parseMintInput, resolveMintMachineKey, splitMintOptions } from '../fleet/mint-input'
@@ -298,6 +299,7 @@ const FleetAgentListItem = memo(function FleetAgentListItem({
   return (
     <FleetAgentDirectoryRow
       row={row}
+      spawnModels={spawnModels}
       taskDesc={taskText}
       taskTitle={taskText}
       tasks={tasks}
@@ -1089,9 +1091,30 @@ function FleetAgentsInner({ shape }: { shape: any }) {
     ? `Choose a machine first: ${[...mintMachineDisplayNames(connectedDaemons).values()].join(' or ')}`
     : mintProjectsError
   const agentHover = useFleetAgentHoverActions()
+  // Labels read the catalog for this panel's spawn-availability context only:
+  // its settled reply when it has one, otherwise that context's remembered
+  // list. Mint above keeps the live reply (previous list while fetching), but
+  // a previous machine's list never labels this machine's rows.
+  const catalogContextKey = useMemo(
+    () => spawnModelCatalogContextKey({ user: machineError ? null : userId, project: spawnAvailabilityProject, machine: mintMachine }),
+    [machineError, userId, spawnAvailabilityProject, mintMachine],
+  )
+  const rememberedCatalogModels = useMemo(
+    () => agentHover.getLastKnownSpawnModels(catalogContextKey),
+    [agentHover, catalogContextKey],
+  )
+  const labelCatalog = chooseLabelSpawnModels<SpawnModelCatalogEntry>({
+    contextKey: catalogContextKey,
+    load: { status: spawnModelInfo.loadStatus, contextKey: spawnModelInfo.loadContextKey, models: spawnModelInfo.models },
+    rememberedModels: rememberedCatalogModels,
+  })
+  const catalogModels = labelCatalog.models
   useEffect(() => {
-    agentHover.setSpawnModels(spawnModelInfo.models, projectContextNames)
-  }, [agentHover, spawnModelInfo.models, projectContextNames])
+    agentHover.setSpawnModels(catalogModels, projectContextNames, {
+      contextKey: catalogContextKey,
+      authoritative: labelCatalog.authoritative,
+    })
+  }, [agentHover, catalogModels, projectContextNames, catalogContextKey, labelCatalog.authoritative])
   const spawnModels = spawnModelInfo.aliases
   const primarySpawnModels = useMemo(() => {
     const primary = spawnModelInfo.models.filter(model => !model.pinned && !model.aliasedBy).map(model => model.alias)
@@ -1317,7 +1340,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
 
   // Hold while hovered or grabbing. A filter edit adds rows in their sorted slots.
   const { shownAgents, rowClock, getTasksForAgent } = useAgentDirectoryOrder(
-    directoryContext, view, tasks, projectContextNames, spawnModelInfo.models, panelHovered || grabbing,
+    directoryContext, view, tasks, projectContextNames, catalogModels, panelHovered || grabbing,
   )
   const { childFolding, placementLeads, expandedId, cycleAgentState } = useAgentDirectoryFamilies(shownAgents, view)
   // Reconcile: drop an optimistic card when a matching real agent arrives.
@@ -1437,6 +1460,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
               item.type === 'optimistic' ? (
                 <OptimisticAgentRow
                   opt={item.opt}
+                  spawnModels={catalogModels}
                   onStartDrag={startDrag}
                   onDismiss={() => {
                     setOptimisticAgents(prev => prev.filter(o => o.optimisticId !== item.opt.optimisticId))
@@ -1459,7 +1483,7 @@ function FleetAgentsInner({ shape }: { shape: any }) {
                 <FleetAgentListItem
                   agent={item.agent}
                   capability={daemonCapabilityFor(item.agent)}
-                  spawnModels={spawnModelInfo.models}
+                  spawnModels={catalogModels}
                   tasks={getTasksForAgent(item.agent.id)}
                   expanded={expandedId === item.agent.id}
                   isChild={childFolding.parentByChildId.has(item.agent.id)}
@@ -1771,11 +1795,13 @@ const pressKeepsFocus = {
 
 function OptimisticAgentRow({
   opt,
+  spawnModels,
   onDismiss,
   onRetry,
   onStartDrag,
 }: {
   opt: OptimisticAgent
+  spawnModels: readonly SpawnModelCatalogEntry[]
   onDismiss: () => void
   onRetry: () => void
   onStartDrag: (e: React.PointerEvent, pillType: 'agent' | 'label' | 'team', value: string, displayName: string, color: string) => void
@@ -1788,7 +1814,7 @@ function OptimisticAgentRow({
   // Only the server-reserved identity is a real chat target.
   const canDrag = !isError && !!opt.agentId
   const dragColor = getFleetAgentNickColor(opt.name || opt.optimisticId)
-  const modelStr = formatFleetAgentModel(opt.model)
+  const modelStr = formatFleetAgentModel(opt.model, { spawnModels })
   const [hovered, setHovered] = useState(false)
   const showActions = (isError || unconfirmed || opt.status === 'completed') && hovered
   return (
@@ -1821,7 +1847,7 @@ function OptimisticAgentRow({
           {isError && <span className="fleet-agents-opt-error-icon" aria-hidden="true">✗</span>}
           <span style={{ opacity: 0.75 }}>{nameText}</span>
         </span>
-        <span className="fleet-agents-col-model">{modelStr}</span>
+        <span className="fleet-agents-col-model" title={opt.model && opt.model !== modelStr ? `model: ${opt.model}` : undefined}>{modelStr}</span>
         <span className="fleet-directory-scroll-cell fleet-directory-scroll-blank" aria-hidden="true" />
         <span className="fleet-agents-col-seen">now</span>
         <span className="fleet-agents-col-task" style={{ opacity: 0.6 }}>

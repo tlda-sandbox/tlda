@@ -16,6 +16,7 @@ import {
   type FleetAgentAccounts,
   type FleetAgentAccountsReply,
   type FleetAgentDirectoryRowModel,
+  type SpawnModelCatalogEntry,
 } from './FleetAgentDirectoryModel'
 export {
   type FleetAgentAccountChoice,
@@ -91,7 +92,7 @@ type FleetAgentMetadataChip = {
 
 function fleetAgentMetadataChips(row: FleetAgentDirectoryRowModel): FleetAgentMetadataChip[] {
   return [
-    row.model && { kind: 'model' as const, glyph: '◌', value: row.model, title: `model: ${row.model}` },
+    row.model && { kind: 'model' as const, glyph: '◌', value: row.model, title: `model: ${row.modelExact || row.model}` },
     ...row.spawnOptions.map((option): FleetAgentMetadataChip => ({ kind: 'option', glyph: '+', value: option, title: `mint option: ${option}` })),
     row.permission && { kind: 'permission' as const, glyph: '◇', value: row.permission, title: `permission: ${row.permission}` },
     // The query as written, which is the form the agent subscribed in and the
@@ -254,6 +255,7 @@ function FleetAgentAccountChips({ row, accounts, pending = false, onMove }: {
 
 export function FleetAgentDirectoryRow({
   row,
+  spawnModels,
   compact = false,
   taskDesc = '',
   taskTitle = '',
@@ -275,6 +277,7 @@ export function FleetAgentDirectoryRow({
   onLabelPointerUp,
 }: {
   row: FleetAgentDirectoryRowModel
+  spawnModels?: readonly SpawnModelCatalogEntry[]
   compact?: boolean
   taskDesc?: string
   taskTitle?: string
@@ -428,6 +431,7 @@ export function FleetAgentDirectoryRow({
         </span>
         <FleetAgentDirectoryNameColumn
           row={row}
+          spawnModels={spawnModels}
           onAgentPointerDown={onAgentPointerDown}
           onAgentPointerUp={onAgentPointerUp}
         />
@@ -459,7 +463,7 @@ export function FleetAgentDirectoryRow({
           title={row.human
             ? ''
             : row.model
-              ? `model: ${row.model}`
+              ? `model: ${row.modelExact || row.model}`
               : 'no model recorded — the agent never reported one'}
         >
           <span className="fleet-agents-model-text">{row.human ? '' : (row.model || '–')}</span>
@@ -578,10 +582,12 @@ export const AGENT_DIRECTORY_HOVER_SHOW_DELAY_MS = 2000
 
 export function FleetAgentDirectoryNameColumn({
   row,
+  spawnModels,
   onAgentPointerDown,
   onAgentPointerUp,
 }: {
   row: FleetAgentDirectoryRowModel
+  spawnModels?: readonly SpawnModelCatalogEntry[]
   onAgentPointerDown?: (e: React.PointerEvent, row: FleetAgentDirectoryRowModel) => void
   onAgentPointerUp?: (e: React.PointerEvent, row: FleetAgentDirectoryRowModel) => void
 }) {
@@ -599,6 +605,7 @@ export function FleetAgentDirectoryNameColumn({
           agentId: row.id || row.exactName,
           agentName: row.displayName || row.exactName,
           agent: row.agent,
+          spawnModels,
         }, AGENT_DIRECTORY_HOVER_SHOW_DELAY_MS)
       }}
       onMouseLeave={(e) => {
@@ -660,6 +667,7 @@ export function FleetAgentDirectoryHeader({ view, sortBy, hasMore = false, compa
 
 export function FleetAgentDirectoryList({
   rows,
+  spawnModels,
   families: { childFolding, placementLeads, expandedId, cycleAgentState },
   knownProjects,
   getTasksForAgent,
@@ -670,6 +678,7 @@ export function FleetAgentDirectoryList({
   onLabelPointerUp,
 }: {
   rows: FleetAgentDirectoryRowModel[]
+  spawnModels?: readonly SpawnModelCatalogEntry[]
   families: ReturnType<typeof useAgentDirectoryFamilies>
   knownProjects: readonly string[]
   getTasksForAgent: (id: string) => FleetAgentDirectoryTask[]
@@ -695,6 +704,7 @@ export function FleetAgentDirectoryList({
           <FleetAgentDirectoryRow
             compact
             key={id}
+            spawnModels={spawnModels}
             row={placed ? { ...row, ago: placed.text, agoStarred: placed.starred, agoTitle: placed.title } : row}
             knownProjects={knownProjects}
             tasks={getTasksForAgent(id)}
