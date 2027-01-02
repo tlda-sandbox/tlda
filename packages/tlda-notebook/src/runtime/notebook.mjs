@@ -28,6 +28,7 @@ import { readWords, touches } from './ink-words.mjs'
 import { firstDrawingPath, isDrawing, placeDrawings, placedDrawings } from '../core/drawings.mjs'
 import { openPhotoView } from './photo-view.mjs'
 import { trimSvg } from './trim-svg.mjs'
+import { MISSING_SETUP_HINT } from '../core/quarto-static-mixin.mjs'
 
 const CONTROLS = 'a, button, input, select, textarea, summary, label, audio, video, iframe, canvas, [role="button"], [role="tab"], '
   + '[contenteditable="true"], dt, .nb-ui, .cm-editor, .html-widget, .observablehq, .code-annotation-anchor, .nb-note, .pagedtable-wrapper'
@@ -76,10 +77,12 @@ function createNotices(host) {
 
 export async function mountNotebook({
   adapter, loadEditor, body = findPageBody(), lockedByDefault = false, phone = false, pdfjsBase = '', notice = '', host = overlayHost(),
+  floatingBar = false, quietRun = false, missingSetupHint = false,
 }) {
   addStyles(document)
   addStyles(host.ownerDocument)
   body.classList.add('nb-page')
+  if (quietRun) body.classList.add('nb-quiet-run')
   markWide(body, '.katex-display, .nb-tex-preview, .nb-table')
   const coarse = window.matchMedia?.('(pointer: coarse)').matches || false
   const notices = createNotices(host)
@@ -94,7 +97,8 @@ export async function mountNotebook({
   const retry = element('button', { type: 'button', className: 'nb-button nb-text-button', hidden: true }, 'Retry save')
   const working = element('span', { className: 'nb-status nb-working', hidden: true })
   const tools = element('div', { className: 'nb-bar-tools' })
-  const bar = element('div', { className: 'nb-bar nb-ui' }, notice ? element('span', { className: 'nb-status' }, notice) : status, retry, working, tools)
+  const bar = element('div', { className: floatingBar ? 'nb-bar nb-ui nb-floating-bar' : 'nb-bar nb-ui' }, notice ? element('span', { className: 'nb-status' }, notice) : status, retry, working, tools)
+  if (floatingBar) bar.hidden = true
 
   // Work from another device that comes in before the page is ready is read with the rest below.
   let receive = null
@@ -573,7 +577,12 @@ export async function mountNotebook({
     }
     return { id: entry.answer, block, entry, question }
   })
-  if (questions.length && lockedByDefault) (questions[0].question || questions[0].entry.element).before(bar)
+  const revealBar = () => {
+    if (floatingBar && bar.hidden && (!textLocked || adapter.capabilities?.keeps !== false)) bar.hidden = false
+  }
+  if (floatingBar) {
+    host.append(bar)
+  } else if (questions.length && lockedByDefault) (questions[0].question || questions[0].entry.element).before(bar)
   else {
     const title = body.querySelector('#title-block-header')
     if (title) title.after(bar)
@@ -677,6 +686,7 @@ export async function mountNotebook({
   const codeOf = piece => piece.cell ? piece.cell.text : piece.block.code
 
   async function execute(piece) {
+    revealBar()
     const scope = scopeOf(piece.block)
     const code = codeOf(piece)
     const audio = /\bplayback\b/.test(code) || Boolean(questions.find(({ id }) => id === scope)?.question?.querySelector('audio'))
@@ -708,9 +718,13 @@ export async function mountNotebook({
       notices.error(problem)
       return problem
     }
-    const missing = /object '.+' not found|could not find function|there is no package called/.test(problem)
+    const missingBinding = /object '.+' not found|could not find function|there is no package called/.test(problem)
+    const missing = missingBinding
       && cells().some(other => other !== piece && other.block.start < piece.block.start && !ran.has(other))
     const nodes = drawResults(scope, results, { whole: inPaper(piece) })
+    if (missingSetupHint && missingBinding) {
+      nodes.push(element('p', { className: 'nb-output-note nb-keep-source-hint' }, MISSING_SETUP_HINT))
+    }
     if (sound) nodes.push(element('audio', { controls: true, src: URL.createObjectURL(sound), 'aria-label': 'Transformed result' }))
     piece.cell.showResults(nodes, code, { needsAbove: missing })
     const failed = Boolean(problem) && (/^Error/m.test(problem) || !problem.startsWith('Warning') && results.length === 1)
@@ -1209,6 +1223,7 @@ export async function mountNotebook({
   })
 
   function openWith(module, piece, caret) {
+    revealBar()
     const { block, cell } = piece
     if (cell) {
       active = {
@@ -1230,6 +1245,7 @@ export async function mountNotebook({
   }
 
   function openProse(module, { start, end, text, piece = null, caret, after = null, home = null }) {
+    revealBar()
     const holder = element('div', { className: 'nb-editing' })
     const model = piece && !piece.hidden ? piece.element : null
     if (model) {
@@ -1695,6 +1711,7 @@ export async function mountNotebook({
 
   library = createLibrary({
     adapter, host, renderer, notices, pdfjsBase, camera: phone || coarse,
+    isHomework: lockedByDefault || adapter.name === 'classroom',
     getScope: insertScope, getSource: currentText, insertChunk, insertMarkdown, replaceMarkdown, addToAnswer,
     onChange: redrawImages,
     onOpen(open) {

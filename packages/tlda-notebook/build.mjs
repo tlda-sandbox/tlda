@@ -16,11 +16,16 @@ const ENTRIES = {
     ['tlda-notebook-editor.js', 'editor.mjs', 'TldaNotebookEditor'],
   ],
   classroom: [['classroom-notebook.js', 'homework.mjs', 'TldaNotebook']],
+  static: [
+    ['1.js', 'static-mixin.mjs', 'TldaNotebook'],
+    ['1-editor.js', 'editor.mjs', 'TldaNotebookEditor'],
+  ],
 }
 
 export async function buildNotebook({ outDir = EXTENSION_ASSETS, target = 'extension', minify = true, sourcemap = false } = {}) {
-  mkdirSync(outDir, { recursive: true })
   const entries = ENTRIES[target]
+  if (!entries) throw new Error(`Unknown notebook build target "${target}" (expected ${Object.keys(ENTRIES).join(', ')})`)
+  mkdirSync(outDir, { recursive: true })
   return Promise.all(entries.map(async ([file, entry, globalName]) => {
     const outfile = join(outDir, file)
     await build({
@@ -35,7 +40,14 @@ export async function buildNotebook({ outDir = EXTENSION_ASSETS, target = 'exten
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  for (const { file, bytes, gzip } of await buildNotebook({ outDir: process.argv[2] ? resolve(process.argv[2]) : undefined })) {
+  const argv = process.argv.slice(2)
+  let target = 'extension'
+  let outDir
+  for (let i = 0; i < argv.length; i++) {
+    if (argv[i] === '--target' && argv[i + 1]) target = argv[++i]
+    else if (!argv[i].startsWith('--') && !outDir) outDir = resolve(argv[i])
+  }
+  for (const { file, bytes, gzip } of await buildNotebook({ outDir, target })) {
     console.log(`${file}  ${(bytes / 1024).toFixed(0)} KB, ${(gzip / 1024).toFixed(0)} KB gzipped`)
   }
 }

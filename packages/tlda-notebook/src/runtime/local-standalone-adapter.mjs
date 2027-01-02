@@ -217,6 +217,7 @@ export function createLocalStandaloneAdapter({
   notebookId = '',
   qmdUrl = '',
   qmdFilename = '',
+  initialQmd = '',
   handoutUrl = '',
   repository = undefined,
   rContext = '',
@@ -318,6 +319,9 @@ export function createLocalStandaloneAdapter({
   }
 
   async function resolveInitialQmd() {
+    if (typeof initialQmd === 'string' && initialQmd.trim()) {
+      return isAnswersOnly ? prepareClassroomQmdDraft(initialQmd) : initialQmd
+    }
     const embedded = readEmbeddedSourceElement()
     if (embedded?.textContent?.trim()) {
       const decoded = decodeEmbeddedQmdText(embedded.textContent)

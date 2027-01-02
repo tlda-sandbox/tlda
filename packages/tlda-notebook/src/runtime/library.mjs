@@ -23,7 +23,7 @@ function readDataUrl(file) {
 
 const markdownFor = item => item.kind === 'pdf' ? classroomPdfMarkdown(item) : classroomImageMarkdown(item)
 
-export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, getScope, getSource, insertChunk, insertMarkdown, replaceMarkdown, addToAnswer, onChange, onOpen }) {
+export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, camera, isHomework = false, getScope, getSource, insertChunk, insertMarkdown, replaceMarkdown, addToAnswer, onChange, onOpen }) {
   const doc = host.ownerDocument
   const make = (tag, properties, ...children) => element(tag, { doc, ...properties }, ...children)
   const button = (name, label, onClick, options) => iconButton(name, label, onClick, { doc, ...options })
@@ -273,7 +273,7 @@ export function createLibrary({ adapter, host, renderer, notices, pdfjsBase, cam
         trigger.append(element('span', { className: 'nb-words' }, words))
         return trigger
       }
-      const putIn = adapter.name === 'note' ? 'Put in note' : 'Put in answer'
+      const putIn = adapter.name === 'note' ? 'Put in note' : isHomework ? 'Put in answer' : 'Put on page'
       return element('div', { className: 'nb-over nb-ui' },
         act('save', 'Save to Library', 'Save to library', async trigger => {
           const item = await save()

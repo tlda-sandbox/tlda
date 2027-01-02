@@ -50,6 +50,8 @@ export const NOTEBOOK_STYLES = `
 
 /* Bar */
 .nb-bar { display: flex; align-items: center; flex-wrap: wrap; gap: .1rem .6rem; min-height: 2.4em; margin: .4rem 0 1.1rem; }
+.nb-bar.nb-floating-bar { position: fixed; z-index: 1004; top: calc(8px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); max-width: calc(100vw - 24px); margin: 0; min-height: 0; padding: 3px 6px; border: 1px solid var(--nb-line); border-radius: 8px; background: color-mix(in srgb, var(--nb-canvas) 94%, transparent); backdrop-filter: blur(8px); box-shadow: 0 2px 10px rgb(0 0 0 / 10%); }
+.nb-bar.nb-floating-bar > output.nb-status { flex: 0 1 auto; min-width: 0; font-size: 11px; }
 /* One height, whatever it says: when the connection goes, nobody's page moves. */
 .nb-status { color: var(--nb-muted); }
 .nb-bar > output.nb-status { flex: 1 1 0; min-width: 10rem; line-height: 1.2; }
@@ -165,7 +167,11 @@ table.nb-piece::before { content: none; }
 .nb-cell > .nb-cell-bar { top: -26px; bottom: auto; }
 .nb-cell-bar > :last-child { margin-left: 14px; }
 .nb-cell:not(.nb-open, .nb-current, [data-running], [data-queued]) > .nb-cell-bar { opacity: 0; pointer-events: none; }
+.nb-quiet-run .nb-cell:not(.nb-open, .nb-current, [data-running], [data-queued]) > .nb-cell-bar { opacity: 1; pointer-events: none; }
+.nb-quiet-run .nb-cell:not(.nb-open, .nb-current, [data-running], [data-queued]) > .nb-cell-bar > :not([aria-label="Run"]) { opacity: 0; pointer-events: none; }
+.nb-quiet-run .nb-cell:not(.nb-open, .nb-current, [data-running], [data-queued]) > .nb-cell-bar > [aria-label="Run"] { opacity: .45; pointer-events: auto; }
 @media (hover: hover) { .nb-cell:is(:hover, :focus-within) > .nb-cell-bar { opacity: 1 !important; pointer-events: auto !important; }
+  .nb-quiet-run .nb-cell:is(:hover, :focus-within) > .nb-cell-bar > * { opacity: 1; pointer-events: auto; }
   /* The way from the code to a control runs beside it, and would hide it. */
   .nb-cell:hover > .nb-cell-bar { left: 0; } }
 @media (pointer: coarse) { .nb-cell > .nb-cell-bar { top: -36px; height: 36px; } .nb-cell { margin-top: 2.1rem; } }
@@ -188,7 +194,7 @@ button.nb-note { margin: 0 .45em 0 0; cursor: pointer; vertical-align: middle; }
 .nb-tok-keyword { color: #6e52c8; } .nb-tok-string { color: #2b7a5f; } .nb-tok-number { color: #b04a3c; }
 .nb-tok-operator { color: #8a5a9e; } .nb-tok-call { color: #2f66b8; } .nb-tok-comment { color: var(--nb-muted); font-style: italic; }
 /* Where the text is only read there is nothing to add, to keep or to put somewhere, and no bar for that. */
-.nb-text-locked :is(.nb-bar, .nb-result > .nb-over, .nb-cell-bar [aria-label="Split at the cursor"], .nb-cell-bar [aria-label^="Merge with"], .nb-cell-bar [aria-label="Delete chunk"]) { display: none !important; }
+.nb-text-locked :is(.nb-bar:not(.nb-floating-bar), .nb-result > .nb-over, .nb-cell-bar [aria-label="Split at the cursor"], .nb-cell-bar [aria-label^="Merge with"], .nb-cell-bar [aria-label="Delete chunk"]) { display: none !important; }
 .nb-here { position: absolute; left: 0; bottom: 100%; padding-bottom: .15rem; font-size: 12px; line-height: 1.3; color: var(--nb-muted); }
 .nb-still > .nb-code { box-sizing: border-box; height: var(--nb-code-height, auto); overflow: auto; }
 .nb-still > .nb-code-open { position: relative; z-index: 5; overflow: visible; }
