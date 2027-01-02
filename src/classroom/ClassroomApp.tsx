@@ -162,6 +162,8 @@ export function ClassroomApp() {
   useFleetTheme()
   const [identity, setIdentity] = useState<ClassroomIdentity | null>(null)
   const [status, setStatus] = useState<CourseStatus | null>(null)
+  // The server has said who is reading, or could not.
+  const [readerAsked, setReaderAsked] = useState(false)
   const [error, setError] = useState('')
   // Signed in, but to another class than the one this address names.
   const [otherClass, setOtherClass] = useState('')
@@ -222,21 +224,22 @@ export function ClassroomApp() {
       try {
         next = await classroomApi.status(actor.courseId)
       } catch (failure) {
-        if (!cancelled) { setIdentity(null); setStatus(null); setError((failure as Error).message) }
+        if (!cancelled) { setIdentity(null); setStatus(null); setError((failure as Error).message); setReaderAsked(true) }
         return
       }
       if (cancelled) return
       // Somebody who took an earlier term is still signed in there. An address
       // that names this class must not open that one as if it were this one.
       if (params().has('course') && actor.courseId !== courseId) {
-        setIdentity(null); setStatus(null); setOtherClass(next.course.title)
+        setIdentity(null); setStatus(null); setOtherClass(next.course.title); setReaderAsked(true)
         return
       }
-      setOtherClass(''); setIdentity(actor); setStatus(next)
+      setOtherClass(''); setIdentity(actor); setStatus(next); setReaderAsked(true)
     }).catch(failure => {
       if (cancelled) return
       setIdentity(null); setStatus(null); setOtherClass('')
       if (failure.status !== 401 || !requestToken) {
+        setReaderAsked(true)
         // No token was offered: cleanly signed out, and nothing to say.
         if (failure.status !== 401) setError(failure.message)
         return
@@ -433,7 +436,9 @@ export function ClassroomApp() {
       {identity?.role === 'student' && status.needsSorting?.map(row => <p key={row.archiveFile}>Handed in {new Date(row.submittedAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}. Your instructor will put it with the right homework. You don’t need to do anything.</p>)}
       {identity?.role === 'instructor' && <ClassroomRoster courseId={courseId} status={status} onChange={reload} />}</section>}
     {page && licensed === false && <PlainPage page={page} role={identity?.role} returned={submission?.contentRef === page.documentKey && submission.gradingStatus === 'returned'} />}
-    {page && licensed && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
+    {/* A notebook's reader is known only to the server's cookie, and the canvas is kept by reader: mounted before
+        the answer, it is thrown away for another as the answer arrives, and the homework loads twice. */}
+    {page && licensed && (readerAsked || !page.notebook) && <ClassroomDocument key={`${page.documentKey}/${page.file}`} page={page} beside={handedInBeside(page, identity?.role, assignment, submission)} identity={identity} assignment={assignment}
       submission={submission} status={status} onStudent={setStudentId} onPage={navigatePage}
       onOpenSolution={() => assignment ? openSolutions(assignment) : Promise.resolve()} />}
     <div id="classroom-notebook-overlay-host" ref={notebookOverlayHostRef} className="classroom-notebook-overlay-host" />
