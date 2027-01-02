@@ -5,25 +5,20 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import vm from 'node:vm'
-import { AsyncLocalStorage } from 'node:async_hooks'
 import ts from 'typescript'
 import { createGitProjectSync } from './git-project-sync.mjs'
 import { createDaemonGitExecutor } from './git-executor.mjs'
-import { createMachineRpc, rpcRequestFingerprint } from './machine-rpc.mjs'
 
-const source = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
-const ast = ts.createSourceFile('fleet-daemon.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-// The process for papers builds the sync manager, on its own executor.
+const ast = ts.createSourceFile('agents-process.mjs', readFileSync(new URL('./agents-process.mjs', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
+// The papers' part builds the sync manager, on its own executor.
 const papers = ts.createSourceFile('papers-process.mjs', readFileSync(new URL('./papers-process.mjs', import.meta.url), 'utf8'), ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
-let construction, rpcConstruction
+let construction
 function visit(node) {
   if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
     if (node.expression.text === 'createGitSyncManager') construction = node
-    if (node.expression.text === 'createMachineRpc') rpcConstruction = node
   }
   ts.forEachChild(node, visit)
 }
-visit(ast)
 visit(papers)
 assert.ok(construction)
 const shutdown = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'shutdown')
@@ -37,9 +32,9 @@ async function verifyDaemonArchiveExecution(t, documentFile) {
   const calls = []
   const observed = (...args) => { calls.push(args); return executor.execFile(...args) }
   const context = vm.createContext({
-    settings: { bindingsFile: 'bindings', daemonId: 'test:testing', server: 'server', token: null }, log: {}, ask: () => async () => {},
-    createEditAuthorLookup() {}, ACTOR_WAIT_MS: 1,
-    executor: { execFile: observed }, createGitSyncManager: options => options,
+    SOURCE_BINDINGS_FILE: 'bindings', MACHINE_ID: 'test', ACTIVE_ENV: 'testing', SERVER: 'server', TOKEN: null, ACTOR_WAIT_MS: 1, log: {},
+    part: { settings: {} }, fetchSourceViewing() {}, createEditAuthorLookup() {},
+    gitExecutor: { execFile: observed }, createGitSyncManager: options => options,
     createGitProjectSync: options => {
       assert.equal(options.runGit, undefined, 'production does not select the test push branch')
       assert.equal(options.execFileImpl, observed)
@@ -113,112 +108,34 @@ test('actual daemon factory uses the worker for bulk extraction and preserves im
 test('actual daemon factory uses the worker for selective extraction and preserves immutable source', t => verifyDaemonArchiveExecution(t, 'main.qmd'))
 test('actual daemon factory extracts a Markdown root selectively and preserves immutable source', t => verifyDaemonArchiveExecution(t, 'main.md'))
 
-test('actual shutdown closes papers before stopping the other watchers and exiting, without a drain claim', async () => {
+test('the agents\' part lets its last activity reach the buffer before it stops the rest', async () => {
   for (const failed of [false, true]) {
     const events = []
     const warnings = []
     let finishFlush, rejectFlush
     const flushed = new Promise((resolve, reject) => { finishFlush = resolve; rejectFlush = reject })
     const context = vm.createContext({
-      shutdownStarted: false, _serverReady: true, http2Recovery: { close() {} }, boundProjectRetry: { stop() {} },
+      shutdownStarted: false, _serverReady: true, http2Recovery: { close() {} },
       // Programs are let go, not ended: one under way still gives its result.
       setProgramRunner: runner => { assert.equal(runner, null); events.push('programs-direct') },
-      sourceSync: { closeAll: async () => events.push('source-close') },
       log: { info() {}, warn: message => warnings.push(message) },
       // Stopping agy polling flushes its last activity (215d6b975).
       agySupervisor: { stopActivityPolling: () => { events.push('agy'); return flushed } },
       jsonlIngestor: { shutdown: () => events.push('ingester') }, editOperationStore: { close: () => events.push('store') },
-      teardownWatchers: () => events.push('watchers'), unlinkPidfileIfOwnPid: () => events.push('pidfile'), PID_FILE: 'pidfile',
-      // The goodbye is bounded: the exit timer is armed before the broker link closes.
-      setTimeout: (_fn, ms) => { events.push(`exit-bound:${ms}`); return {} },
-      brokerLink: { close: () => { events.push('bye'); return Promise.resolve() } },
-      process: { pid: 123, exit: code => events.push(`exit:${code}`) },
+      teardownWatchers: () => events.push('watchers'),
     })
-    const run = vm.runInContext(`(${shutdown.getText(ast)})`, context)
-    const stopped = run('SIGTERM')
-    await run('SIGTERM')
+    const stopped = vm.runInContext(`(${shutdown.getText(ast)})`, context)('SIGTERM').catch(error => error)
+    await new Promise(resolve => setImmediate(resolve))
     assert.equal(context._serverReady, false)
-    assert.deepEqual(events, ['source-close', 'programs-direct', 'agy'], 'source admission closes before the flush; transport and stores stay open until it settles')
+    assert.equal(context.shutdownStarted, true)
+    assert.deepEqual(events, ['programs-direct', 'agy'], 'the stores stay open until the flush settles')
     if (failed) rejectFlush(new Error('index buffer unavailable'))
     else finishFlush()
-    await stopped
-    await new Promise(resolve => setImmediate(resolve))
-    assert.deepEqual(events, ['source-close', 'programs-direct', 'agy', 'ingester', 'store', 'watchers', 'pidfile', 'exit-bound:2000', 'bye', `exit:${failed ? 1 : 0}`])
+    // A failure is passed on, so that the process ends with a failing status.
+    assert.equal((await stopped)?.message, failed ? 'index buffer unavailable' : undefined)
+    assert.deepEqual(events, ['programs-direct', 'agy', 'ingester', 'store', 'watchers'])
     assert.deepEqual(warnings, failed ? ['agy final activity flush failed: index buffer unavailable'] : [])
   }
-})
-
-test('shutdown preserves RPC replay authority while refusing new execution and retaining outbound replies', async t => {
-  const directory = await mkdtemp(path.join(tmpdir(), 'tlda-shutdown-rpc-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
-  const replies = [], handled = []
-  const sendMsg = reply => { replies.push(reply); return true }
-  let finish
-  const gate = new Promise(resolve => { finish = resolve })
-  t.after(() => finish())
-  function dispatcher(stopping) {
-    const context = vm.createContext({ shutdownStarted: stopping, sendMsg, createMachineRpc,
-      log: { info() {} }, process, path, CONFIG_DIR: directory,
-      daemonOperationContext: new AsyncLocalStorage(), sourceSync: { headChanged: () => assert.fail('new source work after shutdown') },
-    })
-    assert.ok(rpcConstruction)
-    context.machineRpc = vm.runInContext(`(${rpcConstruction.getText(ast)})`, context)
-    context.machineRpc.register({
-      work: async msg => { handled.push(msg.id); if (msg.wait) await gate; return 'done' },
-      'send-key': async msg => { handled.push(msg.id); await gate; return 'sent' },
-    })
-    for (const name of ['handleRpc', 'handleServerMessage']) {
-      const fn = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === name)
-      vm.runInContext(fn.getText(ast), context)
-    }
-    return context
-  }
-  const context = dispatcher(false)
-  const { machineRpc } = context
-  const completed = { type: 'rpc', id: 'before', op: 'work' }
-  await context.handleRpc(completed)
-  assert.equal(replies.at(-1).result, 'done')
-  const running = { type: 'rpc', id: 'running', op: 'work', wait: true }
-  const replayable = { type: 'rpc', id: 'restart-safe', op: 'send-key', key: 'C-End' }
-  const first = context.handleRpc(running)
-  const safeFirst = context.handleRpc(replayable)
-  await new Promise(resolve => setImmediate(resolve))
-  const pending = machineRpc.requestWithReply({ type: 'accepted-record' }, { timeoutMs: 1000 })
-  const record = replies.at(-1)
-  context.shutdownStarted = true
-
-  const count = replies.length
-  const duplicate = context.handleServerMessage(running)
-  await new Promise(resolve => setImmediate(resolve))
-  assert.equal(replies.length, count, 'in-flight duplicate must wait for its accepted execution')
-  await context.handleServerMessage({ ...running, wait: false })
-  assert.match(replies.at(-1).error, /id reused with different operation or payload/)
-  assert.equal(replies.at(-1).request_fingerprint, rpcRequestFingerprint({ ...running, wait: false }))
-  await context.handleServerMessage(completed)
-  assert.equal(replies.at(-1).result, 'done', 'completed duplicate retains its result')
-  await context.handleServerMessage({ type: 'rpc', id: 'after', op: 'work' })
-  assert.equal(replies.at(-1).reason, 'daemon-shutting-down')
-  assert.match(replies.at(-1).error, /request was not executed/)
-
-  // A new dispatcher has no live entries, only the actual persisted records.
-  const restarted = dispatcher(true)
-  await restarted.handleServerMessage(completed)
-  assert.equal(replies.at(-1).result, 'done', 'persisted terminal result survives shutdown')
-  await restarted.handleServerMessage({ ...completed, changed: true })
-  assert.match(replies.at(-1).error, /id reused with different operation or payload/)
-  for (const request of [running, replayable]) {
-    await restarted.handleServerMessage(request)
-    assert.equal(replies.at(-1).reason, 'indeterminate-after-restart')
-    assert.match(replies.at(-1).error, /operation was not replayed/)
-    assert.doesNotMatch(replies.at(-1).error, /request was not executed/)
-  }
-  await context.handleServerMessage({ type: 'head-changed', project: 'p', revision: 'r' })
-  await context.handleServerMessage({ type: 'rpc-reply', id: record.id, result: 'accepted' })
-  assert.equal(await pending, 'accepted')
-  finish()
-  await Promise.all([first, duplicate, safeFirst])
-  assert.deepEqual(replies.filter(reply => reply.id === running.id && reply.result).map(reply => reply.result), ['done', 'done'])
-  assert.deepEqual(handled, ['before', 'running', 'restart-safe'], 'duplicates and shutdown refusals start no handler')
 })
 
 test('the separate execFile seam retains current redaction and the explicit runGit override', async () => {

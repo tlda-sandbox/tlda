@@ -1,9 +1,15 @@
 # Daemon Modules
 
 This directory holds daemon-side behavior modules. `bin/fleet-daemon.mjs` is the
-process entrypoint and wiring layer: config, singleton lock, WebSocket
-lifecycle, module construction, and RPC/event routing.
+small process that launchd starts: singleton lock, server connection, command
+socket. It starts the two parts and passes messages to them.
 
+- `papers-process.mjs`, `agents-process.mjs`: the parts, each a process of its
+  own. They construct the modules below and register what they answer.
+- `switchboard.mjs`, `part-client.mjs`: the small process's side: which message
+  goes to which part, and starting one again when it ends.
+- `part.mjs`, `process-calls.mjs`: a part's side, and the calls between them.
+- `papers-client.mjs`: what the agents' part needs to know of linked folders.
 - `source-sync.mjs`: project/source watcher. Owns source bindings, dependency
   scans, chokidar source watchers, Git proposal refs, and accepted-head mirrors.
 - `jsonl-ingestor.mjs`: transcript/session ingestion. Owns cursor persistence,

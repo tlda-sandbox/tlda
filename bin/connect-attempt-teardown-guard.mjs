@@ -135,7 +135,7 @@ for (const [label, drive, expected] of CASES) {
 // established check to precede every teardown call inside it.
 // The daemon no longer uses ResilientWS: its link is daemon/broker-transport.mjs,
 // which reports a lost connection through onDisconnected, and the daemon's
-// teardown lives in the handler it passes there. Both halves are checked.
+// teardown lives in the agents' part. Each step between them is checked.
 const TRANSPORT = path.join(ROOT, 'daemon/broker-transport.mjs')
 const transportSrc = fs.readFileSync(TRANSPORT, 'utf8')
 const disconnectAt = transportSrc.indexOf("status.type === 'disconnect'")
@@ -148,13 +148,20 @@ if (disconnectAt === -1) {
   }
 }
 
-const DAEMON = path.join(ROOT, 'bin/fleet-daemon.mjs')
+// The small daemon passes the state of the connection on, and each part acts on
+// a change of it only: a part that starts while there is none has lost nothing.
+const partSrc = fs.readFileSync(path.join(ROOT, 'daemon/part.mjs'), 'utf8')
+if (partSrc.split('onConnection(').length !== 2 || !/if \(state\.connected !== before\) onConnection\(/.test(partSrc)) {
+  failures.push('daemon/part.mjs: onConnection is not called for a change of `connected` alone — a part would tear down what it never had')
+}
+
+const DAEMON = path.join(ROOT, 'daemon/agents-process.mjs')
 const src = fs.readFileSync(DAEMON, 'utf8')
-const start = src.indexOf('function onBrokerDisconnected(')
+const start = src.indexOf('function onServerDisconnected(')
 if (start === -1) {
-  failures.push('bin/fleet-daemon.mjs: could not find onBrokerDisconnected — this guard is not looking at anything')
-} else if (!/onDisconnected: \w*onBrokerDisconnected|onDisconnected: (\(\w*\)|\w+) => onBrokerDisconnected\(/.test(src)) {
-  failures.push('bin/fleet-daemon.mjs: onBrokerDisconnected is not what the broker transport calls on a lost connection')
+  failures.push('daemon/agents-process.mjs: could not find onServerDisconnected — this guard is not looking at anything')
+} else if (!/onConnection: \(.*\) => connected \? onServerConnected\(reconnect\) : onServerDisconnected\(reason\)/.test(src)) {
+  failures.push('daemon/agents-process.mjs: onServerDisconnected is not what a lost connection calls')
 } else {
   const body = src.slice(start, src.indexOf('\n}\n', start))
   // Anything that asserts something about a CONNECTION. Match the call, not one
@@ -168,7 +175,7 @@ if (start === -1) {
   ]
   for (const call of TEARDOWN) {
     if (!body.includes(call)) {
-      failures.push(`bin/fleet-daemon.mjs onBrokerDisconnected: \`${call}\` not found — it was renamed (this guard is blind to it) or removed (behaviour changed silently). Update this list deliberately.`)
+      failures.push(`daemon/agents-process.mjs onServerDisconnected: \`${call}\` not found — it was renamed (this guard is blind to it) or removed (behaviour changed silently). Update this list deliberately.`)
     }
   }
 }

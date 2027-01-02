@@ -19,7 +19,7 @@ import {
 } from '../daemon/jsonl-ingestor.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const daemonSource = readFileSync(join(here, 'fleet-daemon.mjs'), 'utf8')
+const daemonSource = readFileSync(join(here, '../daemon/agents-process.mjs'), 'utf8')
 const serverSource = readFileSync(join(here, '..', 'server', 'unified-server.mjs'), 'utf8')
 const ingesterSource = readFileSync(join(here, 'fleet-jsonl-ingester.mjs'), 'utf8')
 const jsonlIngestorSource = readFileSync(join(here, '..', 'daemon', 'jsonl-ingestor.mjs'), 'utf8')
@@ -293,7 +293,7 @@ test('CLI mint records the daemon-owned local process', () => {
 })
 
 test('daemon welcome carries no roster/status batch and still starts JSONL lifecycle', () => {
-  const welcomeHandler = daemonSource.match(/if \(msg\.type === 'daemon-welcome'\) \{([\s\S]*?)\n  \}\n  \/\/ A server that started after/)?.[1] || ''
+  const welcomeHandler = daemonSource.match(/if \(msg\.type === 'daemon-welcome'\) \{([\s\S]*?)\n  \}\n/)?.[1] || ''
   const welcomePayload = serverSource.match(/type: 'daemon-welcome',([\s\S]*?)projects: projectsForDaemon\(\)/)?.[1] || ''
   assert.ok(welcomeHandler)
   assert.doesNotMatch(welcomeHandler, /msg\.(?:agents|agentStatus|agent_status)|reconcileRoster|sendDaemonRoster/)

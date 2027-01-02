@@ -9,7 +9,7 @@ import { isEnforcedHarness, modeFilePath, readMode } from '../shared/agent-mode.
 
 // Exercise the actual welcome block without starting a second daemon or
 // writing into the machine's mode directory.
-const source = fs.readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+const source = fs.readFileSync(new URL('../daemon/agents-process.mjs', import.meta.url), 'utf8')
 const ast = ts.createSourceFile('fleet-daemon.mjs', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS)
 let welcomeBlock = null
 function visit(node) {

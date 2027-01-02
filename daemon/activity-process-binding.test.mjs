@@ -163,7 +163,7 @@ test('actual bufferActivity uses the point lookup and preserves admission/cache 
   add('fleet:other', { daemon: 'machine:preview' })
   ledger.listProcessBindings = () => { throw new Error('activity must not scan the roster') }
   ledger.listProcessBindingSummaries = () => { throw new Error('activity must not scan the roster summaries') }
-  const source = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../daemon/agents-process.mjs', import.meta.url), 'utf8')
   const start = source.indexOf('function bufferActivity(')
   const end = source.indexOf('\nfunction bufferHistoricalActivity(', start)
   assert.ok(start >= 0 && end > start)

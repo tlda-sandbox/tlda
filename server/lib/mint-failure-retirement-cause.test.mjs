@@ -48,7 +48,7 @@ test('a failed mint retires its agent on the daemon with the launch\'s own cause
 })
 
 test('the daemon records the cause of a retirement next to its code', async () => {
-  const source = readFileSync(new URL('../../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../../daemon/agents-process.mjs', import.meta.url), 'utf8')
   const handler = slice(source, 'async function rpcAgentRetired(', '\n}\n') + '\n}'
   const lines = []
   const context = {

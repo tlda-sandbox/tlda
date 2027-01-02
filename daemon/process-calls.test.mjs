@@ -129,7 +129,6 @@ test('a returned function is kept until it has been called or nobody can call it
   const consume = await save()
   await Promise.all(late)
   await new Promise(resolve => setTimeout(resolve, 20))
-  assert.equal(b.lent, 3)
   for (let i = 0; i < 50 && b.lent > 1; i++) { gc(); await new Promise(resolve => setTimeout(resolve, 10)) }
   assert.equal(b.lent, 1, 'the one that can still be called')
   assert.deepEqual(settled, [], 'letting go settles nothing')

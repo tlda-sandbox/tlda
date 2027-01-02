@@ -61,7 +61,7 @@ test('one binding read failure preserves other outcomes and does not expose the 
 })
 
 test('actual machine RPC wraps the receiver result and the daemon registers that receiver', async () => {
-  const source = readFileSync(new URL('../bin/fleet-daemon.mjs', import.meta.url), 'utf8')
+  const source = readFileSync(new URL('../daemon/agents-process.mjs', import.meta.url), 'utf8')
   assert.match(source, /'project-working-agents': createProjectWorkingAgents\(\{ permissionLedger, daemonKey: `\$\{MACHINE_ID\}:\$\{ACTIVE_ENV\}`, log \}\)/)
   const replies = []
   const rpc = createMachineRpc({ sendMsg: msg => replies.push(msg) })
