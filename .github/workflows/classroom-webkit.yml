@@ -93,6 +93,11 @@ jobs:
           git archive --format=tar.gz "$commit" > "$stage/app.tar.gz"
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update -qq
+          # The check machine has TeX. Only the checks with a paper need it.
+          if [[ "$rest" != "--try "* ]]; then
+            sudo apt-get install -y -qq --no-install-recommends texlive-latex-extra texlive-fonts-recommended texlive-science texlive-bibtex-extra texlive-extra-utils texlive-binaries lmodern cm-super dvisvgm ghostscript > /dev/null
+            pdflatex --version | head -1; dvisvgm --version
+          fi
           # `--try send-position --screens ipad,iphone` runs one of its examples.
           if [[ "$rest" == "--try "* ]]; then
             read -r _ script rest <<< "$rest"
