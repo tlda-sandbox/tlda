@@ -213,7 +213,7 @@ arrives, so a bot outside tlda emails the chat's owner. tlda says what it knows:
   through a `chatLogin`: `agent_id`, `name`, `connector`, `unread` (the ids and times of
   the unread messages it may read), `called_at` (its last call, noted at most once a
   minute), and `mail_taken` (when it last fetched mail, and which of it is not
-  acknowledged yet). No text. Only bots and people may ask.
+  acknowledged yet). No text. Only a bot may ask.
 - The same facts are kept on the agent, and its row shows them: since when it has had
   unread mail, or that it took its mail and then made no call for ten minutes.
 

@@ -12627,10 +12627,10 @@ async function dispatchFleetWsMessage(ws, msg) {
   }
 
   // What a bot needs to get a web chat started when it has mail. Names, ids and
-  // times, never text. For bots and people, whose job it is.
+  // times, never text. For bots only.
   if (type === 'web-chats') {
-    const asker = await fleetStore.getAgent?.(ws._tldaAgentId || ws._tldaHumanId)
-    if (!asker || asker.dead || !(asker.human || asker.labels?.includes('bot'))) { error('web-chats is for bots and people logged in on this connection'); return }
+    const asker = await fleetStore.getAgent?.(ws._tldaAgentId)
+    if (!asker || asker.dead || asker.human || !asker.labels?.includes('bot')) { error('web-chats is for a bot logged in on this connection'); return }
     reply({ chats: hostedEvents ? await hostedEvents.webChats() : [] })
     return
   }

@@ -150,15 +150,13 @@ test('a web chat started from tlda has its name and task before it comes, and a 
     })
     t.after(() => wire.close())
     const rpc = (type, body) => { const id = `web-${++serial}`; return startWsRequest({ pending, id, type, deadlineMs: 10000, send: () => wire.send({ ...body, id, type }) }) }
-    await assert.rejects(rpc('web-chats', {}), /for bots and people/)
+    await assert.rejects(rpc('web-chats', {}), /for a bot logged in/)
     await rpc('register', { agent_id: 'fleet:person', name: 'person', human: true })
     await rpc('login', { name: 'person' })
+    await assert.rejects(rpc('web-chats', {}), /for a bot logged in/, 'nor a person')
     const launch = body => rpc('cloud-launch', { machine: 'cloud', model: 'gemini-web', operation_id: randomBytes(8).toString('hex'), ...body })
     const made = await launch({ name: 'reader', delegate: { description: 'Read the proof', message: 'Read it closely.' } })
     assert.equal(made.status, 'completed'); assert.equal(made.assigned_name, 'reader'); assert.ok(made.task_id)
-    const { chats } = await rpc('web-chats', {})
-    assert.deepEqual(chats.map(({ agent_id, name, connector, called_at, unread }) => [agent_id, name, connector, called_at, unread.length]), [[made.agent_id, 'reader', 'fleet:gemini-connector', null, 1]])
-    assert.doesNotMatch(JSON.stringify(chats), /proof|closely/)
     const reader = await call(tokens.TLDA_GEMINI_CHAT_LOGIN_TOKEN, 'reattach', { agent: 'reader' })
     assert.equal(reader.recipient_id, made.agent_id); assert.equal(reader.unread_count, 1)
     assert.deepEqual(reader.open_tasks.map(task => [task.id, task.text]), [[made.task_id, 'Read the proof\nRead it closely.']])
@@ -167,10 +165,12 @@ test('a web chat started from tlda has its name and task before it comes, and a 
     // An ordinary agent has no use for it.
     await rpc('mint-shell', { agent_id: 'fleet:ordinary', kind: 'claude', shell: true })
     await rpc('login', { machine_id: 'box', env_name: 'web-chat-test', daemon_key: 'box:web-chat-test', tmux_session: 'x', agent_id: 'fleet:ordinary', name: 'ordinary', kind: 'claude' })
-    await assert.rejects(rpc('web-chats', {}), /for bots and people/)
+    await assert.rejects(rpc('web-chats', {}), /for a bot logged in/)
     await rpc('mint-shell', { agent_id: 'fleet:some-bot', kind: 'bot', shell: true })
     await rpc('login', { machine_id: 'box', env_name: 'web-chat-test', daemon_key: 'box:web-chat-test', tmux_session: 'x', agent_id: 'fleet:some-bot', name: 'some-bot', kind: 'bot', labels: ['bot'] })
-    assert.equal((await rpc('web-chats', {})).chats.length, 2)
+    const { chats } = await rpc('web-chats', {})
+    assert.deepEqual(chats.map(({ name, connector, unread }) => [name, connector, unread.length]).sort(), [['reader', 'fleet:gemini-connector', 1], ['reader-jr', 'fleet:gemini-connector', 0]])
+    assert.doesNotMatch(JSON.stringify(chats), /proof|closely/)
   } catch (error) {
     error.message += '\nServer log:\n' + readFileSync(logPath, 'utf8').slice(-4000)
     throw error
