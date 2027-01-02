@@ -1,0 +1,88 @@
+// What a note says to somebody who isn't on tlda. Comments stay out, and a link
+// that only works here becomes its words. The same note always gives the same
+// text, so what comes back can be held against it and the rest put back.
+import { FRONTMATTER } from './render.mjs'
+
+const AS_IS = /^(?:https?:|mailto:|tel:|data:|#)/i
+// Names that only mean something on somebody's own network.
+const OWN = /^(?:localhost|[^.]+|.*\.(?:local|lan|internal|ts\.net|home\.arpa)|(?:10|127)\..*|192\.168\..*|172\.(?:1[6-9]|2\d|3[01])\..*|100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\..*|\[.*\])$/i
+const HOME = /(?:\/(?:Users|home)\/[\w.-]+|\/root|~)(?=\/|\b)/g
+
+/** Whether an address works for anybody. `own` are the hosts of this tlda. */
+export function worksAnywhere(address, own = []) {
+  if (!AS_IS.test(address)) return false
+  if (!/^https?:/i.test(address)) return true
+  try { const { hostname } = new URL(address); return !OWN.test(hostname) && !own.includes(hostname) } catch { return false }
+}
+
+/** A picture's name in the file: its own, short, and no other picture's. */
+function shortName(address, taken) {
+  let leaf = address.split(/[?#]/)[0]
+  const path = /[?&]path=([^&#]+)/.exec(address)?.[1]
+  if (path) leaf = path
+  try { leaf = decodeURIComponent(leaf) } catch { /* as it is */ }
+  leaf = leaf.split(/[\\/]/).pop().toLowerCase().replace(/[^a-z0-9.]+/g, '-').replace(/^[-.]+|[-.]+$/g, '') || 'picture'
+  const [, stem, type = ''] = /^(.*?)(\.[a-z0-9]{2,4})?$/.exec(leaf)
+  let name = `${stem.slice(0, 40)}${type}`
+  for (let n = 2; taken.has(name); n++) name = `${stem.slice(0, 40)}-${n}${type}`
+  taken.add(name)
+  return name
+}
+
+// A block between ``` or ~~~ lines, and code in a line.
+const CODE = /^([ \t>]*)(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)??[ \t>]*\2[`~]*[ \t]*$|(?<![`\\])(`+)(?!`)(?:(?!\n[ \t]*\n)[\s\S])*?(?<!`)\3(?!`)/gm
+
+/** `change` what is outside code, and `inCode` what is in it. */
+function aroundCode(text, change, inCode = code => code) {
+  const kept = []
+  const masked = text.replace(CODE, code => `\uE010${kept.push(inCode(code)) - 1}\uE011`)
+  return change(masked).replace(/\uE010(\d+)\uE011/g, (_, at) => kept[at])
+}
+
+/**
+ * `{ markdown, pictures }`: the note as it goes out, and where each picture in
+ * it is to be read, by the name it has there. `id` is a line in its front
+ * matter, which is where somebody else's editor or AI is likeliest to leave it.
+ */
+export function outgoing(note, { id, own = [] } = {}) {
+  const front = FRONTMATTER.exec(note)?.[0] || ''
+  // Of the front matter only what a reader has a use for.
+  const kept = front.split(/\r?\n/).filter(line => /^(?:title|subtitle|date):/i.test(line))
+  const pictures = new Map(), names = new Map(), taken = new Set()
+  const named = address => {
+    if (/^data:/i.test(address) || worksAnywhere(address, own)) return address
+    if (!names.has(address)) { names.set(address, shortName(address, taken)); pictures.set(names.get(address), address) }
+    return names.get(address)
+  }
+  const link = (words, address) => worksAnywhere(address, own) ? null : words
+  const target = /(?:<([^<>\n]*)>|([^\s()]*(?:\([^\s()]*\)[^\s()]*)*))/.source, title = /((?:\s+(?:"[^"\n]*"|'[^'\n]*'))?)\s*/.source
+  const plain = text => text
+    .replace(/^[ \t]*<!--[\s\S]*?-->[ \t]*\r?\n(?:[ \t]*\r?\n)?/gm, '').replace(/<!--[\s\S]*?-->/g, '')
+    .replace(new RegExp(`!\\[([^\\]]*)\\]\\(\\s*${target}${title}\\)`, 'g'), (_, words, angled, bare, more) => `![${words}](${named(angled ?? bare)}${more})`)
+    .replace(/(<img\b[^>]*?\bsrc=)(["'])(.*?)\2/gi, (_, before, quote, address) => `${before}${quote}${named(address)}${quote}`)
+    .replace(new RegExp(`(?<!!)\\[((?:!\\[[^\\]]*\\]\\([^)]*\\)|[^\\[\\]])*)\\]\\(\\s*${target}${title}\\)`, 'g'), (all, words, angled, bare) => link(words, angled ?? bare) ?? all)
+    .replace(/<a\b[^>]*?\bhref=(["'])(.*?)\1[^>]*>([\s\S]*?)<\/a>/gi, (all, _quote, address, words) => link(words, address) ?? all)
+    // [words][name], with the addresses listed elsewhere.
+    .replace(/^ {0,3}\[([^\]^]+)\]:[ \t]*<?([^\s>]+)>?.*(?:\r?\n|$)/gm, (all, name, address) => worksAnywhere(address, own) ? all : (gone.add(name.toLowerCase()), ''))
+    .replace(/(?<!!)\[([^\]]+)\](?:\[([^\]]*)\])?(?![(:])/g, (all, words, name) => gone.has((name || words).toLowerCase()) ? words : all)
+    .replace(/<?\bhttps?:\/\/[^\s<>)\]"']*[^\s<>)\]"'.,;:!?]>?/g, all => worksAnywhere(all.replace(/^<|>$/g, ''), own) ? all : '(a page in tlda)')
+    .replace(/<?\b(?:texsync|file|tlda):\/\/[^\s<>)\]]+>?/g, '(a file in tlda)')
+    // A path on somebody's own machine is the name of a file to anybody else.
+    .replace(/(?:\/(?:Users|home)\/[\w.-]+|\/root|~)(?:\/[\w.@+-]+)*\/([\w.@+-]+)/g, '$1')
+  const gone = new Set()
+  const inCode = code => /^[ \t>]*(?:```|~~~)/.test(code) ? code.replace(HOME, '~')
+    : code.replace(/(?:\/(?:Users|home)\/[\w.-]+|\/root|~)(?:\/[\w.@+-]+)*\/([\w.@+-]+)/g, '$1')
+  const body = aroundCode(note.slice(front.length), plain, inCode)
+  const end = /\r\n/.test(note) ? '\r\n' : '\n'
+  const head = [...kept, ...(id ? [`note: ${id}`] : [])]
+  return { markdown: (head.length ? ['---', ...head, '---', ''].join(end) : '') + (front || !head.length ? '' : end) + body, pictures }
+}
+
+/** The ID of the note a text is from, when its line is still there. */
+export const idIn = markdown => /^note:[ \t]*([\w-]+)[ \t]*$/m.exec(FRONTMATTER.exec(markdown.trimStart())?.[0] || '')?.[1] ?? null
+
+/** What in `markdown` may still only mean something here, to show whoever sends it. */
+export const leftOver = markdown => [...new Set([
+  ...markdown.match(/\b(?:fleet:[\w-]+|[\w-]+(?:\.[\w-]+)*\.(?:ts\.net|local))\b/g) || [],
+  ...markdown.match(/(?:\/(?:Users|home)\/[\w.-]+|\/root\/|\/private\/|\/var\/folders\/)\S*/g) || [],
+])]
